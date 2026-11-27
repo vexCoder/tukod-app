@@ -1,0 +1,449 @@
+import {
+  agent as fakeAgentApp,
+  RequestError,
+  type AgentApp,
+  type AnyMessage,
+  type SessionUpdate,
+  type Stream,
+} from '@agentclientprotocol/sdk';
+import {describe, expect, it} from 'vite-plus/test';
+import {connectAgent} from '../src/connect';
+import {
+  AgentLoginRequired,
+  listAgents,
+  startAgent,
+  type PermissionRequest,
+  type ToolCall,
+} from '../src/index';
+import {AgentProfile} from '../src/profile';
+import type {AgentCommand} from '../src/types';
+
+const FILE = '/work/hello.txt';
+
+// A profile for the in-memory fake agent. Its tools keep the command in `cmd`.
+class FakeProfile extends AgentProfile {
+  readonly id = 'fake';
+  readonly name = 'Fake agent';
+  override readonly askFirstMode: string | null;
+
+  constructor(askFirstMode: string | null = null) {
+    super();
+    this.askFirstMode = askFirstMode;
+  }
+
+  command(): AgentCommand {
+    throw new Error('The fake agent runs in memory');
+  }
+
+  override commandOf(call: {title: string; input: unknown}): string | null {
+    const input = call.input as {cmd?: unknown} | null;
+    return typeof input?.cmd === 'string' ? input.cmd : super.commandOf(call);
+  }
+}
+
+// Two in-memory pipes, so the client and the fake agent talk without a process.
+function streamPair(): {client: Stream; agent: Stream} {
+  const toAgent = new TransformStream<AnyMessage, AnyMessage>();
+  const toClient = new TransformStream<AnyMessage, AnyMessage>();
+  return {
+    client: {writable: toAgent.writable, readable: toClient.readable},
+    agent: {writable: toClient.writable, readable: toAgent.readable},
+  };
+}
+
+interface Seen {
+  modes: string[];
+  configs: string[];
+  cancelled: string[];
+  permissionOutcome?: string;
+}
+
+const configOptions = (model = 'opus', fast = false) => [
+  {
+    id: 'model',
+    name: 'Model',
+    type: 'select' as const,
+    currentValue: model,
+    options: [
+      {value: 'opus', name: 'Opus'},
+      {value: 'sonnet', name: 'Sonnet'},
+    ],
+  },
+  {id: 'fast', name: 'Fast', type: 'boolean' as const, currentValue: fast},
+];
+
+// Saved answers, shaped like what Claude Code sent in the spike: a message in two
+// chunks, a Write tool call built up over several updates, a permission request,
+// usage, a plan, and a closing message.
+function fakeAgent(seen: Seen): AgentApp {
+  let model = 'opus';
+  let fast = false;
+  return fakeAgentApp({name: 'fake-agent'})
+    .onRequest('initialize', ({params}) => ({
+      protocolVersion: params.protocolVersion,
+      agentInfo: {name: 'fake-agent', version: '1.2.3'},
+    }))
+    .onRequest('session/new', () => ({
+      sessionId: 'session-1',
+      configOptions: configOptions(),
+    }))
+    .onRequest('session/set_mode', ({params}) => {
+      seen.modes.push(params.modeId);
+      return {};
+    })
+    .onRequest('session/set_config_option', ({params}) => {
+      seen.configs.push(`${params.configId}=${String(params.value)}`);
+      if (params.configId === 'model') model = String(params.value);
+      if (params.configId === 'fast') fast = params.value === true;
+      return {configOptions: configOptions(model, fast)};
+    })
+    .onNotification('session/cancel', ({params}) => {
+      seen.cancelled.push(params.sessionId);
+    })
+    .onRequest('session/prompt', async ({params, client}) => {
+      const sessionId = params.sessionId;
+      const text =
+        params.prompt[0]?.type === 'text' ? params.prompt[0].text : '';
+      if (text === 'login')
+        throw new RequestError(-32000, 'Authentication required');
+
+      const update = (u: SessionUpdate) =>
+        client.notify('session/update', {sessionId, update: u});
+
+      if (text === 'run') {
+        await update({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'call-2',
+          title: 'List files',
+          kind: 'execute',
+          status: 'completed',
+          rawInput: {cmd: 'ls -la'},
+        });
+        await update({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'call-3',
+          title: 'Show version',
+          kind: 'execute',
+          status: 'completed',
+          rawInput: {},
+        });
+        return {stopReason: 'end_turn'};
+      }
+
+      await update({
+        sessionUpdate: 'agent_message_chunk',
+        content: {type: 'text', text: 'Writing '},
+      });
+      await update({
+        sessionUpdate: 'agent_message_chunk',
+        content: {type: 'text', text: 'hello.txt'},
+      });
+      await update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-1',
+        name: 'Write',
+        title: 'Preparing file…',
+        kind: 'edit',
+        status: 'pending',
+      });
+      await update({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-1',
+        title: 'Write hello.txt',
+        rawInput: {file_path: FILE, content: 'hi'},
+        locations: [{path: FILE}],
+        content: [{type: 'diff', path: FILE, oldText: null, newText: 'hi'}],
+      });
+      const permission = await client.request('session/request_permission', {
+        sessionId,
+        toolCall: {toolCallId: 'call-1'},
+        options: [
+          {optionId: 'yes', name: 'Allow', kind: 'allow_once'},
+          {optionId: 'always', name: 'Always allow', kind: 'allow_always'},
+          {optionId: 'no', name: 'Reject', kind: 'reject_once'},
+        ],
+      });
+      seen.permissionOutcome =
+        permission.outcome.outcome === 'selected'
+          ? permission.outcome.optionId
+          : 'cancelled';
+      if (permission.outcome.outcome === 'cancelled')
+        return {stopReason: 'cancelled'};
+
+      const allowed = permission.outcome.optionId === 'yes';
+      await update({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-1',
+        status: allowed ? 'completed' : 'failed',
+        content: [
+          {
+            type: 'content',
+            content: {type: 'text', text: allowed ? 'Created' : 'Denied'},
+          },
+        ],
+      });
+      await update({
+        sessionUpdate: 'usage_update',
+        used: 1200,
+        size: 200000,
+        cost: {amount: 0.02, currency: 'USD'},
+      });
+      await update({
+        sessionUpdate: 'plan',
+        entries: [
+          {content: 'Write hello.txt', priority: 'high', status: 'completed'},
+        ],
+      });
+      await update({
+        sessionUpdate: 'agent_message_chunk',
+        content: {type: 'text', text: 'Done.'},
+      });
+      return {stopReason: 'end_turn'};
+    });
+}
+
+async function setup(options: {mode?: string} = {}) {
+  const pipes = streamPair();
+  const seen: Seen = {modes: [], configs: [], cancelled: []};
+  fakeAgent(seen).connect(pipes.agent);
+  const agent = await connectAgent(
+    pipes.client,
+    new FakeProfile(options.mode ?? null),
+  );
+  return {agent, seen};
+}
+
+describe('infra-agent', () => {
+  it('reports who the agent is', async () => {
+    const {agent} = await setup();
+    expect(agent.info).toEqual({name: 'fake-agent', version: '1.2.3'});
+    await agent.close();
+  });
+
+  it('joins message chunks into whole messages', async () => {
+    const {agent} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const messages: string[] = [];
+    session.onMessage(text => messages.push(text));
+    session.onPermission(() => 'allow');
+
+    const stopReason = await session.send('Create hello.txt');
+
+    expect(stopReason).toBe('end_turn');
+    expect(messages).toEqual(['Writing hello.txt', 'Done.']);
+    await agent.close();
+  });
+
+  it('assembles a tool call from its updates', async () => {
+    const {agent} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const calls: ToolCall[] = [];
+    session.onToolCall(call => calls.push(call));
+    session.onPermission(() => 'allow');
+
+    await session.send('Create hello.txt');
+
+    expect(calls.map(c => c.status)).toEqual([
+      'pending',
+      'pending',
+      'completed',
+    ]);
+    expect(calls.at(-1)).toEqual({
+      id: 'call-1',
+      name: 'Write',
+      kind: 'edit',
+      title: 'Write hello.txt',
+      status: 'completed',
+      files: [FILE],
+      changes: [{path: FILE, oldText: null, newText: 'hi'}],
+      command: null,
+      output: 'Created',
+      input: {file_path: FILE, content: 'hi'},
+      rawOutput: null,
+    });
+    await agent.close();
+  });
+
+  it('asks permission with the assembled tool call, and a rejection sticks', async () => {
+    const {agent, seen} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const requests: PermissionRequest[] = [];
+    let last: ToolCall | undefined;
+    session.onToolCall(call => (last = call));
+    session.onPermission(request => {
+      requests.push(request);
+      return 'reject';
+    });
+
+    await session.send('Create hello.txt');
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.toolCall.changes).toEqual([
+      {path: FILE, oldText: null, newText: 'hi'},
+    ]);
+    expect(seen.permissionOutcome).toBe('no');
+    expect(last?.status).toBe('failed');
+    await agent.close();
+  });
+
+  it('rejects when no permission handler is set', async () => {
+    const {agent, seen} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+
+    await session.send('Create hello.txt');
+
+    expect(seen.permissionOutcome).toBe('no');
+    await agent.close();
+  });
+
+  it('stop cancels the turn and answers a waiting permission request as cancelled', async () => {
+    const {agent, seen} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    let asked!: () => void;
+    const permissionAsked = new Promise<void>(resolve => (asked = resolve));
+    session.onPermission(() => {
+      asked();
+      return new Promise(() => {}); // a human who never answers
+    });
+
+    const turn = session.send('Create hello.txt');
+    await permissionAsked;
+    await session.stop();
+
+    expect(await turn).toBe('cancelled');
+    expect(seen.cancelled).toEqual(['session-1']);
+    expect(seen.permissionOutcome).toBe('cancelled');
+    await agent.close();
+  });
+
+  it('reports usage and the plan', async () => {
+    const {agent} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const usage: unknown[] = [];
+    const plans: unknown[] = [];
+    session.onUsage(u => usage.push(u));
+    session.onPlan(p => plans.push(p));
+    session.onPermission(() => 'allow');
+
+    await session.send('Create hello.txt');
+
+    expect(usage).toEqual([
+      {used: 1200, size: 200000, cost: {amount: 0.02, currency: 'USD'}},
+    ]);
+    expect(plans).toEqual([
+      [{content: 'Write hello.txt', priority: 'high', status: 'completed'}],
+    ]);
+    await agent.close();
+  });
+
+  it('lists the agent settings and changes one', async () => {
+    const {agent, seen} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+
+    expect(session.settings).toEqual([
+      {
+        id: 'model',
+        name: 'Model',
+        description: null,
+        value: 'opus',
+        choices: [
+          {value: 'opus', name: 'Opus', description: null},
+          {value: 'sonnet', name: 'Sonnet', description: null},
+        ],
+      },
+      {id: 'fast', name: 'Fast', description: null, value: false, choices: []},
+    ]);
+
+    await session.set('model', 'sonnet');
+
+    expect(seen.configs).toEqual(['model=sonnet']);
+    expect(session.settings.find(s => s.id === 'model')?.value).toBe('sonnet');
+    await agent.close();
+  });
+
+  it('reads commands through the agent profile, falling back to the title', async () => {
+    const {agent} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const commands = new Map<string, string | null>();
+    session.onToolCall(call => commands.set(call.id, call.command));
+
+    await session.send('run');
+
+    expect(Object.fromEntries(commands)).toEqual({
+      'call-2': 'ls -la',
+      'call-3': 'Show version',
+    });
+    await agent.close();
+  });
+
+  it('applies the session defaults and settings when a session opens', async () => {
+    const {agent, seen} = await setup({mode: 'default'});
+    const session = await agent.newSession({
+      cwd: '/work',
+      settings: {fast: true},
+    });
+
+    expect(seen.modes).toEqual(['default']);
+    expect(seen.configs).toEqual(['fast=true']);
+    expect(session.settings.find(s => s.id === 'fast')?.value).toBe(true);
+    await agent.close();
+  });
+
+  it('passes every raw update through', async () => {
+    const {agent} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const kinds: string[] = [];
+    session.onRawUpdate(update => kinds.push(update.sessionUpdate));
+    session.onPermission(() => 'allow');
+
+    await session.send('Create hello.txt');
+
+    expect(kinds).toEqual([
+      'agent_message_chunk',
+      'agent_message_chunk',
+      'tool_call',
+      'tool_call_update',
+      'tool_call_update',
+      'usage_update',
+      'plan',
+      'agent_message_chunk',
+    ]);
+    await agent.close();
+  });
+
+  it('turns an authentication error into AgentLoginRequired', async () => {
+    const {agent} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+
+    await expect(session.send('login')).rejects.toBeInstanceOf(
+      AgentLoginRequired,
+    );
+    await agent.close();
+  });
+
+  it('fails clearly when the agent program exits before it is ready', async () => {
+    class ExitingProfile extends AgentProfile {
+      readonly id = 'exiting';
+      readonly name = 'Exits at once';
+      command(): AgentCommand {
+        return {command: process.execPath, args: ['-e', 'process.exit(3)']};
+      }
+    }
+
+    await expect(new ExitingProfile().start()).rejects.toThrow(
+      'exited before it was ready (code 3',
+    );
+  });
+});
+
+describe('the agent list', () => {
+  it('lists the agents tukod can start', () => {
+    expect(listAgents()).toEqual([{id: 'claude-code', name: 'Claude Code'}]);
+  });
+
+  it('refuses an agent it does not know', async () => {
+    await expect(startAgent('nope')).rejects.toThrow(
+      'Unknown agent "nope". Known agents: claude-code',
+    );
+  });
+});

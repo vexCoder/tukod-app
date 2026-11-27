@@ -1,0 +1,162 @@
+import type {McpServer, SessionUpdate} from '@agentclientprotocol/sdk';
+
+/** An ACP update exactly as the agent sent it. The escape hatch for anything not wrapped. */
+export type RawUpdate = SessionUpdate;
+export type {McpServer};
+
+export interface AgentInfo {
+  name: string;
+  version: string;
+}
+
+export type ToolKind =
+  | 'read'
+  | 'edit'
+  | 'delete'
+  | 'move'
+  | 'search'
+  | 'execute'
+  | 'think'
+  | 'fetch'
+  | 'switch_mode'
+  | 'other';
+
+export type ToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
+
+export interface FileChange {
+  path: string;
+  /** `null` when the file is new. */
+  oldText: string | null;
+  newText: string;
+}
+
+/** One tool call, put together from all the updates the agent sent about it so far. */
+export interface ToolCall {
+  id: string;
+  /** The agent's own tool name, like `Write` or `PowerShell`, if it gave one. */
+  name: string | null;
+  kind: ToolKind;
+  title: string;
+  status: ToolStatus;
+  /** Every file the call touches or points at. */
+  files: string[];
+  changes: FileChange[];
+  /** The command line, for `execute` calls. */
+  command: string | null;
+  /** The text the call produced, like command output. */
+  output: string;
+  /** The tool's input, in the agent's own shape. */
+  input: unknown;
+  /** The tool's raw result, in the agent's own shape. */
+  rawOutput: unknown;
+}
+
+export interface PermissionRequest {
+  toolCall: ToolCall;
+}
+
+export type PermissionDecision = 'allow' | 'reject';
+
+export interface Usage {
+  /** Context tokens in use. */
+  used: number;
+  /** Size of the context window. */
+  size: number;
+  cost: {amount: number; currency: string} | null;
+}
+
+export interface PlanEntry {
+  content: string;
+  priority: 'high' | 'medium' | 'low';
+  status: 'pending' | 'in_progress' | 'completed';
+}
+
+export interface SettingChoice {
+  value: string;
+  name: string;
+  description: string | null;
+}
+
+/** A session setting the agent offers, like its model or effort. */
+export interface Setting {
+  id: string;
+  name: string;
+  description: string | null;
+  value: string | boolean;
+  /** Allowed values for a choice setting. Empty for on/off settings. */
+  choices: SettingChoice[];
+}
+
+export type StopReason =
+  | 'end_turn'
+  | 'max_tokens'
+  | 'max_turn_requests'
+  | 'refusal'
+  | 'cancelled';
+
+type Unsubscribe = () => void;
+
+export interface Session {
+  readonly id: string;
+  /** The agent's current settings. */
+  readonly settings: Setting[];
+  /** Gives the agent a task and resolves when its turn ends. */
+  send(text: string): Promise<StopReason>;
+  /** Cancels the current turn. A permission request still waiting is answered as cancelled. */
+  stop(): Promise<void>;
+  set(settingId: string, value: string | boolean): Promise<void>;
+
+  /** Whole messages from the agent, not chunks. */
+  onMessage(listener: (text: string) => void): Unsubscribe;
+  /** Called each time a tool call starts or changes, with everything known about it so far. */
+  onToolCall(listener: (call: ToolCall) => void): Unsubscribe;
+  /** Decides what the agent may do. With no decider, everything is rejected. */
+  onPermission(
+    decide: (
+      request: PermissionRequest,
+    ) => PermissionDecision | Promise<PermissionDecision>,
+  ): void;
+  onUsage(listener: (usage: Usage) => void): Unsubscribe;
+  /** The agent's own todo list, replaced whole each time. */
+  onPlan(listener: (entries: PlanEntry[]) => void): Unsubscribe;
+  onSettings(listener: (settings: Setting[]) => void): Unsubscribe;
+  /** Every update, unchanged. */
+  onRawUpdate(listener: (update: RawUpdate) => void): Unsubscribe;
+}
+
+export interface SessionOptions {
+  cwd: string;
+  /** Applied right after the session opens, e.g. `{ model: 'opus', effort: 'high' }`. */
+  settings?: Record<string, string | boolean>;
+  systemPrompt?: {mode: 'append' | 'override'; text: string};
+  mcpServers?: McpServer[];
+}
+
+export interface Agent {
+  readonly info: AgentInfo;
+  newSession(options: SessionOptions): Promise<Session>;
+  /** Called when the agent program exits or the connection closes. */
+  onExit(listener: (code: number | null) => void): Unsubscribe;
+  close(): Promise<void>;
+}
+
+/** An agent tukod can start. */
+export interface AgentSummary {
+  /** Pass this to `startAgent`. */
+  id: string;
+  name: string;
+}
+
+export interface AgentCommand {
+  command: string;
+  args?: string[];
+  cwd?: string;
+  /** The agent's whole environment. Defaults to this process's environment. */
+  env?: NodeJS.ProcessEnv;
+  onStderr?: (text: string) => void;
+}
+
+/** The agent needs its user to log in before it can work. */
+export class AgentLoginRequired extends Error {
+  override name = 'AgentLoginRequired';
+}
