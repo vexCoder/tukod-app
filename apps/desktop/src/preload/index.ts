@@ -1,8 +1,8 @@
-import type { TukodBridge } from '@tukod/web/bridge';
+import type { TukodBridge } from '@tukod/engine';
 import { contextBridge, ipcRenderer } from 'electron';
 
 const bridge: TukodBridge = {
-  info: () => ipcRenderer.invoke('core:info'),
+  info: () => ipcRenderer.invoke('engine:info'),
 };
 
 contextBridge.exposeInMainWorld('tukod', bridge);

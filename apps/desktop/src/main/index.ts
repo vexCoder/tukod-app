@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { getInfo } from '@tukod/core';
+import { getInfo } from '@tukod/engine';
 import { app, BrowserWindow, ipcMain } from 'electron';
 
 function createWindow(): void {
@@ -19,7 +19,7 @@ function createWindow(): void {
   }
 }
 
-ipcMain.handle('core:info', () => getInfo());
+ipcMain.handle('engine:info', () => getInfo());
 
 void app.whenReady().then(createWindow);
 

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import type { CoreInfo } from '@tukod/core';
+import type { EngineInfo } from '@tukod/engine';
 
 export function App() {
-  const [info, setInfo] = useState<CoreInfo | null>(null);
+  const [info, setInfo] = useState<EngineInfo | null>(null);
 
   useEffect(() => {
     void window.tukod?.info().then(setInfo);
