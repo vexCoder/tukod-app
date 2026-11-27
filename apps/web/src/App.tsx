@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { AppInfo } from './bridge';
+import {useEffect, useState} from 'react';
+import type {AppInfo} from './bridge';
 
 export function App() {
   const [info, setInfo] = useState<AppInfo | null>(null);

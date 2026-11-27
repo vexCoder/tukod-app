@@ -1,5 +1,5 @@
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite-plus';
+import {defineConfig} from 'vite-plus';
 
 export default defineConfig({
   // Relative asset paths so Electron can load the build from disk.

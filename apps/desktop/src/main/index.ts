@@ -1,6 +1,6 @@
-import { join } from 'node:path';
-import type { AppInfo } from '@tukod/web/bridge';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import {join} from 'node:path';
+import type {AppInfo} from '@tukod/web/bridge';
+import {app, BrowserWindow, ipcMain} from 'electron';
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -19,7 +19,10 @@ function createWindow(): void {
   }
 }
 
-ipcMain.handle('app:info', (): AppInfo => ({ name: 'tukod', version: app.getVersion() }));
+ipcMain.handle('app:info', (): AppInfo => ({
+  name: 'tukod',
+  version: app.getVersion(),
+}));
 
 void app.whenReady().then(createWindow);
 

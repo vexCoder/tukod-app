@@ -1,4 +1,4 @@
-import type { TukodBridge } from './bridge';
+import type {TukodBridge} from './bridge';
 
 declare global {
   interface Window {
