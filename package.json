@@ -1,0 +1,20 @@
+{
+  "name": "tukod",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "test": "turbo run test",
+    "check": "vp check",
+    "lint": "vp lint",
+    "fmt": "vp fmt"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "turbo": "^2.11.13",
+    "typescript": "^7.0.2",
+    "vite-plus": "^1.8.0"
+  },
+  "packageManager": "pnpm@11.17.0"
+}

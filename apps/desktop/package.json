@@ -1,0 +1,20 @@
+{
+  "name": "@tukod/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main/index.mjs",
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack && node scripts/dev.mjs",
+    "start": "electron ."
+  },
+  "dependencies": {
+    "@tukod/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@tukod/web": "workspace:*",
+    "electron": "^45.5.0",
+    "vite-plus": "^1.8.0"
+  }
+}
