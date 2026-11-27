@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import type { EngineInfo } from '@tukod/engine';
+import type { AppInfo } from './bridge';
 
 export function App() {
-  const [info, setInfo] = useState<EngineInfo | null>(null);
+  const [info, setInfo] = useState<AppInfo | null>(null);
 
   useEffect(() => {
     void window.tukod?.info().then(setInfo);

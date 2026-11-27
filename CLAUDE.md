@@ -7,20 +7,11 @@
 
 ## Structure
 
-Packages live in `libs` and `apps`, and are named `@tukod/<folder>`.
+Packages live in `libs` and `apps`, and are named `@tukod/<folder>`. A lib's name starts with its kind:
 
-| Layer | Folder         | Holds                                                      |
-| ----- | -------------- | ---------------------------------------------------------- |
-| 1     | `libs/infra-*` | Outside systems: agents over ACP, the database, git        |
-| 2     | `libs/tool-*`  | Shared tools                                               |
-| 3     | `libs/core-*`  | The logic: boards and their flow, review checks, test runs |
-| 4     | `libs/engine`  | Ties the libs together into the API the apps call          |
-| 5     | `apps/*`       | `web`, the UI, and `desktop`, the Electron shell           |
-
-- A package imports only from layers below it.
-- Libs are plain TypeScript with no framework. Frameworks appear only in `apps`.
-- Each lib has one public entry file, `src/index.ts`. Nothing imports a lib's inner files.
-- A lib is handed what it needs when it is created and never builds it. `tool-` and `core-` libs import only types from `infra-` libs. The real classes are created in `apps`.
+- `infra-*`: outside systems, like agents over ACP, the database or git
+- `tool-*`: shared tools
+- `core-*`: the logic, like boards and their flow, review checks or test runs
 
 ## Branches
 

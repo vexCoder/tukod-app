@@ -26,10 +26,6 @@ importers:
         version: 1.8.0(@types/node@26.6.11)(@vitest/ui@5.1.1(vitest@5.1.1))(typescript@7.0.2)
 
   apps/desktop:
-    dependencies:
-      '@tukod/engine':
-        specifier: workspace:*
-        version: link:../../libs/engine
     devDependencies:
       '@tukod/web':
         specifier: workspace:*
@@ -50,9 +46,6 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
     devDependencies:
-      '@tukod/engine':
-        specifier: workspace:*
-        version: link:../../libs/engine
       '@types/react':
         specifier: ^19.3.3
         version: 19.3.3
@@ -62,12 +55,6 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^6.3.0
         version: 6.3.0(vite@8.4.0(@types/node@26.6.11))
-      vite-plus:
-        specifier: ^1.8.0
-        version: 1.8.0(@types/node@26.6.11)(@vitest/ui@5.1.1)(typescript@7.0.2)
-
-  libs/engine:
-    devDependencies:
       vite-plus:
         specifier: ^1.8.0
         version: 1.8.0(@types/node@26.6.11)(@vitest/ui@5.1.1)(typescript@7.0.2)

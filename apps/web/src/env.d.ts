@@ -1,4 +1,4 @@
-import type { TukodBridge } from '@tukod/engine';
+import type { TukodBridge } from './bridge';
 
 declare global {
   interface Window {
