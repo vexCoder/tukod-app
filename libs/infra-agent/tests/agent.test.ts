@@ -9,7 +9,7 @@ import {
 import {describe, expect, it} from 'vite-plus/test';
 import {connectAgent} from '../src/connect';
 import {
-  AgentLoginRequired,
+  AgentLoginRequiredError,
   listAgents,
   startAgent,
   type PermissionRequest,
@@ -522,12 +522,12 @@ describe('infra-agent', () => {
     await agent.close();
   });
 
-  it('turns an authentication error into AgentLoginRequired', async () => {
+  it('turns an authentication error into AgentLoginRequiredError', async () => {
     const {agent} = await setup();
     const session = await agent.newSession({cwd: '/work'});
 
     await expect(session.send('login')).rejects.toBeInstanceOf(
-      AgentLoginRequired,
+      AgentLoginRequiredError,
     );
     await agent.close();
   });

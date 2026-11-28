@@ -9,7 +9,7 @@ import {ChunkJoiner, type Chunk, type ChunkKind} from './chunks';
 import {toSettings} from './settings';
 import {ToolCalls, type ReadCommand} from './tool-calls';
 import {
-  AgentLoginRequired,
+  AgentLoginRequiredError,
   type PermissionDecision,
   type PermissionRequest,
   type PlanEntry,
@@ -127,7 +127,7 @@ export function createSession(
       } catch (error) {
         flushChunk();
         if (error instanceof RequestError && error.code === AUTH_REQUIRED) {
-          throw new AgentLoginRequired(error.message);
+          throw new AgentLoginRequiredError(error.message);
         }
         throw error;
       }

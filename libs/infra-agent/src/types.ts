@@ -196,6 +196,6 @@ export interface AgentCommand {
 }
 
 /** The agent needs its user to log in before it can work. */
-export class AgentLoginRequired extends Error {
-  override name = 'AgentLoginRequired';
+export class AgentLoginRequiredError extends Error {
+  override name = 'AgentLoginRequiredError';
 }

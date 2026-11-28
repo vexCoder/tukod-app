@@ -1,5 +1,5 @@
 export {listAgents, startAgent} from './agents';
-export {AgentLoginRequired} from './types';
+export {AgentLoginRequiredError} from './types';
 export type {
   Agent,
   AgentInfo,
