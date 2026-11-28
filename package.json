@@ -6,6 +6,7 @@
     "build": "turbo run build",
     "dev": "turbo run dev",
     "test": "turbo run test",
+    "test:e2e": "turbo run test:e2e",
     "check": "vp check",
     "lint": "vp lint",
     "fmt": "vp fmt"
