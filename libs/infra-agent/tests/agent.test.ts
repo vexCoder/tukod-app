@@ -5,7 +5,7 @@ import {
   type AnyMessage,
   type SessionUpdate,
   type Stream,
-} from '@agentclientprotocol/sdk';
+} from '@agentclientprotocol/sdk/unstable';
 import {describe, expect, it} from 'vite-plus/test';
 import {connectAgent} from '../src/connect';
 import {
@@ -459,6 +459,29 @@ describe('infra-agent', () => {
       kind: 'edit',
       status: 'pending',
     });
+    await agent.close();
+  });
+
+  it('streams each chunk as it comes, after the log has the piece it ended', async () => {
+    const {agent} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const heard: string[] = [];
+    session.onEvent(event => {
+      if (event.type === 'message' || event.type === 'thought') {
+        heard.push(`${event.type}: ${event.data.text}`);
+      }
+    });
+    session.onChunk(chunk => heard.push(`${chunk.kind} chunk: ${chunk.text}`));
+
+    await session.send('think');
+
+    expect(heard).toEqual([
+      'thought chunk: Hmm, ',
+      'thought chunk: the file is new.',
+      'thought: Hmm, the file is new.',
+      'message chunk: Creating it.',
+      'message: Creating it.',
+    ]);
     await agent.close();
   });
 

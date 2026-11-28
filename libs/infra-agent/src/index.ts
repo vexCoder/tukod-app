@@ -1,8 +1,10 @@
 export {listAgents, startAgent} from './agents';
+export {defineTool} from './tools';
 export {AgentLoginRequiredError} from './types';
 export type {
   Agent,
   AgentInfo,
+  AgentTool,
   AgentSummary,
   FileChange,
   McpServer,
@@ -17,6 +19,7 @@ export type {
   Setting,
   SettingChoice,
   StopReason,
+  TextChunk,
   ToolCall,
   ToolKind,
   ToolStatus,

@@ -2,7 +2,7 @@ import type {
   ToolCallContent,
   ToolCallLocation,
   ToolCallUpdate,
-} from '@agentclientprotocol/sdk';
+} from '@agentclientprotocol/sdk/unstable';
 import type {FileChange, ToolCall, ToolKind, ToolStatus} from './types';
 
 interface State {

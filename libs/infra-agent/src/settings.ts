@@ -1,4 +1,4 @@
-import type {SessionConfigOption} from '@agentclientprotocol/sdk';
+import type {SessionConfigOption} from '@agentclientprotocol/sdk/unstable';
 import type {Setting} from './types';
 
 /** Turns the agent's config options into tukod's settings, choice groups flattened. */

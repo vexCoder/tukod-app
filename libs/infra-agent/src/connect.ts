@@ -2,13 +2,19 @@ import {spawn} from 'node:child_process';
 import {Readable, Writable} from 'node:stream';
 import {
   client,
+  McpOverAcpProvider,
   ndJsonStream,
   PROTOCOL_VERSION,
+  type McpServerRegistration,
+  type NewSessionResponse,
+  type ResumeSessionResponse,
+  type SessionConfigOption,
   type Stream,
-} from '@agentclientprotocol/sdk';
+} from '@agentclientprotocol/sdk/unstable';
 import type {AgentProfile} from './profile';
 import {createSession, type SessionController} from './session';
-import type {Agent, AgentCommand} from './types';
+import {TOOL_SERVER, toolServer} from './tools';
+import type {Agent, AgentCommand, Session, SessionOptions} from './types';
 
 interface Opened {
   agent: Agent;
@@ -18,7 +24,11 @@ interface Opened {
 
 async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
   const sessions = new Map<string, SessionController>();
+  // Serves each session's tools over this connection (MCP-over-ACP).
+  const mcp = new McpOverAcpProvider();
+  const toolRegistrations: McpServerRegistration[] = [];
   const app = client({name: 'tukod'})
+    .onRequest('mcp/message', mcp.handleRequest)
     .onRequest('session/request_permission', ({params}) => {
       const session = sessions.get(params.sessionId);
       return session
@@ -50,36 +60,86 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
   };
   void connection.closed.then(() => exited(null));
 
-  const agent: Agent = {
-    info: {
-      name: initialized.agentInfo?.name ?? 'unknown',
-      version: initialized.agentInfo?.version ?? 'unknown',
-    },
+  /** Starts a new session, or resumes the one with `resumeId`. */
+  async function openSession(
+    resumeId: string | null,
+    {
+      cwd,
+      settings = {},
+      systemPrompt,
+      mcpServers = [],
+      tools = [],
+      canUseTool,
+    }: SessionOptions,
+  ): Promise<Session> {
+    let owner = resumeId;
+    const registration =
+      tools.length === 0
+        ? null
+        : mcp.registerServer(peer, {
+            name: TOOL_SERVER,
+            handler: toolServer(tools).handler,
+            // Only this session's work may run its tools.
+            admit: request => {
+              if (request.method !== 'tools/call') return;
+              if (request.requireSession() !== owner) request.rejectSession();
+            },
+          });
+    if (registration) toolRegistrations.push(registration);
+    const servers = registration
+      ? [...mcpServers, registration.declaration]
+      : mcpServers;
 
-    async newSession({cwd, settings = {}, systemPrompt, mcpServers = []}) {
-      const response = await peer.request('session/new', {
+    let sessionId: string;
+    let configOptions: SessionConfigOption[];
+    if (resumeId === null) {
+      const created = (await peer.request('session/new', {
         cwd,
-        mcpServers,
+        mcpServers: servers,
         ...(systemPrompt && {
           systemPrompt: {
             mode: systemPrompt.mode,
             content: [{type: 'text' as const, text: systemPrompt.text}],
           },
         }),
-      });
-      const controller = createSession(
-        peer,
-        response.sessionId,
-        response.configOptions ?? [],
-        call => profile.commandOf(call),
-      );
-      sessions.set(response.sessionId, controller);
+      })) as NewSessionResponse;
+      sessionId = created.sessionId;
+      configOptions = created.configOptions ?? [];
+    } else {
+      const resumed = (await peer.request('session/resume', {
+        sessionId: resumeId,
+        cwd,
+        mcpServers: servers,
+      })) as ResumeSessionResponse;
+      sessionId = resumeId;
+      configOptions = resumed.configOptions ?? [];
+    }
+    owner = sessionId;
 
-      if (profile.askFirstMode) await controller.setMode(profile.askFirstMode);
-      for (const [id, value] of Object.entries(settings))
-        await controller.session.set(id, value);
-      return controller.session;
+    const controller = createSession(
+      peer,
+      sessionId,
+      configOptions,
+      call => profile.commandOf(call),
+      new Set(tools.map(tool => profile.toolNameOf(TOOL_SERVER, tool.name))),
+    );
+    sessions.set(sessionId, controller);
+    if (canUseTool) controller.session.onPermission(canUseTool);
+
+    if (profile.askFirstMode) await controller.setMode(profile.askFirstMode);
+    for (const [id, value] of Object.entries(settings))
+      await controller.session.set(id, value);
+    return controller.session;
+  }
+
+  const agent: Agent = {
+    info: {
+      name: initialized.agentInfo?.name ?? 'unknown',
+      version: initialized.agentInfo?.version ?? 'unknown',
     },
+
+    newSession: options => openSession(null, options),
+    resumeSession: (id, options) => openSession(id, options),
 
     onExit(listener) {
       exitListeners.add(listener);
@@ -87,6 +147,7 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
     },
 
     async close() {
+      await Promise.all(toolRegistrations.map(r => r.dispose()));
       connection.close();
     },
   };

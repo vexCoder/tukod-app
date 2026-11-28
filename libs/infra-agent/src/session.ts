@@ -4,7 +4,7 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
-} from '@agentclientprotocol/sdk';
+} from '@agentclientprotocol/sdk/unstable';
 import {ChunkJoiner, type Chunk, type ChunkKind} from './chunks';
 import {toSettings} from './settings';
 import {ToolCalls, type ReadCommand} from './tool-calls';
@@ -17,6 +17,7 @@ import {
   type Session,
   type SessionEvent,
   type Setting,
+  type TextChunk,
   type ToolCall,
   type Usage,
 } from './types';
@@ -69,10 +70,13 @@ export function createSession(
   sessionId: string,
   configOptions: SessionConfigOption[],
   readCommand: ReadCommand,
+  /** Names of tukod's own tools for this session: allowed without asking. */
+  ownTools: ReadonlySet<string> = new Set(),
 ): SessionController {
   const toolCalls = new ToolCalls(readCommand);
   const on = {
     message: new Listeners<string>(),
+    chunk: new Listeners<TextChunk>(),
     toolCall: new Listeners<ToolCall>(),
     usage: new Listeners<Usage>(),
     plan: new Listeners<PlanEntry[]>(),
@@ -100,9 +104,11 @@ export function createSession(
   ) => {
     const text =
       update.content.type === 'text' ? (update.content.text ?? '') : '';
-    emitPiece(
-      joiner.add(kind, {text, messageId: update.messageId ?? null}, new Date()),
-    );
+    const messageId = update.messageId ?? null;
+    // The piece this chunk ended goes in the log first, so a listener sees
+    // the log and the live chunks in the order they happened.
+    emitPiece(joiner.add(kind, {text, messageId}, new Date()));
+    if (text) on.chunk.emit({kind, text, messageId});
   };
 
   const replaceSettings = (options: SessionConfigOption[]) => {
@@ -155,6 +161,7 @@ export function createSession(
     },
 
     onMessage: listener => on.message.add(listener),
+    onChunk: listener => on.chunk.add(listener),
     onToolCall: listener => on.toolCall.add(listener),
     onPermission(next) {
       decide = next;
@@ -230,7 +237,9 @@ export function createSession(
       if (changed) on.toolCall.emit(call);
 
       let decision: PermissionDecision | 'cancelled' = 'reject';
-      if (decide) {
+      if (call.name !== null && ownTools.has(call.name)) {
+        decision = 'allow';
+      } else if (decide) {
         const current = decide;
         let release = () => {};
         const cancelled = new Promise<'cancelled'>(resolve => {

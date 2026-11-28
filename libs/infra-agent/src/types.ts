@@ -1,4 +1,5 @@
-import type {McpServer, SessionUpdate} from '@agentclientprotocol/sdk';
+import type {McpServer, SessionUpdate} from '@agentclientprotocol/sdk/unstable';
+import type {z} from 'zod';
 
 /** An ACP update exactly as the agent sent it. The escape hatch for anything not wrapped. */
 export type RawUpdate = SessionUpdate;
@@ -96,6 +97,13 @@ export type StopReason =
 
 type Unsubscribe = () => void;
 
+/** A piece of the agent's message or thought, as it streams in. */
+export interface TextChunk {
+  kind: 'message' | 'thought';
+  text: string;
+  messageId: string | null;
+}
+
 interface Logged<Type extends string, Data> {
   type: Type;
   at: Date;
@@ -147,6 +155,11 @@ export interface Session {
 
   /** Whole messages from the agent, not chunks. */
   onMessage(listener: (text: string) => void): Unsubscribe;
+  /**
+   * Each piece of a message or thought as it streams in. The log gets the
+   * whole message or thought once it ends.
+   */
+  onChunk(listener: (chunk: TextChunk) => void): Unsubscribe;
   /** Called each time a tool call starts or changes, with everything known about it so far. */
   onToolCall(listener: (call: ToolCall) => void): Unsubscribe;
   /** Decides what the agent may do. With no decider, everything is rejected. */
@@ -163,17 +176,48 @@ export interface Session {
   onEvent(listener: (event: SessionEvent) => void): Unsubscribe;
 }
 
+/**
+ * A tool tukod gives the agent for one session. It is served over the ACP
+ * connection itself, and only that session's work can call it. The agent may
+ * use it without asking.
+ */
+export interface AgentTool {
+  name: string;
+  description: string;
+  /** What the tool takes. The agent's input is checked against it first. */
+  input: z.ZodObject;
+  /**
+   * What it returns goes back to the agent: a string as it is, anything else
+   * as JSON. An error it throws goes back as the tool's failure.
+   */
+  run(input: Record<string, unknown>): Promise<unknown>;
+}
+
 export interface SessionOptions {
   cwd: string;
   /** Applied right after the session opens, e.g. `{ model: 'opus', effort: 'high' }`. */
   settings?: Record<string, string | boolean>;
   systemPrompt?: {mode: 'append' | 'override'; text: string};
   mcpServers?: McpServer[];
+  tools?: AgentTool[];
+  /**
+   * Decides what the agent asks to do, other than tukod's own tools. The same
+   * as calling `onPermission` on the session. With neither, everything is
+   * rejected.
+   */
+  canUseTool?: (
+    request: PermissionRequest,
+  ) => PermissionDecision | Promise<PermissionDecision>;
 }
 
 export interface Agent {
   readonly info: AgentInfo;
   newSession(options: SessionOptions): Promise<Session>;
+  /**
+   * Picks up a session the agent ran before, by the id it had, with what it
+   * remembers. The system prompt is the one it started with.
+   */
+  resumeSession(id: string, options: SessionOptions): Promise<Session>;
   /** Called when the agent program exits or the connection closes. */
   onExit(listener: (code: number | null) => void): Unsubscribe;
   close(): Promise<void>;

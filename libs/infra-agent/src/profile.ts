@@ -23,6 +23,15 @@ export abstract class AgentProfile {
     return call.title || null;
   }
 
+  /**
+   * The name the agent gives a tool from an MCP server, which is what its
+   * tool calls and permission requests carry. Most agents, Claude Code among
+   * them, use `mcp__<server>__<tool>`.
+   */
+  toolNameOf(server: string, tool: string): string {
+    return `mcp__${server}__${tool}`;
+  }
+
   /** Starts the agent. The default runs `command()` and talks over its stdin and stdout. */
   start(): Promise<Agent> {
     return startProcess(this.command(), this);
