@@ -102,21 +102,170 @@ export interface TagRepository {
   deleteTag(id: string): Promise<boolean>;
 }
 
-/** A column of a project's board. Every task's work items use the same ones. */
+/** A ready-made step tukod runs at a point of a workflow. */
+export type WorkflowAction =
+  /** Makes a worktree on its own branch: one for the whole task, or one per work item. */
+  | {type: 'create_worktree'; scope: 'task' | 'work_item'}
+  /** Commits every change in the work item's worktree. */
+  | {type: 'commit'}
+  /** Merges the work item's branch into the task's branch. */
+  | {type: 'merge'}
+  /** Removes the work item's worktree. Its branch stays. */
+  | {type: 'remove_worktree'}
+  /**
+   * Runs a command in the work item's worktree. Before a move, a failing exit
+   * code stops it. `null` runs the project's `command.test` fact.
+   */
+  | {type: 'run_check'; command: string | null}
+  /** Approves the work item. */
+  | {type: 'approve'}
+  /** Gives the work item's agent this prompt. */
+  | {type: 'send_prompt'; text: string}
+  /** Asks the person this, as a question of the task the work item depends on. */
+  | {type: 'ask_question'; text: string};
+
+/** Who works a column: an agent, with its prompt, or the person. */
+export type ColumnKind = 'agent' | 'manual';
+
+/** What a column means for its work items: not started, started, or done. */
+export type ColumnCategory = 'unstarted' | 'started' | 'done';
+
+/**
+ * What moves a work item along a transition: the person, its agent saying
+ * it's done, or tukod, as soon as the work item arrives in the column.
+ */
+export type TransitionTrigger = 'manual' | 'agent_finished' | 'auto';
+
+/**
+ * Columns and the transitions between them. A saved workflow is a template
+ * to start boards from; a task's board is its own copy of one.
+ */
+export interface WorkflowRecord extends Timestamps {
+  id: string;
+  name: string;
+  /** The task whose board it is. `null` for a saved workflow. */
+  taskId: string | null;
+}
+
+export type NewWorkflow = Pick<WorkflowRecord, 'name' | 'taskId'>;
+
+export type WorkflowChanges = Pick<WorkflowRecord, 'name'>;
+
+/** A place a work item can be in: one column of a workflow. */
 export interface ColumnRecord extends Timestamps {
   id: string;
-  projectId: string;
+  workflowId: string;
   name: string;
   /** Its place on the board, left to right: 1, 2, 3, … */
   position: number;
+  /** Where it sits on the canvas. */
+  x: number;
+  y: number;
+  kind: ColumnKind;
+  category: ColumnCategory;
+  /** The job its agent does while a work item is in it. */
+  prompt: string;
+  /** Whether its agent may edit code and run commands, or only read. */
+  canEdit: boolean;
+  /** Whether its agent starts afresh, or carries on in the item's last session. */
+  freshSession: boolean;
+  /** Run when a work item arrives. */
+  onEnter: WorkflowAction[];
+  /** Run when a work item leaves. */
+  onLeave: WorkflowAction[];
 }
 
+export type NewColumn = Omit<
+  ColumnRecord,
+  'id' | 'position' | keyof Timestamps
+>;
+
+export type ColumnChanges = Partial<
+  Omit<NewColumn, 'workflowId'> & Pick<ColumnRecord, 'position'>
+>;
+
 export interface ColumnRepository {
-  /** Adds the columns at the right end of the project's board, in order. */
-  createColumns(projectId: string, names: string[]): Promise<ColumnRecord[]>;
+  /** Adds it at the right end of its workflow, in one step. */
+  createColumn(column: NewColumn): Promise<ColumnRecord>;
   getColumn(id: string): Promise<ColumnRecord | null>;
   /** Left to right. */
-  listColumnsByProject(projectId: string): Promise<ColumnRecord[]>;
+  listColumnsByWorkflow(workflowId: string): Promise<ColumnRecord[]>;
+  /** `false` if there is no such column. */
+  updateColumn(id: string, changes: ColumnChanges): Promise<boolean>;
+  /** Its transitions go with it. It can't go while work items are in it. */
+  deleteColumn(id: string): Promise<boolean>;
+}
+
+/** A way from one column to another, one way only. */
+export interface TransitionRecord extends Timestamps {
+  id: string;
+  workflowId: string;
+  fromColumnId: string;
+  toColumnId: string;
+  name: string;
+  trigger: TransitionTrigger;
+  /** What the agent is told when a work item moves along it. */
+  prompt: string;
+  /** What to ask the person on the move. `null` asks nothing. */
+  formLabel: string | null;
+  /** Run before the move. A failing check stops it. */
+  before: WorkflowAction[];
+  /** Run after the move. */
+  after: WorkflowAction[];
+}
+
+export type NewTransition = Omit<TransitionRecord, 'id' | keyof Timestamps>;
+
+export type TransitionChanges = Partial<
+  Omit<NewTransition, 'workflowId' | 'fromColumnId' | 'toColumnId'>
+>;
+
+export interface TransitionRepository {
+  /** At most one from a column to another, each way. */
+  createTransition(transition: NewTransition): Promise<TransitionRecord>;
+  getTransition(id: string): Promise<TransitionRecord | null>;
+  /** In the order they were made, even within one moment. */
+  listTransitionsByWorkflow(workflowId: string): Promise<TransitionRecord[]>;
+  /** `false` if there is no such transition. */
+  updateTransition(id: string, changes: TransitionChanges): Promise<boolean>;
+  deleteTransition(id: string): Promise<boolean>;
+}
+
+/**
+ * A workflow's columns and transitions, to make one whole. Transitions name
+ * their columns by `ref`, since the columns have no ids yet.
+ */
+export interface WorkflowShape {
+  columns: Array<Omit<NewColumn, 'workflowId'> & {ref: string}>;
+  transitions: Array<
+    Omit<NewTransition, 'workflowId' | 'fromColumnId' | 'toColumnId'> & {
+      from: string;
+      to: string;
+    }
+  >;
+}
+
+export interface WorkflowRepository {
+  createWorkflow(workflow: NewWorkflow): Promise<WorkflowRecord>;
+  getWorkflow(id: string): Promise<WorkflowRecord | null>;
+  /** The task's board. */
+  getWorkflowByTask(taskId: string): Promise<WorkflowRecord | null>;
+  /** The saved workflows, not tasks' boards, in the order they were made. */
+  listWorkflows(): Promise<WorkflowRecord[]>;
+  /** `false` if there is no such workflow. */
+  updateWorkflow(id: string, changes: WorkflowChanges): Promise<boolean>;
+  /** Its columns and transitions go with it. */
+  deleteWorkflow(id: string): Promise<boolean>;
+  /** A new workflow with copies of this one's columns and transitions, in one step. */
+  copyWorkflow(id: string, copy: NewWorkflow): Promise<WorkflowRecord>;
+  /**
+   * Makes a saved workflow of this shape, unless there are saved ones
+   * already, in one step. `null` if there were.
+   */
+  seedWorkflow(
+    name: string,
+    shape: WorkflowShape,
+  ): Promise<WorkflowRecord | null>;
 }
 
 /** A piece of work on a project, planned before it's done: its dev plan. */
@@ -132,6 +281,10 @@ export interface TaskRecord extends Timestamps {
   scope: string;
   /** When it was dropped. `null` while it isn't. */
   cancelledAt: Date | null;
+  /** The branch its work items' branches merge into, once it has one. */
+  branch: string | null;
+  /** Where that branch is checked out, once it is. */
+  worktreePath: string | null;
 }
 
 export type NewTask = Pick<
@@ -140,7 +293,10 @@ export type NewTask = Pick<
 >;
 
 export type TaskChanges = Partial<
-  Pick<TaskRecord, 'title' | 'goal' | 'scope' | 'cancelledAt'>
+  Pick<
+    TaskRecord,
+    'title' | 'goal' | 'scope' | 'cancelledAt' | 'branch' | 'worktreePath'
+  >
 >;
 
 export interface TaskRepository {
@@ -285,6 +441,12 @@ export interface WorkItemRecord extends Timestamps {
   tagIds: string[];
   /** When it was approved. `null` until it is. */
   approvedAt: Date | null;
+  /** Its own branch, once it has one. */
+  branch: string | null;
+  /** Where its work is checked out, once it is. */
+  worktreePath: string | null;
+  /** What its agent said it did, for the work items after it. */
+  outcome: string | null;
 }
 
 export type NewWorkItem = Pick<
@@ -300,8 +462,48 @@ export type NewWorkItem = Pick<
 >;
 
 export type WorkItemChanges = Partial<
-  Omit<NewWorkItem, 'taskId'> & Pick<WorkItemRecord, 'approvedAt'>
+  Omit<NewWorkItem, 'taskId'> &
+    Pick<WorkItemRecord, 'approvedAt' | 'branch' | 'worktreePath' | 'outcome'>
 >;
+
+/** Whether a test case passed when last checked. */
+export type TestStatus = 'untested' | 'passed' | 'failed';
+
+/** Something a work item must do, checked by a test: T1, T2, … in it. */
+export interface TestCaseRecord extends Timestamps {
+  id: string;
+  workItemId: string;
+  number: number;
+  /** What is checked, like "Saving a fact with a used key". */
+  text: string;
+  /** What should happen, like "The fact is replaced in its place". */
+  expected: string;
+  status: TestStatus;
+  /** What the last check said about it. */
+  note: string | null;
+}
+
+export type NewTestCase = Pick<
+  TestCaseRecord,
+  'workItemId' | 'text' | 'expected'
+>;
+
+export type TestCaseChanges = Partial<
+  Pick<TestCaseRecord, 'text' | 'expected' | 'status' | 'note'>
+>;
+
+export interface TestCaseRepository {
+  /** Numbers it one past the work item's highest, in one step. */
+  createTestCase(testCase: NewTestCase): Promise<TestCaseRecord>;
+  getTestCaseByNumber(
+    workItemId: string,
+    number: number,
+  ): Promise<TestCaseRecord | null>;
+  /** By number. */
+  listTestCasesByWorkItem(workItemId: string): Promise<TestCaseRecord[]>;
+  updateTestCase(id: string, changes: TestCaseChanges): Promise<boolean>;
+  deleteTestCase(id: string): Promise<boolean>;
+}
 
 export interface WorkItemRepository {
   /** Numbers it one past the task's highest, with its links, in one step. */
@@ -322,21 +524,28 @@ export interface WorkItemRepository {
 export interface SessionRecord extends Timestamps {
   id: string;
   projectId: string;
+  /** The work item it works on. `null` for the project's own session. */
+  workItemId: string | null;
   /** The agent profile, like `claude-code`. */
   agent: string;
   /** The agent's own id for it, to resume it. `null` until it first starts. */
   agentSessionId: string | null;
 }
 
-export type NewSession = Pick<SessionRecord, 'projectId' | 'agent'>;
+export type NewSession = Pick<
+  SessionRecord,
+  'projectId' | 'workItemId' | 'agent'
+>;
 
 export type SessionChanges = Pick<SessionRecord, 'agentSessionId'>;
 
 export interface SessionRepository {
   createSession(session: NewSession): Promise<SessionRecord>;
   getSession(id: string): Promise<SessionRecord | null>;
-  /** The project's own session. `null` if it has none yet. */
+  /** The project's own session, not a work item's. `null` if it has none yet. */
   getSessionByProject(projectId: string): Promise<SessionRecord | null>;
+  /** The work item's sessions, in the order they were made. */
+  listSessionsByWorkItem(workItemId: string): Promise<SessionRecord[]>;
   /** `false` if there is no such session. */
   updateSession(id: string, changes: SessionChanges): Promise<boolean>;
 }
@@ -369,12 +578,15 @@ export interface Database {
   readonly projects: ProjectRepository;
   readonly facts: FactRepository;
   readonly tags: TagRepository;
+  readonly workflows: WorkflowRepository;
   readonly columns: ColumnRepository;
+  readonly transitions: TransitionRepository;
   readonly tasks: TaskRepository;
   readonly questions: QuestionRepository;
   readonly milestones: MilestoneRepository;
   readonly goals: GoalRepository;
   readonly workItems: WorkItemRepository;
+  readonly testCases: TestCaseRepository;
   readonly sessions: SessionRepository;
   readonly sessionEvents: SessionEventRepository;
   close(): Promise<void>;

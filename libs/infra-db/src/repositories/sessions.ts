@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {asc, eq} from 'drizzle-orm';
+import {and, asc, eq, isNull, sql} from 'drizzle-orm';
 import type {
   NewSession,
   SessionChanges,
@@ -40,10 +40,21 @@ export class DrizzleSessionRepository implements SessionRepository {
     const [row] = await this.ctx.db
       .select()
       .from(sessions)
-      .where(eq(sessions.projectId, projectId))
-      .orderBy(asc(sessions.createdAt), asc(sessions.id))
+      .where(
+        and(eq(sessions.projectId, projectId), isNull(sessions.workItemId)),
+      )
+      .orderBy(asc(sessions.createdAt), sql`rowid`)
       .limit(1);
     return row ?? null;
+  }
+
+  listSessionsByWorkItem(workItemId: string): Promise<SessionRecord[]> {
+    const {sessions} = this.ctx.tables;
+    return this.ctx.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.workItemId, workItemId))
+      .orderBy(asc(sessions.createdAt), sql`rowid`);
   }
 
   async updateSession(id: string, changes: SessionChanges): Promise<boolean> {

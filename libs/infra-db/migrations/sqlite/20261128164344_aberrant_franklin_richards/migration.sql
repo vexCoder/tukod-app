@@ -1,11 +1,20 @@
-CREATE TABLE `columns` (
+CREATE TABLE `workflow_columns` (
 	`id` text PRIMARY KEY,
-	`project_id` text NOT NULL,
+	`workflow_id` text NOT NULL,
 	`name` text NOT NULL,
 	`position` integer NOT NULL,
+	`x` real NOT NULL,
+	`y` real NOT NULL,
+	`kind` text NOT NULL,
+	`category` text NOT NULL,
+	`prompt` text NOT NULL,
+	`can_edit` integer NOT NULL,
+	`fresh_session` integer NOT NULL,
+	`on_enter` text NOT NULL,
+	`on_leave` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
-	CONSTRAINT `fk_columns_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
+	CONSTRAINT `fk_workflow_columns_workflow_id_workflows_id_fk` FOREIGN KEY (`workflow_id`) REFERENCES `workflows`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
 CREATE TABLE `fact_tags` (
@@ -87,11 +96,13 @@ CREATE TABLE `session_events` (
 CREATE TABLE `sessions` (
 	`id` text PRIMARY KEY,
 	`project_id` text NOT NULL,
+	`work_item_id` text,
 	`agent` text NOT NULL,
 	`agent_session_id` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
-	CONSTRAINT `fk_sessions_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
+	CONSTRAINT `fk_sessions_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_sessions_work_item_id_work_items_id_fk` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
 CREATE TABLE `tags` (
@@ -111,9 +122,42 @@ CREATE TABLE `tasks` (
 	`goal` text NOT NULL,
 	`scope` text NOT NULL,
 	`cancelled_at` integer,
+	`branch` text,
+	`worktree_path` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_tasks_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
+CREATE TABLE `test_cases` (
+	`id` text PRIMARY KEY,
+	`work_item_id` text NOT NULL,
+	`number` integer NOT NULL,
+	`text` text NOT NULL,
+	`expected` text NOT NULL,
+	`status` text NOT NULL,
+	`note` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_test_cases_work_item_id_work_items_id_fk` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
+CREATE TABLE `workflow_transitions` (
+	`id` text PRIMARY KEY,
+	`workflow_id` text NOT NULL,
+	`from_column_id` text NOT NULL,
+	`to_column_id` text NOT NULL,
+	`name` text NOT NULL,
+	`trigger` text NOT NULL,
+	`prompt` text NOT NULL,
+	`form_label` text,
+	`before` text NOT NULL,
+	`after` text NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_workflow_transitions_workflow_id_workflows_id_fk` FOREIGN KEY (`workflow_id`) REFERENCES `workflows`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_workflow_transitions_from_column_id_workflow_columns_id_fk` FOREIGN KEY (`from_column_id`) REFERENCES `workflow_columns`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_workflow_transitions_to_column_id_workflow_columns_id_fk` FOREIGN KEY (`to_column_id`) REFERENCES `workflow_columns`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
 CREATE TABLE `work_item_goals` (
@@ -152,14 +196,26 @@ CREATE TABLE `work_items` (
 	`column_id` text,
 	`milestone_id` text,
 	`approved_at` integer,
+	`branch` text,
+	`worktree_path` text,
+	`outcome` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_work_items_task_id_tasks_id_fk` FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON DELETE CASCADE,
-	CONSTRAINT `fk_work_items_column_id_columns_id_fk` FOREIGN KEY (`column_id`) REFERENCES `columns`(`id`) ON DELETE RESTRICT,
+	CONSTRAINT `fk_work_items_column_id_workflow_columns_id_fk` FOREIGN KEY (`column_id`) REFERENCES `workflow_columns`(`id`),
 	CONSTRAINT `fk_work_items_milestone_id_milestones_id_fk` FOREIGN KEY (`milestone_id`) REFERENCES `milestones`(`id`) ON DELETE SET NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `columns_project_position` ON `columns` (`project_id`,`position`);--> statement-breakpoint
+CREATE TABLE `workflows` (
+	`id` text PRIMARY KEY,
+	`name` text NOT NULL,
+	`task_id` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_workflows_task_id_tasks_id_fk` FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `workflow_columns_position` ON `workflow_columns` (`workflow_id`,`position`);--> statement-breakpoint
 CREATE UNIQUE INDEX `facts_project_key` ON `facts` (`project_id`,`key`);--> statement-breakpoint
 CREATE INDEX `facts_project_position` ON `facts` (`project_id`,`position`);--> statement-breakpoint
 CREATE UNIQUE INDEX `goals_task_number` ON `goals` (`task_id`,`number`);--> statement-breakpoint
@@ -169,7 +225,11 @@ CREATE UNIQUE INDEX `projects_key` ON `projects` (`key`);--> statement-breakpoin
 CREATE UNIQUE INDEX `questions_task_number` ON `questions` (`task_id`,`number`);--> statement-breakpoint
 CREATE UNIQUE INDEX `session_events_seq` ON `session_events` (`session_id`,`seq`);--> statement-breakpoint
 CREATE INDEX `sessions_project` ON `sessions` (`project_id`,`created_at`);--> statement-breakpoint
+CREATE INDEX `sessions_work_item` ON `sessions` (`work_item_id`,`created_at`);--> statement-breakpoint
 CREATE UNIQUE INDEX `tags_project_name` ON `tags` (`project_id`,`name`);--> statement-breakpoint
 CREATE UNIQUE INDEX `tasks_project_number` ON `tasks` (`project_id`,`number`);--> statement-breakpoint
 CREATE INDEX `tasks_project` ON `tasks` (`project_id`,`created_at`);--> statement-breakpoint
-CREATE UNIQUE INDEX `work_items_task_number` ON `work_items` (`task_id`,`number`);
+CREATE UNIQUE INDEX `test_cases_work_item_number` ON `test_cases` (`work_item_id`,`number`);--> statement-breakpoint
+CREATE UNIQUE INDEX `workflow_transitions_pair` ON `workflow_transitions` (`from_column_id`,`to_column_id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `work_items_task_number` ON `work_items` (`task_id`,`number`);--> statement-breakpoint
+CREATE UNIQUE INDEX `workflows_task` ON `workflows` (`task_id`);

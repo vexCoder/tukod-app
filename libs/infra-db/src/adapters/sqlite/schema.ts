@@ -4,11 +4,19 @@ import {
   index,
   integer,
   primaryKey,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
-import type {QuestionOption} from '../../types';
+import type {
+  ColumnCategory,
+  ColumnKind,
+  QuestionOption,
+  TestStatus,
+  TransitionTrigger,
+  WorkflowAction,
+} from '../../types';
 
 const time = (name: string) => integer(name, {mode: 'timestamp_ms'});
 
@@ -85,19 +93,74 @@ export const factTags = sqliteTable(
   t => [primaryKey({columns: [t.factId, t.tagId]})],
 );
 
-/** A project's board columns, left to right by `position`. */
-export const columns = sqliteTable(
-  'columns',
+/** Actions are only ever read whole, so a list of them is kept as one value. */
+const actions = (name: string) =>
+  text(name, {mode: 'json'}).$type<WorkflowAction[]>().notNull();
+
+/**
+ * Saved workflows, and tasks' boards: each board is a task's own copy of a
+ * saved workflow.
+ */
+export const workflows = sqliteTable(
+  'workflows',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id')
-      .notNull()
-      .references(() => projects.id, {onDelete: 'cascade'}),
     name: text('name').notNull(),
-    position: integer('position').notNull(),
+    taskId: text('task_id').references(() => tasks.id, {onDelete: 'cascade'}),
     ...stamps(),
   },
-  t => [uniqueIndex('columns_project_position').on(t.projectId, t.position)],
+  t => [uniqueIndex('workflows_task').on(t.taskId)],
+);
+
+/** A workflow's columns, left to right by `position`. */
+export const columns = sqliteTable(
+  'workflow_columns',
+  {
+    id: text('id').primaryKey(),
+    workflowId: text('workflow_id')
+      .notNull()
+      .references(() => workflows.id, {onDelete: 'cascade'}),
+    name: text('name').notNull(),
+    position: integer('position').notNull(),
+    x: real('x').notNull(),
+    y: real('y').notNull(),
+    kind: text('kind').$type<ColumnKind>().notNull(),
+    category: text('category').$type<ColumnCategory>().notNull(),
+    prompt: text('prompt').notNull(),
+    canEdit: integer('can_edit', {mode: 'boolean'}).notNull(),
+    freshSession: integer('fresh_session', {mode: 'boolean'}).notNull(),
+    onEnter: actions('on_enter'),
+    onLeave: actions('on_leave'),
+    ...stamps(),
+  },
+  t => [uniqueIndex('workflow_columns_position').on(t.workflowId, t.position)],
+);
+
+/** A workflow's transitions: one way each, at most one per pair of columns. */
+export const transitions = sqliteTable(
+  'workflow_transitions',
+  {
+    id: text('id').primaryKey(),
+    workflowId: text('workflow_id')
+      .notNull()
+      .references(() => workflows.id, {onDelete: 'cascade'}),
+    fromColumnId: text('from_column_id')
+      .notNull()
+      .references(() => columns.id, {onDelete: 'cascade'}),
+    toColumnId: text('to_column_id')
+      .notNull()
+      .references(() => columns.id, {onDelete: 'cascade'}),
+    name: text('name').notNull(),
+    trigger: text('trigger').$type<TransitionTrigger>().notNull(),
+    prompt: text('prompt').notNull(),
+    formLabel: text('form_label'),
+    before: actions('before'),
+    after: actions('after'),
+    ...stamps(),
+  },
+  t => [
+    uniqueIndex('workflow_transitions_pair').on(t.fromColumnId, t.toColumnId),
+  ],
 );
 
 /** A project's tasks, numbered 1, 2, 3, … per project: each a dev plan. */
@@ -113,6 +176,8 @@ export const tasks = sqliteTable(
     goal: text('goal').notNull(),
     scope: text('scope').notNull(),
     cancelledAt: time('cancelled_at'),
+    branch: text('branch'),
+    worktreePath: text('worktree_path'),
     ...stamps(),
   },
   t => [
@@ -187,17 +252,40 @@ export const workItems = sqliteTable(
     number: integer('number').notNull(),
     title: text('title').notNull(),
     description: text('description').notNull(),
-    // A column can't go while work items are in it.
+    // A column can't go while work items are in it. Checked at the end of the
+    // statement, not at once like 'restrict', so a task that goes with its
+    // board and its work items together still can.
     columnId: text('column_id').references(() => columns.id, {
-      onDelete: 'restrict',
+      onDelete: 'no action',
     }),
     milestoneId: text('milestone_id').references(() => milestones.id, {
       onDelete: 'set null',
     }),
     approvedAt: time('approved_at'),
+    branch: text('branch'),
+    worktreePath: text('worktree_path'),
+    outcome: text('outcome'),
     ...stamps(),
   },
   t => [uniqueIndex('work_items_task_number').on(t.taskId, t.number)],
+);
+
+/** A work item's test cases, numbered T1, T2, … per work item. */
+export const testCases = sqliteTable(
+  'test_cases',
+  {
+    id: text('id').primaryKey(),
+    workItemId: text('work_item_id')
+      .notNull()
+      .references(() => workItems.id, {onDelete: 'cascade'}),
+    number: integer('number').notNull(),
+    text: text('text').notNull(),
+    expected: text('expected').notNull(),
+    status: text('status').$type<TestStatus>().notNull(),
+    note: text('note'),
+    ...stamps(),
+  },
+  t => [uniqueIndex('test_cases_work_item_number').on(t.workItemId, t.number)],
 );
 
 /** Which goals each work item serves. */
@@ -253,11 +341,17 @@ export const sessions = sqliteTable(
     projectId: text('project_id')
       .notNull()
       .references(() => projects.id, {onDelete: 'cascade'}),
+    workItemId: text('work_item_id').references(() => workItems.id, {
+      onDelete: 'cascade',
+    }),
     agent: text('agent').notNull(),
     agentSessionId: text('agent_session_id'),
     ...stamps(),
   },
-  t => [index('sessions_project').on(t.projectId, t.createdAt)],
+  t => [
+    index('sessions_project').on(t.projectId, t.createdAt),
+    index('sessions_work_item').on(t.workItemId, t.createdAt),
+  ],
 );
 
 /** A session's log, numbered 1, 2, 3, … per session by `seq`. Never changed. */

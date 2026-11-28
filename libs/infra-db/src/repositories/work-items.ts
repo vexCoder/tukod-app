@@ -32,6 +32,9 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
         ...fields,
         number: (last?.number ?? 0) + 1,
         approvedAt: null,
+        branch: null,
+        worktreePath: null,
+        outcome: null,
         createdAt: now,
         updatedAt: now,
       };

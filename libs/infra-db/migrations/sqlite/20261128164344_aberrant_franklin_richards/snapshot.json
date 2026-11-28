@@ -1,11 +1,11 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "d7bedac6-0111-4407-8c31-9bb7e595ede4",
+  "id": "7a0241ed-1324-416e-b051-9cae1159c681",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
-      "name": "columns",
+      "name": "workflow_columns",
       "entityType": "tables"
     },
     {
@@ -49,6 +49,14 @@
       "entityType": "tables"
     },
     {
+      "name": "test_cases",
+      "entityType": "tables"
+    },
+    {
+      "name": "workflow_transitions",
+      "entityType": "tables"
+    },
+    {
       "name": "work_item_goals",
       "entityType": "tables"
     },
@@ -65,7 +73,11 @@
       "entityType": "tables"
     },
     {
-      "table": "columns",
+      "name": "workflows",
+      "entityType": "tables"
+    },
+    {
+      "table": "workflow_columns",
       "name": "id",
       "type": "text",
       "notNull": false,
@@ -75,8 +87,8 @@
       "entityType": "columns"
     },
     {
-      "table": "columns",
-      "name": "project_id",
+      "table": "workflow_columns",
+      "name": "workflow_id",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -85,7 +97,7 @@
       "entityType": "columns"
     },
     {
-      "table": "columns",
+      "table": "workflow_columns",
       "name": "name",
       "type": "text",
       "notNull": true,
@@ -95,7 +107,7 @@
       "entityType": "columns"
     },
     {
-      "table": "columns",
+      "table": "workflow_columns",
       "name": "position",
       "type": "integer",
       "notNull": true,
@@ -105,7 +117,97 @@
       "entityType": "columns"
     },
     {
-      "table": "columns",
+      "table": "workflow_columns",
+      "name": "x",
+      "type": "real",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_columns",
+      "name": "y",
+      "type": "real",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_columns",
+      "name": "kind",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_columns",
+      "name": "category",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_columns",
+      "name": "prompt",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_columns",
+      "name": "can_edit",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_columns",
+      "name": "fresh_session",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_columns",
+      "name": "on_enter",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_columns",
+      "name": "on_leave",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_columns",
       "name": "created_at",
       "type": "integer",
       "notNull": true,
@@ -115,7 +217,7 @@
       "entityType": "columns"
     },
     {
-      "table": "columns",
+      "table": "workflow_columns",
       "name": "updated_at",
       "type": "integer",
       "notNull": true,
@@ -616,6 +718,16 @@
     },
     {
       "table": "sessions",
+      "name": "work_item_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "sessions",
       "name": "agent",
       "type": "text",
       "notNull": true,
@@ -776,6 +888,26 @@
     },
     {
       "table": "tasks",
+      "name": "branch",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "tasks",
+      "name": "worktree_path",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "tasks",
       "name": "created_at",
       "type": "integer",
       "notNull": true,
@@ -786,6 +918,216 @@
     },
     {
       "table": "tasks",
+      "name": "updated_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "test_cases",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "test_cases",
+      "name": "work_item_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "test_cases",
+      "name": "number",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "test_cases",
+      "name": "text",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "test_cases",
+      "name": "expected",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "test_cases",
+      "name": "status",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "test_cases",
+      "name": "note",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "test_cases",
+      "name": "created_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "test_cases",
+      "name": "updated_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "workflow_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "from_column_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "to_column_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "name",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "trigger",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "prompt",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "form_label",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "before",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "after",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "created_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_transitions",
       "name": "updated_at",
       "type": "integer",
       "notNull": true,
@@ -966,6 +1308,36 @@
     },
     {
       "table": "work_items",
+      "name": "branch",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "work_items",
+      "name": "worktree_path",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "work_items",
+      "name": "outcome",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "work_items",
       "name": "created_at",
       "type": "integer",
       "notNull": true,
@@ -985,11 +1357,61 @@
       "entityType": "columns"
     },
     {
-      "table": "columns",
-      "name": "columns_project_position",
+      "table": "workflows",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflows",
+      "name": "name",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflows",
+      "name": "task_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflows",
+      "name": "created_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflows",
+      "name": "updated_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_columns",
+      "name": "workflow_columns_position",
       "columns": [
         {
-          "value": "project_id",
+          "value": "workflow_id",
           "isExpression": false
         },
         {
@@ -1157,6 +1579,24 @@
       "entityType": "indexes"
     },
     {
+      "table": "sessions",
+      "name": "sessions_work_item",
+      "columns": [
+        {
+          "value": "work_item_id",
+          "isExpression": false
+        },
+        {
+          "value": "created_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "tags",
       "name": "tags_project_name",
       "columns": [
@@ -1211,6 +1651,42 @@
       "entityType": "indexes"
     },
     {
+      "table": "test_cases",
+      "name": "test_cases_work_item_number",
+      "columns": [
+        {
+          "value": "work_item_id",
+          "isExpression": false
+        },
+        {
+          "value": "number",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "workflow_transitions_pair",
+      "columns": [
+        {
+          "value": "from_column_id",
+          "isExpression": false
+        },
+        {
+          "value": "to_column_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "work_items",
       "name": "work_items_task_number",
       "columns": [
@@ -1229,10 +1705,24 @@
       "entityType": "indexes"
     },
     {
-      "table": "columns",
-      "name": "fk_columns_project_id_projects_id_fk",
-      "columns": ["project_id"],
-      "tableTo": "projects",
+      "table": "workflows",
+      "name": "workflows_task",
+      "columns": [
+        {
+          "value": "task_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "workflow_columns",
+      "name": "fk_workflow_columns_workflow_id_workflows_id_fk",
+      "columns": ["workflow_id"],
+      "tableTo": "workflows",
       "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
@@ -1328,6 +1818,17 @@
       "entityType": "fks"
     },
     {
+      "table": "sessions",
+      "name": "fk_sessions_work_item_id_work_items_id_fk",
+      "columns": ["work_item_id"],
+      "tableTo": "work_items",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
       "table": "tags",
       "name": "fk_tags_project_id_projects_id_fk",
       "columns": ["project_id"],
@@ -1343,6 +1844,50 @@
       "name": "fk_tasks_project_id_projects_id_fk",
       "columns": ["project_id"],
       "tableTo": "projects",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "test_cases",
+      "name": "fk_test_cases_work_item_id_work_items_id_fk",
+      "columns": ["work_item_id"],
+      "tableTo": "work_items",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "fk_workflow_transitions_workflow_id_workflows_id_fk",
+      "columns": ["workflow_id"],
+      "tableTo": "workflows",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "fk_workflow_transitions_from_column_id_workflow_columns_id_fk",
+      "columns": ["from_column_id"],
+      "tableTo": "workflow_columns",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "fk_workflow_transitions_to_column_id_workflow_columns_id_fk",
+      "columns": ["to_column_id"],
+      "tableTo": "workflow_columns",
       "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
@@ -1428,12 +1973,12 @@
     },
     {
       "table": "work_items",
-      "name": "fk_work_items_column_id_columns_id_fk",
+      "name": "fk_work_items_column_id_workflow_columns_id_fk",
       "columns": ["column_id"],
-      "tableTo": "columns",
+      "tableTo": "workflow_columns",
       "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
-      "onDelete": "RESTRICT",
+      "onDelete": "NO ACTION",
       "nameExplicit": false,
       "entityType": "fks"
     },
@@ -1445,6 +1990,17 @@
       "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "workflows",
+      "name": "fk_workflows_task_id_tasks_id_fk",
+      "columns": ["task_id"],
+      "tableTo": "tasks",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
       "nameExplicit": false,
       "entityType": "fks"
     },
@@ -1477,8 +2033,8 @@
       "entityType": "pks"
     },
     {
-      "table": "columns",
-      "name": "columns_pk",
+      "table": "workflow_columns",
+      "name": "workflow_columns_pk",
       "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
@@ -1547,8 +2103,29 @@
       "entityType": "pks"
     },
     {
+      "table": "test_cases",
+      "name": "test_cases_pk",
+      "columns": ["id"],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "workflow_transitions",
+      "name": "workflow_transitions_pk",
+      "columns": ["id"],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
       "table": "work_items",
       "name": "work_items_pk",
+      "columns": ["id"],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "workflows",
+      "name": "workflows_pk",
       "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
