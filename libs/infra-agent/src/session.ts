@@ -5,6 +5,8 @@ import {
   type RequestPermissionResponse,
   type SessionConfigOption,
 } from '@agentclientprotocol/sdk';
+import {ChunkJoiner, type Chunk, type ChunkKind} from './chunks';
+import {toSettings} from './settings';
 import {ToolCalls, type ReadCommand} from './tool-calls';
 import {
   AgentLoginRequired,
@@ -13,6 +15,7 @@ import {
   type PlanEntry,
   type RawUpdate,
   type Session,
+  type SessionEvent,
   type Setting,
   type ToolCall,
   type Usage,
@@ -20,6 +23,21 @@ import {
 
 /** ACP's error code for "authentication required". */
 const AUTH_REQUIRED = -32000;
+
+/** How each agent update is named in the log. Anything else is logged as `other`. */
+const EVENT_TYPE: Partial<
+  Record<
+    RawUpdate['sessionUpdate'],
+    'tool_call' | 'tool_update' | 'usage' | 'plan' | 'settings' | 'mode'
+  >
+> = {
+  tool_call: 'tool_call',
+  tool_call_update: 'tool_update',
+  usage_update: 'usage',
+  plan: 'plan',
+  config_option_update: 'settings',
+  current_mode_update: 'mode',
+};
 
 type Decide = (
   request: PermissionRequest,
@@ -59,21 +77,32 @@ export function createSession(
     usage: new Listeners<Usage>(),
     plan: new Listeners<PlanEntry[]>(),
     settings: new Listeners<Setting[]>(),
-    raw: new Listeners<RawUpdate>(),
+    event: new Listeners<SessionEvent>(),
   };
+  const log = (event: SessionEvent) => on.event.emit(event);
   let settings = toSettings(configOptions);
   let decide: Decide | null = null;
   const waitingPermissions = new Set<() => void>();
 
-  // Message chunks are joined until something else happens or the turn ends.
-  let message = '';
-  let messageId: string | null = null;
-  const flushMessage = () => {
-    if (!message) return;
-    const text = message;
-    message = '';
-    messageId = null;
-    on.message.emit(text);
+  // Message and thought chunks are joined until something else happens, a new
+  // message starts, or the turn ends. This is the only place chunks are joined.
+  const joiner = new ChunkJoiner();
+  const emitPiece = (piece: Chunk | null) => {
+    if (!piece) return;
+    const {kind, text, messageId, at} = piece;
+    log({type: kind, at, data: {text, messageId}});
+    if (kind === 'message') on.message.emit(text);
+  };
+  const flushChunk = () => emitPiece(joiner.flush());
+  const addChunk = (
+    kind: ChunkKind,
+    update: {messageId?: string | null; content: {type: string; text?: string}},
+  ) => {
+    const text =
+      update.content.type === 'text' ? (update.content.text ?? '') : '';
+    emitPiece(
+      joiner.add(kind, {text, messageId: update.messageId ?? null}, new Date()),
+    );
   };
 
   const replaceSettings = (options: SessionConfigOption[]) => {
@@ -88,23 +117,27 @@ export function createSession(
     },
 
     async send(text) {
+      log({type: 'prompt', at: new Date(), data: {text}});
+      let stopReason;
       try {
-        const response = await peer.request('session/prompt', {
+        ({stopReason} = await peer.request('session/prompt', {
           sessionId,
           prompt: [{type: 'text', text}],
-        });
-        return response.stopReason;
+        }));
       } catch (error) {
+        flushChunk();
         if (error instanceof RequestError && error.code === AUTH_REQUIRED) {
           throw new AgentLoginRequired(error.message);
         }
         throw error;
-      } finally {
-        flushMessage();
       }
+      flushChunk();
+      log({type: 'stop', at: new Date(), data: {stopReason}});
+      return stopReason;
     },
 
     async stop() {
+      log({type: 'cancel', at: new Date(), data: {}});
       for (const cancel of waitingPermissions) cancel();
       waitingPermissions.clear();
       await peer.notify('session/cancel', {sessionId});
@@ -118,6 +151,7 @@ export function createSession(
           : {sessionId, configId: settingId, value},
       );
       replaceSettings(response.configOptions);
+      log({type: 'setting', at: new Date(), data: {id: settingId, value}});
     },
 
     onMessage: listener => on.message.add(listener),
@@ -128,30 +162,43 @@ export function createSession(
     onUsage: listener => on.usage.add(listener),
     onPlan: listener => on.plan.add(listener),
     onSettings: listener => on.settings.add(listener),
-    onRawUpdate: listener => on.raw.add(listener),
+    onEvent: listener => on.event.add(listener),
   };
 
   return {
     session,
 
     handleUpdate(update) {
-      on.raw.emit(update);
+      if (update.sessionUpdate === 'agent_message_chunk') {
+        addChunk('message', update);
+        return;
+      }
+      if (update.sessionUpdate === 'agent_thought_chunk') {
+        addChunk('thought', update);
+        return;
+      }
+      // These end the message or thought in progress. Usage and setting
+      // updates don't, so they can't split a message in two.
+      if (
+        update.sessionUpdate === 'tool_call' ||
+        update.sessionUpdate === 'tool_call_update' ||
+        update.sessionUpdate === 'plan' ||
+        update.sessionUpdate === 'user_message_chunk'
+      ) {
+        flushChunk();
+      }
+      log({
+        type: EVENT_TYPE[update.sessionUpdate] ?? 'other',
+        at: new Date(),
+        data: update,
+      });
+
       switch (update.sessionUpdate) {
-        case 'agent_message_chunk': {
-          const id = update.messageId ?? null;
-          if (id !== null && messageId !== null && id !== messageId)
-            flushMessage();
-          messageId = id;
-          if (update.content.type === 'text') message += update.content.text;
-          return;
-        }
         case 'tool_call':
         case 'tool_call_update':
-          flushMessage();
           on.toolCall.emit(toolCalls.apply(update).call);
           return;
         case 'plan':
-          flushMessage();
           on.plan.emit(
             update.entries.map(({content, priority, status}) => ({
               content,
@@ -159,10 +206,6 @@ export function createSession(
               status,
             })),
           );
-          return;
-        case 'agent_thought_chunk':
-        case 'user_message_chunk':
-          flushMessage();
           return;
         case 'usage_update':
           on.usage.emit({
@@ -182,6 +225,7 @@ export function createSession(
     },
 
     async handlePermission(request) {
+      flushChunk();
       const {call, changed} = toolCalls.apply(request.toolCall);
       if (changed) on.toolCall.emit(call);
 
@@ -204,13 +248,23 @@ export function createSession(
           waitingPermissions.delete(release);
         }
       }
-      if (decision === 'cancelled') return {outcome: {outcome: 'cancelled'}};
-
       const wanted =
         decision === 'allow'
           ? ['allow_once']
           : ['reject_once', 'reject_always'];
-      const option = request.options.find(o => wanted.includes(o.kind));
+      const option =
+        decision === 'cancelled'
+          ? undefined
+          : request.options.find(o => wanted.includes(o.kind));
+      log({
+        type: 'permission',
+        at: new Date(),
+        data: {
+          toolCallId: call.id,
+          decision: option ? decision : 'cancelled',
+          request,
+        },
+      });
       return option
         ? {outcome: {outcome: 'selected', optionId: option.optionId}}
         : {outcome: {outcome: 'cancelled'}};
@@ -218,25 +272,7 @@ export function createSession(
 
     async setMode(modeId) {
       await peer.request('session/set_mode', {sessionId, modeId});
+      log({type: 'setting', at: new Date(), data: {id: 'mode', value: modeId}});
     },
   };
-}
-
-function toSettings(options: SessionConfigOption[]): Setting[] {
-  return options.map(option => ({
-    id: option.id,
-    name: option.name,
-    description: option.description ?? null,
-    value: option.currentValue,
-    choices:
-      option.type === 'select'
-        ? option.options
-            .flatMap(entry => ('group' in entry ? entry.options : [entry]))
-            .map(choice => ({
-              value: choice.value,
-              name: choice.name,
-              description: choice.description ?? null,
-            }))
-        : [],
-  }));
 }

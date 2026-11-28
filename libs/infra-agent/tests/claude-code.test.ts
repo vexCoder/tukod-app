@@ -1,19 +1,8 @@
 import {describe, expect, it} from 'vite-plus/test';
 import {ClaudeCode} from '../src/profiles/claude-code';
 
-describe('ClaudeCode profile', () => {
-  it('asks before every change', () => {
-    expect(new ClaudeCode().askFirstMode).toBe('default');
-  });
-
-  it('reads the command from the tool input, falling back to the title', () => {
-    const claude = new ClaudeCode();
-    expect(
-      claude.commandOf({title: 'x', input: {command: 'node --version'}}),
-    ).toBe('node --version');
-    expect(claude.commandOf({title: 'Run tests', input: {}})).toBe('Run tests');
-  });
-
+// Finds the installed adapter on disk, so this is an integration test.
+describe('ClaudeCode profile command', () => {
   it("starts the adapter with Node and without a parent session's Claude settings", () => {
     const command = new ClaudeCode({
       env: {

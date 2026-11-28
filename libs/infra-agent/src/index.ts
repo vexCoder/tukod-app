@@ -10,6 +10,8 @@ export type {
   PermissionRequest,
   PlanEntry,
   RawUpdate,
+  SessionEvent,
+  SessionEventType,
   Session,
   SessionOptions,
   Setting,

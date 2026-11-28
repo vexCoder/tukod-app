@@ -13,6 +13,7 @@ import {
   listAgents,
   startAgent,
   type PermissionRequest,
+  type SessionEvent,
   type ToolCall,
 } from '../src/index';
 import {AgentProfile} from '../src/profile';
@@ -109,6 +110,20 @@ function fakeAgent(seen: Seen): AgentApp {
 
       const update = (u: SessionUpdate) =>
         client.notify('session/update', {sessionId, update: u});
+
+      if (text === 'think') {
+        for (const part of ['Hmm, ', 'the file is new.']) {
+          await update({
+            sessionUpdate: 'agent_thought_chunk',
+            content: {type: 'text', text: part},
+          });
+        }
+        await update({
+          sessionUpdate: 'agent_message_chunk',
+          content: {type: 'text', text: 'Creating it.'},
+        });
+        return {stopReason: 'end_turn'};
+      }
 
       if (text === 'run') {
         await update({
@@ -389,24 +404,120 @@ describe('infra-agent', () => {
     await agent.close();
   });
 
-  it('passes every raw update through', async () => {
+  it('logs the whole turn as events, in order, with chunks merged', async () => {
     const {agent} = await setup();
     const session = await agent.newSession({cwd: '/work'});
-    const kinds: string[] = [];
-    session.onRawUpdate(update => kinds.push(update.sessionUpdate));
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
     session.onPermission(() => 'allow');
 
     await session.send('Create hello.txt');
 
-    expect(kinds).toEqual([
-      'agent_message_chunk',
-      'agent_message_chunk',
+    expect(events.map(e => e.type)).toEqual([
+      'prompt',
+      'message',
       'tool_call',
-      'tool_call_update',
-      'tool_call_update',
-      'usage_update',
+      'tool_update',
+      'permission',
+      'tool_update',
+      'usage',
       'plan',
-      'agent_message_chunk',
+      'message',
+      'stop',
+    ]);
+    expect(events[0]).toEqual({
+      type: 'prompt',
+      at: expect.any(Date),
+      data: {text: 'Create hello.txt'},
+    });
+    expect(events[1]?.data).toEqual({
+      text: 'Writing hello.txt',
+      messageId: null,
+    });
+    expect(events[4]?.data).toMatchObject({
+      toolCallId: 'call-1',
+      decision: 'allow',
+    });
+    expect(events.at(-1)?.data).toEqual({stopReason: 'end_turn'});
+    await agent.close();
+  });
+
+  it('keeps agent updates in the log exactly as they were sent', async () => {
+    const {agent} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
+    session.onPermission(() => 'allow');
+
+    await session.send('Create hello.txt');
+
+    expect(events.find(e => e.type === 'tool_call')?.data).toEqual({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call-1',
+      name: 'Write',
+      title: 'Preparing file…',
+      kind: 'edit',
+      status: 'pending',
+    });
+    await agent.close();
+  });
+
+  it('merges thought chunks into one thought', async () => {
+    const {agent} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
+
+    await session.send('think');
+
+    expect(events.map(e => [e.type, e.data])).toEqual([
+      ['prompt', {text: 'think'}],
+      ['thought', {text: 'Hmm, the file is new.', messageId: null}],
+      ['message', {text: 'Creating it.', messageId: null}],
+      ['stop', {stopReason: 'end_turn'}],
+    ]);
+    await agent.close();
+  });
+
+  it('logs a stop as a cancel, and the waiting permission as cancelled', async () => {
+    const {agent} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
+    let asked!: () => void;
+    const permissionAsked = new Promise<void>(resolve => (asked = resolve));
+    session.onPermission(() => {
+      asked();
+      return new Promise(() => {});
+    });
+
+    const turn = session.send('Create hello.txt');
+    await permissionAsked;
+    await session.stop();
+    await turn;
+
+    expect(events.map(e => e.type).slice(-3)).toEqual([
+      'cancel',
+      'permission',
+      'stop',
+    ]);
+    expect(events.find(e => e.type === 'permission')?.data).toMatchObject({
+      decision: 'cancelled',
+    });
+    expect(events.at(-1)?.data).toEqual({stopReason: 'cancelled'});
+    await agent.close();
+  });
+
+  it('logs setting changes we make', async () => {
+    const {agent} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
+
+    await session.set('model', 'sonnet');
+
+    expect(events.map(e => [e.type, e.data])).toEqual([
+      ['setting', {id: 'model', value: 'sonnet'}],
     ]);
     await agent.close();
   });

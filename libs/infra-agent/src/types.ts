@@ -96,6 +96,45 @@ export type StopReason =
 
 type Unsubscribe = () => void;
 
+interface Logged<Type extends string, Data> {
+  type: Type;
+  at: Date;
+  data: Data;
+}
+
+/**
+ * One entry in a session's log. Read top to bottom, a session's events replay it:
+ * what we sent, and everything the agent sent back. Only message and thought
+ * chunks are merged; every other agent update is kept exactly as it was sent.
+ */
+export type SessionEvent =
+  | Logged<'prompt', {text: string}>
+  | Logged<'message' | 'thought', {text: string; messageId: string | null}>
+  | Logged<
+      | 'tool_call'
+      | 'tool_update'
+      | 'usage'
+      | 'plan'
+      | 'settings'
+      | 'mode'
+      | 'other',
+      RawUpdate
+    >
+  | Logged<
+      'permission',
+      {
+        toolCallId: string;
+        decision: PermissionDecision | 'cancelled';
+        /** The agent's request exactly as it was sent. */
+        request: unknown;
+      }
+    >
+  | Logged<'setting', {id: string; value: string | boolean}>
+  | Logged<'cancel', Record<string, never>>
+  | Logged<'stop', {stopReason: StopReason}>;
+
+export type SessionEventType = SessionEvent['type'];
+
 export interface Session {
   readonly id: string;
   /** The agent's current settings. */
@@ -120,8 +159,8 @@ export interface Session {
   /** The agent's own todo list, replaced whole each time. */
   onPlan(listener: (entries: PlanEntry[]) => void): Unsubscribe;
   onSettings(listener: (settings: Setting[]) => void): Unsubscribe;
-  /** Every update, unchanged. */
-  onRawUpdate(listener: (update: RawUpdate) => void): Unsubscribe;
+  /** The session's log, one event at a time, in order. */
+  onEvent(listener: (event: SessionEvent) => void): Unsubscribe;
 }
 
 export interface SessionOptions {

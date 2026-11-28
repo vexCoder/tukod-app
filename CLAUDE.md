@@ -55,8 +55,9 @@ Rules:
 
 - When a test fails, fix the cause. If the only way to pass is a workaround, stop and ask the human. A workaround is anything that passes without fixing the cause: weakening or skipping a test, hardcoding a value, faking the broken part, or hiding an error.
 - Take expected values from the spec, not from what the code returns.
-- Assert exact results through the public interface.
+- Assert exact results through the public interface of what is tested: the package for integration tests, the function or class for unit tests.
 - Watch a new test fail before it counts.
 - Every feature has at least one integration test.
+- Pure logic gets unit tests next to its file, in addition to the feature's integration test.
 - Never say tests pass unless you ran them.
 - Unit and integration tests pass before a branch merges into `dev`.
