@@ -14,7 +14,12 @@
   },
   "scripts": {
     "build": "vp pack",
-    "dev": "vp pack --watch"
+    "dev": "vp pack --watch",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@tukod/infra-db": "workspace:*",
+    "@tukod/infra-git": "workspace:*"
   },
   "devDependencies": {
     "vite-plus": "^1.8.0"
