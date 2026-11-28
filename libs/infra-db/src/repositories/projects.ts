@@ -1,7 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {asc, eq, sql} from 'drizzle-orm';
 import type {
-  Fact,
   NewProject,
   ProjectChanges,
   ProjectRecord,
@@ -14,7 +13,7 @@ export class DrizzleProjectRepository implements ProjectRepository {
 
   async createProject(project: NewProject): Promise<ProjectRecord> {
     const {projects} = this.ctx.tables;
-    const record: ProjectRecord = {id: randomUUID(), ...project, facts: []};
+    const record: ProjectRecord = {id: randomUUID(), ...project};
     await this.ctx.transaction(db => db.insert(projects).values(record));
     return record;
   }
@@ -49,9 +48,6 @@ export class DrizzleProjectRepository implements ProjectRepository {
 
   async updateProject(id: string, changes: ProjectChanges): Promise<boolean> {
     const {projects} = this.ctx.tables;
-    if (Object.keys(changes).length === 0) {
-      return (await this.getProject(id)) !== null;
-    }
     const updated = await this.ctx.transaction(db =>
       db
         .update(projects)
@@ -60,25 +56,6 @@ export class DrizzleProjectRepository implements ProjectRepository {
         .returning({id: projects.id}),
     );
     return updated.length > 0;
-  }
-
-  async updateFacts(
-    id: string,
-    change: (facts: Fact[]) => Fact[],
-  ): Promise<boolean> {
-    const {projects} = this.ctx.tables;
-    return this.ctx.transaction(async db => {
-      const [project] = await db
-        .select({facts: projects.facts})
-        .from(projects)
-        .where(eq(projects.id, id));
-      if (!project) return false;
-      await db
-        .update(projects)
-        .set({facts: change(project.facts)})
-        .where(eq(projects.id, id));
-      return true;
-    });
   }
 
   async deleteProject(id: string): Promise<boolean> {

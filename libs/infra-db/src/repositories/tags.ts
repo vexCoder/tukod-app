@@ -58,31 +58,11 @@ export class DrizzleTagRepository implements TagRepository {
   }
 
   async deleteTag(id: string): Promise<boolean> {
-    const {tags, projects} = this.ctx.tables;
-    // Facts point at tags from inside a JSON column, which no foreign key can
-    // reach, so the tag is taken off them here, in the same transaction.
-    return this.ctx.transaction(async db => {
-      const [deleted] = await db
-        .delete(tags)
-        .where(eq(tags.id, id))
-        .returning({projectId: tags.projectId});
-      if (!deleted) return false;
-
-      const [project] = await db
-        .select({facts: projects.facts})
-        .from(projects)
-        .where(eq(projects.id, deleted.projectId));
-      if (project) {
-        const facts = project.facts.map(fact => ({
-          ...fact,
-          tagIds: fact.tagIds.filter(tagId => tagId !== id),
-        }));
-        await db
-          .update(projects)
-          .set({facts})
-          .where(eq(projects.id, deleted.projectId));
-      }
-      return true;
-    });
+    const {tags} = this.ctx.tables;
+    // Its links to facts go with it, by their foreign key.
+    const deleted = await this.ctx.transaction(db =>
+      db.delete(tags).where(eq(tags.id, id)).returning({id: tags.id}),
+    );
+    return deleted.length > 0;
   }
 }

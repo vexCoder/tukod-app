@@ -1,8 +1,10 @@
 import {DatabaseAdapter} from '../../adapter';
 import {sqliteMigrations} from '../../paths';
 import type {RepositoryContext} from '../../repositories/context';
+import {DrizzleFactRepository} from '../../repositories/facts';
 import {DrizzleProjectRepository} from '../../repositories/projects';
-import {DrizzleRuleRepository} from '../../repositories/rules';
+import {DrizzleSessionEventRepository} from '../../repositories/session-events';
+import {DrizzleSessionRepository} from '../../repositories/sessions';
 import {DrizzleTagRepository} from '../../repositories/tags';
 import type {Database} from '../../types';
 import {openConnection, tables} from './connection';
@@ -24,8 +26,10 @@ export class SqliteAdapter extends DatabaseAdapter<'sqlite'> {
     };
     return {
       projects: new DrizzleProjectRepository(ctx),
-      rules: new DrizzleRuleRepository(ctx),
+      facts: new DrizzleFactRepository(ctx),
       tags: new DrizzleTagRepository(ctx),
+      sessions: new DrizzleSessionRepository(ctx),
+      sessionEvents: new DrizzleSessionEventRepository(ctx),
       close: async () => close(),
     };
   }

@@ -2,17 +2,6 @@
 // which database is behind it. Ids are strings the adapter generates, so any
 // engine can store them.
 
-/** One thing worth knowing about a project, like its language or a command. */
-export interface Fact {
-  /** Unique within the project. Its first part, before any dot, is the section. */
-  key: string;
-  /** What's shown, like `Language` or a folder's path. */
-  label: string;
-  value: string;
-  /** Tags of the project. A fact with none applies to everything. */
-  tagIds: string[];
-}
-
 export interface ProjectRecord {
   id: string;
   name: string;
@@ -20,15 +9,12 @@ export interface ProjectRecord {
   path: string;
   /** The branch tickets start from, like `dev`. */
   baseBranch: string;
-  /** In the order they were put in. */
-  facts: Fact[];
   createdAt: Date;
 }
 
-/** A new project starts with no facts. */
-export type NewProject = Omit<ProjectRecord, 'id' | 'facts'>;
+export type NewProject = Omit<ProjectRecord, 'id'>;
 
-export type ProjectChanges = Partial<Pick<ProjectRecord, 'name' | 'facts'>>;
+export type ProjectChanges = Pick<ProjectRecord, 'name'>;
 
 export interface ProjectRepository {
   createProject(project: NewProject): Promise<ProjectRecord>;
@@ -38,40 +24,44 @@ export interface ProjectRepository {
   listProjects(): Promise<ProjectRecord[]>;
   /** `false` if there is no such project. */
   updateProject(id: string, changes: ProjectChanges): Promise<boolean>;
-  /**
-   * Replaces the project's facts with what `change` makes of them, reading and
-   * writing in one step, so two changes at once both land.
-   * `false` if there is no such project.
-   */
-  updateFacts(id: string, change: (facts: Fact[]) => Fact[]): Promise<boolean>;
-  /** Its rules and tags go with it. `false` if there is no such project. */
+  /** Its facts, tags and sessions go with it. `false` if there is no such project. */
   deleteProject(id: string): Promise<boolean>;
 }
 
-export interface RuleRecord {
+/**
+ * One thing worth knowing about a project, like its language, a command or a
+ * rule. Its key's first part, before any dot, is its section.
+ */
+export interface FactRecord {
   id: string;
   projectId: string;
-  text: string;
-  /** Why the rule exists. */
-  why: string;
+  /** Unique within the project, like `glance.language` or `rule.no-xero`. */
+  key: string;
+  /** What's shown, like `Language`, a folder's path, or the rule itself. */
+  label: string;
+  value: string;
+  /** The project's tags it is about, in the order given. None means all of it. */
+  tagIds: string[];
   /** Its place in the project's list: 1, 2, 3, … */
   position: number;
 }
 
-export type NewRule = Pick<RuleRecord, 'projectId' | 'text' | 'why'>;
+export type NewFact = Pick<
+  FactRecord,
+  'projectId' | 'key' | 'label' | 'value' | 'tagIds'
+>;
 
-export type RuleChanges = Partial<Pick<RuleRecord, 'text' | 'why'>>;
-
-export interface RuleRepository {
-  /** Adds the rule at the end of its project's list. */
-  createRule(rule: NewRule): Promise<RuleRecord>;
-  getRule(id: string): Promise<RuleRecord | null>;
+export interface FactRepository {
+  /**
+   * Adds the fact at the end of its project's list, or replaces the one with
+   * its key, which keeps its place. All in one step.
+   */
+  upsertFact(fact: NewFact): Promise<FactRecord>;
+  getFactByKey(projectId: string, key: string): Promise<FactRecord | null>;
   /** In their order. */
-  listRulesByProject(projectId: string): Promise<RuleRecord[]>;
-  /** `false` if there is no such rule. */
-  updateRule(id: string, changes: RuleChanges): Promise<boolean>;
-  /** `false` if there is no such rule. */
-  deleteRule(id: string): Promise<boolean>;
+  listFactsByProject(projectId: string): Promise<FactRecord[]>;
+  /** `false` if there is no such fact. */
+  deleteFact(id: string): Promise<boolean>;
 }
 
 export interface TagRecord {
@@ -93,17 +83,66 @@ export interface TagRepository {
   listTagsByProject(projectId: string): Promise<TagRecord[]>;
   /** `false` if there is no such tag. */
   updateTag(id: string, changes: TagChanges): Promise<boolean>;
-  /**
-   * Also takes the tag off every fact of its project, in the same step.
-   * `false` if there is no such tag.
-   */
+  /** Also takes the tag off every fact. `false` if there is no such tag. */
   deleteTag(id: string): Promise<boolean>;
+}
+
+/** A conversation with an agent, kept across restarts. */
+export interface SessionRecord {
+  id: string;
+  projectId: string;
+  /** The agent profile, like `claude-code`. */
+  agent: string;
+  /** The agent's own id for it, to resume it. `null` until it first starts. */
+  agentSessionId: string | null;
+  createdAt: Date;
+}
+
+export type NewSession = Pick<
+  SessionRecord,
+  'projectId' | 'agent' | 'createdAt'
+>;
+
+export type SessionChanges = Pick<SessionRecord, 'agentSessionId'>;
+
+export interface SessionRepository {
+  createSession(session: NewSession): Promise<SessionRecord>;
+  getSession(id: string): Promise<SessionRecord | null>;
+  /** The project's own session. `null` if it has none yet. */
+  getSessionByProject(projectId: string): Promise<SessionRecord | null>;
+  /** `false` if there is no such session. */
+  updateSession(id: string, changes: SessionChanges): Promise<boolean>;
+}
+
+/** One entry in a session's log. */
+export interface SessionEventRecord {
+  id: string;
+  sessionId: string;
+  /** Its place in the session's log: 1, 2, 3, … */
+  seq: number;
+  at: Date;
+  type: string;
+  data: unknown;
+}
+
+export type NewSessionEvent = Omit<SessionEventRecord, 'id' | 'seq'>;
+
+export interface SessionEventRepository {
+  /** Adds the event at the end of its session's log. */
+  createEvent(event: NewSessionEvent): Promise<SessionEventRecord>;
+  /** The log in order: all of it, or only the events after `afterSeq`. */
+  listEventsBySession(
+    sessionId: string,
+    afterSeq?: number,
+  ): Promise<SessionEventRecord[]>;
 }
 
 export interface Database {
   readonly projects: ProjectRepository;
-  readonly rules: RuleRepository;
+  readonly facts: FactRepository;
   readonly tags: TagRepository;
+  readonly sessions: SessionRepository;
+  readonly sessionEvents: SessionEventRepository;
   close(): Promise<void>;
 }
 
