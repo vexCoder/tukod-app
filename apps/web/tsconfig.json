@@ -2,7 +2,11 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "lib": ["es2023", "dom", "dom.iterable"],
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    "types": ["vite-plus/client"],
+    "paths": {
+      "@tukod/desktop/api": ["../desktop/src/api/routers/api.router.ts"]
+    }
   },
   "include": ["src"]
 }

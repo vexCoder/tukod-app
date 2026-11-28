@@ -3,19 +3,21 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": {
-    "./bridge": "./src/bridge.ts"
-  },
   "scripts": {
     "build": "vp build",
     "dev": "vp dev",
-    "preview": "vp preview"
+    "preview": "vp preview",
+    "test": "vp test"
   },
   "dependencies": {
+    "@trpc/client": "^11.31.6",
+    "electron-trpc": "^1.0.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "superjson": "^2.2.7"
   },
   "devDependencies": {
+    "@trpc/server": "^11.31.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",

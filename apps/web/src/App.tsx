@@ -1,13 +1,9 @@
-import {useEffect, useState} from 'react';
-import type {AppInfo} from './bridge';
+import {createApi, hasDesktopHost} from './api';
+import {ProjectsScreen} from './projects.screen';
+
+const api = hasDesktopHost() ? createApi() : null;
 
 export function App() {
-  const [info, setInfo] = useState<AppInfo | null>(null);
-
-  useEffect(() => {
-    void window.tukod?.info().then(setInfo);
-  }, []);
-
-  if (!window.tukod) return <h1>tukod (no desktop host)</h1>;
-  return <h1>{info ? `${info.name} ${info.version}` : 'Loading…'}</h1>;
+  if (!api) return <h1>tukod (no desktop host)</h1>;
+  return <ProjectsScreen api={api} />;
 }
