@@ -1,8 +1,15 @@
-import {ProjectService} from '@tukod/core';
+import {
+  FactService,
+  ProjectService,
+  RuleService,
+  TagService,
+} from '@tukod/core';
 import {
   openDatabase,
   type Database,
   type ProjectRepository,
+  type RuleRepository,
+  type TagRepository,
 } from '@tukod/infra-db';
 import {Git} from '@tukod/infra-git';
 import {
@@ -23,6 +30,8 @@ export interface Cradle extends ApiContext {
   database: Database;
   git: Git;
   projectRepository: ProjectRepository;
+  ruleRepository: RuleRepository;
+  tagRepository: TagRepository;
 }
 
 export interface AppContainerOptions {
@@ -58,7 +67,16 @@ export async function createAppContainer({
     projectRepository: asFunction(
       ({database}: Cradle) => database.projects,
     ).singleton(),
+    ruleRepository: asFunction(
+      ({database}: Cradle) => database.rules,
+    ).singleton(),
+    tagRepository: asFunction(
+      ({database}: Cradle) => database.tags,
+    ).singleton(),
     projectService: asClass(ProjectService).singleton(),
+    factService: asClass(FactService).singleton(),
+    ruleService: asClass(RuleService).singleton(),
+    tagService: asClass(TagService).singleton(),
 
     // Dialogs
     folderPicker: asValue(folderPicker),

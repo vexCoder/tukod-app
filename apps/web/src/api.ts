@@ -13,6 +13,14 @@ export type Api = ReturnType<typeof createApi>;
 
 type Outputs = inferRouterOutputs<AppRouter>;
 export type Project = Outputs['projects']['listProjects'][number];
+export type Fact = Project['facts'][number];
+export type Rule = Outputs['projects']['rules']['listRules'][number];
+export type Tag = Outputs['projects']['tags']['listTags'][number];
+
+/** What to show when a call fails: a refusal's message says why. */
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 /** `true` inside the desktop app, where its preload exposes the API. */
 export function hasDesktopHost(): boolean {

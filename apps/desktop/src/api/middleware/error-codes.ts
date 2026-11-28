@@ -1,9 +1,17 @@
 import {
   AlreadyAGitRepoError,
+  BlankFactLabelError,
   BlankProjectNameError,
+  BlankRuleTextError,
+  BlankTagNameError,
+  FactNotFoundError,
+  InvalidFactKeyError,
   NotAGitRepoError,
   ProjectAlreadyAddedError,
   ProjectNotFoundError,
+  RuleNotFoundError,
+  TagNameTakenError,
+  TagNotFoundError,
   UnknownBaseBranchError,
 } from '@tukod/core';
 import type {ErrorCodes} from './error.middleware';
@@ -20,4 +28,12 @@ export const errorCodes: ErrorCodes = [
   [BlankProjectNameError, 'BAD_REQUEST'],
   [AlreadyAGitRepoError, 'CONFLICT'],
   [ProjectAlreadyAddedError, 'CONFLICT'],
+  [FactNotFoundError, 'NOT_FOUND'],
+  [InvalidFactKeyError, 'BAD_REQUEST'],
+  [BlankFactLabelError, 'BAD_REQUEST'],
+  [RuleNotFoundError, 'NOT_FOUND'],
+  [BlankRuleTextError, 'BAD_REQUEST'],
+  [TagNotFoundError, 'NOT_FOUND'],
+  [BlankTagNameError, 'BAD_REQUEST'],
+  [TagNameTakenError, 'CONFLICT'],
 ];

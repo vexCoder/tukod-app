@@ -134,3 +134,93 @@ test('says why a folder in no repo cannot be added', async () => {
   );
   await expect(page.getByText('No projects yet.')).toBeVisible();
 });
+
+/** Adds the repo at `folder` from the projects list, then opens it. */
+async function addAndOpen(page: Page, folder: string): Promise<void> {
+  await pickFolder(folder);
+  await page.getByRole('button', {name: 'Add existing repo'}).click();
+  await page
+    .getByRole('form', {name: 'Add project'})
+    .getByRole('button', {name: 'Add'})
+    .click();
+  await page.getByRole('button', {name: 'linkhq'}).click();
+}
+
+test("keeps a project's facts, rules and tags, through a restart", async () => {
+  const folder = repo('linkhq');
+  let page = await launch();
+  await addAndOpen(page, folder);
+
+  const tagForm = page.getByRole('form', {name: 'Add tag'});
+  await tagForm.getByLabel('Name').fill('db');
+  await tagForm.getByRole('button', {name: 'Add'}).click();
+
+  const ruleForm = page.getByRole('form', {name: 'Add rule'});
+  await ruleForm.getByLabel('Text').fill('Never call Xero');
+  await ruleForm.getByLabel('Why').fill('It is production');
+  await ruleForm.getByRole('button', {name: 'Add'}).click();
+
+  const factForm = page.getByRole('form', {name: 'Add fact'});
+  await factForm.getByLabel('Key').fill('folder.infra-db');
+  await factForm.getByLabel('Label').fill('libs/infra-db/');
+  await factForm.getByLabel('Value').fill('the database');
+  await factForm.getByLabel('db').check();
+  await factForm.getByRole('button', {name: 'Add'}).click();
+
+  const shows = async (screen: Page) => {
+    const fact = screen
+      .getByRole('region', {name: 'Facts'})
+      .getByRole('listitem');
+    await expect(fact).toHaveCount(1);
+    await expect(fact).toContainText('libs/infra-db/');
+    await expect(fact).toContainText('the database');
+    await expect(fact.locator('.tags')).toHaveText('db');
+    const rule = screen
+      .getByRole('region', {name: 'Rules'})
+      .getByRole('listitem');
+    await expect(rule).toHaveCount(1);
+    await expect(rule).toContainText('Never call Xero');
+    await expect(rule).toContainText('It is production');
+    const tag = screen
+      .getByRole('region', {name: 'Tags'})
+      .getByRole('listitem');
+    await expect(tag.locator('strong')).toHaveText(['db']);
+  };
+  await shows(page);
+
+  await quit();
+  page = await launch();
+  await page.getByRole('button', {name: 'linkhq'}).click();
+  await shows(page);
+});
+
+test('says why a tag is refused, and takes a removed tag off its facts', async () => {
+  const folder = repo('linkhq');
+  const page = await launch();
+  await addAndOpen(page, folder);
+
+  const tagForm = page.getByRole('form', {name: 'Add tag'});
+  await tagForm.getByLabel('Name').fill('db');
+  await tagForm.getByRole('button', {name: 'Add'}).click();
+  const factForm = page.getByRole('form', {name: 'Add fact'});
+  await factForm.getByLabel('Key').fill('folder.infra-db');
+  await factForm.getByLabel('Label').fill('libs/infra-db/');
+  await factForm.getByLabel('db').check();
+  await factForm.getByRole('button', {name: 'Add'}).click();
+
+  await tagForm.getByLabel('Name').fill('db');
+  await tagForm.getByRole('button', {name: 'Add'}).click();
+  await expect(page.getByRole('alert')).toHaveText(
+    'The project already has a tag "db".',
+  );
+
+  await page
+    .getByRole('region', {name: 'Tags'})
+    .getByRole('button', {name: 'Remove'})
+    .click();
+  const fact = page.getByRole('region', {name: 'Facts'}).getByRole('listitem');
+  await expect(fact.locator('.tags')).toHaveText('');
+  await expect(
+    page.getByRole('region', {name: 'Tags'}).getByRole('listitem'),
+  ).toHaveCount(0);
+});

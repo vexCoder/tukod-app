@@ -9,9 +9,15 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
   AlreadyAGitRepoError,
   BlankProjectNameError,
+  BlankRuleTextError,
+  FactService,
+  InvalidFactKeyError,
   NotAGitRepoError,
   ProjectAlreadyAddedError,
   ProjectService,
+  RuleService,
+  TagNameTakenError,
+  TagService,
   UnknownBaseBranchError,
 } from '@tukod/core';
 import {appRouter} from '../src/api/routers/api.router';
@@ -30,21 +36,30 @@ const logger: Logger = {
   error: (line, error) => logs.push({level: 'error', line, error}),
 };
 
+/** Every service the API uses, on the given database. */
+function contextFor(database: Database): ApiContext {
+  const repositories = {
+    projectRepository: database.projects,
+    ruleRepository: database.rules,
+    tagRepository: database.tags,
+  };
+  return {
+    projectService: new ProjectService({...repositories, git: new Git()}),
+    factService: new FactService(repositories),
+    ruleService: new RuleService(repositories),
+    tagService: new TagService(repositories),
+    folderPicker: {pickFolder: () => Promise.resolve(picked)},
+    logger,
+  };
+}
+
 /** A caller with its own database, for tests that break it. */
 async function callerWithOwnDatabase(): Promise<{
   api: ReturnType<typeof appRouter.createCaller>;
   db: Database;
 }> {
   const own = await openDatabase({kind: 'sqlite', path: ':memory:'});
-  const context: ApiContext = {
-    projectService: new ProjectService({
-      projectRepository: own.projects,
-      git: new Git(),
-    }),
-    folderPicker: {pickFolder: () => Promise.resolve(null)},
-    logger,
-  };
-  return {api: appRouter.createCaller(context), db: own};
+  return {api: appRouter.createCaller(contextFor(own)), db: own};
 }
 
 /** The code and wrapped error a call was refused with. */
@@ -93,15 +108,7 @@ beforeEach(async () => {
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
   picked = null;
   logs = [];
-  const projectService = new ProjectService({
-    projectRepository: db.projects,
-    git: new Git(),
-  });
-  api = appRouter.createCaller({
-    projectService,
-    folderPicker: {pickFolder: () => Promise.resolve(picked)},
-    logger,
-  });
+  api = appRouter.createCaller(contextFor(db));
 });
 
 afterEach(async () => {
@@ -125,9 +132,11 @@ describe('projects', () => {
       name: 'linkhq',
       path: folder,
       baseBranch: 'dev',
+      facts: [],
       createdAt: now,
     });
     expect(await api.projects.listProjects()).toEqual([project]);
+    expect(await api.projects.getProject({id: project.id})).toEqual(project);
   });
 
   it('creates a new project as a git repo', async () => {
@@ -248,5 +257,87 @@ describe('logging', () => {
         error: cause,
       },
     ]);
+  });
+});
+
+describe('project details', () => {
+  it('keeps the facts, rules and tags it is given', async () => {
+    const {id: projectId} = await api.projects.addProject({
+      folder: repo('linkhq'),
+      baseBranch: 'dev',
+    });
+
+    const dbTag = await api.projects.tags.addTag({projectId, name: 'db'});
+    await api.projects.facts.setFact({
+      projectId,
+      key: 'folder.infra-db',
+      label: 'libs/infra-db/',
+      value: 'the database',
+      tagIds: [dbTag.id],
+    });
+    const rule = await api.projects.rules.addRule({
+      projectId,
+      text: 'Never call Xero',
+      why: 'It is production',
+    });
+    await api.projects.rules.updateRule({id: rule.id, why: 'It costs money'});
+
+    expect((await api.projects.getProject({id: projectId}))?.facts).toEqual([
+      {
+        key: 'folder.infra-db',
+        label: 'libs/infra-db/',
+        value: 'the database',
+        tagIds: [dbTag.id],
+      },
+    ]);
+    expect(await api.projects.rules.listRules({projectId})).toEqual([
+      {...rule, why: 'It costs money'},
+    ]);
+    expect(await api.projects.tags.listTags({projectId})).toEqual([dbTag]);
+
+    await api.projects.tags.removeTag({id: dbTag.id});
+    await api.projects.rules.removeRule({id: rule.id});
+    await api.projects.facts.removeFact({projectId, key: 'folder.infra-db'});
+
+    expect((await api.projects.getProject({id: projectId}))?.facts).toEqual([]);
+    expect(await api.projects.rules.listRules({projectId})).toEqual([]);
+    expect(await api.projects.tags.listTags({projectId})).toEqual([]);
+  });
+
+  it('gives their refusals their own codes', async () => {
+    const {id: projectId} = await api.projects.addProject({
+      folder: repo('linkhq'),
+      baseBranch: 'dev',
+    });
+    await api.projects.tags.addTag({projectId, name: 'db'});
+
+    expect(
+      await refusal(
+        api.projects.facts.setFact({
+          projectId,
+          key: 'Bad Key',
+          label: 'x',
+          value: 'x',
+        }),
+      ),
+    ).toStrictEqual({
+      code: 'BAD_REQUEST',
+      cause: new InvalidFactKeyError('Bad Key'),
+    });
+    expect(
+      await refusal(
+        api.projects.rules.addRule({projectId, text: ' ', why: 'x'}),
+      ),
+    ).toStrictEqual({code: 'BAD_REQUEST', cause: new BlankRuleTextError()});
+    expect(
+      await refusal(api.projects.tags.addTag({projectId, name: 'db'})),
+    ).toStrictEqual({code: 'CONFLICT', cause: new TagNameTakenError('db')});
+    expect(
+      (
+        await refusal(
+          api.projects.facts.removeFact({projectId, key: 'summary'}),
+        )
+      ).code,
+    ).toBe('NOT_FOUND');
   });
 });

@@ -1,5 +1,5 @@
 import {useEffect, useState, type FormEvent} from 'react';
-import type {Api, Project} from './api';
+import {messageOf, type Api, type Project} from './api';
 
 /** A project being added or created, once its folder is picked. */
 type Draft =
@@ -18,11 +18,13 @@ export function defaultBaseBranch(branches: string[]): string {
   return branches[0] ?? '';
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-export function ProjectsScreen({api}: {api: Api}) {
+export function ProjectsScreen({
+  api,
+  onOpen,
+}: {
+  api: Api;
+  onOpen: (projectId: string) => void;
+}) {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,7 +106,13 @@ export function ProjectsScreen({api}: {api: Api}) {
         <ul aria-label="Projects">
           {projects.map(project => (
             <li key={project.id}>
-              <strong>{project.name}</strong>
+              <button
+                type="button"
+                className="link"
+                onClick={() => onOpen(project.id)}
+              >
+                {project.name}
+              </button>
               <span className="path">{project.path}</span>
               <span className="branch">from {project.baseBranch}</span>
             </li>

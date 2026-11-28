@@ -1,4 +1,9 @@
-import type {ProjectService} from '@tukod/core';
+import type {
+  FactService,
+  ProjectService,
+  RuleService,
+  TagService,
+} from '@tukod/core';
 
 /** Asks the person for a folder. Each platform brings its own, like Electron's dialog. */
 export interface FolderPicker {
@@ -19,6 +24,9 @@ export interface Logger {
  */
 export interface ApiContext {
   projectService: ProjectService;
+  factService: FactService;
+  ruleService: RuleService;
+  tagService: TagService;
   folderPicker: FolderPicker;
   logger: Logger;
 }
