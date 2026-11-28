@@ -1,9 +1,15 @@
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
-import {Git} from '../src/index';
+import {Git, MergeConflictError} from '../src/index';
 
 let dir: string;
 const git = new Git();
@@ -78,5 +84,106 @@ describe('createRepo', () => {
     expect(await git.getRepoRoot(folder)).toBe(folder);
     run(folder, 'commit', '--quiet', '--allow-empty', '-m', 'start');
     expect(await git.listBranches(folder)).toEqual(['dev']);
+  });
+});
+
+/** What `git` prints in `folder`, for checking what happened. */
+function out(folder: string, ...args: string[]): string {
+  return execFileSync('git', ['-C', folder, ...args], {
+    encoding: 'utf8',
+  }).trim();
+}
+
+/** A repo whose own user commits, as tukod's commits use the repo's user. */
+function repoWithUser(name: string): string {
+  const folder = repo(name, ['dev']);
+  run(folder, 'config', 'user.name', 'Test');
+  run(folder, 'config', 'user.email', 'test@example.com');
+  return folder;
+}
+
+describe('branches and worktrees', () => {
+  it('makes a branch from another, once', async () => {
+    const folder = repoWithUser('app');
+
+    await git.createBranch(folder, 'tukod/APP-1', 'dev');
+    await git.createBranch(folder, 'tukod/APP-1', 'main');
+
+    expect(await git.listBranches(folder)).toEqual([
+      'dev',
+      'main',
+      'tukod/APP-1',
+    ]);
+    expect(out(folder, 'rev-parse', 'tukod/APP-1')).toBe(
+      out(folder, 'rev-parse', 'dev'),
+    );
+  });
+
+  it('checks a branch out in a worktree outside the repo, and removes it', async () => {
+    const folder = repoWithUser('app');
+    const path = join(dir, 'worktrees', 'APP', 'APP-1');
+    await git.createBranch(folder, 'tukod/APP-1', 'dev');
+
+    await git.addWorktree(folder, path, 'tukod/APP-1');
+
+    expect(out(path, 'branch', '--show-current')).toBe('tukod/APP-1');
+    expect(await git.getRepoRoot(path)).toBe(path);
+
+    await git.removeWorktree(folder, path);
+    expect(out(folder, 'worktree', 'list')).not.toContain('APP-1');
+    expect(await git.listBranches(folder)).toContain('tukod/APP-1');
+  });
+});
+
+describe('commitAll', () => {
+  it('commits every change, new files too, and says when there was nothing', async () => {
+    const folder = repoWithUser('app');
+    writeFileSync(join(folder, 'a.txt'), 'one');
+
+    expect(await git.commitAll(folder, 'Add a')).toBe(true);
+    expect(await git.commitAll(folder, 'Nothing')).toBe(false);
+
+    expect(out(folder, 'log', '-1', '--format=%s')).toBe('Add a');
+    expect(out(folder, 'status', '--porcelain')).toBe('');
+  });
+});
+
+describe('merge', () => {
+  it('merges a branch into the one checked out, with a merge commit', async () => {
+    const folder = repoWithUser('app');
+    run(folder, 'checkout', '--quiet', 'dev');
+    await git.createBranch(folder, 'item', 'dev');
+    const path = join(dir, 'wt-item');
+    await git.addWorktree(folder, path, 'item');
+    writeFileSync(join(path, 'b.txt'), 'two');
+    await git.commitAll(path, 'Add b');
+
+    await git.merge(folder, 'item');
+
+    expect(out(folder, 'show', 'HEAD:b.txt')).toBe('two');
+    expect(out(folder, 'log', '-1', '--format=%P').split(' ')).toHaveLength(2);
+  });
+
+  it('aborts a merge that conflicts, and leaves the branch as it was', async () => {
+    const folder = repoWithUser('app');
+    run(folder, 'checkout', '--quiet', 'dev');
+    writeFileSync(join(folder, 'c.txt'), 'base');
+    await git.commitAll(folder, 'Add c');
+    await git.createBranch(folder, 'item', 'dev');
+    const path = join(dir, 'wt-item');
+    await git.addWorktree(folder, path, 'item');
+    writeFileSync(join(path, 'c.txt'), 'theirs');
+    await git.commitAll(path, 'Change c there');
+    writeFileSync(join(folder, 'c.txt'), 'ours');
+    await git.commitAll(folder, 'Change c here');
+    const before = out(folder, 'rev-parse', 'HEAD');
+
+    await expect(git.merge(folder, 'item')).rejects.toStrictEqual(
+      new MergeConflictError('item', 'dev'),
+    );
+
+    expect(out(folder, 'rev-parse', 'HEAD')).toBe(before);
+    expect(out(folder, 'status', '--porcelain')).toBe('');
+    expect(readFileSync(join(folder, 'c.txt'), 'utf8')).toBe('ours');
   });
 });

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@trpc/client": "^11.31.6",
+    "@xyflow/react": "^13.0.3",
     "electron-trpc": "^1.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
