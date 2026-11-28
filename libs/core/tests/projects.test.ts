@@ -96,6 +96,7 @@ describe('add', () => {
       name: 'linkhq',
       path: folder,
       baseBranch: 'dev',
+      facts: [],
       createdAt: now,
     });
     expect(await projects.listProjects()).toEqual([project]);
@@ -150,6 +151,7 @@ describe('create', () => {
       name: 'pixel-tool',
       path: folder,
       baseBranch: 'dev',
+      facts: [],
       createdAt: now,
     });
     run(folder, 'commit', '--quiet', '--allow-empty', '-m', 'start');

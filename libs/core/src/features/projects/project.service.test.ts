@@ -26,7 +26,9 @@ function setup() {
   const projectRepository = {
     createProject: vi
       .fn<ProjectRepository['createProject']>()
-      .mockImplementation(project => Promise.resolve({id: 'p1', ...project})),
+      .mockImplementation(project =>
+        Promise.resolve({id: 'p1', ...project, facts: []}),
+      ),
     getProject: vi
       .fn<ProjectRepository['getProject']>()
       .mockResolvedValue(null),
@@ -39,11 +41,18 @@ function setup() {
     updateProject: vi
       .fn<ProjectRepository['updateProject']>()
       .mockResolvedValue(true),
+    updateFacts: vi
+      .fn<ProjectRepository['updateFacts']>()
+      .mockResolvedValue(true),
     deleteProject: vi
       .fn<ProjectRepository['deleteProject']>()
       .mockResolvedValue(true),
   };
-  const service = new ProjectService({git, projectRepository});
+  // ProjectService only uses the project methods, so only those are mocked.
+  const service = new ProjectService({
+    git,
+    projectRepository: projectRepository as unknown as ProjectRepository,
+  });
 
   /** Makes git see a repo at `root`, with these branches. */
   const repoAt = (root: string, branches: string[]) => {
@@ -59,6 +68,7 @@ const linkhq: ProjectRecord = {
   name: 'linkhq',
   path: '/work/linkhq',
   baseBranch: 'dev',
+  facts: [],
   createdAt: now,
 };
 
@@ -111,7 +121,7 @@ describe('add', () => {
       createdAt: now,
     };
     expect(projectRepository.createProject).toHaveBeenCalledWith(saved);
-    expect(project).toEqual({id: 'p1', ...saved});
+    expect(project).toEqual({id: 'p1', ...saved, facts: []});
   });
 
   it('saves the name it is given, trimmed', async () => {
@@ -184,6 +194,7 @@ describe('create', () => {
       name: 'pixel-tool',
       path: folder,
       baseBranch: 'dev',
+      facts: [],
       createdAt: now,
     });
     expect(projectRepository.createProject).toHaveBeenCalledOnce();
