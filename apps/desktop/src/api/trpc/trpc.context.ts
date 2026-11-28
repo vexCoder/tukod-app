@@ -1,8 +1,14 @@
 import type {
+  ColumnService,
   FactService,
+  GoalService,
+  MilestoneService,
   ProjectService,
+  QuestionService,
   SessionService,
   TagService,
+  TaskService,
+  WorkItemService,
 } from '@tukod/core';
 
 /** Asks the person for a folder. Each platform brings its own, like Electron's dialog. */
@@ -26,6 +32,12 @@ export interface ApiContext {
   projectService: ProjectService;
   factService: FactService;
   tagService: TagService;
+  columnService: ColumnService;
+  taskService: TaskService;
+  questionService: QuestionService;
+  milestoneService: MilestoneService;
+  goalService: GoalService;
+  workItemService: WorkItemService;
   sessionService: SessionService;
   folderPicker: FolderPicker;
   logger: Logger;

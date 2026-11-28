@@ -10,6 +10,8 @@ const fact = (key: string): Fact => ({
   value: '',
   tagIds: [],
   position: 1,
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
 });
 
 describe('sectionOf', () => {

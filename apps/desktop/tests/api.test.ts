@@ -9,10 +9,21 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
   AgentHost,
   AlreadyAGitRepoError,
+  BlankTaskTitleError,
+  ColumnService,
+  GoalService,
+  MilestoneService,
+  QuestionService,
+  TaskNotFoundError,
+  TaskService,
+  WorkItemService,
   BlankProjectNameError,
   BlankFactLabelError,
   FactService,
   InvalidFactKeyError,
+  InvalidProjectKeyError,
+  OneOptionOnlyError,
+  ProjectKeyTakenError,
   NotAGitRepoError,
   ProjectAlreadyAddedError,
   PermissionRequestNotFoundError,
@@ -48,13 +59,29 @@ function contextFor(database: Database): ApiContext {
     projectRepository: database.projects,
     factRepository: database.facts,
     tagRepository: database.tags,
+    columnRepository: database.columns,
+    taskRepository: database.tasks,
+    questionRepository: database.questions,
+    milestoneRepository: database.milestones,
+    goalRepository: database.goals,
+    workItemRepository: database.workItems,
     sessionRepository: database.sessions,
     sessionEventRepository: database.sessionEvents,
   };
   const factService = new FactService(repositories);
   const tagService = new TagService(repositories);
+  const columnService = new ColumnService(repositories);
+  const tasks = {
+    columnService,
+    taskService: new TaskService({...repositories, columnService}),
+    questionService: new QuestionService(repositories),
+    milestoneService: new MilestoneService(repositories),
+    goalService: new GoalService(repositories),
+    workItemService: new WorkItemService({...repositories, columnService}),
+  };
   const projectService = new ProjectService({
     ...repositories,
+    ...tasks,
     git: new Git(),
     factService,
     tagService,
@@ -63,6 +90,7 @@ function contextFor(database: Database): ApiContext {
     projectService,
     factService,
     tagService,
+    ...tasks,
     sessionService: new SessionService({
       ...repositories,
       projectService,
@@ -153,9 +181,11 @@ describe('projects', () => {
     expect(project).toEqual({
       id: project.id,
       name: 'linkhq',
+      key: 'LIN',
       path: folder,
       baseBranch: 'dev',
       createdAt: now,
+      updatedAt: now,
     });
     expect(await api.projects.listProjects()).toEqual([project]);
     expect(await api.projects.getProject({id: project.id})).toEqual(project);
@@ -319,6 +349,8 @@ describe('project details', () => {
         value: 'the database',
         tagIds: [dbTag.id],
         position: 1,
+        createdAt: now,
+        updatedAt: now,
       },
       {
         id: rule.id,
@@ -328,6 +360,8 @@ describe('project details', () => {
         value: 'It costs money',
         tagIds: [],
         position: 2,
+        createdAt: now,
+        updatedAt: now,
       },
     ]);
     expect(await api.projects.tags.listTags({projectId})).toEqual([dbTag]);
@@ -383,6 +417,199 @@ describe('project details', () => {
         )
       ).code,
     ).toBe('NOT_FOUND');
+  });
+});
+
+describe('tasks', () => {
+  /** A project with a task in it, through the API. */
+  const taskIn = async (folder: string) => {
+    const {id: projectId} = await api.projects.addProject({
+      folder,
+      baseBranch: 'dev',
+    });
+    const task = await api.tasks.createTask({
+      projectId,
+      title: ' Sessions ',
+      goal: 'Talk to the agent',
+    });
+    return {projectId, task};
+  };
+
+  it("plans a task, and moves its work items across the project's board", async () => {
+    const {projectId, task} = await taskIn(repo('linkhq'));
+    // Until the column workflow seeds boards, a board's columns are added.
+    await db.columns.createColumns(projectId, ['Todo', 'Doing', 'Done']);
+    const columns = await api.projects.columns.listColumns({projectId});
+    const done = columns.at(-1)?.id as string;
+    const taskId = task.id;
+
+    const question = await api.tasks.questions.askQuestion({
+      taskId,
+      text: 'Which table?',
+      options: [{label: 'Reuse it'}, {label: 'A new one', description: null}],
+    });
+    await api.tasks.milestones.addMilestone({taskId, title: 'Backend'});
+    await api.tasks.goals.addGoal({taskId, text: 'Talk to the agent'});
+    const dbTag = await api.projects.tags.addTag({projectId, name: 'db'});
+    const item = await api.tasks.workItems.addWorkItem({
+      taskId,
+      title: 'Schema',
+      milestone: 1,
+      goals: [1],
+      questions: [question.number],
+      tagIds: [dbTag.id],
+    });
+    await api.tasks.questions.answerQuestion({
+      taskId,
+      number: 1,
+      answer: {text: 'Reuse it, with a view'},
+    });
+    await api.tasks.workItems.moveWorkItem({taskId, number: 1, columnId: done});
+    await api.tasks.workItems.approveWorkItem({taskId, number: 1});
+
+    expect(columns.map(c => c.name)).toEqual(['Todo', 'Doing', 'Done']);
+    expect(task).toMatchObject({title: 'Sessions', status: 'planning'});
+    expect(item).toMatchObject({number: 1, columnId: columns[0]?.id});
+    expect(await api.tasks.getTask({id: taskId})).toMatchObject({
+      status: 'approved',
+    });
+    expect(await api.tasks.listTasks({projectId})).toEqual([
+      await api.tasks.getTask({id: taskId}),
+    ]);
+    expect(
+      (await api.tasks.questions.listQuestions({taskId})).map(q => [
+        q.number,
+        q.chosenOptions,
+        q.customAnswer,
+      ]),
+    ).toEqual([[1, [], 'Reuse it, with a view']]);
+    expect(
+      (await api.tasks.workItems.listWorkItems({taskId})).map(w => [
+        w.number,
+        w.columnId,
+        w.tagIds,
+      ]),
+    ).toEqual([[1, done, [dbTag.id]]]);
+    expect(
+      (await api.tasks.milestones.listMilestones({taskId})).map(m => m.title),
+    ).toEqual(['Backend']);
+    expect(
+      (await api.tasks.goals.listGoals({taskId})).map(g => g.text),
+    ).toEqual(['Talk to the agent']);
+  });
+
+  it('asks a question that takes several options, and takes them with own words', async () => {
+    const {task} = await taskIn(repo('linkhq'));
+    const taskId = task.id;
+
+    const question = await api.tasks.questions.askQuestion({
+      taskId,
+      text: 'Which agents?',
+      options: [{label: 'Claude Code'}, {label: 'Codex'}],
+      multiple: true,
+    });
+    await api.tasks.questions.answerQuestion({
+      taskId,
+      number: 1,
+      answer: {options: [1, 0], text: 'and Gemini'},
+    });
+
+    expect(question.multiple).toBe(true);
+    expect(
+      (await api.tasks.questions.listQuestions({taskId})).map(q => [
+        q.chosenOptions,
+        q.customAnswer,
+      ]),
+    ).toEqual([[[0, 1], 'and Gemini']]);
+  });
+
+  it("names tasks by their project's key", async () => {
+    const {id: projectId} = await api.projects.addProject({
+      folder: repo('linkhq'),
+      baseBranch: 'dev',
+      key: 'LHQ',
+    });
+
+    const first = await api.tasks.createTask({projectId, title: 'One'});
+    const second = await api.tasks.createTask({projectId, title: 'Two'});
+
+    expect([first.key, second.key]).toEqual(['LHQ-1', 'LHQ-2']);
+    expect(
+      (await api.tasks.listTasks({projectId})).map(t => [t.key, t.title]),
+    ).toEqual([
+      ['LHQ-1', 'One'],
+      ['LHQ-2', 'Two'],
+    ]);
+    expect(
+      await refusal(
+        api.projects.addProject({
+          folder: repo('other'),
+          baseBranch: 'dev',
+          key: 'LHQ',
+        }),
+      ),
+    ).toStrictEqual({code: 'CONFLICT', cause: new ProjectKeyTakenError('LHQ')});
+    expect(
+      await refusal(
+        api.projects.addProject({
+          folder: repo('third'),
+          baseBranch: 'dev',
+          key: 'lhq',
+        }),
+      ),
+    ).toStrictEqual({
+      code: 'BAD_REQUEST',
+      cause: new InvalidProjectKeyError('lhq'),
+    });
+  });
+
+  it('cancels, restores and removes a task', async () => {
+    const {task} = await taskIn(repo('linkhq'));
+
+    await api.tasks.cancelTask({id: task.id});
+    expect((await api.tasks.getTask({id: task.id}))?.status).toBe('cancelled');
+    await api.tasks.restoreTask({id: task.id});
+    expect((await api.tasks.getTask({id: task.id}))?.status).toBe('planning');
+    await api.tasks.removeTask({id: task.id});
+    expect(await api.tasks.getTask({id: task.id})).toBeNull();
+  });
+
+  it('gives their refusals their own codes', async () => {
+    const {projectId, task} = await taskIn(repo('linkhq'));
+    const taskId = task.id;
+    await api.tasks.questions.askQuestion({
+      taskId,
+      text: 'Which table?',
+      options: [{label: 'Reuse it'}, {label: 'A new one'}],
+    });
+
+    expect(
+      await refusal(api.tasks.createTask({projectId, title: ' '})),
+    ).toStrictEqual({code: 'BAD_REQUEST', cause: new BlankTaskTitleError()});
+    expect(await refusal(api.tasks.removeTask({id: 'nope'}))).toStrictEqual({
+      code: 'NOT_FOUND',
+      cause: new TaskNotFoundError('nope'),
+    });
+    expect(
+      await refusal(
+        api.tasks.questions.answerQuestion({
+          taskId,
+          number: 1,
+          answer: {options: [0, 1]},
+        }),
+      ),
+    ).toStrictEqual({code: 'BAD_REQUEST', cause: new OneOptionOnlyError(1)});
+    expect(
+      (
+        await refusal(
+          api.tasks.questions.answerQuestion({
+            taskId,
+            number: 1,
+            answer: {options: [3]},
+          }),
+        )
+      ).code,
+    ).toBe('BAD_REQUEST');
   });
 });
 
@@ -469,6 +696,17 @@ describe('sessions', () => {
       'add_tag',
       'rename_tag',
       'remove_tag',
+      'list_tasks',
+      'get_task',
+      'create_task',
+      'update_task',
+      'ask_question',
+      'remove_question',
+      'add_milestone',
+      'add_goal',
+      'add_work_item',
+      'update_work_item',
+      'remove_work_item',
     ]);
   });
 

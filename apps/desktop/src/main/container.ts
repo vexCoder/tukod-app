@@ -1,20 +1,32 @@
 import {
-  FactService,
-  ProjectService,
   AgentHost,
+  ColumnService,
+  FactService,
+  GoalService,
+  MilestoneService,
+  ProjectService,
+  QuestionService,
   SessionService,
-  type LiveSession,
   TagService,
+  TaskService,
+  WorkItemService,
   type AgentStarter,
+  type LiveSession,
 } from '@tukod/core';
 import {
   openDatabase,
+  type ColumnRepository,
   type Database,
   type FactRepository,
+  type GoalRepository,
+  type MilestoneRepository,
   type ProjectRepository,
+  type QuestionRepository,
   type SessionEventRepository,
   type SessionRepository,
   type TagRepository,
+  type TaskRepository,
+  type WorkItemRepository,
 } from '@tukod/infra-db';
 import {Git} from '@tukod/infra-git';
 import {
@@ -37,6 +49,12 @@ export interface Cradle extends ApiContext {
   projectRepository: ProjectRepository;
   factRepository: FactRepository;
   tagRepository: TagRepository;
+  columnRepository: ColumnRepository;
+  taskRepository: TaskRepository;
+  questionRepository: QuestionRepository;
+  milestoneRepository: MilestoneRepository;
+  goalRepository: GoalRepository;
+  workItemRepository: WorkItemRepository;
   sessionRepository: SessionRepository;
   sessionEventRepository: SessionEventRepository;
   agentStarter: AgentStarter;
@@ -88,6 +106,32 @@ export async function createAppContainer({
     projectService: asClass(ProjectService).singleton(),
     factService: asClass(FactService).singleton(),
     tagService: asClass(TagService).singleton(),
+
+    // Tasks
+    columnRepository: asFunction(
+      ({database}: Cradle) => database.columns,
+    ).singleton(),
+    taskRepository: asFunction(
+      ({database}: Cradle) => database.tasks,
+    ).singleton(),
+    questionRepository: asFunction(
+      ({database}: Cradle) => database.questions,
+    ).singleton(),
+    milestoneRepository: asFunction(
+      ({database}: Cradle) => database.milestones,
+    ).singleton(),
+    goalRepository: asFunction(
+      ({database}: Cradle) => database.goals,
+    ).singleton(),
+    workItemRepository: asFunction(
+      ({database}: Cradle) => database.workItems,
+    ).singleton(),
+    columnService: asClass(ColumnService).singleton(),
+    taskService: asClass(TaskService).singleton(),
+    questionService: asClass(QuestionService).singleton(),
+    milestoneService: asClass(MilestoneService).singleton(),
+    goalService: asClass(GoalService).singleton(),
+    workItemService: asClass(WorkItemService).singleton(),
 
     // Sessions
     sessionRepository: asFunction(

@@ -5,6 +5,8 @@ const projectInput = z.object({
   folder: z.string(),
   baseBranch: z.string(),
   name: z.string().optional(),
+  /** Short and unique, like TUK. Made from the name when left out. */
+  key: z.string().optional(),
 });
 
 /**
@@ -48,6 +50,13 @@ export const projectRouter = router({
       .mutation(({ctx, input}) =>
         ctx.factService.removeFact(input.projectId, input.key),
       ),
+  }),
+
+  /** The project's board: its columns, left to right. */
+  columns: router({
+    listColumns: procedure
+      .input(z.object({projectId: z.string()}))
+      .query(({ctx, input}) => ctx.columnService.listColumns(input.projectId)),
   }),
 
   tags: router({

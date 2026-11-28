@@ -56,8 +56,28 @@ describe('the app container', () => {
     const folder = repo('linkhq');
 
     const project = await api.projects.addProject({folder, baseBranch: 'dev'});
+    const task = await api.tasks.createTask({
+      projectId: project.id,
+      title: 'Sessions',
+    });
+    await api.tasks.questions.askQuestion({taskId: task.id, text: 'Why?'});
+    await api.tasks.milestones.addMilestone({taskId: task.id, title: 'M'});
+    await api.tasks.goals.addGoal({taskId: task.id, text: 'G'});
+    await api.tasks.workItems.addWorkItem({
+      taskId: task.id,
+      title: 'W',
+      milestone: 1,
+      goals: [1],
+      questions: [1],
+    });
 
     expect(await api.projects.listProjects()).toEqual([project]);
+    expect(await api.tasks.listTasks({projectId: project.id})).toMatchObject([
+      {title: 'Sessions', status: 'planning'},
+    ]);
+    expect(
+      await api.projects.columns.listColumns({projectId: project.id}),
+    ).toEqual([]);
     expect(await api.dialogs.pickFolder()).toBe('W:\\work\\app');
   });
 
