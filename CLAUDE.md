@@ -13,6 +13,11 @@ Packages live in `libs` and `apps`, and are named `@tukod/<folder>`. A lib's nam
 - `tool-*`: shared tools
 - `core-*`: the logic, like boards and their flow, review checks or test runs
 
+## Database
+
+- Until tukod's first stable release there is only one migration. To change the schema, edit `libs/infra-db/src/adapters/sqlite/schema.ts`, delete `libs/infra-db/migrations/sqlite/`, run `pnpm db:generate` in `libs/infra-db`, and delete the local database file.
+- After the first stable release, every schema change is a new migration, and existing migrations are never edited.
+
 ## Branches
 
 - `main` is production. `dev` is development.
