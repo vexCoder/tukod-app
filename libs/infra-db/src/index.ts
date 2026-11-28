@@ -15,8 +15,17 @@ export function openDatabase(config: DatabaseConfig): Promise<Database> {
 export type {
   Database,
   DatabaseConfig,
+  Fact,
   NewProject,
+  NewRule,
+  NewTag,
   ProjectChanges,
   ProjectRecord,
   ProjectRepository,
+  RuleChanges,
+  RuleRecord,
+  RuleRepository,
+  TagChanges,
+  TagRecord,
+  TagRepository,
 } from './types';
