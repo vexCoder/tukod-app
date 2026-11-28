@@ -13,10 +13,13 @@ export class DrizzleSessionRepository implements SessionRepository {
 
   async createSession(session: NewSession): Promise<SessionRecord> {
     const {sessions} = this.ctx.tables;
+    const now = new Date();
     const record: SessionRecord = {
       id: randomUUID(),
       ...session,
       agentSessionId: null,
+      createdAt: now,
+      updatedAt: now,
     };
     await this.ctx.transaction(db => db.insert(sessions).values(record));
     return record;
@@ -48,7 +51,7 @@ export class DrizzleSessionRepository implements SessionRepository {
     const updated = await this.ctx.transaction(db =>
       db
         .update(sessions)
-        .set(changes)
+        .set({...changes, updatedAt: new Date()})
         .where(eq(sessions.id, id))
         .returning({id: sessions.id}),
     );

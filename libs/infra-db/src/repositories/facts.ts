@@ -16,16 +16,25 @@ export class DrizzleFactRepository implements FactRepository {
     // so two changes at once can't overwrite each other halfway.
     return this.ctx.transaction(async db => {
       const [existing] = await db
-        .select({id: facts.id, position: facts.position})
+        .select({
+          id: facts.id,
+          position: facts.position,
+          createdAt: facts.createdAt,
+        })
         .from(facts)
         .where(and(eq(facts.projectId, projectId), eq(facts.key, key)))
         .limit(1);
 
+      const updatedAt = new Date();
       let id: string;
       let position: number;
+      let createdAt: Date;
       if (existing) {
-        ({id, position} = existing);
-        await db.update(facts).set({label, value}).where(eq(facts.id, id));
+        ({id, position, createdAt} = existing);
+        await db
+          .update(facts)
+          .set({label, value, updatedAt})
+          .where(eq(facts.id, id));
         await db.delete(factTags).where(eq(factTags.factId, id));
       } else {
         const [last] = await db
@@ -34,9 +43,17 @@ export class DrizzleFactRepository implements FactRepository {
           .where(eq(facts.projectId, projectId));
         id = randomUUID();
         position = (last?.position ?? 0) + 1;
-        await db
-          .insert(facts)
-          .values({id, projectId, key, label, value, position});
+        createdAt = updatedAt;
+        await db.insert(facts).values({
+          id,
+          projectId,
+          key,
+          label,
+          value,
+          position,
+          createdAt,
+          updatedAt,
+        });
       }
       if (tagIds.length > 0) {
         await db
@@ -45,7 +62,17 @@ export class DrizzleFactRepository implements FactRepository {
             tagIds.map((tagId, at) => ({factId: id, tagId, position: at})),
           );
       }
-      return {id, projectId, key, label, value, tagIds, position};
+      return {
+        id,
+        projectId,
+        key,
+        label,
+        value,
+        tagIds,
+        position,
+        createdAt,
+        updatedAt,
+      };
     });
   }
 

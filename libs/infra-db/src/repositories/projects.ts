@@ -13,7 +13,13 @@ export class DrizzleProjectRepository implements ProjectRepository {
 
   async createProject(project: NewProject): Promise<ProjectRecord> {
     const {projects} = this.ctx.tables;
-    const record: ProjectRecord = {id: randomUUID(), ...project};
+    const now = new Date();
+    const record: ProjectRecord = {
+      id: randomUUID(),
+      ...project,
+      createdAt: now,
+      updatedAt: now,
+    };
     await this.ctx.transaction(db => db.insert(projects).values(record));
     return record;
   }
@@ -38,6 +44,16 @@ export class DrizzleProjectRepository implements ProjectRepository {
     return row ?? null;
   }
 
+  async getProjectByKey(key: string): Promise<ProjectRecord | null> {
+    const {projects} = this.ctx.tables;
+    const [row] = await this.ctx.db
+      .select()
+      .from(projects)
+      .where(eq(projects.key, key))
+      .limit(1);
+    return row ?? null;
+  }
+
   listProjects(): Promise<ProjectRecord[]> {
     const {projects} = this.ctx.tables;
     return this.ctx.db
@@ -51,7 +67,7 @@ export class DrizzleProjectRepository implements ProjectRepository {
     const updated = await this.ctx.transaction(db =>
       db
         .update(projects)
-        .set(changes)
+        .set({...changes, updatedAt: new Date()})
         .where(eq(projects.id, id))
         .returning({id: projects.id}),
     );

@@ -8,7 +8,13 @@ export class DrizzleTagRepository implements TagRepository {
 
   async createTag(tag: NewTag): Promise<TagRecord> {
     const {tags} = this.ctx.tables;
-    const record: TagRecord = {id: randomUUID(), ...tag};
+    const now = new Date();
+    const record: TagRecord = {
+      id: randomUUID(),
+      ...tag,
+      createdAt: now,
+      updatedAt: now,
+    };
     await this.ctx.transaction(db => db.insert(tags).values(record));
     return record;
   }
@@ -50,7 +56,7 @@ export class DrizzleTagRepository implements TagRepository {
     const updated = await this.ctx.transaction(db =>
       db
         .update(tags)
-        .set(changes)
+        .set({...changes, updatedAt: new Date()})
         .where(eq(tags.id, id))
         .returning({id: tags.id}),
     );
@@ -59,7 +65,7 @@ export class DrizzleTagRepository implements TagRepository {
 
   async deleteTag(id: string): Promise<boolean> {
     const {tags} = this.ctx.tables;
-    // Its links to facts go with it, by their foreign key.
+    // Its links to facts and work items go with it, by their foreign keys.
     const deleted = await this.ctx.transaction(db =>
       db.delete(tags).where(eq(tags.id, id)).returning({id: tags.id}),
     );
