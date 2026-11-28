@@ -53,16 +53,23 @@ Examples:
 
 A test is worth having only if it fails when the behaviour breaks.
 
-- **Unit**: pure logic, with no file system, network, git or agent. If it needs more than one stand-in, it is an integration test. It sits next to the file it tests.
+- **Unit**: one function or class, with no file system, network, git or agent. Everything it calls is mocked, so only its own logic runs. Each mock behaves the way the real one's contract says, so the test still fails when the logic breaks. It sits next to the file it tests.
 - **Integration**: real pieces wired together. Agents are replaced by saved answers. It sits in the package's `tests` folder.
+- **End-to-end**: the whole desktop app, launched and clicked through the way a user would. Only the main journeys get one. It sits in `apps/desktop/tests/e2e`, named `*.e2e.ts` so Vitest doesn't run it.
+
+Tools:
+
+- Unit and integration tests run on Vitest through `vp test`, imported from `vite-plus/test`.
+- React components are tested in Vitest's browser mode, in real Chromium, with `vitest-browser-react` and Vitest's own `page` locators. Not with Testing Library or a fake DOM.
+- End-to-end tests run on Playwright Test, which launches the Electron app.
 
 Rules:
 
 - When a test fails, fix the cause. If the only way to pass is a workaround, stop and ask the human. A workaround is anything that passes without fixing the cause: weakening or skipping a test, hardcoding a value, faking the broken part, or hiding an error.
 - Take expected values from the spec, not from what the code returns.
-- Assert exact results through the public interface of what is tested: the package for integration tests, the function or class for unit tests.
+- Assert exact results through the public interface of what is tested: the package for integration tests, the function or class for unit tests. A unit test also checks what it asked its mocks to do.
 - Watch a new test fail before it counts.
 - Every feature has at least one integration test.
-- Pure logic gets unit tests next to its file, in addition to the feature's integration test.
+- Every function or class with logic of its own, like a service, gets unit tests next to its file, in addition to the feature's integration test.
 - Never say tests pass unless you ran them.
 - Unit and integration tests pass before a branch merges into `dev`.
