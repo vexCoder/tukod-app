@@ -34,6 +34,7 @@ async function start(): Promise<void> {
   mkdirSync(userData, {recursive: true});
   const container = await createAppContainer({
     databasePath: join(userData, 'tukod.db'),
+    worktreeRoot: join(userData, 'worktrees'),
     folderPicker: new ElectronFolderPicker(),
     logger: consoleLogger,
     agentStarter: {

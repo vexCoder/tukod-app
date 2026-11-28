@@ -1,5 +1,5 @@
 import type {
-  ColumnService,
+  BoardService,
   FactService,
   GoalService,
   MilestoneService,
@@ -8,6 +8,8 @@ import type {
   SessionService,
   TagService,
   TaskService,
+  TestCaseService,
+  WorkflowService,
   WorkItemService,
 } from '@tukod/core';
 
@@ -32,12 +34,14 @@ export interface ApiContext {
   projectService: ProjectService;
   factService: FactService;
   tagService: TagService;
-  columnService: ColumnService;
+  workflowService: WorkflowService;
   taskService: TaskService;
   questionService: QuestionService;
   milestoneService: MilestoneService;
   goalService: GoalService;
   workItemService: WorkItemService;
+  testCaseService: TestCaseService;
+  boardService: BoardService;
   sessionService: SessionService;
   folderPicker: FolderPicker;
   logger: Logger;

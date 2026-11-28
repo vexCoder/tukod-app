@@ -3,6 +3,7 @@ import {messageOf, type Api, type Fact, type Project, type Tag} from './api';
 import {FactsPanel} from './FactsPanel';
 import {SessionPanel} from './SessionPanel';
 import {TagsPanel} from './TagsPanel';
+import {WorkflowCanvas} from './WorkflowCanvas';
 
 /** One project's details: its facts, rules among them, and its tags. */
 export function ProjectScreen({
@@ -91,6 +92,7 @@ export function ProjectScreen({
           change(() => api.projects.facts.removeFact.mutate({projectId, key}))
         }
       />
+      <WorkflowCanvas api={api} />
       <SessionPanel api={api} projectId={projectId} />
       <TagsPanel
         tags={tags}

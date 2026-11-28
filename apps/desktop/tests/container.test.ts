@@ -48,6 +48,7 @@ describe('the app container', () => {
   it('serves every API call from its cradle', async () => {
     container = await createAppContainer({
       databasePath: join(dir, 'tukod.db'),
+      worktreeRoot: join(dir, 'worktrees'),
       folderPicker: {pickFolder: () => Promise.resolve('W:\\work\\app')},
       logger: silent,
       agentStarter,
@@ -75,15 +76,22 @@ describe('the app container', () => {
     expect(await api.tasks.listTasks({projectId: project.id})).toMatchObject([
       {title: 'Sessions', status: 'planning'},
     ]);
+    // The Default workflow is saved, and the task's board is a copy of it.
+    expect((await api.workflows.listWorkflows()).map(w => w.name)).toEqual([
+      'Default',
+    ]);
     expect(
-      await api.projects.columns.listColumns({projectId: project.id}),
-    ).toEqual([]);
+      (await api.tasks.board.getBoard({taskId: task.id}))?.columns.map(
+        c => c.name,
+      ),
+    ).toEqual(['Todo', 'In progress', 'Review', 'Done']);
     expect(await api.dialogs.pickFolder()).toBe('W:\\work\\app');
   });
 
   it('hands every call the same services', async () => {
     container = await createAppContainer({
       databasePath: ':memory:',
+      worktreeRoot: join(dir, 'worktrees'),
       folderPicker: {pickFolder: () => Promise.resolve(null)},
       logger: silent,
       agentStarter,
@@ -100,6 +108,7 @@ describe('the app container', () => {
   it('closes the database when disposed', async () => {
     container = await createAppContainer({
       databasePath: join(dir, 'tukod.db'),
+      worktreeRoot: join(dir, 'worktrees'),
       folderPicker: {pickFolder: () => Promise.resolve(null)},
       logger: silent,
       agentStarter,
@@ -116,6 +125,7 @@ describe('the app container', () => {
   it('closes the agent program when disposed, and keeps one host for every call', async () => {
     container = await createAppContainer({
       databasePath: join(dir, 'tukod.db'),
+      worktreeRoot: join(dir, 'worktrees'),
       folderPicker: {pickFolder: () => Promise.resolve(null)},
       logger: silent,
       agentStarter,

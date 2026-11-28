@@ -15,6 +15,14 @@ type Outputs = inferRouterOutputs<AppRouter>;
 export type Project = Outputs['projects']['listProjects'][number];
 export type Fact = Outputs['projects']['facts']['listFacts'][number];
 export type Tag = Outputs['projects']['tags']['listTags'][number];
+/** A saved workflow, as listed. */
+export type WorkflowSummary = Outputs['workflows']['listWorkflows'][number];
+/** A workflow whole: its columns and transitions. */
+export type Workflow = Outputs['workflows']['getWorkflow'];
+export type Column = Workflow['columns'][number];
+export type Transition = Workflow['transitions'][number];
+/** A built-in action a column or transition runs. */
+export type WorkflowAction = Column['onEnter'][number];
 /** What the session stream sends: its status, saved events and live text. */
 export type SessionUpdate =
   Outputs['sessions']['watchEvents'] extends AsyncIterable<infer Update>

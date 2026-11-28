@@ -52,13 +52,6 @@ export const projectRouter = router({
       ),
   }),
 
-  /** The project's board: its columns, left to right. */
-  columns: router({
-    listColumns: procedure
-      .input(z.object({projectId: z.string()}))
-      .query(({ctx, input}) => ctx.columnService.listColumns(input.projectId)),
-  }),
-
   tags: router({
     listTags: procedure
       .input(z.object({projectId: z.string()}))

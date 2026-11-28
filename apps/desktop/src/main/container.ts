@@ -1,17 +1,24 @@
 import {
+  ActionService,
   AgentHost,
-  ColumnService,
+  BoardService,
   FactService,
   GoalService,
+  Locks,
   MilestoneService,
   ProjectService,
   QuestionService,
   SessionService,
+  sessionScopes,
   TagService,
   TaskService,
+  TestCaseService,
+  WorkflowService,
   WorkItemService,
+  WorkItemSessionService,
   type AgentStarter,
   type LiveSession,
+  type SessionScopes,
 } from '@tukod/core';
 import {
   openDatabase,
@@ -26,9 +33,13 @@ import {
   type SessionRepository,
   type TagRepository,
   type TaskRepository,
+  type TestCaseRepository,
+  type TransitionRepository,
+  type WorkflowRepository,
   type WorkItemRepository,
 } from '@tukod/infra-db';
 import {Git} from '@tukod/infra-git';
+import {Shell} from '@tukod/infra-shell';
 import {
   asClass,
   asFunction,
@@ -46,23 +57,34 @@ import type {ApiContext, FolderPicker, Logger} from '../api/trpc/trpc.context';
 export interface Cradle extends ApiContext {
   database: Database;
   git: Git;
+  shell: Shell;
+  locks: Locks;
+  worktreeRoot: string;
   projectRepository: ProjectRepository;
   factRepository: FactRepository;
   tagRepository: TagRepository;
+  workflowRepository: WorkflowRepository;
   columnRepository: ColumnRepository;
+  transitionRepository: TransitionRepository;
   taskRepository: TaskRepository;
   questionRepository: QuestionRepository;
   milestoneRepository: MilestoneRepository;
   goalRepository: GoalRepository;
   workItemRepository: WorkItemRepository;
+  testCaseRepository: TestCaseRepository;
+  actionService: ActionService;
   sessionRepository: SessionRepository;
   sessionEventRepository: SessionEventRepository;
+  sessionScopes: SessionScopes;
   agentStarter: AgentStarter;
   agentHost: AgentHost<LiveSession>;
+  workItemSessionService: WorkItemSessionService;
 }
 
 export interface AppContainerOptions {
   databasePath: string;
+  /** Where work items' worktrees go, outside every repo. */
+  worktreeRoot: string;
   /** The platform's own, like Electron's dialog. */
   folderPicker: FolderPicker;
   logger: Logger;
@@ -71,11 +93,12 @@ export interface AppContainerOptions {
 }
 
 /**
- * Opens the database file and wires the app's parts. `container.dispose()`
- * closes the database.
+ * Opens the database file, wires the app's parts, and saves the Default
+ * workflow if none is saved. `container.dispose()` closes the database.
  */
 export async function createAppContainer({
   databasePath,
+  worktreeRoot,
   folderPicker,
   logger,
   agentStarter,
@@ -91,6 +114,9 @@ export async function createAppContainer({
       .singleton()
       .disposer(db => db.close()),
     git: asClass(Git).singleton(),
+    shell: asClass(Shell).singleton(),
+    locks: asClass(Locks).singleton(),
+    worktreeRoot: asValue(worktreeRoot),
     logger: asValue(logger),
 
     // Projects
@@ -107,10 +133,19 @@ export async function createAppContainer({
     factService: asClass(FactService).singleton(),
     tagService: asClass(TagService).singleton(),
 
-    // Tasks
+    // Workflows
+    workflowRepository: asFunction(
+      ({database}: Cradle) => database.workflows,
+    ).singleton(),
     columnRepository: asFunction(
       ({database}: Cradle) => database.columns,
     ).singleton(),
+    transitionRepository: asFunction(
+      ({database}: Cradle) => database.transitions,
+    ).singleton(),
+    workflowService: asClass(WorkflowService).singleton(),
+
+    // Tasks
     taskRepository: asFunction(
       ({database}: Cradle) => database.tasks,
     ).singleton(),
@@ -126,12 +161,20 @@ export async function createAppContainer({
     workItemRepository: asFunction(
       ({database}: Cradle) => database.workItems,
     ).singleton(),
-    columnService: asClass(ColumnService).singleton(),
+    testCaseRepository: asFunction(
+      ({database}: Cradle) => database.testCases,
+    ).singleton(),
     taskService: asClass(TaskService).singleton(),
     questionService: asClass(QuestionService).singleton(),
     milestoneService: asClass(MilestoneService).singleton(),
     goalService: asClass(GoalService).singleton(),
     workItemService: asClass(WorkItemService).singleton(),
+    testCaseService: asClass(TestCaseService).singleton(),
+
+    // Boards
+    actionService: asClass(ActionService).singleton(),
+    boardService: asClass(BoardService).singleton(),
+    workItemSessionService: asClass(WorkItemSessionService).singleton(),
 
     // Sessions
     sessionRepository: asFunction(
@@ -139,6 +182,11 @@ export async function createAppContainer({
     ).singleton(),
     sessionEventRepository: asFunction(
       ({database}: Cradle) => database.sessionEvents,
+    ).singleton(),
+    // Asked when a session starts, so sessions' services can depend on
+    // sessions themselves.
+    sessionScopes: asFunction((cradle: Cradle) =>
+      sessionScopes(() => cradle),
     ).singleton(),
     agentStarter: asValue(agentStarter),
     agentHost: asClass(AgentHost<LiveSession>)
@@ -149,5 +197,6 @@ export async function createAppContainer({
     // Dialogs
     folderPicker: asValue(folderPicker),
   });
+  await container.cradle.workflowService.seedDefaultWorkflow();
   return container;
 }

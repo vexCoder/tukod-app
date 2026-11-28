@@ -33,6 +33,8 @@ export const taskRouter = router({
         title: z.string(),
         goal: z.string().optional(),
         scope: z.string().optional(),
+        /** The saved workflow its board is copied from. Defaults to the first. */
+        workflowId: z.string().optional(),
       }),
     )
     .mutation(({ctx, input: {projectId, ...task}}) =>
@@ -190,16 +192,6 @@ export const taskRouter = router({
       .mutation(({ctx, input: {taskId, number: n, ...edit}}) =>
         ctx.workItemService.updateWorkItem(taskId, n, edit),
       ),
-    /** Leaving the board's first column starts it. */
-    moveWorkItem: procedure
-      .input(z.object({taskId: z.string(), number, columnId: z.string()}))
-      .mutation(({ctx, input}) =>
-        ctx.workItemService.moveWorkItem(
-          input.taskId,
-          input.number,
-          input.columnId,
-        ),
-      ),
     approveWorkItem: procedure
       .input(byNumber)
       .mutation(({ctx, input}) =>
@@ -214,6 +206,97 @@ export const taskRouter = router({
       .input(byNumber)
       .mutation(({ctx, input}) =>
         ctx.workItemService.removeWorkItem(input.taskId, input.number),
+      ),
+  }),
+
+  /** A work item's test cases, T1, T2, … by number in it. */
+  testCases: router({
+    listTestCases: procedure
+      .input(byNumber)
+      .query(({ctx, input}) =>
+        ctx.testCaseService.listTestCases(input.taskId, input.number),
+      ),
+    addTestCase: procedure
+      .input(
+        z.object({
+          taskId: z.string(),
+          number,
+          text: z.string(),
+          expected: z.string().optional(),
+        }),
+      )
+      .mutation(({ctx, input: {taskId, number: n, ...testCase}}) =>
+        ctx.testCaseService.addTestCase(taskId, n, testCase),
+      ),
+    updateTestCase: procedure
+      .input(
+        z.object({
+          taskId: z.string(),
+          number,
+          testCase: number,
+          text: z.string().optional(),
+          expected: z.string().optional(),
+        }),
+      )
+      .mutation(({ctx, input: {taskId, number: n, testCase, ...edit}}) =>
+        ctx.testCaseService.updateTestCase(taskId, n, testCase, edit),
+      ),
+    removeTestCase: procedure
+      .input(z.object({taskId: z.string(), number, testCase: number}))
+      .mutation(({ctx, input}) =>
+        ctx.testCaseService.removeTestCase(
+          input.taskId,
+          input.number,
+          input.testCase,
+        ),
+      ),
+  }),
+
+  /** The task's board, and its work items moving along it. */
+  board: router({
+    /** Its columns and transitions. `null` if the task has no board. */
+    getBoard: procedure
+      .input(byTask)
+      .query(({ctx, input}) => ctx.workflowService.getBoard(input.taskId)),
+    /** Along a manual transition out of the work item's column. */
+    moveWorkItem: procedure
+      .input(
+        z.object({
+          taskId: z.string(),
+          number,
+          transitionId: z.string(),
+          /** What the transition's form asks, if it has one. */
+          form: z.string().optional(),
+        }),
+      )
+      .mutation(({ctx, input}) =>
+        ctx.boardService.moveWorkItem(
+          input.taskId,
+          input.number,
+          input.transitionId,
+          input.form,
+        ),
+      ),
+    startWorkItems: procedure
+      .input(z.object({taskId: z.string(), numbers: z.array(number)}))
+      .mutation(({ctx, input}) =>
+        ctx.boardService.startWorkItems(input.taskId, input.numbers),
+      ),
+    /** To the agent working on it now, stopping the turn it is on. */
+    commentOnWorkItem: procedure
+      .input(z.object({taskId: z.string(), number, text: z.string()}))
+      .mutation(({ctx, input}) =>
+        ctx.boardService.commentOnWorkItem(
+          input.taskId,
+          input.number,
+          input.text,
+        ),
+      ),
+    /** Saves a copy of the task's board as a new workflow. */
+    saveAsWorkflow: procedure
+      .input(z.object({taskId: z.string(), name: z.string()}))
+      .mutation(({ctx, input}) =>
+        ctx.workflowService.saveBoardAsWorkflow(input.taskId, input.name),
       ),
   }),
 });

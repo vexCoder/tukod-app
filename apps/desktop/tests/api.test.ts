@@ -4,14 +4,32 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openDatabase, type Database} from '@tukod/infra-db';
 import {Git} from '@tukod/infra-git';
+import {Shell} from '@tukod/infra-shell';
 import {TRPCError} from '@trpc/server';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
+  ActionService,
   AgentHost,
   AlreadyAGitRepoError,
+  BlankCommentError,
   BlankTaskTitleError,
-  ColumnService,
+  BlankWorkflowNameError,
+  BoardService,
+  ColumnInUseError,
+  FormRequiredError,
   GoalService,
+  Locks,
+  NoBoardError,
+  NotInColumnError,
+  NotManualTransitionError,
+  SameColumnTransitionError,
+  sessionScopes,
+  TestCaseNotFoundError,
+  TestCaseService,
+  TransitionExistsError,
+  WorkflowNotFoundError,
+  WorkflowService,
+  WorkItemSessionService,
   MilestoneService,
   QuestionService,
   TaskNotFoundError,
@@ -47,60 +65,113 @@ let picked: string | null;
 let agent: FakeAgent;
 let logs: Array<{level: 'info' | 'error'; line: string; error?: unknown}>;
 let api: ReturnType<typeof appRouter.createCaller>;
+/** What `api` calls through. */
+let context: ApiContext;
 
 const logger: Logger = {
   info: line => logs.push({level: 'info', line}),
   error: (line, error) => logs.push({level: 'error', line, error}),
 };
 
-/** Every service the API uses, on the given database. */
+/**
+ * Every service the API uses, on the given database, wired the way the app's
+ * container does. Worktrees go in the test's folder.
+ */
 function contextFor(database: Database): ApiContext {
   const repositories = {
     projectRepository: database.projects,
     factRepository: database.facts,
     tagRepository: database.tags,
+    workflowRepository: database.workflows,
     columnRepository: database.columns,
+    transitionRepository: database.transitions,
     taskRepository: database.tasks,
     questionRepository: database.questions,
     milestoneRepository: database.milestones,
     goalRepository: database.goals,
     workItemRepository: database.workItems,
+    testCaseRepository: database.testCases,
     sessionRepository: database.sessions,
     sessionEventRepository: database.sessionEvents,
   };
+  const git = new Git();
+  const locks = new Locks();
   const factService = new FactService(repositories);
   const tagService = new TagService(repositories);
-  const columnService = new ColumnService(repositories);
+  const workflowService = new WorkflowService(repositories);
   const tasks = {
-    columnService,
-    taskService: new TaskService({...repositories, columnService}),
+    workflowService,
+    taskService: new TaskService({...repositories, workflowService}),
     questionService: new QuestionService(repositories),
     milestoneService: new MilestoneService(repositories),
     goalService: new GoalService(repositories),
-    workItemService: new WorkItemService({...repositories, columnService}),
+    workItemService: new WorkItemService({...repositories, workflowService}),
+    testCaseService: new TestCaseService(repositories),
+    tagService,
   };
-  const projectService = new ProjectService({
+  let projectService: ProjectService | null = null;
+  let workItemSessionService: WorkItemSessionService | null = null;
+  const sessionService = new SessionService({
+    ...repositories,
+    sessionScopes: sessionScopes(() => ({
+      projectService: projectService as ProjectService,
+      workItemSessionService: workItemSessionService as WorkItemSessionService,
+    })),
+    agentHost: new AgentHost({
+      agentStarter: {agentId: 'fake', start: () => Promise.resolve(agent)},
+    }),
+  });
+  const boardService = new BoardService({
+    ...repositories,
+    workflowService,
+    sessionService,
+    locks,
+    actionService: new ActionService({
+      ...repositories,
+      questionService: tasks.questionService,
+      git,
+      shell: new Shell(),
+      locks,
+      worktreeRoot: join(dir, 'worktrees'),
+    }),
+  });
+  projectService = new ProjectService({
     ...repositories,
     ...tasks,
-    git: new Git(),
+    git,
     factService,
-    tagService,
+    boardService,
+  });
+  workItemSessionService = new WorkItemSessionService({
+    ...repositories,
+    ...tasks,
+    projectService,
+    sessionService,
+    boardService,
   });
   return {
     projectService,
     factService,
-    tagService,
     ...tasks,
-    sessionService: new SessionService({
-      ...repositories,
-      projectService,
-      agentHost: new AgentHost({
-        agentStarter: {agentId: 'fake', start: () => Promise.resolve(agent)},
-      }),
-    }),
+    boardService,
+    sessionService,
     folderPicker: {pickFolder: () => Promise.resolve(picked)},
     logger,
   };
+}
+
+/** The ids of every work item's sessions. */
+async function workItemSessions(): Promise<string[]> {
+  const ids: string[] = [];
+  for (const project of await db.projects.listProjects()) {
+    for (const task of await db.tasks.listTasksByProject(project.id)) {
+      for (const item of await db.workItems.listWorkItemsByTask(task.id)) {
+        const sessions = await db.sessions.listSessionsByWorkItem(item.id);
+        ids.push(...sessions.map(s => s.id));
+      }
+    }
+  }
+  return ids;
 }
 
 /** A caller with its own database, for tests that break it. */
@@ -151,6 +222,20 @@ function repo(name: string): string {
   return folder;
 }
 
+/** A project with a task in it, through the API. */
+async function taskIn(folder: string) {
+  const {id: projectId} = await api.projects.addProject({
+    folder,
+    baseBranch: 'dev',
+  });
+  const task = await api.tasks.createTask({
+    projectId,
+    title: ' Sessions ',
+    goal: 'Talk to the agent',
+  });
+  return {projectId, task};
+}
+
 beforeEach(async () => {
   vi.useFakeTimers({toFake: ['Date']});
   vi.setSystemTime(now);
@@ -159,11 +244,21 @@ beforeEach(async () => {
   picked = null;
   logs = [];
   agent = new FakeAgent();
-  api = appRouter.createCaller(contextFor(db));
+  context = contextFor(db);
+  api = appRouter.createCaller(context);
 });
 
 afterEach(async () => {
   vi.useRealTimers();
+  // Every agent turn the board started is over before the database goes.
+  await vi.waitFor(async () => {
+    for (const session of await workItemSessions()) {
+      const events = await db.sessionEvents.listEventsBySession(session);
+      const prompts = events.filter(e => e.type === 'prompt').length;
+      const ends = events.filter(e => e.type === 'stop').length;
+      if (prompts > ends) throw new Error('An agent is still working.');
+    }
+  });
   await db.close();
   rmSync(dir, {recursive: true, force: true});
 });
@@ -421,27 +516,39 @@ describe('project details', () => {
 });
 
 describe('tasks', () => {
-  /** A project with a task in it, through the API. */
-  const taskIn = async (folder: string) => {
+  it('plans a task on the workflow it picks, and moves its work items along its board', async () => {
     const {id: projectId} = await api.projects.addProject({
-      folder,
+      folder: repo('linkhq'),
       baseBranch: 'dev',
     });
+    const flow = await api.workflows.createWorkflow({name: 'Simple'});
+    const column = (name: string, category: 'unstarted' | 'started' | 'done') =>
+      api.workflows.columns.addColumn({workflowId: flow.id, name, category});
+    const todo = await column('Todo', 'unstarted');
+    const doing = await column('Doing', 'started');
+    const done = await column('Done', 'done');
+    for (const [from, to, name] of [
+      [todo, doing, 'Start'],
+      [doing, done, 'Finish'],
+    ] as const) {
+      await api.workflows.transitions.addTransition({
+        workflowId: flow.id,
+        fromColumnId: from.id,
+        toColumnId: to.id,
+        name,
+      });
+    }
     const task = await api.tasks.createTask({
       projectId,
       title: ' Sessions ',
       goal: 'Talk to the agent',
+      workflowId: flow.id,
     });
-    return {projectId, task};
-  };
-
-  it("plans a task, and moves its work items across the project's board", async () => {
-    const {projectId, task} = await taskIn(repo('linkhq'));
-    // Until the column workflow seeds boards, a board's columns are added.
-    await db.columns.createColumns(projectId, ['Todo', 'Doing', 'Done']);
-    const columns = await api.projects.columns.listColumns({projectId});
-    const done = columns.at(-1)?.id as string;
     const taskId = task.id;
+    const board = await api.tasks.board.getBoard({taskId});
+    const columnOf = (name: string) =>
+      board?.columns.find(c => c.name === name)?.id;
+    const finish = board?.transitions.find(t => t.name === 'Finish')?.id;
 
     const question = await api.tasks.questions.askQuestion({
       taskId,
@@ -464,12 +571,22 @@ describe('tasks', () => {
       number: 1,
       answer: {text: 'Reuse it, with a view'},
     });
-    await api.tasks.workItems.moveWorkItem({taskId, number: 1, columnId: done});
+    expect(
+      await api.tasks.board.startWorkItems({taskId, numbers: [1]}),
+    ).toEqual([{number: 1, started: true, reason: null}]);
+    expect(
+      await api.tasks.board.moveWorkItem({
+        taskId,
+        number: 1,
+        transitionId: finish as string,
+      }),
+    ).toEqual({moved: true, columnId: columnOf('Done'), failure: null});
     await api.tasks.workItems.approveWorkItem({taskId, number: 1});
 
-    expect(columns.map(c => c.name)).toEqual(['Todo', 'Doing', 'Done']);
+    expect(board?.workflow).toMatchObject({name: 'Simple', taskId});
+    expect(board?.columns.map(c => c.name)).toEqual(['Todo', 'Doing', 'Done']);
     expect(task).toMatchObject({title: 'Sessions', status: 'planning'});
-    expect(item).toMatchObject({number: 1, columnId: columns[0]?.id});
+    expect(item).toMatchObject({number: 1, columnId: columnOf('Todo')});
     expect(await api.tasks.getTask({id: taskId})).toMatchObject({
       status: 'approved',
     });
@@ -489,13 +606,83 @@ describe('tasks', () => {
         w.columnId,
         w.tagIds,
       ]),
-    ).toEqual([[1, done, [dbTag.id]]]);
+    ).toEqual([[1, columnOf('Done'), [dbTag.id]]]);
     expect(
       (await api.tasks.milestones.listMilestones({taskId})).map(m => m.title),
     ).toEqual(['Backend']);
     expect(
       (await api.tasks.goals.listGoals({taskId})).map(g => g.text),
     ).toEqual(['Talk to the agent']);
+  });
+
+  it("keeps a work item's test cases and their results", async () => {
+    const {task} = await taskIn(repo('linkhq'));
+    const taskId = task.id;
+    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
+
+    await api.tasks.testCases.addTestCase({
+      taskId,
+      number: 1,
+      text: 'Saving a fact',
+      expected: 'It is kept',
+    });
+    await api.tasks.testCases.addTestCase({
+      taskId,
+      number: 1,
+      text: 'Deleting',
+    });
+    await api.tasks.testCases.updateTestCase({
+      taskId,
+      number: 1,
+      testCase: 2,
+      expected: 'It is gone',
+    });
+    await api.tasks.testCases.removeTestCase({taskId, number: 1, testCase: 1});
+
+    expect(
+      (await api.tasks.testCases.listTestCases({taskId, number: 1})).map(t => [
+        t.number,
+        t.text,
+        t.expected,
+        t.status,
+      ]),
+    ).toEqual([[2, 'Deleting', 'It is gone', 'untested']]);
+  });
+
+  it('starts a work item on the Default board in its own worktree, with its agent on it', async () => {
+    await context.workflowService.seedDefaultWorkflow();
+    const {task} = await taskIn(repo('linkhq'));
+    await api.tasks.workItems.addWorkItem({taskId: task.id, title: 'Schema'});
+
+    await api.tasks.board.startWorkItems({taskId: task.id, numbers: [1]});
+
+    const folder = join(dir, 'worktrees', 'LIN', 'LIN-1-W1');
+    expect(
+      (await api.tasks.workItems.listWorkItems({taskId: task.id}))[0],
+    ).toMatchObject({branch: 'tukod/LIN-1-W1', worktreePath: folder});
+    expect(existsSync(folder)).toBe(true);
+    await vi.waitFor(() => expect(agent.started).toHaveLength(1));
+    expect(agent.started[0]?.options.cwd).toBe(folder);
+  });
+
+  it('saves a board as a new workflow, which a later task can pick', async () => {
+    const {projectId, task} = await taskIn(repo('linkhq'));
+    await context.workflowService.seedDefaultWorkflow();
+    const later = await api.tasks.createTask({projectId, title: 'Boards'});
+
+    const saved = await api.tasks.board.saveAsWorkflow({
+      taskId: later.id,
+      name: 'Mine',
+    });
+
+    expect((await api.workflows.listWorkflows()).map(w => w.name)).toEqual([
+      'Default',
+      'Mine',
+    ]);
+    expect(
+      (await api.workflows.getWorkflow({id: saved.id})).columns,
+    ).toHaveLength(4);
+    expect(await api.tasks.board.getBoard({taskId: task.id})).toBeNull();
   });
 
   it('asks a question that takes several options, and takes them with own words', async () => {
@@ -610,6 +797,233 @@ describe('tasks', () => {
         )
       ).code,
     ).toBe('BAD_REQUEST');
+    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
+    expect(
+      await refusal(
+        api.tasks.board.moveWorkItem({taskId, number: 1, transitionId: 'x'}),
+      ),
+    ).toStrictEqual({code: 'NOT_FOUND', cause: new NoBoardError(taskId)});
+    expect(
+      await refusal(
+        api.tasks.testCases.removeTestCase({taskId, number: 1, testCase: 1}),
+      ),
+    ).toStrictEqual({code: 'NOT_FOUND', cause: new TestCaseNotFoundError(1)});
+    expect(
+      await refusal(
+        api.tasks.createTask({projectId, title: 'x', workflowId: 'nope'}),
+      ),
+    ).toStrictEqual({
+      code: 'NOT_FOUND',
+      cause: new WorkflowNotFoundError('nope'),
+    });
+  });
+
+  it("refuses the moves the person can't take, with their own codes", async () => {
+    await context.workflowService.seedDefaultWorkflow();
+    const {task} = await taskIn(repo('linkhq'));
+    const taskId = task.id;
+    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
+    const board = await api.tasks.board.getBoard({taskId});
+    const way = (name: string) =>
+      board?.transitions.find(t => t.name === name)?.id as string;
+
+    expect(
+      await refusal(
+        api.tasks.board.moveWorkItem({
+          taskId,
+          number: 1,
+          transitionId: way('Finish'),
+        }),
+      ),
+    ).toStrictEqual({
+      code: 'BAD_REQUEST',
+      cause: new NotManualTransitionError('Finish'),
+    });
+    expect(
+      await refusal(
+        api.tasks.board.moveWorkItem({
+          taskId,
+          number: 1,
+          transitionId: way('Approve'),
+        }),
+      ),
+    ).toStrictEqual({
+      code: 'CONFLICT',
+      cause: new NotInColumnError(1, 'Approve'),
+    });
+    expect(
+      await refusal(
+        api.tasks.board.moveWorkItem({
+          taskId,
+          number: 1,
+          transitionId: way('Changes requested'),
+        }),
+      ),
+    ).toStrictEqual({
+      code: 'BAD_REQUEST',
+      cause: new FormRequiredError('What to fix'),
+    });
+    expect(
+      await refusal(
+        api.tasks.board.commentOnWorkItem({taskId, number: 1, text: ' '}),
+      ),
+    ).toStrictEqual({code: 'BAD_REQUEST', cause: new BlankCommentError()});
+  });
+});
+
+describe('workflows', () => {
+  it('keeps saved workflows, with their columns, transitions and actions', async () => {
+    const flow = await api.workflows.createWorkflow({name: ' Bug fix '});
+    const triage = await api.workflows.columns.addColumn({
+      workflowId: flow.id,
+      name: 'Triage',
+      category: 'unstarted',
+      x: 10,
+      y: 20,
+    });
+    const fix = await api.workflows.columns.addColumn({
+      workflowId: flow.id,
+      name: 'Fix',
+      kind: 'agent',
+      prompt: 'Fix it.',
+      canEdit: true,
+      onEnter: [{type: 'create_worktree', scope: 'work_item'}],
+    });
+    const way = await api.workflows.transitions.addTransition({
+      workflowId: flow.id,
+      fromColumnId: triage.id,
+      toColumnId: fix.id,
+      before: [{type: 'run_check', command: null}],
+      after: [
+        {type: 'send_prompt', text: 'Go.'},
+        {type: 'ask_question', text: 'Why?'},
+      ],
+    });
+
+    await api.workflows.columns.updateColumn({
+      id: fix.id,
+      freshSession: true,
+      x: 300,
+    });
+    await api.workflows.transitions.updateTransition({
+      id: way.id,
+      trigger: 'auto',
+      formLabel: 'Why',
+    });
+    await api.workflows.renameWorkflow({id: flow.id, name: 'Bugs'});
+
+    expect(await api.workflows.listWorkflows()).toMatchObject([
+      {id: flow.id, name: 'Bugs', taskId: null},
+    ]);
+    const saved = await api.workflows.getWorkflow({id: flow.id});
+    expect(saved.columns).toMatchObject([
+      {name: 'Triage', category: 'unstarted', x: 10, y: 20},
+      {
+        name: 'Fix',
+        kind: 'agent',
+        prompt: 'Fix it.',
+        canEdit: true,
+        freshSession: true,
+        x: 300,
+        onEnter: [{type: 'create_worktree', scope: 'work_item'}],
+      },
+    ]);
+    expect(saved.transitions).toMatchObject([
+      {
+        name: 'Fix',
+        trigger: 'auto',
+        formLabel: 'Why',
+        before: [{type: 'run_check', command: null}],
+        after: [
+          {type: 'send_prompt', text: 'Go.'},
+          {type: 'ask_question', text: 'Why?'},
+        ],
+      },
+    ]);
+
+    await api.workflows.transitions.removeTransition({id: way.id});
+    await api.workflows.columns.removeColumn({id: fix.id});
+    expect(await api.workflows.getWorkflow({id: flow.id})).toMatchObject({
+      columns: [{name: 'Triage'}],
+      transitions: [],
+    });
+    await api.workflows.removeWorkflow({id: flow.id});
+    expect(await api.workflows.listWorkflows()).toEqual([]);
+  });
+
+  it('refuses an action of the wrong shape before the service sees it', async () => {
+    const flow = await api.workflows.createWorkflow({name: 'Bugs'});
+
+    const {code} = await refusal(
+      api.workflows.columns.addColumn({
+        workflowId: flow.id,
+        name: 'Fix',
+        onEnter: [{type: 'deploy'} as never],
+      }),
+    );
+
+    expect(code).toBe('BAD_REQUEST');
+    expect((await api.workflows.getWorkflow({id: flow.id})).columns).toEqual(
+      [],
+    );
+  });
+
+  it('gives their refusals their own codes', async () => {
+    await context.workflowService.seedDefaultWorkflow();
+    const {task} = await taskIn(repo('linkhq'));
+    await api.tasks.workItems.addWorkItem({taskId: task.id, title: 'Schema'});
+    const board = await api.tasks.board.getBoard({taskId: task.id});
+    const [todo, doing] = board?.columns ?? [];
+    const flow = await api.workflows.createWorkflow({name: 'Bugs'});
+
+    expect(
+      await refusal(api.workflows.createWorkflow({name: ' '})),
+    ).toStrictEqual({code: 'BAD_REQUEST', cause: new BlankWorkflowNameError()});
+    expect(
+      await refusal(api.workflows.getWorkflow({id: 'nope'})),
+    ).toStrictEqual({
+      code: 'NOT_FOUND',
+      cause: new WorkflowNotFoundError('nope'),
+    });
+    expect(
+      await refusal(
+        api.workflows.transitions.addTransition({
+          workflowId: board?.workflow.id as string,
+          fromColumnId: todo?.id as string,
+          toColumnId: todo?.id as string,
+        }),
+      ),
+    ).toStrictEqual({
+      code: 'BAD_REQUEST',
+      cause: new SameColumnTransitionError(),
+    });
+    expect(
+      await refusal(
+        api.workflows.transitions.addTransition({
+          workflowId: board?.workflow.id as string,
+          fromColumnId: todo?.id as string,
+          toColumnId: doing?.id as string,
+        }),
+      ),
+    ).toStrictEqual({
+      code: 'CONFLICT',
+      cause: new TransitionExistsError('Todo', 'In progress'),
+    });
+    expect(
+      await refusal(
+        api.workflows.columns.removeColumn({id: todo?.id as string}),
+      ),
+    ).toStrictEqual({
+      code: 'CONFLICT',
+      cause: new ColumnInUseError(todo?.id as string),
+    });
+    expect(
+      (
+        await refusal(
+          api.workflows.columns.addColumn({workflowId: flow.id, name: ''}),
+        )
+      ).code,
+    ).toBe('BAD_REQUEST');
   });
 });
 
@@ -707,6 +1121,13 @@ describe('sessions', () => {
       'add_work_item',
       'update_work_item',
       'remove_work_item',
+      'start_work_items',
+      'add_test_case',
+      'update_test_case',
+      'remove_test_case',
+      'get_board',
+      'move_work_item',
+      'comment_on_work_item',
     ]);
   });
 
