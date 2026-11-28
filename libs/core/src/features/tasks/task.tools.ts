@@ -5,28 +5,62 @@ import type {
   MilestoneRecord,
   QuestionRecord,
   TagRecord,
+  TestCaseRecord,
   WorkItemRecord,
 } from '@tukod/infra-db';
 import {z} from 'zod';
+import type {BoardService} from '../boards/board.service';
 import {TagNotFoundError} from '../projects/tag.errors';
 import type {TagService} from '../projects/tag.service';
-import type {ColumnService} from './column.service';
+import {WorkflowNotFoundError} from '../workflows/workflow.errors';
+import type {WorkflowService} from '../workflows/workflow.service';
 import type {GoalService} from './goal.service';
+import {MilestoneNotFoundError} from './milestone.errors';
 import type {MilestoneService} from './milestone.service';
 import {answerText, type QuestionService} from './question.service';
+import type {TestCaseService} from './test-case.service';
 import {TaskNotFoundError} from './task.errors';
 import type {TaskService, TaskState} from './task.service';
 import type {WorkItemService} from './work-item.service';
 
-/** What the task tools work through. */
-export interface TaskToolServices {
-  taskService: TaskService;
+/** What a task's text is put together from. */
+export interface TaskTextServices {
   questionService: QuestionService;
   milestoneService: MilestoneService;
   goalService: GoalService;
   workItemService: WorkItemService;
-  columnService: ColumnService;
+  workflowService: WorkflowService;
+  testCaseService: TestCaseService;
   tagService: TagService;
+}
+
+/** What the task tools work through. */
+export interface TaskToolServices extends TaskTextServices {
+  taskService: TaskService;
+  boardService: BoardService;
+}
+
+/** The task as it is now, as text for an agent. See taskText. */
+export async function describeTask(
+  services: TaskTextServices,
+  task: TaskState,
+): Promise<string> {
+  const workItems = await services.workItemService.listWorkItems(task.id);
+  const testCases = await Promise.all(
+    workItems.map(item =>
+      services.testCaseService.listTestCases(task.id, item.number),
+    ),
+  );
+  return taskText({
+    task,
+    questions: await services.questionService.listQuestions(task.id),
+    milestones: await services.milestoneService.listMilestones(task.id),
+    goals: await services.goalService.listGoals(task.id),
+    workItems,
+    testCases: testCases.flat(),
+    columns: await services.workflowService.listBoardColumns(task.id),
+    tags: await services.tagService.listTags(task.projectId),
+  });
 }
 
 const taskKey = z.string().describe("The task's key, like TUK-12.");
@@ -47,6 +81,8 @@ export function taskTools(
     milestoneService,
     goalService,
     workItemService,
+    testCaseService,
+    boardService,
   } = services;
 
   /** The task with this key, if it is this project's. */
@@ -103,32 +139,35 @@ export function taskTools(
     defineTool({
       name: 'get_task',
       description:
-        'A task as it is now: its goal, scope, questions and their answers, milestones, goals and work items.',
+        'A task as it is now: its goal, scope, questions and their answers, milestones, goals, and work items with their test cases.',
       input: z.object({task: taskKey}),
-      run: async ({task}) => {
-        const found = await ownTask(task);
-        return taskText({
-          task: found,
-          questions: await questionService.listQuestions(found.id),
-          milestones: await milestoneService.listMilestones(found.id),
-          goals: await goalService.listGoals(found.id),
-          workItems: await workItemService.listWorkItems(found.id),
-          columns: await services.columnService.listColumns(projectId),
-          tags: await services.tagService.listTags(projectId),
-        });
-      },
+      run: async ({task}) => describeTask(services, await ownTask(task)),
     }),
     defineTool({
       name: 'create_task',
       description:
-        'Starts a task: a dev plan for one piece of work on the project. Its goal says what is true once it is done; its scope what it covers, and what it leaves out.',
+        'Starts a task: a dev plan for one piece of work on the project. Its goal says what is true once it is done; its scope what it covers, and what it leaves out. Its board is a copy of a saved workflow: the first one saved, unless another is named.',
       input: z.object({
         title: z.string(),
         goal: z.string().optional(),
         scope: z.string().optional(),
+        workflow: z
+          .string()
+          .optional()
+          .describe("The saved workflow's name its board is copied from."),
       }),
-      run: async input => {
-        const task = await taskService.createTask(projectId, input);
+      run: async ({workflow, ...input}) => {
+        let workflowId: string | undefined;
+        if (workflow !== undefined) {
+          const saved = await services.workflowService.listWorkflows();
+          const found = saved.find(w => w.name === workflow.trim());
+          if (!found) throw new WorkflowNotFoundError(workflow);
+          workflowId = found.id;
+        }
+        const task = await taskService.createTask(projectId, {
+          ...input,
+          workflowId,
+        });
         return `Created ${task.key}.`;
       },
     }),
@@ -255,6 +294,88 @@ export function taskTools(
         await workItemService.removeWorkItem(found.id, n);
       },
     }),
+    defineTool({
+      name: 'start_work_items',
+      description:
+        "Starts work items that haven't started yet, by number or by milestone, all in one go: each one moves along its board to where its agent starts on it, and the agents work at the same time. Ones already started are left as they are.",
+      input: z.object({
+        task: taskKey,
+        items: z
+          .array(number)
+          .optional()
+          .describe('The work items, by number.'),
+        milestone: number
+          .optional()
+          .describe('The milestone, by number: all of its work items.'),
+      }),
+      run: async ({task, items = [], milestone}) => {
+        const found = await ownTask(task);
+        const numbers = [...items];
+        if (milestone !== undefined) {
+          const milestones = await milestoneService.listMilestones(found.id);
+          const picked = milestones.find(m => m.number === milestone);
+          if (!picked) throw new MilestoneNotFoundError(milestone);
+          const all = await workItemService.listWorkItems(found.id);
+          numbers.push(
+            ...all.filter(i => i.milestoneId === picked.id).map(i => i.number),
+          );
+        }
+        if (numbers.length === 0) return 'No work items were named.';
+        const results = await boardService.startWorkItems(found.id, numbers);
+        return results
+          .map(r =>
+            r.started
+              ? `- W${r.number}: started.${r.reason ? ` Then: ${r.reason}` : ''}`
+              : `- W${r.number}: not started. ${r.reason ?? ''}`.trimEnd(),
+          )
+          .join('\n');
+      },
+    }),
+    defineTool({
+      name: 'add_test_case',
+      description:
+        'Adds a test case to a work item: what to test, and what should happen. Its agent marks it passed or failed once the check has run.',
+      input: z.object({
+        task: taskKey,
+        item: number.describe('The work item, by number.'),
+        text: z.string().describe('What it tests.'),
+        expected: z.string().describe('What should happen.'),
+      }),
+      run: async ({task, item, ...input}) => {
+        const found = await ownTask(task);
+        const added = await testCaseService.addTestCase(found.id, item, input);
+        return `Added T${added.number} to W${item}.`;
+      },
+    }),
+    defineTool({
+      name: 'update_test_case',
+      description:
+        "Changes a work item's test case, by number. What isn't given stays.",
+      input: z.object({
+        task: taskKey,
+        item: number.describe('The work item, by number.'),
+        number,
+        text: z.string().optional(),
+        expected: z.string().optional(),
+      }),
+      run: async ({task, item, number: n, ...edit}) => {
+        const found = await ownTask(task);
+        await testCaseService.updateTestCase(found.id, item, n, edit);
+      },
+    }),
+    defineTool({
+      name: 'remove_test_case',
+      description: "Removes a work item's test case, by number.",
+      input: z.object({
+        task: taskKey,
+        item: number.describe('The work item, by number.'),
+        number,
+      }),
+      run: async ({task, item, number: n}) => {
+        const found = await ownTask(task);
+        await testCaseService.removeTestCase(found.id, item, n);
+      },
+    }),
   ];
 }
 
@@ -265,6 +386,7 @@ export function taskText({
   milestones,
   goals,
   workItems,
+  testCases = [],
   columns,
   tags,
 }: {
@@ -273,6 +395,7 @@ export function taskText({
   milestones: MilestoneRecord[];
   goals: GoalRecord[];
   workItems: WorkItemRecord[];
+  testCases?: TestCaseRecord[];
   columns: ColumnRecord[];
   tags: TagRecord[];
 }): string {
@@ -332,8 +455,18 @@ export function taskText({
         return [
           `- W${item.number}: ${item.title} (${column}${item.approvedAt ? ', approved' : ''})${marks.length > 0 ? ` [${marks.join(', ')}]` : ''}`,
           ...(item.description ? [`  ${item.description}`] : []),
+          ...testCases
+            .filter(t => t.workItemId === item.id)
+            .map(t => `  ${testCaseText(t)}`),
         ];
       }),
     ),
   ].join('\n');
+}
+
+/** A test case on one line: what it tests, what should happen, and its mark. */
+export function testCaseText(testCase: TestCaseRecord): string {
+  const expected = testCase.expected ? ` Expected: ${testCase.expected}` : '';
+  const note = testCase.note ? `: ${testCase.note}` : '';
+  return `T${testCase.number}: ${testCase.text}${expected} [${testCase.status}${note}]`;
 }

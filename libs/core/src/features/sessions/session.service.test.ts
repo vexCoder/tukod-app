@@ -1,19 +1,20 @@
 import type {
   ProjectRecord,
+  ProjectRepository,
   SessionEventRecord,
   SessionEventRepository,
   SessionRecord,
   SessionRepository,
 } from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
-import {ProjectNotFoundError, type ProjectService} from '../projects';
+import {ProjectNotFoundError} from '../projects/project.errors';
 import type {AgentHost} from './agent-host';
 import {LiveSession, type StatusUpdate} from './live-session';
 import {
   PermissionRequestNotFoundError,
   SessionNotFoundError,
 } from './session.errors';
-import {SessionService} from './session.service';
+import {type SessionScopes, SessionService} from './session.service';
 
 const now = new Date(Date.UTC(2026, 10, 28, 10, 0));
 
@@ -27,9 +28,13 @@ const project: ProjectRecord = {
   updatedAt: new Date(0),
 };
 
-const session = (id = 's1'): SessionRecord => ({
+const session = (
+  id = 's1',
+  workItemId: string | null = null,
+): SessionRecord => ({
   id,
   projectId: 'p1',
+  workItemId,
   agent: 'fake',
   agentSessionId: null,
   createdAt: new Date(0),
@@ -44,6 +49,17 @@ function liveMock(status: StatusUpdate = {status: 'idle', queued: []}) {
     stop: vi.fn<LiveSession['stop']>().mockResolvedValue(),
     answerPermission: vi.fn<LiveSession['answerPermission']>(),
     watch: vi.fn<LiveSession['watch']>().mockReturnValue(() => {}),
+    log: vi.fn<LiveSession['log']>().mockImplementation((type, data) =>
+      Promise.resolve({
+        id: 'e1',
+        sessionId: 's1',
+        seq: 1,
+        createdAt: now,
+        type,
+        data,
+      }),
+    ),
+    afterTurn: vi.fn<LiveSession['afterTurn']>().mockResolvedValue(),
   };
 }
 
@@ -55,12 +71,16 @@ function setup(stored: SessionRecord[] = [session()]) {
   const sessions = [...stored];
   const events: SessionEventRecord[] = [];
   const lives = new Map<string, ReturnType<typeof liveMock>>();
-  const projectService = {
+  const projectRepository = {
     getProject: vi
-      .fn<ProjectService['getProject']>()
+      .fn<ProjectRepository['getProject']>()
       .mockImplementation(id =>
         Promise.resolve(id === project.id ? project : null),
       ),
+  };
+  // Only LiveSession asks it, and these tests make none that run.
+  const sessionScopes: SessionScopes = {
+    sessionOptions: vi.fn<SessionScopes['sessionOptions']>(),
   };
   const sessionRepository = {
     createSession: vi
@@ -68,7 +88,7 @@ function setup(stored: SessionRecord[] = [session()]) {
       .mockImplementation(record => {
         // Like the real one, it stamps the session when it was made.
         const created = {
-          id: 's-new',
+          id: `s-new-${sessions.length + 1}`,
           ...record,
           agentSessionId: null,
           createdAt: new Date(),
@@ -82,10 +102,20 @@ function setup(stored: SessionRecord[] = [session()]) {
       .mockImplementation(id =>
         Promise.resolve(sessions.find(s => s.id === id) ?? null),
       ),
+    // Like the real one, a work item's sessions aren't the project's own.
     getSessionByProject: vi
       .fn<SessionRepository['getSessionByProject']>()
       .mockImplementation(projectId =>
-        Promise.resolve(sessions.find(s => s.projectId === projectId) ?? null),
+        Promise.resolve(
+          sessions.find(
+            s => s.projectId === projectId && s.workItemId === null,
+          ) ?? null,
+        ),
+      ),
+    listSessionsByWorkItem: vi
+      .fn<SessionRepository['listSessionsByWorkItem']>()
+      .mockImplementation(workItemId =>
+        Promise.resolve(sessions.filter(s => s.workItemId === workItemId)),
       ),
   };
   const sessionEventRepository = {
@@ -112,7 +142,8 @@ function setup(stored: SessionRecord[] = [session()]) {
   };
   // SessionService only uses these methods, so only those are mocked.
   const service = new SessionService({
-    projectService: projectService as unknown as ProjectService,
+    projectRepository: projectRepository as unknown as ProjectRepository,
+    sessionScopes,
     sessionRepository: sessionRepository as unknown as SessionRepository,
     sessionEventRepository:
       sessionEventRepository as unknown as SessionEventRepository,
@@ -146,13 +177,24 @@ describe('getProjectSession', () => {
     const {service, sessionRepository} = setup([]);
 
     expect(await service.getProjectSession('p1')).toMatchObject({
-      id: 's-new',
+      id: 's-new-1',
       status: 'idle',
     });
     expect(sessionRepository.createSession).toHaveBeenCalledWith({
       projectId: 'p1',
+      workItemId: null,
       agent: 'fake',
     });
+  });
+
+  it("isn't one of the project's work items' sessions", async () => {
+    const {service, sessionRepository} = setup([session('s9', 'w1')]);
+
+    expect(await service.getProjectSession('p1')).toMatchObject({
+      id: 's-new-2',
+      workItemId: null,
+    });
+    expect(sessionRepository.createSession).toHaveBeenCalledOnce();
   });
 
   it('refuses a project that does not exist, and makes nothing', async () => {
@@ -162,6 +204,93 @@ describe('getProjectSession', () => {
       new ProjectNotFoundError('nope'),
     );
     expect(sessionRepository.createSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("work items' sessions", () => {
+  it('makes a new one each time, with the agent the host runs', async () => {
+    const {service, sessionRepository} = setup([]);
+
+    const first = await service.createWorkItemSession('p1', 'w1');
+    const second = await service.createWorkItemSession('p1', 'w1');
+
+    expect(first).toMatchObject({id: 's-new-1', workItemId: 'w1'});
+    expect(second.id).toBe('s-new-2');
+    expect(sessionRepository.createSession).toHaveBeenCalledWith({
+      projectId: 'p1',
+      workItemId: 'w1',
+      agent: 'fake',
+    });
+  });
+
+  it("lists a work item's sessions, oldest first, with what each is doing", async () => {
+    const {service, lives} = setup([
+      session('s1'),
+      session('s2', 'w1'),
+      session('s3', 'w1'),
+      session('s4', 'w2'),
+    ]);
+    lives.set('s3', liveMock({status: 'working', queued: []}));
+
+    expect(
+      (await service.listWorkItemSessions('w1')).map(s => [s.id, s.status]),
+    ).toEqual([
+      ['s2', 'idle'],
+      ['s3', 'working'],
+    ]);
+  });
+});
+
+describe('log', () => {
+  it("saves tukod's own event through the session's live session", async () => {
+    const {service, lives} = setup();
+
+    const event = await service.log('s1', 'moved', {to: 'Review'});
+
+    expect(lives.get('s1')?.log).toHaveBeenCalledWith('moved', {to: 'Review'});
+    expect(event).toMatchObject({type: 'moved', data: {to: 'Review'}});
+  });
+
+  it('refuses a session that does not exist, and starts nothing for it', async () => {
+    const {service, agentHost} = setup();
+
+    await expect(service.log('nope', 'moved', {})).rejects.toStrictEqual(
+      new SessionNotFoundError('nope'),
+    );
+    expect(agentHost.liveSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('afterTurn', () => {
+  it("waits for the session's live session's turn to end", async () => {
+    const {service, lives} = setup();
+    let end!: () => void;
+    const live = liveMock({status: 'working', queued: []});
+    live.afterTurn.mockReturnValue(
+      new Promise(resolve => {
+        end = resolve;
+      }),
+    );
+    lives.set('s1', live);
+    let over = false;
+
+    const waiting = service.afterTurn('s1').then(() => {
+      over = true;
+    });
+    await Promise.resolve();
+    expect(over).toBe(false);
+    end();
+    await waiting;
+
+    expect(over).toBe(true);
+  });
+
+  it('resolves at once for a session with nothing running', async () => {
+    const {service, agentHost} = setup();
+
+    await service.afterTurn('s1');
+
+    expect(agentHost.liveSession).not.toHaveBeenCalled();
   });
 });
 

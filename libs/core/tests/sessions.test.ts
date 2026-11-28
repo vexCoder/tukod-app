@@ -11,6 +11,7 @@ import {
   ProjectNotFoundError,
   SessionNotFoundError,
   SessionService,
+  sessionScopes,
   type SessionUpdate,
 } from '../src/index';
 
@@ -33,7 +34,7 @@ function service(
     start = () => Promise.resolve(withAgent),
   }: {askThePerson?: boolean; start?: () => Promise<Agent>} = {},
 ): SessionService {
-  const {projectService} = servicesFor(db);
+  const {projectService, workItemSessionService} = servicesFor(db);
   if (askThePerson) {
     const projectOptions = projectService.sessionOptions.bind(projectService);
     projectService.sessionOptions = async id => {
@@ -43,7 +44,11 @@ function service(
   }
   host = new AgentHost({agentStarter: {agentId: 'fake', start}});
   return new SessionService({
-    projectService,
+    projectRepository: db.projects,
+    sessionScopes: sessionScopes(() => ({
+      projectService,
+      workItemSessionService,
+    })),
     sessionRepository: db.sessions,
     sessionEventRepository: db.sessionEvents,
     agentHost: host,

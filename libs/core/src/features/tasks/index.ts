@@ -1,5 +1,3 @@
-export {ColumnNotFoundError} from './column.errors';
-export {ColumnService, type ColumnServiceDeps} from './column.service';
 export {BlankGoalError, GoalNotFoundError} from './goal.errors';
 export {GoalService, type GoalServiceDeps} from './goal.service';
 export {
@@ -24,6 +22,7 @@ export {
 } from './question.service';
 export {BlankTaskTitleError, TaskNotFoundError} from './task.errors';
 export {
+  type NewTaskInput,
   type TaskEdit,
   type TaskInput,
   TaskService,
@@ -31,7 +30,22 @@ export {
   type TaskState,
   type TaskStatus,
 } from './task.service';
-export {taskText, type TaskToolServices, taskTools} from './task.tools';
+export {
+  describeTask,
+  taskText,
+  type TaskTextServices,
+  type TaskToolServices,
+  taskTools,
+  testCaseText,
+} from './task.tools';
+export {BlankTestCaseError, TestCaseNotFoundError} from './test-case.errors';
+export {
+  type TestCaseEdit,
+  type TestCaseInput,
+  TestCaseService,
+  type TestCaseServiceDeps,
+  type TestResult,
+} from './test-case.service';
 export {
   BlankWorkItemTitleError,
   WorkItemNotFoundError,

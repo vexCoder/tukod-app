@@ -2,10 +2,14 @@ import type {AgentTool} from '@tukod/infra-agent';
 import {openDatabase, type Database} from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
 import {
+  MilestoneNotFoundError,
   QuestionNotFoundError,
   TagNotFoundError,
   TaskNotFoundError,
+  TestCaseNotFoundError,
   taskTools,
+  WorkflowNotFoundError,
+  WorkItemNotFoundError,
 } from '../src/index';
 import {servicesFor} from './services';
 
@@ -58,6 +62,10 @@ describe("a project's task tools", () => {
       'add_work_item',
       'update_work_item',
       'remove_work_item',
+      'start_work_items',
+      'add_test_case',
+      'update_test_case',
+      'remove_test_case',
     ]);
   });
 
@@ -75,7 +83,7 @@ describe("a project's task tools", () => {
   });
 
   it('plan a whole task, and give it back as text, numbered as it is referred to', async () => {
-    await db.columns.createColumns(projectId, ['Todo', 'Done']);
+    await services.workflowService.seedDefaultWorkflow();
     await call('create_task', {
       title: 'Sessions',
       goal: 'Talk to the agent',
@@ -124,6 +132,14 @@ describe("a project's task tools", () => {
     expect(await call('add_work_item', {task: 'TUK-1', title: 'Service'})).toBe(
       'Added W2.',
     );
+    expect(
+      await call('add_test_case', {
+        task: 'TUK-1',
+        item: 1,
+        text: 'Saving a used key',
+        expected: 'It replaces the fact',
+      }),
+    ).toBe('Added T1 to W1.');
     const {id} = await taskOf('TUK-1');
     await services.questionService.answerQuestion(id, 1, {options: [0]});
     await services.questionService.answerQuestion(id, 2, {
@@ -159,6 +175,7 @@ describe("a project's task tools", () => {
         '## Work items',
         '- W1: Schema (Todo) [M1, G1, Q1, db]',
         '  The tables',
+        '  T1: Saving a used key Expected: It replaces the fact [untested]',
         '- W2: Service (Todo)',
       ].join('\n'),
     );
@@ -215,6 +232,130 @@ describe("a project's task tools", () => {
     ).rejects.toStrictEqual(new QuestionNotFoundError(1));
   });
 
+  it('make a task on the saved workflow named, and refuse one not saved', async () => {
+    const {workflowService} = services;
+    await workflowService.createWorkflow('First');
+    const second = await workflowService.createWorkflow('Bug fix');
+    await workflowService.addColumn(second.id, {name: 'Triage'});
+
+    await call('create_task', {title: 'Crash', workflow: 'Bug fix'});
+    await call('create_task', {title: 'Sessions'});
+
+    const crash = await workflowService.getBoard((await taskOf('TUK-1')).id);
+    const sessions = await workflowService.getBoard((await taskOf('TUK-2')).id);
+    expect(crash?.workflow.name).toBe('Bug fix');
+    expect(crash?.columns.map(c => c.name)).toEqual(['Triage']);
+    expect(sessions?.workflow.name).toBe('First');
+    await expect(
+      call('create_task', {title: 'x', workflow: 'Nope'}),
+    ).rejects.toStrictEqual(new WorkflowNotFoundError('Nope'));
+    expect(await call('list_tasks', {})).toBe(
+      ['- TUK-1: Crash [planning]', '- TUK-2: Sessions [planning]'].join('\n'),
+    );
+  });
+
+  it("add, change and remove a work item's test cases", async () => {
+    await call('create_task', {title: 'Sessions'});
+    await call('add_work_item', {task: 'TUK-1', title: 'Schema'});
+    await call('add_test_case', {
+      task: 'TUK-1',
+      item: 1,
+      text: 'one',
+      expected: 'a',
+    });
+    await call('add_test_case', {
+      task: 'TUK-1',
+      item: 1,
+      text: 'two',
+      expected: 'b',
+    });
+
+    await call('update_test_case', {
+      task: 'TUK-1',
+      item: 1,
+      number: 2,
+      expected: 'c',
+    });
+    await call('remove_test_case', {task: 'TUK-1', item: 1, number: 1});
+
+    const {id} = await taskOf('TUK-1');
+    expect(
+      (await services.testCaseService.listTestCases(id, 1)).map(t => [
+        t.number,
+        t.text,
+        t.expected,
+      ]),
+    ).toEqual([[2, 'two', 'c']]);
+    await expect(
+      call('remove_test_case', {task: 'TUK-1', item: 1, number: 1}),
+    ).rejects.toStrictEqual(new TestCaseNotFoundError(1));
+    await expect(
+      call('add_test_case', {task: 'TUK-1', item: 2, text: 'x', expected: ''}),
+    ).rejects.toStrictEqual(new WorkItemNotFoundError(2));
+  });
+
+  it('start work items by number and by milestone, and leave the ones started', async () => {
+    const {workflowService} = services;
+    const simple = await workflowService.createWorkflow('Simple');
+    const todo = await workflowService.addColumn(simple.id, {
+      name: 'Todo',
+      category: 'unstarted',
+    });
+    const doing = await workflowService.addColumn(simple.id, {name: 'Doing'});
+    await workflowService.addTransition(simple.id, {
+      fromColumnId: todo.id,
+      toColumnId: doing.id,
+      name: 'Start',
+    });
+    await call('create_task', {title: 'Sessions'});
+    await call('add_milestone', {task: 'TUK-1', title: 'Backend'});
+    for (const title of ['Schema', 'Service', 'Tools', 'UI']) {
+      await call('add_work_item', {
+        task: 'TUK-1',
+        title,
+        ...(title !== 'UI' && title !== 'Schema' && {milestone: 1}),
+      });
+    }
+
+    expect(await call('start_work_items', {task: 'TUK-1', items: [1]})).toBe(
+      '- W1: started.',
+    );
+    expect(
+      await call('start_work_items', {task: 'TUK-1', items: [1], milestone: 1}),
+    ).toBe(
+      [
+        '- W1: not started. It is in "Doing" already.',
+        '- W2: started.',
+        '- W3: started.',
+      ].join('\n'),
+    );
+
+    const {id} = await taskOf('TUK-1');
+    const board = await workflowService.getBoard(id);
+    const nameOf = (columnId: string | null) =>
+      board?.columns.find(c => c.id === columnId)?.name;
+    expect(
+      (await services.workItemService.listWorkItems(id)).map(w => [
+        w.number,
+        nameOf(w.columnId),
+      ]),
+    ).toEqual([
+      [1, 'Doing'],
+      [2, 'Doing'],
+      [3, 'Doing'],
+      [4, 'Todo'],
+    ]);
+    expect(await call('start_work_items', {task: 'TUK-1'})).toBe(
+      'No work items were named.',
+    );
+    await expect(
+      call('start_work_items', {task: 'TUK-1', milestone: 2}),
+    ).rejects.toStrictEqual(new MilestoneNotFoundError(2));
+    await expect(
+      call('start_work_items', {task: 'TUK-1', items: [9]}),
+    ).rejects.toStrictEqual(new WorkItemNotFoundError(9));
+  });
+
   it("refuse a tag the project doesn't have", async () => {
     await call('create_task', {title: 'Sessions'});
 
@@ -245,6 +386,8 @@ describe("a project's task tools", () => {
         ['add_milestone', {title: 'x'}],
         ['add_goal', {text: 'x'}],
         ['add_work_item', {title: 'x'}],
+        ['start_work_items', {items: [1]}],
+        ['add_test_case', {item: 1, text: 'x', expected: 'y'}],
       ] as const) {
         await expect(call(name, {task: key, ...input})).rejects.toStrictEqual(
           new TaskNotFoundError(key),

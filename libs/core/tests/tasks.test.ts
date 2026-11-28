@@ -37,28 +37,46 @@ const statusOf = async (taskId: string) =>
   (await services.taskService.getTask(taskId))?.status;
 
 describe('a task', () => {
-  it('is planned with questions, milestones, goals and work items, and moves through the board', async () => {
+  it('is planned with questions, milestones, goals and work items, and moves along its board', async () => {
     const {
       taskService,
       questionService,
       milestoneService,
       goalService,
       workItemService,
-      columnService,
+      workflowService,
+      boardService,
     } = services;
-    // Until the column workflow seeds boards, a board's columns are added.
-    await db.columns.createColumns(projectId, [
-      'Todo',
-      'In progress',
-      'Review',
-      'Done',
-    ]);
+    const simple = await workflowService.createWorkflow('Simple');
+    const todo = await workflowService.addColumn(simple.id, {
+      name: 'Todo',
+      category: 'unstarted',
+    });
+    const doing = await workflowService.addColumn(simple.id, {name: 'Doing'});
+    const done = await workflowService.addColumn(simple.id, {
+      name: 'Done',
+      category: 'done',
+    });
+    await workflowService.addTransition(simple.id, {
+      fromColumnId: todo.id,
+      toColumnId: doing.id,
+      name: 'Start',
+    });
+    await workflowService.addTransition(simple.id, {
+      fromColumnId: doing.id,
+      toColumnId: done.id,
+      name: 'Finish',
+    });
     const task = await taskService.createTask(projectId, {
       title: 'Sessions',
       goal: 'Talk to the agent',
       scope: 'No UI',
     });
-    const [todo, doing, , done] = await columnService.listColumns(projectId);
+    const board = await workflowService.getBoard(task.id);
+    const column = (name: string) =>
+      board?.columns.find(c => c.name === name)?.id;
+    const way = (name: string) =>
+      board?.transitions.find(t => t.name === name)?.id as string;
     const question = await questionService.askQuestion(task.id, {
       text: 'Which tables?',
       options: [{label: 'facts'}, {label: 'tags'}, {label: 'tasks'}],
@@ -75,15 +93,19 @@ describe('a task', () => {
     await workItemService.addWorkItem(task.id, {title: 'Service'});
 
     expect(task).toMatchObject({key: 'TUK-1', status: 'planning'});
-    expect(schema).toMatchObject({number: 1, columnId: todo?.id});
+    expect(board?.workflow).toMatchObject({name: 'Simple', taskId: task.id});
+    expect(board?.columns.map(c => c.name)).toEqual(['Todo', 'Doing', 'Done']);
+    expect(column('Todo')).not.toBe(todo.id);
+    expect(schema).toMatchObject({number: 1, columnId: column('Todo')});
     expect(await statusOf(task.id)).toBe('planning');
 
     // A question it depends on doesn't hold it back.
-    await workItemService.moveWorkItem(task.id, 1, doing?.id as string);
+    await boardService.moveWorkItem(task.id, 1, way('Start'));
     expect(await statusOf(task.id)).toBe('in_progress');
 
-    await workItemService.moveWorkItem(task.id, 1, done?.id as string);
-    await workItemService.moveWorkItem(task.id, 2, done?.id as string);
+    await boardService.moveWorkItem(task.id, 1, way('Finish'));
+    await boardService.moveWorkItem(task.id, 2, way('Start'));
+    await boardService.moveWorkItem(task.id, 2, way('Finish'));
     expect(await statusOf(task.id)).toBe('done');
 
     await workItemService.approveWorkItem(task.id, 1);
@@ -112,19 +134,24 @@ describe('a task', () => {
         w.approvedAt,
       ]),
     ).toEqual([
-      [1, 'Schema', done?.id, now],
-      [2, 'Service', done?.id, now],
+      [1, 'Schema', column('Done'), now],
+      [2, 'Service', column('Done'), now],
     ]);
+    // The saved workflow is as it was.
+    expect(
+      (await workflowService.getWorkflow(simple.id)).columns.map(c => c.id),
+    ).toEqual([todo.id, doing.id, done.id]);
   });
 
-  it('keeps work items in no column while the board has none, and adds none itself', async () => {
-    const {taskService, workItemService, columnService} = services;
+  it('has no board, and its work items no column, while no workflow is saved', async () => {
+    const {taskService, workItemService, workflowService} = services;
     const task = await taskService.createTask(projectId, {title: 'Sessions'});
 
     const item = await workItemService.addWorkItem(task.id, {title: 'Schema'});
 
     expect(item.columnId).toBeNull();
-    expect(await columnService.listColumns(projectId)).toEqual([]);
+    expect(await workflowService.getBoard(task.id)).toBeNull();
+    expect(await workflowService.listWorkflows()).toEqual([]);
     expect(await statusOf(task.id)).toBe('planning');
   });
 

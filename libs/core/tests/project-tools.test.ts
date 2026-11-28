@@ -3,6 +3,7 @@ import {openDatabase, type Database} from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
 import {servicesFor} from './services';
 import {
+  boardTools,
   FactNotFoundError,
   projectTools,
   taskTools,
@@ -178,6 +179,7 @@ describe("a project's session options", () => {
     expect(options.tools?.map(t => t.name)).toEqual([
       ...tools.map(t => t.name),
       ...taskTools(services, projectId).map(t => t.name),
+      ...boardTools(services, projectId).map(t => t.name),
     ]);
     const ask = (kind: string) =>
       options.canUseTool?.({toolCall: {kind} as unknown as ToolCall});

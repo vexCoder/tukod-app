@@ -21,6 +21,7 @@ export {
   SessionNotFoundError,
 } from './session.errors';
 export {
+  type SessionScopes,
   SessionService,
   type SessionServiceDeps,
   type SessionState,

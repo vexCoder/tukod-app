@@ -7,19 +7,19 @@ import type {
   WorkItemRepository,
 } from '@tukod/infra-db';
 import {ProjectNotFoundError} from '../projects/project.errors';
-import type {ColumnService} from './column.service';
+import type {WorkflowService} from '../workflows/workflow.service';
 import {BlankTaskTitleError, TaskNotFoundError} from './task.errors';
 
 export interface TaskServiceDeps {
   projectRepository: ProjectRepository;
   taskRepository: TaskRepository;
   workItemRepository: WorkItemRepository;
-  columnService: ColumnService;
+  workflowService: WorkflowService;
 }
 
 /**
  * Where a task is. Only cancelled is saved; the rest follows from its work
- * items and the board's columns.
+ * items and the kinds of column on its board they are in.
  */
 export type TaskStatus =
   | 'planning'
@@ -44,37 +44,55 @@ export interface TaskInput {
   scope?: string;
 }
 
+export interface NewTaskInput extends TaskInput {
+  /**
+   * The saved workflow its board is copied from. Defaults to the first one
+   * saved; with none saved, the task has no board.
+   */
+  workflowId?: string;
+}
+
 export type TaskEdit = Partial<TaskInput>;
 
-/** A project's tasks: each one a dev plan, with its work items. */
+/**
+ * A project's tasks: each one a dev plan, with its work items on its own
+ * board.
+ */
 export class TaskService {
   private readonly projectRepository: ProjectRepository;
   private readonly taskRepository: TaskRepository;
   private readonly workItemRepository: WorkItemRepository;
-  private readonly columnService: ColumnService;
+  private readonly workflowService: WorkflowService;
 
   constructor({
     projectRepository,
     taskRepository,
     workItemRepository,
-    columnService,
+    workflowService,
   }: TaskServiceDeps) {
     this.projectRepository = projectRepository;
     this.taskRepository = taskRepository;
     this.workItemRepository = workItemRepository;
-    this.columnService = columnService;
+    this.workflowService = workflowService;
   }
 
-  async createTask(projectId: string, input: TaskInput): Promise<TaskState> {
+  /** Makes the task, and its board from the workflow it picks. */
+  async createTask(projectId: string, input: NewTaskInput): Promise<TaskState> {
     const title = taskTitle(input.title);
     const project = await this.projectRepository.getProject(projectId);
     if (project === null) throw new ProjectNotFoundError(projectId);
+    const workflow = await this.workflowService.workflowForNewTask(
+      input.workflowId,
+    );
     const task = await this.taskRepository.createTask({
       projectId,
       title,
       goal: input.goal?.trim() ?? '',
       scope: input.scope?.trim() ?? '',
     });
+    if (workflow !== null) {
+      await this.workflowService.makeBoard(task.id, workflow.id);
+    }
     return {...task, key: keyOf(project.key, task), status: 'planning'};
   }
 
@@ -139,7 +157,7 @@ export class TaskService {
     }
   }
 
-  /** Deletes it, with its questions, milestones, goals and work items. */
+  /** Deletes it, with its board, questions, milestones, goals and work items. */
   async removeTask(id: string): Promise<void> {
     if (!(await this.taskRepository.deleteTask(id))) {
       throw new TaskNotFoundError(id);
@@ -153,12 +171,12 @@ export class TaskService {
   ): Promise<TaskState[]> {
     const project = await this.projectRepository.getProject(projectId);
     if (project === null) throw new ProjectNotFoundError(projectId);
-    const columns = await this.columnService.listColumns(projectId);
     return Promise.all(
       tasks.map(async task => {
         const items = await this.workItemRepository.listWorkItemsByTask(
           task.id,
         );
+        const columns = await this.workflowService.listBoardColumns(task.id);
         return {
           ...task,
           key: keyOf(project.key, task),
@@ -181,9 +199,9 @@ function taskTitle(title: string): string {
 
 /**
  * Cancelled if it was dropped. Otherwise: approved once every work item is,
- * done once every one is in the last column, planning while none has left the
- * first, and in progress in between. A task with no work items, or on a board
- * with no columns, is planning. A work item in no column hasn't started.
+ * done once every one is in a done column, in progress once any is in a
+ * started or done column, and planning before that. A task with no work
+ * items is planning, and so is a work item in no column.
  */
 function statusOf(
   task: TaskRecord,
@@ -193,12 +211,11 @@ function statusOf(
   if (task.cancelledAt !== null) return 'cancelled';
   if (items.length === 0) return 'planning';
   if (items.every(item => item.approvedAt !== null)) return 'approved';
-  const first = columns[0]?.id;
-  const last = columns.at(-1)?.id;
-  if (last !== undefined && items.every(item => item.columnId === last)) {
-    return 'done';
-  }
+  const category = new Map(columns.map(c => [c.id, c.category]));
+  const categoryOf = (item: WorkItemRecord) =>
+    item.columnId === null ? 'unstarted' : category.get(item.columnId);
+  if (items.every(item => categoryOf(item) === 'done')) return 'done';
   const started = (item: WorkItemRecord) =>
-    item.columnId !== null && item.columnId !== first;
+    categoryOf(item) === 'started' || categoryOf(item) === 'done';
   return items.some(started) ? 'in_progress' : 'planning';
 }

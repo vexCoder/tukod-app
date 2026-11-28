@@ -21,14 +21,16 @@ import {
 import type {FactService} from './fact.service';
 import {ProjectService} from './project.service';
 import type {TagService} from './tag.service';
+import type {BoardService} from '../boards/board.service';
 import type {
-  ColumnService,
   GoalService,
   MilestoneService,
   QuestionService,
   TaskService,
+  TestCaseService,
   WorkItemService,
 } from '../tasks';
+import type {WorkflowService} from '../workflows/workflow.service';
 
 const now = new Date(Date.UTC(2026, 10, 28, 10, 0));
 
@@ -81,7 +83,7 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
   };
   // ProjectService only uses these methods, so only those are mocked.
   const service = new ProjectService({
-    git,
+    git: git as unknown as Git,
     projectRepository: projectRepository as unknown as ProjectRepository,
     factService: factService as unknown as FactService,
     tagService: tagService as unknown as TagService,
@@ -91,7 +93,9 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     milestoneService: {} as MilestoneService,
     goalService: {} as GoalService,
     workItemService: {} as WorkItemService,
-    columnService: {} as ColumnService,
+    workflowService: {} as WorkflowService,
+    testCaseService: {} as TestCaseService,
+    boardService: {} as BoardService,
   });
 
   /** Makes git see a repo at `root`, with these branches. */
@@ -563,6 +567,13 @@ describe('sessionOptions', () => {
       'add_work_item',
       'update_work_item',
       'remove_work_item',
+      'start_work_items',
+      'add_test_case',
+      'update_test_case',
+      'remove_test_case',
+      'get_board',
+      'move_work_item',
+      'comment_on_work_item',
     ]);
   });
 

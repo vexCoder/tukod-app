@@ -11,7 +11,7 @@ import type {
   SessionRepository,
 } from '@tukod/infra-db';
 import {describe, expect, it, vi} from 'vite-plus/test';
-import {ProjectNotFoundError, type ProjectService} from '../projects';
+import {ProjectNotFoundError} from '../projects/project.errors';
 import type {AgentHost, AgentRun} from './agent-host';
 import {LiveSession, type SessionUpdate} from './live-session';
 import {
@@ -19,6 +19,7 @@ import {
   PermissionRequestNotFoundError,
   SessionNotFoundError,
 } from './session.errors';
+import type {SessionScopes} from './session.service';
 
 /** What the project's sessionOptions gives: reads are allowed, nothing else. */
 const options: SessionOptions = {
@@ -37,6 +38,7 @@ const session = (
 ): SessionRecord => ({
   id,
   projectId: 'p1',
+  workItemId: null,
   agent: 'fake',
   agentSessionId,
   createdAt: new Date(0),
@@ -90,13 +92,14 @@ function setup(
 ) {
   const sessions = [...stored];
   const events: SessionEventRecord[] = [];
-  const projectService = {
+  // Like the real scopes: p1's sessions start with its options.
+  const sessionScopes = {
     sessionOptions: vi
-      .fn<ProjectService['sessionOptions']>()
-      .mockImplementation(id =>
-        id === 'p1'
+      .fn<SessionScopes['sessionOptions']>()
+      .mockImplementation(record =>
+        record.projectId === 'p1'
           ? Promise.resolve(sessionOptions)
-          : Promise.reject(new ProjectNotFoundError(id)),
+          : Promise.reject(new ProjectNotFoundError(record.projectId)),
       ),
   };
   const sessionRepository = {
@@ -136,13 +139,13 @@ function setup(
   // LiveSession only uses these methods, so only those are mocked.
   const live = new LiveSession('s1', {
     agentHost: host,
-    projectService: projectService as unknown as ProjectService,
+    sessionScopes,
     sessionRepository: sessionRepository as unknown as SessionRepository,
     sessionEventRepository,
   });
   /** The types of the saved events, in order. */
   const log = () => events.map(e => e.type);
-  return {live, run, sessionRepository, projectService, events, agent, log};
+  return {live, run, sessionRepository, sessionScopes, events, agent, log};
 }
 
 /** Everything a watcher hears, short enough to compare. */
@@ -161,12 +164,12 @@ function hear(live: LiveSession, afterSeq?: number) {
 }
 
 describe('send', () => {
-  it("starts a new agent session with the project's options, and keeps the agent's id", async () => {
-    const {live, sessionRepository, projectService, agent} = setup();
+  it("starts a new agent session with its scope's options, and keeps the agent's id", async () => {
+    const {live, sessionRepository, sessionScopes, agent} = setup();
 
     expect(await live.send('hello')).toBe('end_turn');
 
-    expect(projectService.sessionOptions).toHaveBeenCalledWith('p1');
+    expect(sessionScopes.sessionOptions).toHaveBeenCalledWith(session());
     expect(agent.started).toEqual([{how: 'new', id: 'acp-1', options}]);
     expect(sessionRepository.updateSession).toHaveBeenCalledWith('s1', {
       agentSessionId: 'acp-1',
@@ -611,6 +614,57 @@ describe('watch', () => {
     await live.send('two');
 
     expect(heard).toHaveLength(count);
+  });
+});
+
+describe('log', () => {
+  it("saves tukod's own event, and watchers hear it in order with the agent's", async () => {
+    const {live, log} = setup();
+    const {heard} = hear(live);
+
+    await live.send('hello');
+    const event = await live.log('moved', {to: 'Review'});
+
+    expect(event).toMatchObject({seq: 4, type: 'moved', data: {to: 'Review'}});
+    expect(log()).toEqual(['prompt', 'message', 'stop', 'moved']);
+    await vi.waitFor(() => expect(heard.at(-1)).toBe('event 4 moved'));
+  });
+});
+
+describe('afterTurn', () => {
+  it('resolves once the turn running now has ended', async () => {
+    const {live, agent} = setup();
+    const turn = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    let over = false;
+
+    const waiting = live.afterTurn().then(() => {
+      over = true;
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(over).toBe(false);
+    agent.sessions[0]?.finish();
+    await waiting;
+
+    expect(await turn).toBe('end_turn');
+    expect(over).toBe(true);
+  });
+
+  it('resolves when the turn fails, too', async () => {
+    const {live} = setup();
+    const turn = live.send('fail').catch(() => 'failed');
+
+    await live.afterTurn();
+
+    expect(await turn).toBe('failed');
+  });
+
+  it('resolves at once when no turn is running', async () => {
+    const {live} = setup();
+
+    await live.afterTurn();
+
+    expect(live.status.status).toBe('idle');
   });
 });
 

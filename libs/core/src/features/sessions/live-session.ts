@@ -13,8 +13,8 @@ import type {
   SessionRecord,
   SessionRepository,
 } from '@tukod/infra-db';
-import type {ProjectService} from '../projects';
 import type {AgentHost, AgentRun} from './agent-host';
+import type {SessionScopes} from './session.service';
 import {
   PermissionRequestNotFoundError,
   SessionNotFoundError,
@@ -22,7 +22,7 @@ import {
 
 export interface LiveSessionDeps {
   agentHost: AgentHost<LiveSession>;
-  projectService: ProjectService;
+  sessionScopes: SessionScopes;
   sessionRepository: SessionRepository;
   sessionEventRepository: SessionEventRepository;
 }
@@ -84,7 +84,7 @@ interface Queued {
  */
 export class LiveSession {
   private readonly agentHost: AgentHost<LiveSession>;
-  private readonly projectService: ProjectService;
+  private readonly sessionScopes: SessionScopes;
   private readonly sessionRepository: SessionRepository;
   private readonly sessionEventRepository: SessionEventRepository;
 
@@ -99,6 +99,8 @@ export class LiveSession {
     (decision: PermissionDecision) => void
   >();
   private readonly watchers = new Set<Watcher>();
+  /** Who is waiting for the turn running now to end. */
+  private readonly turnEnds: Array<() => void> = [];
   /** The message or thought streaming in now, as far as watchers have heard. */
   private draft: TextChunk | null = null;
   /** The status watchers heard last. */
@@ -113,13 +115,13 @@ export class LiveSession {
     readonly sessionId: string,
     {
       agentHost,
-      projectService,
+      sessionScopes,
       sessionRepository,
       sessionEventRepository,
     }: LiveSessionDeps,
   ) {
     this.agentHost = agentHost;
-    this.projectService = projectService;
+    this.sessionScopes = sessionScopes;
     this.sessionRepository = sessionRepository;
     this.sessionEventRepository = sessionEventRepository;
   }
@@ -200,6 +202,23 @@ export class LiveSession {
     };
   }
 
+  /**
+   * Saves an event of tukod's own to the log, like a work item moving, in
+   * order with the agent's. Watchers hear it like any other.
+   */
+  log(type: string, data: unknown): Promise<SessionEventRecord> {
+    return this.save({type, at: new Date(), data});
+  }
+
+  /**
+   * Resolves once the turn running now has ended, however it ended; at once
+   * if no turn is running.
+   */
+  afterTurn(): Promise<void> {
+    if (!this.turnRunning) return Promise.resolve();
+    return new Promise(resolve => this.turnEnds.push(resolve));
+  }
+
   /** The app is closing: queued prompts resolve `cancelled`, and no failure is logged. */
   close(): void {
     this.closing = true;
@@ -222,6 +241,7 @@ export class LiveSession {
       } catch (error) {
         next.reject(error);
       }
+      for (const end of this.turnEnds.splice(0)) end();
     }
     this.turnRunning = false;
     this.publishStatus();
@@ -250,7 +270,7 @@ export class LiveSession {
       // Nobody can answer what the gone program asked.
       if (run.hasExited) this.dropAsks();
       if (!this.closing) {
-        this.save({
+        void this.save({
           type: 'failed',
           at: new Date(),
           data: failureOf(error, run),
@@ -272,7 +292,7 @@ export class LiveSession {
 
   private async open(record: SessionRecord, run: AgentRun): Promise<Session> {
     const agent = await run.agent;
-    const options = await this.projectService.sessionOptions(record.projectId);
+    const options = await this.sessionScopes.sessionOptions(record);
     const scoped = {
       ...options,
       canUseTool:
@@ -286,7 +306,7 @@ export class LiveSession {
         session = await agent.resumeSession(record.agentSessionId, scoped);
       } catch (error) {
         // The agent no longer has it, so it starts over. The log says so.
-        this.save({
+        void this.save({
           type: 'resume_failed',
           at: new Date(),
           data: {
@@ -302,7 +322,7 @@ export class LiveSession {
       });
     }
 
-    session.onEvent(event => this.save(event));
+    session.onEvent(event => void this.save(event));
     session.onChunk(chunk => this.publishText(chunk));
     if (!run.hasExited && !this.closing) this.conversation = {session, run};
     return session;
@@ -312,7 +332,7 @@ export class LiveSession {
   private ask({toolCall}: PermissionRequest): Promise<PermissionDecision> {
     return new Promise(answer => {
       this.asks.set(toolCall.id, answer);
-      this.save({
+      void this.save({
         type: 'permission_asked',
         at: new Date(),
         data: {toolCallId: toolCall.id, toolCall},
@@ -365,19 +385,29 @@ export class LiveSession {
     });
   }
 
+  /** Resolves with the event once it is saved and watchers have heard it. */
   private save(
     event: SessionEvent | {type: string; at: Date; data: unknown},
-  ): void {
-    this.inOrder(async () => {
-      const record = await this.sessionEventRepository.createEvent({
-        sessionId: this.sessionId,
-        createdAt: event.at,
-        type: event.type,
-        data: event.data,
+  ): Promise<SessionEventRecord> {
+    return new Promise((resolve, reject) => {
+      this.inOrder(async () => {
+        try {
+          const record = await this.sessionEventRepository.createEvent({
+            sessionId: this.sessionId,
+            createdAt: event.at,
+            type: event.type,
+            data: event.data,
+          });
+          // The streamed text is done once it is saved whole, or its turn
+          // is over.
+          if (DRAFT_ENDS.has(record.type)) this.draft = null;
+          this.tell({type: 'event', event: record});
+          resolve(record);
+        } catch (error) {
+          // What comes after it still runs.
+          reject(error);
+        }
       });
-      // The streamed text is done once it is saved whole, or its turn is over.
-      if (DRAFT_ENDS.has(record.type)) this.draft = null;
-      this.tell({type: 'event', event: record});
     });
   }
 

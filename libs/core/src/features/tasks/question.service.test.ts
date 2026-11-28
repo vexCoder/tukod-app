@@ -28,6 +28,8 @@ const task: TaskRecord = {
   goal: '',
   scope: '',
   cancelledAt: null,
+  branch: null,
+  worktreePath: null,
   ...stamped,
 };
 

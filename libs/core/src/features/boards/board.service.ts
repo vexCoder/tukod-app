@@ -1,0 +1,512 @@
+import type {
+  ColumnRecord,
+  TaskRepository,
+  TransitionRecord,
+  WorkflowAction,
+  WorkItemRecord,
+  WorkItemRepository,
+} from '@tukod/infra-db';
+import type {SessionService, SessionState} from '../sessions/session.service';
+import {TaskNotFoundError} from '../tasks/task.errors';
+import {WorkItemNotFoundError} from '../tasks/work-item.errors';
+import {
+  NoBoardError,
+  TransitionNotFoundError,
+} from '../workflows/workflow.errors';
+import type {Workflow, WorkflowService} from '../workflows/workflow.service';
+import type {ActionService, CheckRun} from './action.service';
+import {
+  BlankCommentError,
+  FormRequiredError,
+  NoMoveThereError,
+  NotAWorkItemSessionError,
+  NotInColumnError,
+  NotManualTransitionError,
+} from './board.errors';
+import type {Locks} from './locks';
+
+export interface BoardServiceDeps {
+  taskRepository: TaskRepository;
+  workItemRepository: WorkItemRepository;
+  workflowService: WorkflowService;
+  actionService: ActionService;
+  sessionService: SessionService;
+  locks: Locks;
+}
+
+/** Who moved a work item: the person, its agent finishing, or the board itself. */
+export type Mover = 'person' | 'agent' | 'auto';
+
+/** An action that failed, and why. */
+export interface ActionFailure {
+  action: WorkflowAction['type'];
+  message: string;
+  /** The check, if the action ran one. */
+  check?: CheckRun;
+}
+
+export interface MoveResult {
+  /** Whether it went along the transition. */
+  moved: boolean;
+  /** The column it is in now. */
+  columnId: string | null;
+  /**
+   * What refused the move, if it didn't move; or what failed once it had,
+   * which stops the actions after it.
+   */
+  failure: ActionFailure | null;
+}
+
+export interface StartResult {
+  number: number;
+  started: boolean;
+  /** Why it didn't start, or what failed once it had. */
+  reason: string | null;
+}
+
+export interface FinishResult {
+  /** The column it moves to once the agent's turn ends. `null` if it stays. */
+  next: string | null;
+  /** The check that refused the move, if one did. */
+  failure: ActionFailure | null;
+  /** The checks that ran, in order. */
+  checks: CheckRun[];
+}
+
+/** How many `auto` transitions one move can follow, one after another. */
+const MOST_AUTO_MOVES = 10;
+
+/**
+ * Moves work items along their task's board. A move goes along a transition:
+ * its `before` actions are checks, and the column's `onLeave` actions run
+ * next; if any fails, the work item stays. Then it moves, and the
+ * transition's `after` actions and the new column's `onEnter` actions run,
+ * the first failure stopping the rest. A work item entering an agent column
+ * gets that column's prompt, in the column's session. From there, an `auto`
+ * transition is followed at once.
+ *
+ * What happens is logged in the work item's first session, so it reads as one
+ * story with what its agents did.
+ */
+export class BoardService {
+  private readonly taskRepository: TaskRepository;
+  private readonly workItemRepository: WorkItemRepository;
+  private readonly workflowService: WorkflowService;
+  private readonly actionService: ActionService;
+  private readonly sessionService: SessionService;
+  private readonly locks: Locks;
+
+  constructor({
+    taskRepository,
+    workItemRepository,
+    workflowService,
+    actionService,
+    sessionService,
+    locks,
+  }: BoardServiceDeps) {
+    this.taskRepository = taskRepository;
+    this.workItemRepository = workItemRepository;
+    this.workflowService = workflowService;
+    this.actionService = actionService;
+    this.sessionService = sessionService;
+    this.locks = locks;
+  }
+
+  /**
+   * The person moves a work item along a manual transition out of its column.
+   * A transition with a form needs it filled in.
+   */
+  async moveWorkItem(
+    taskId: string,
+    number: number,
+    transitionId: string,
+    form?: string,
+  ): Promise<MoveResult> {
+    const item = await this.item(taskId, number);
+    const board = await this.board(taskId);
+    const transition = board.transitions.find(t => t.id === transitionId);
+    if (!transition) throw new TransitionNotFoundError(transitionId);
+    if (transition.trigger !== 'manual') {
+      throw new NotManualTransitionError(transition.name);
+    }
+    if (transition.formLabel !== null && !form?.trim()) {
+      throw new FormRequiredError(transition.formLabel);
+    }
+    return this.locks.run(item.id, () =>
+      this.follow(item.id, transition.id, 'person', {form: form?.trim()}),
+    );
+  }
+
+  /**
+   * The person moves a work item to the column with this name, along the
+   * manual transition that leads there from its column. When none does, it is
+   * refused, saying where the work item can go instead.
+   */
+  async moveWorkItemTo(
+    taskId: string,
+    number: number,
+    to: string,
+    form?: string,
+  ): Promise<MoveResult> {
+    const item = await this.item(taskId, number);
+    const board = await this.board(taskId);
+    const from = board.columns.find(c => c.id === item.columnId);
+    const ways = board.transitions.filter(
+      t => t.fromColumnId === from?.id && t.trigger === 'manual',
+    );
+    const name = to.trim();
+    const way = ways.find(
+      t =>
+        this.column(board, t.toColumnId).name.toLowerCase() ===
+        name.toLowerCase(),
+    );
+    if (!way) {
+      throw new NoMoveThereError(
+        number,
+        from?.name ?? null,
+        name,
+        ways.map(t => moveText(board, t)),
+      );
+    }
+    return this.moveWorkItem(taskId, number, way.id, form);
+  }
+
+  /**
+   * Starts the work items that haven't started yet, each along the manual
+   * transition out of its column that leads to a started column. They are
+   * started one after another, and their agents then work at once.
+   */
+  async startWorkItems(
+    taskId: string,
+    numbers: number[],
+  ): Promise<StartResult[]> {
+    const items = [];
+    for (const number of new Set(numbers)) {
+      items.push(await this.item(taskId, number));
+    }
+    const board = await this.board(taskId);
+    const results: StartResult[] = [];
+    for (const item of items) {
+      results.push(await this.start(item, board));
+    }
+    return results;
+  }
+
+  /**
+   * The work item's agent says it is done, with a note of what it did. The
+   * checks of the `agent_finished` transition out of its column run now, so
+   * the agent hears how they went; if they pass, the work item moves along it
+   * once the agent's turn ends.
+   */
+  async finishWorkItem(
+    sessionId: string,
+    outcome: string,
+  ): Promise<FinishResult> {
+    const session = await this.sessionService.getSession(sessionId);
+    const itemId = session.workItemId;
+    if (itemId === null) throw new NotAWorkItemSessionError(sessionId);
+    return this.locks.run(itemId, async () => {
+      const item = await this.itemById(itemId);
+      const note = outcome.trim();
+      await this.workItemRepository.updateWorkItem(item.id, {outcome: note});
+      await this.sessionService.log(sessionId, 'finished', {outcome: note});
+      const board = await this.workflowService.getBoard(item.taskId);
+      const transition = board?.transitions.find(
+        t => t.fromColumnId === item.columnId && t.trigger === 'agent_finished',
+      );
+      if (!board || !transition) return {next: null, failure: null, checks: []};
+
+      const story = await this.storySession(item);
+      const checks: CheckRun[] = [];
+      const failure = await this.runActions(transition.before, item, {
+        story,
+        checks,
+      });
+      if (failure) {
+        await this.refused(story, transition, failure);
+        return {next: null, failure, checks};
+      }
+      void this.sessionService
+        .afterTurn(sessionId)
+        .then(() =>
+          this.locks.run(item.id, () =>
+            this.follow(item.id, transition.id, 'agent', {checked: true}),
+          ),
+        )
+        .catch((error: unknown) =>
+          this.sessionService.log(story, 'move_failed', {
+            transition: transition.name,
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        )
+        .catch(() => {});
+      const to = board.columns.find(c => c.id === transition.toColumnId);
+      return {next: to?.name ?? null, failure: null, checks};
+    });
+  }
+
+  /**
+   * The person comments on a work item: it goes to the session its agent
+   * works in now, and stops the turn it is on. Resolves with that session.
+   */
+  async commentOnWorkItem(
+    taskId: string,
+    number: number,
+    text: string,
+  ): Promise<SessionState> {
+    const said = text.trim();
+    if (said === '') throw new BlankCommentError();
+    const item = await this.item(taskId, number);
+    const sessions = await this.sessionService.listWorkItemSessions(item.id);
+    const session = sessions.at(-1) ?? (await this.newSession(item));
+    this.prompt(session.id, said, 'interrupt');
+    return session;
+  }
+
+  private async start(
+    item: WorkItemRecord,
+    {columns, transitions}: Workflow,
+  ): Promise<StartResult> {
+    const result = (reason: string | null, started = false) => ({
+      number: item.number,
+      started,
+      reason,
+    });
+    const column = columns.find(c => c.id === item.columnId);
+    if (!column) return result('It is in no column.');
+    if (column.category !== 'unstarted') {
+      return result(`It is in "${column.name}" already.`);
+    }
+    const ways = transitions.filter(
+      t => t.fromColumnId === column.id && t.trigger === 'manual',
+    );
+    const leadsToStarted = (t: TransitionRecord) =>
+      columns.find(c => c.id === t.toColumnId)?.category === 'started';
+    const way = ways.find(leadsToStarted) ?? ways[0];
+    if (!way) {
+      return result(
+        `No transition the person can take leads out of "${column.name}".`,
+      );
+    }
+    if (way.formLabel !== null) {
+      return result(`"${way.name}" needs "${way.formLabel}" filled in.`);
+    }
+    const moved = await this.locks.run(item.id, () =>
+      this.follow(item.id, way.id, 'person', {}),
+    );
+    return result(moved.failure?.message ?? null, moved.moved);
+  }
+
+  /**
+   * Moves the work item along the transition, as the class says. `checked`
+   * skips the transition's checks, which have just passed.
+   */
+  private async follow(
+    itemId: string,
+    transitionId: string,
+    by: Mover,
+    {form, checked = false}: {form?: string; checked?: boolean},
+    autoMoves = 0,
+  ): Promise<MoveResult> {
+    const item = await this.itemById(itemId);
+    const board = await this.board(item.taskId);
+    const transition = board.transitions.find(t => t.id === transitionId);
+    if (!transition) throw new TransitionNotFoundError(transitionId);
+    if (item.columnId !== transition.fromColumnId) {
+      throw new NotInColumnError(item.number, transition.name);
+    }
+    const from = this.column(board, transition.fromColumnId);
+    const to = this.column(board, transition.toColumnId);
+    const story = await this.storySession(item);
+
+    const leaving = [...(checked ? [] : transition.before), ...from.onLeave];
+    const refusal = await this.runActions(leaving, item, {story});
+    if (refusal) {
+      await this.refused(story, transition, refusal);
+      return {moved: false, columnId: from.id, failure: refusal};
+    }
+
+    await this.workItemRepository.updateWorkItem(item.id, {columnId: to.id});
+    await this.sessionService.log(story, 'moved', {
+      transition: transition.name,
+      from: from.name,
+      to: to.name,
+      by,
+    });
+    // The new column's session, made now so prompts sent on the way in reach
+    // it.
+    const agent =
+      to.kind === 'agent' ? await this.columnSession(item, to) : null;
+    const failure = await this.runActions(
+      [...transition.after, ...to.onEnter],
+      item,
+      {story, agent: agent?.id},
+    );
+    if (failure) {
+      await this.sessionService.log(story, 'action_failed', {
+        transition: transition.name,
+        ...failure,
+      });
+      return {moved: true, columnId: to.id, failure};
+    }
+    if (agent) {
+      this.prompt(agent.id, promptFor(item, to, transition, form));
+    }
+
+    const auto = board.transitions.find(
+      t => t.fromColumnId === to.id && t.trigger === 'auto',
+    );
+    if (auto && autoMoves < MOST_AUTO_MOVES) {
+      const next = await this.follow(
+        item.id,
+        auto.id,
+        'auto',
+        {},
+        autoMoves + 1,
+      );
+      if (next.moved) return next;
+    }
+    return {moved: true, columnId: to.id, failure: null};
+  }
+
+  /**
+   * Runs the actions in order, and stops at the first that fails. Prompts go
+   * to `agent`'s session, or else the one the work item's agent is in now.
+   */
+  private async runActions(
+    actions: WorkflowAction[],
+    item: WorkItemRecord,
+    {
+      story,
+      agent,
+      checks,
+    }: {story: string; agent?: string; checks?: CheckRun[]},
+  ): Promise<ActionFailure | null> {
+    for (const action of actions) {
+      if (action.type === 'send_prompt') {
+        const sessions = await this.sessionService.listWorkItemSessions(
+          item.id,
+        );
+        this.prompt(agent ?? sessions.at(-1)?.id ?? story, action.text);
+        continue;
+      }
+      const result = await this.actionService.run(action, item.id);
+      if (result.check) {
+        checks?.push(result.check);
+        await this.sessionService.log(story, 'check_ran', result.check);
+      }
+      if (!result.ok) {
+        return {
+          action: action.type,
+          message: result.message,
+          ...(result.check && {check: result.check}),
+        };
+      }
+    }
+    return null;
+  }
+
+  private async refused(
+    story: string,
+    transition: TransitionRecord,
+    failure: ActionFailure,
+  ): Promise<void> {
+    await this.sessionService.log(story, 'move_refused', {
+      transition: transition.name,
+      action: failure.action,
+      message: failure.message,
+    });
+  }
+
+  /**
+   * The session a column's agent works in: a new one if the column says so,
+   * or else the work item's first.
+   */
+  private async columnSession(
+    item: WorkItemRecord,
+    column: ColumnRecord,
+  ): Promise<SessionState> {
+    if (!column.freshSession) {
+      const [first] = await this.sessionService.listWorkItemSessions(item.id);
+      if (first) return first;
+    }
+    return this.newSession(item);
+  }
+
+  /** The work item's first session, where its story is logged. */
+  private async storySession(item: WorkItemRecord): Promise<string> {
+    const [first] = await this.sessionService.listWorkItemSessions(item.id);
+    return (first ?? (await this.newSession(item))).id;
+  }
+
+  private async newSession(item: WorkItemRecord): Promise<SessionState> {
+    const task = await this.taskRepository.getTask(item.taskId);
+    if (task === null) throw new TaskNotFoundError(item.taskId);
+    return this.sessionService.createWorkItemSession(task.projectId, item.id);
+  }
+
+  /** Sends without waiting: how the turn goes is in the session's log. */
+  private prompt(
+    sessionId: string,
+    text: string,
+    whenBusy: 'queue' | 'interrupt' = 'queue',
+  ): void {
+    this.sessionService.send(sessionId, text, {whenBusy}).catch(() => {});
+  }
+
+  private async board(taskId: string): Promise<Workflow> {
+    const board = await this.workflowService.getBoard(taskId);
+    if (board === null) throw new NoBoardError(taskId);
+    return board;
+  }
+
+  private column(board: Workflow, id: string): ColumnRecord {
+    const column = board.columns.find(c => c.id === id);
+    // A transition's columns are on its board, by its foreign keys.
+    if (!column) throw new Error(`The board has no column "${id}".`);
+    return column;
+  }
+
+  private async item(taskId: string, number: number): Promise<WorkItemRecord> {
+    const item = await this.workItemRepository.getWorkItemByNumber(
+      taskId,
+      number,
+    );
+    if (item === null) throw new WorkItemNotFoundError(number);
+    return item;
+  }
+
+  private async itemById(id: string): Promise<WorkItemRecord> {
+    const item = await this.workItemRepository.getWorkItem(id);
+    // It was there a moment ago; it was deleted since.
+    if (item === null) throw new Error('The work item is gone.');
+    return item;
+  }
+}
+
+/**
+ * Where a transition the person takes leads, and what it is called, like
+ * `"In progress" (Changes requested, needs "What to fix")`.
+ */
+function moveText(board: Workflow, transition: TransitionRecord): string {
+  const to = board.columns.find(c => c.id === transition.toColumnId);
+  const form = transition.formLabel ? `, needs "${transition.formLabel}"` : '';
+  return `"${to?.name ?? ''}" (${transition.name}${form})`;
+}
+
+/** What a column's agent is told when a work item comes in. */
+function promptFor(
+  item: WorkItemRecord,
+  column: ColumnRecord,
+  transition: TransitionRecord,
+  form: string | undefined,
+): string {
+  return [
+    `W${item.number} has come into "${column.name}".`,
+    column.prompt,
+    transition.prompt,
+    form ? `${transition.formLabel ?? 'Note'}: ${form}` : '',
+  ]
+    .filter(part => part.trim() !== '')
+    .join('\n\n');
+}

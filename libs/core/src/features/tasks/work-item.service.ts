@@ -10,8 +10,7 @@ import type {
   WorkItemRepository,
 } from '@tukod/infra-db';
 import {TagNotFoundError} from '../projects/tag.errors';
-import {ColumnNotFoundError} from './column.errors';
-import type {ColumnService} from './column.service';
+import type {WorkflowService} from '../workflows/workflow.service';
 import {GoalNotFoundError} from './goal.errors';
 import {MilestoneNotFoundError} from './milestone.errors';
 import {QuestionNotFoundError} from './question.errors';
@@ -24,7 +23,7 @@ import {
 export interface WorkItemServiceDeps {
   taskRepository: TaskRepository;
   workItemRepository: WorkItemRepository;
-  columnService: ColumnService;
+  workflowService: WorkflowService;
   milestoneRepository: MilestoneRepository;
   goalRepository: GoalRepository;
   questionRepository: QuestionRepository;
@@ -49,13 +48,14 @@ export type WorkItemEdit = Partial<WorkItemInput>;
 
 /**
  * A task's work items, numbered W1, W2, … in the order they are done. Each one
- * is on the project's board: it starts in the first column, and is done in the
- * last. Questions it waits on are links only; they don't hold it back.
+ * is on its task's board, where it starts in the first column that isn't
+ * started; BoardService moves it along the board's transitions. Questions it
+ * waits on are links only; they don't hold it back.
  */
 export class WorkItemService {
   private readonly taskRepository: TaskRepository;
   private readonly workItemRepository: WorkItemRepository;
-  private readonly columnService: ColumnService;
+  private readonly workflowService: WorkflowService;
   private readonly milestoneRepository: MilestoneRepository;
   private readonly goalRepository: GoalRepository;
   private readonly questionRepository: QuestionRepository;
@@ -64,7 +64,7 @@ export class WorkItemService {
   constructor({
     taskRepository,
     workItemRepository,
-    columnService,
+    workflowService,
     milestoneRepository,
     goalRepository,
     questionRepository,
@@ -72,7 +72,7 @@ export class WorkItemService {
   }: WorkItemServiceDeps) {
     this.taskRepository = taskRepository;
     this.workItemRepository = workItemRepository;
-    this.columnService = columnService;
+    this.workflowService = workflowService;
     this.milestoneRepository = milestoneRepository;
     this.goalRepository = goalRepository;
     this.questionRepository = questionRepository;
@@ -85,8 +85,9 @@ export class WorkItemService {
   }
 
   /**
-   * Adds it after the task's last work item, in the board's first column. It
-   * is in no column while the board has none.
+   * Adds it after the task's last work item, in the board's first column that
+   * isn't started, or its first column if all are. It is in no column when
+   * the task has no board, or the board no columns.
    */
   async addWorkItem(
     taskId: string,
@@ -94,7 +95,9 @@ export class WorkItemService {
   ): Promise<WorkItemRecord> {
     const title = itemTitle(input.title);
     const task = await this.task(taskId);
-    const [first] = await this.columnService.listColumns(task.projectId);
+    const columns = await this.workflowService.listBoardColumns(taskId);
+    const first =
+      columns.find(column => column.category === 'unstarted') ?? columns[0];
     const links = await this.links(task, input);
     return this.workItemRepository.createWorkItem({
       taskId,
@@ -123,21 +126,6 @@ export class WorkItemService {
       ...(await this.links(task, edit)),
     };
     await this.workItemRepository.updateWorkItem(item.id, changes);
-  }
-
-  /** Puts it in another column of the project's board. */
-  async moveWorkItem(
-    taskId: string,
-    number: number,
-    columnId: string,
-  ): Promise<void> {
-    const task = await this.task(taskId);
-    const item = await this.item(taskId, number);
-    const columns = await this.columnService.listColumns(task.projectId);
-    if (!columns.some(column => column.id === columnId)) {
-      throw new ColumnNotFoundError(columnId);
-    }
-    await this.workItemRepository.updateWorkItem(item.id, {columnId});
   }
 
   /** Approving it again keeps when it was first approved. */

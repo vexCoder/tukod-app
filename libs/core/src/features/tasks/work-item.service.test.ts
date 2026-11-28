@@ -1,4 +1,5 @@
 import type {
+  ColumnCategory,
   ColumnRecord,
   GoalRecord,
   GoalRepository,
@@ -15,8 +16,7 @@ import type {
 } from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {TagNotFoundError} from '../projects/tag.errors';
-import {ColumnNotFoundError} from './column.errors';
-import type {ColumnService} from './column.service';
+import type {WorkflowService} from '../workflows/workflow.service';
 import {GoalNotFoundError} from './goal.errors';
 import {MilestoneNotFoundError} from './milestone.errors';
 import {QuestionNotFoundError} from './question.errors';
@@ -38,16 +38,39 @@ const task: TaskRecord = {
   goal: '',
   scope: '',
   cancelledAt: null,
+  branch: null,
+  worktreePath: null,
   ...stamped,
 };
 
-const columns: ColumnRecord[] = ['todo', 'doing', 'done'].map((id, at) => ({
+const column = (
+  id: string,
+  category: ColumnCategory,
+  position: number,
+): ColumnRecord => ({
   id,
-  projectId: 'p1',
+  workflowId: 'board',
   name: id,
-  position: at + 1,
+  position,
+  x: 0,
+  y: 0,
+  kind: 'manual',
+  category,
+  prompt: '',
+  canEdit: false,
+  freshSession: false,
+  onEnter: [],
+  onLeave: [],
   ...stamped,
-}));
+});
+
+/** The first column has started, so the first one that hasn't is second. */
+const columns: ColumnRecord[] = [
+  column('triage', 'started', 1),
+  column('todo', 'unstarted', 2),
+  column('doing', 'started', 3),
+  column('done', 'done', 4),
+];
 
 const milestones: MilestoneRecord[] = [
   {id: 'm1', taskId: 't1', number: 1, title: 'Backend', ...stamped},
@@ -83,7 +106,7 @@ const tags: TagRecord[] = [
 
 /**
  * Mocks that answer the way the real ones do: `t1` is the only task, on a
- * board of todo, doing, done, with M1, G1, G2, Q1 (unanswered) and Q2.
+ * board of `board`, with M1, G1, G2, Q1 (unanswered) and Q2.
  */
 function setup(board: ColumnRecord[] = columns) {
   let items: WorkItemRecord[] = [];
@@ -107,6 +130,9 @@ function setup(board: ColumnRecord[] = columns) {
           ...input,
           number: items.length + 1,
           approvedAt: null,
+          branch: null,
+          worktreePath: null,
+          outcome: null,
           ...stamped,
         };
         items.push(created);
@@ -133,8 +159,12 @@ function setup(board: ColumnRecord[] = columns) {
         return Promise.resolve(true);
       }),
   };
-  const columnService = {
-    listColumns: vi.fn<ColumnService['listColumns']>().mockResolvedValue(board),
+  const workflowService = {
+    listBoardColumns: vi
+      .fn<WorkflowService['listBoardColumns']>()
+      .mockImplementation(taskId =>
+        Promise.resolve(taskId === 't1' ? board : []),
+      ),
   };
   const milestoneRepository = {
     getMilestoneByNumber: vi
@@ -167,13 +197,13 @@ function setup(board: ColumnRecord[] = columns) {
   const service = new WorkItemService({
     taskRepository: taskRepository as unknown as TaskRepository,
     workItemRepository: workItemRepository as unknown as WorkItemRepository,
-    columnService: columnService as unknown as ColumnService,
+    workflowService: workflowService as unknown as WorkflowService,
     milestoneRepository: milestoneRepository as unknown as MilestoneRepository,
     goalRepository: goalRepository as unknown as GoalRepository,
     questionRepository: questionRepository as unknown as QuestionRepository,
     tagRepository: tagRepository as unknown as TagRepository,
   });
-  return {service, workItemRepository, items: () => items};
+  return {service, workItemRepository, workflowService, items: () => items};
 }
 
 beforeEach(() => {
@@ -186,8 +216,8 @@ afterEach(() => {
 });
 
 describe('addWorkItem', () => {
-  it("adds it in the board's first column, with its links as the task's own ids", async () => {
-    const {service, workItemRepository} = setup();
+  it("adds it in the board's first column that hasn't started, with its links as the task's own ids", async () => {
+    const {service, workItemRepository, workflowService} = setup();
 
     const item = await service.addWorkItem('t1', {
       title: ' Schema ',
@@ -209,6 +239,20 @@ describe('addWorkItem', () => {
       tagIds: ['ui', 'db'],
     });
     expect(item).toMatchObject({number: 1, columnId: 'todo'});
+    expect(workflowService.listBoardColumns).toHaveBeenCalledWith('t1');
+  });
+
+  it("puts it in the board's first column when every column has started", async () => {
+    const {service, workItemRepository} = setup([
+      column('doing', 'started', 1),
+      column('done', 'done', 2),
+    ]);
+
+    await service.addWorkItem('t1', {title: 'Schema'});
+
+    expect(workItemRepository.createWorkItem).toHaveBeenCalledWith(
+      expect.objectContaining({columnId: 'doing'}),
+    );
   });
 
   it('puts it in no column while the board has none', async () => {
@@ -300,37 +344,6 @@ describe('updateWorkItem', () => {
       service.updateWorkItem('t1', 1, {title: ''}),
     ).rejects.toStrictEqual(new BlankWorkItemTitleError());
     expect(workItemRepository.updateWorkItem).not.toHaveBeenCalled();
-  });
-});
-
-describe('moveWorkItem', () => {
-  it("puts it in another column of the project's board", async () => {
-    const {service, items} = setup();
-    await service.addWorkItem('t1', {title: 'Schema'});
-
-    await service.moveWorkItem('t1', 1, 'doing');
-    await service.moveWorkItem('t1', 1, 'done');
-    await service.moveWorkItem('t1', 1, 'todo');
-
-    expect(items()[0]?.columnId).toBe('todo');
-  });
-
-  it('moves it whatever the questions it depends on say', async () => {
-    const {service, items} = setup();
-    await service.addWorkItem('t1', {title: 'Schema', questions: [1]});
-
-    await service.moveWorkItem('t1', 1, 'doing');
-
-    expect(items()[0]?.columnId).toBe('doing');
-  });
-
-  it("refuses a column that isn't on the board", async () => {
-    const {service} = setup();
-    await service.addWorkItem('t1', {title: 'Schema'});
-
-    await expect(
-      service.moveWorkItem('t1', 1, 'elsewhere'),
-    ).rejects.toStrictEqual(new ColumnNotFoundError('elsewhere'));
   });
 });
 

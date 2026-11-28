@@ -1,11 +1,16 @@
-import type {PermissionDecision, StopReason} from '@tukod/infra-agent';
 import type {
+  PermissionDecision,
+  SessionOptions,
+  StopReason,
+} from '@tukod/infra-agent';
+import type {
+  ProjectRepository,
   SessionEventRecord,
   SessionEventRepository,
   SessionRecord,
   SessionRepository,
 } from '@tukod/infra-db';
-import {ProjectNotFoundError, type ProjectService} from '../projects';
+import {ProjectNotFoundError} from '../projects/project.errors';
 import type {AgentHost} from './agent-host';
 import {
   LiveSession,
@@ -18,8 +23,14 @@ import {
   SessionNotFoundError,
 } from './session.errors';
 
+/** How each session starts, by what it belongs to: a project or a work item. */
+export interface SessionScopes {
+  sessionOptions(session: SessionRecord): Promise<SessionOptions>;
+}
+
 export interface SessionServiceDeps {
-  projectService: ProjectService;
+  projectRepository: ProjectRepository;
+  sessionScopes: SessionScopes;
   sessionRepository: SessionRepository;
   sessionEventRepository: SessionEventRepository;
   agentHost: AgentHost<LiveSession>;
@@ -33,22 +44,26 @@ const IDLE: StatusUpdate = {status: 'idle', queued: []};
 /**
  * Conversations with an agent, kept across restarts. It holds nothing
  * itself: what is saved is in the repositories, and what a session is doing
- * now is its LiveSession, kept by the agent host. A session runs with the
- * options of what it belongs to: today, always its project.
+ * now is its LiveSession, kept by the agent host. A session belongs to its
+ * project, and maybe to one of its work items, and runs with the options its
+ * scope gives it.
  */
 export class SessionService {
-  private readonly projectService: ProjectService;
+  private readonly projectRepository: ProjectRepository;
+  private readonly sessionScopes: SessionScopes;
   private readonly sessionRepository: SessionRepository;
   private readonly sessionEventRepository: SessionEventRepository;
   private readonly agentHost: AgentHost<LiveSession>;
 
   constructor({
-    projectService,
+    projectRepository,
+    sessionScopes,
     sessionRepository,
     sessionEventRepository,
     agentHost,
   }: SessionServiceDeps) {
-    this.projectService = projectService;
+    this.projectRepository = projectRepository;
+    this.sessionScopes = sessionScopes;
     this.sessionRepository = sessionRepository;
     this.sessionEventRepository = sessionEventRepository;
     this.agentHost = agentHost;
@@ -58,15 +73,37 @@ export class SessionService {
   async getProjectSession(projectId: string): Promise<SessionState> {
     const found = await this.sessionRepository.getSessionByProject(projectId);
     if (found !== null) return this.stateOf(found);
-    if ((await this.projectService.getProject(projectId)) === null) {
+    if ((await this.projectRepository.getProject(projectId)) === null) {
       throw new ProjectNotFoundError(projectId);
     }
     return this.stateOf(
       await this.sessionRepository.createSession({
         projectId,
+        workItemId: null,
         agent: this.agentHost.agentId,
       }),
     );
+  }
+
+  /** A new session for one of the project's work items. */
+  async createWorkItemSession(
+    projectId: string,
+    workItemId: string,
+  ): Promise<SessionState> {
+    return this.stateOf(
+      await this.sessionRepository.createSession({
+        projectId,
+        workItemId,
+        agent: this.agentHost.agentId,
+      }),
+    );
+  }
+
+  /** A work item's sessions, oldest first. */
+  async listWorkItemSessions(workItemId: string): Promise<SessionState[]> {
+    const sessions =
+      await this.sessionRepository.listSessionsByWorkItem(workItemId);
+    return sessions.map(session => this.stateOf(session));
   }
 
   async getSession(sessionId: string): Promise<SessionState> {
@@ -90,6 +127,26 @@ export class SessionService {
     options?: SendOptions,
   ): Promise<StopReason> {
     return this.live(sessionId).send(text, options);
+  }
+
+  /**
+   * Saves an event of tukod's own to the session's log, like a work item
+   * moving. Watchers hear it in order with the agent's.
+   */
+  async log(
+    sessionId: string,
+    type: string,
+    data: unknown,
+  ): Promise<SessionEventRecord> {
+    if ((await this.sessionRepository.getSession(sessionId)) === null) {
+      throw new SessionNotFoundError(sessionId);
+    }
+    return this.live(sessionId).log(type, data);
+  }
+
+  /** Resolves once the session's turn running now has ended. */
+  async afterTurn(sessionId: string): Promise<void> {
+    await this.agentHost.findLiveSession(sessionId)?.afterTurn();
   }
 
   /** Stops the session's turn, and drops what was queued after it. */
@@ -124,7 +181,7 @@ export class SessionService {
       () =>
         new LiveSession(sessionId, {
           agentHost: this.agentHost,
-          projectService: this.projectService,
+          sessionScopes: this.sessionScopes,
           sessionRepository: this.sessionRepository,
           sessionEventRepository: this.sessionEventRepository,
         }),

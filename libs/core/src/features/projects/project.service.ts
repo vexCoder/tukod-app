@@ -12,6 +12,7 @@ import type {
   TagRecord,
 } from '@tukod/infra-db';
 import type {Git} from '@tukod/infra-git';
+import {boardTools} from '../boards/board.tools';
 import {taskTools, type TaskToolServices} from '../tasks/task.tools';
 import type {FactService} from './fact.service';
 import {
@@ -76,7 +77,9 @@ export class ProjectService {
     milestoneService,
     goalService,
     workItemService,
-    columnService,
+    workflowService,
+    testCaseService,
+    boardService,
   }: ProjectServiceDeps) {
     this.projectRepository = projectRepository;
     this.git = git;
@@ -88,7 +91,9 @@ export class ProjectService {
       milestoneService,
       goalService,
       workItemService,
-      columnService,
+      workflowService,
+      testCaseService,
+      boardService,
       tagService,
     };
   }
@@ -206,7 +211,9 @@ export class ProjectService {
           `You are the project assistant in tukod for "${project.name}".`,
           "You can read the project's code, but you can't change it: edits and commands are refused.",
           "Keep the project's details current with your tukod tools: its facts (summary, language, commands, folders, rules and so on) and its tags.",
-          "Plan the project's work as tasks with your tukod tools. A task is a dev plan: its goal and scope, questions for the person to answer, milestones, goals, and work items done in order.",
+          "Plan the project's work as tasks with your tukod tools. A task is a dev plan: its goal and scope, questions for the person to answer, milestones, goals, and work items done in order, each with its test cases.",
+          'Each task has a board its work items move along; get_board shows it. When the person says to start work items, start them with start_work_items: each gets its own agent, and they work at the same time.',
+          'When the person asks, move work items along the board with move_work_item, and add their comments to work items with comment_on_work_item.',
           'Below are the details as they were when this session started. Call get_project_details to see them as they are now.',
           '',
           await this.describeProject(projectId),
@@ -222,6 +229,7 @@ export class ProjectService {
           projectId,
         ),
         ...taskTools(this.taskToolServices, projectId),
+        ...boardTools(this.taskToolServices, projectId),
       ],
       canUseTool: readOnly,
     };
@@ -284,7 +292,7 @@ const READING: ReadonlySet<ToolKind> = new Set([
  * Lets the agent read, and refuses edits, deletes, moves, commands and
  * anything else. The project's own tools are allowed before this is asked.
  */
-function readOnly({toolCall}: PermissionRequest): PermissionDecision {
+export function readOnly({toolCall}: PermissionRequest): PermissionDecision {
   return READING.has(toolCall.kind) ? 'allow' : 'reject';
 }
 
