@@ -1,22 +1,16 @@
 import type {AgentTool, ToolCall} from '@tukod/infra-agent';
 import {openDatabase, type Database} from '@tukod/infra-db';
-import {Git} from '@tukod/infra-git';
 import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
+import {servicesFor} from './services';
 import {
   FactNotFoundError,
-  FactService,
-  ProjectService,
   projectTools,
+  taskTools,
   TagNotFoundError,
-  TagService,
 } from '../src/index';
 
 let db: Database;
-let services: {
-  projectService: ProjectService;
-  factService: FactService;
-  tagService: TagService;
-};
+let services: ReturnType<typeof servicesFor>;
 let projectId: string;
 let tools: AgentTool[];
 
@@ -40,28 +34,12 @@ async function factsOf(id: string) {
 
 beforeEach(async () => {
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
-  const repositories = {
-    projectRepository: db.projects,
-    factRepository: db.facts,
-    tagRepository: db.tags,
-  };
-  const factService = new FactService(repositories);
-  const tagService = new TagService(repositories);
-  services = {
-    projectService: new ProjectService({
-      ...repositories,
-      git: new Git(),
-      factService,
-      tagService,
-    }),
-    factService,
-    tagService,
-  };
+  services = servicesFor(db);
   ({id: projectId} = await db.projects.createProject({
     name: 'tukod',
+    key: 'TUK',
     path: 'W:\\work\\tukod',
     baseBranch: 'dev',
-    createdAt: new Date(0),
   }));
   tools = projectTools(services, projectId);
 });
@@ -167,9 +145,9 @@ describe("a project's tools", () => {
   it('only ever touch their own project', async () => {
     const other = await db.projects.createProject({
       name: 'other',
+      key: 'OTH',
       path: 'W:\\work\\other',
       baseBranch: 'dev',
-      createdAt: new Date(0),
     });
 
     await call('set_fact', {key: 'rule.mine', label: 'Mine', value: ''});
@@ -197,7 +175,10 @@ describe("a project's session options", () => {
       '- Never call Xero Why: It is production (key: rule.no-xero)',
     );
     expect(options.systemPrompt?.text).toContain("you can't change it");
-    expect(options.tools?.map(t => t.name)).toEqual(tools.map(t => t.name));
+    expect(options.tools?.map(t => t.name)).toEqual([
+      ...tools.map(t => t.name),
+      ...taskTools(services, projectId).map(t => t.name),
+    ]);
     const ask = (kind: string) =>
       options.canUseTool?.({toolCall: {kind} as unknown as ToolCall});
     for (const kind of ['read', 'search', 'think', 'fetch']) {

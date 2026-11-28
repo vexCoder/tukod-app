@@ -40,6 +40,26 @@ export class UnknownBaseBranchError extends Error {
   }
 }
 
+/** A key is a capital letter, then capital letters or digits: ten at most. */
+export class InvalidProjectKeyError extends Error {
+  override readonly name = 'InvalidProjectKeyError';
+
+  constructor(readonly key: string) {
+    super(
+      `"${key}" is not a project key. Use a capital letter, then capital letters or digits, ten at most, like TUK.`,
+    );
+  }
+}
+
+/** Another project already has that key. */
+export class ProjectKeyTakenError extends Error {
+  override readonly name = 'ProjectKeyTakenError';
+
+  constructor(readonly key: string) {
+    super(`Another project already has the key "${key}".`);
+  }
+}
+
 /** The name is empty, or only spaces. */
 export class BlankProjectNameError extends Error {
   override readonly name = 'BlankProjectNameError';

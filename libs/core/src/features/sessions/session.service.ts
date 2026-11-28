@@ -65,7 +65,6 @@ export class SessionService {
       await this.sessionRepository.createSession({
         projectId,
         agent: this.agentHost.agentId,
-        createdAt: new Date(),
       }),
     );
   }

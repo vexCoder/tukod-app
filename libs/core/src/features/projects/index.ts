@@ -11,8 +11,10 @@ export {
 export {
   AlreadyAGitRepoError,
   BlankProjectNameError,
+  InvalidProjectKeyError,
   NotAGitRepoError,
   ProjectAlreadyAddedError,
+  ProjectKeyTakenError,
   ProjectNotFoundError,
   UnknownBaseBranchError,
 } from './project.errors';

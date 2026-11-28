@@ -16,11 +16,14 @@ import {TagService} from './tag.service';
 const project: ProjectRecord = {
   id: 'p1',
   name: 'linkhq',
+  key: 'LIN',
   path: '/work/linkhq',
   baseBranch: 'dev',
   createdAt: new Date(0),
+  updatedAt: new Date(0),
 };
-const dbTag: TagRecord = {id: 't1', projectId: 'p1', name: 'db'};
+const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
+const dbTag: TagRecord = {id: 't1', projectId: 'p1', name: 'db', ...stamped};
 
 /** Mocks that answer the way the real repositories do. */
 function setup() {
@@ -34,7 +37,9 @@ function setup() {
   const tagRepository = {
     createTag: vi
       .fn<TagRepository['createTag']>()
-      .mockImplementation(tag => Promise.resolve({id: 't9', ...tag})),
+      .mockImplementation(tag =>
+        Promise.resolve({id: 't9', ...tag, ...stamped}),
+      ),
     getTag: vi
       .fn<TagRepository['getTag']>()
       .mockImplementation(id =>
@@ -68,6 +73,7 @@ describe('addTag', () => {
       id: 't9',
       projectId: 'p1',
       name: 'ui',
+      ...stamped,
     });
     expect(tagRepository.createTag).toHaveBeenCalledWith({
       projectId: 'p1',
@@ -116,7 +122,9 @@ describe('renameTag', () => {
     const {tagRepository, service} = setup();
     tagRepository.getTag.mockImplementation(id =>
       Promise.resolve(
-        id === 't2' ? {id: 't2', projectId: 'p1', name: 'ui'} : null,
+        id === 't2'
+          ? {id: 't2', projectId: 'p1', name: 'ui', ...stamped}
+          : null,
       ),
     );
 

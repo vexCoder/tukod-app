@@ -20,9 +20,11 @@ const now = new Date(Date.UTC(2026, 10, 28, 10, 0));
 const project: ProjectRecord = {
   id: 'p1',
   name: 'tukod',
+  key: 'TUK',
   path: 'W:\\work\\tukod',
   baseBranch: 'dev',
   createdAt: new Date(0),
+  updatedAt: new Date(0),
 };
 
 const session = (id = 's1'): SessionRecord => ({
@@ -31,6 +33,7 @@ const session = (id = 's1'): SessionRecord => ({
   agent: 'fake',
   agentSessionId: null,
   createdAt: new Date(0),
+  updatedAt: new Date(0),
 });
 
 /** A live session as SessionService sees it: what it is doing, and its calls. */
@@ -63,7 +66,14 @@ function setup(stored: SessionRecord[] = [session()]) {
     createSession: vi
       .fn<SessionRepository['createSession']>()
       .mockImplementation(record => {
-        const created = {id: 's-new', ...record, agentSessionId: null};
+        // Like the real one, it stamps the session when it was made.
+        const created = {
+          id: 's-new',
+          ...record,
+          agentSessionId: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
         sessions.push(created);
         return Promise.resolve(created);
       }),
@@ -142,7 +152,6 @@ describe('getProjectSession', () => {
     expect(sessionRepository.createSession).toHaveBeenCalledWith({
       projectId: 'p1',
       agent: 'fake',
-      createdAt: now,
     });
   });
 
@@ -279,7 +288,7 @@ describe('listEvents', () => {
       id: 'e1',
       sessionId: 's1',
       seq: 1,
-      at: now,
+      createdAt: now,
       type: 'prompt',
       data: {text: 'hello'},
     };

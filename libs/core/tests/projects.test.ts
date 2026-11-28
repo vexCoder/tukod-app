@@ -3,12 +3,10 @@ import {existsSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openDatabase, type Database} from '@tukod/infra-db';
-import {Git} from '@tukod/infra-git';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
+import {servicesFor} from './services';
 import {
   AlreadyAGitRepoError,
-  FactService,
-  TagService,
   BlankProjectNameError,
   NotAGitRepoError,
   ProjectAlreadyAddedError,
@@ -55,17 +53,7 @@ beforeEach(async () => {
   vi.setSystemTime(now);
   dir = mkdtempSync(join(tmpdir(), 'tukod-projects-'));
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
-  const repositories = {
-    projectRepository: db.projects,
-    factRepository: db.facts,
-    tagRepository: db.tags,
-  };
-  projects = new ProjectService({
-    ...repositories,
-    git: new Git(),
-    factService: new FactService(repositories),
-    tagService: new TagService(repositories),
-  });
+  projects = servicesFor(db).projectService;
 });
 
 afterEach(async () => {
@@ -103,9 +91,11 @@ describe('add', () => {
     expect(project).toEqual({
       id: project.id,
       name: 'linkhq',
+      key: 'LIN',
       path: folder,
       baseBranch: 'dev',
       createdAt: now,
+      updatedAt: now,
     });
     expect(await projects.listProjects()).toEqual([project]);
   });
@@ -157,9 +147,11 @@ describe('create', () => {
     expect(project).toEqual({
       id: project.id,
       name: 'pixel-tool',
+      key: 'PIX',
       path: folder,
       baseBranch: 'dev',
       createdAt: now,
+      updatedAt: now,
     });
     run(folder, 'commit', '--quiet', '--allow-empty', '-m', 'start');
     expect(await projects.inspectFolder(folder)).toEqual({

@@ -24,9 +24,9 @@ beforeEach(async () => {
   tags = new TagService(deps);
   ({id: projectId} = await db.projects.createProject({
     name: 'tukod',
+    key: 'TUK',
     path: '/work/tukod',
     baseBranch: 'dev',
-    createdAt: new Date(0),
   }));
 });
 
@@ -110,9 +110,9 @@ describe('facts', () => {
   it("only takes tags of the fact's own project", async () => {
     const other = await db.projects.createProject({
       name: 'other',
+      key: 'OTH',
       path: '/work/other',
       baseBranch: 'dev',
-      createdAt: new Date(0),
     });
     const theirs = await tags.addTag(other.id, 'db');
 
@@ -130,9 +130,9 @@ describe('facts', () => {
   it("keeps each project's facts apart, even with the same key", async () => {
     const other = await db.projects.createProject({
       name: 'other',
+      key: 'OTH',
       path: '/work/other',
       baseBranch: 'dev',
-      createdAt: new Date(0),
     });
 
     await facts.setFact(projectId, {key: 'summary', label: 'S', value: 'mine'});

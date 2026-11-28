@@ -17,18 +17,22 @@ import {FactService} from './fact.service';
 import {ProjectNotFoundError} from './project.errors';
 import {TagNotFoundError} from './tag.errors';
 
+const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
+
 const project: ProjectRecord = {
   id: 'p1',
   name: 'tukod',
+  key: 'TUK',
   path: '/work/tukod',
   baseBranch: 'dev',
   createdAt: new Date(0),
+  updatedAt: new Date(0),
 };
 
 const tags: TagRecord[] = [
-  {id: 't1', projectId: 'p1', name: 'db'},
-  {id: 't2', projectId: 'p1', name: 'ui'},
-  {id: 'other', projectId: 'p2', name: 'db'},
+  {id: 't1', projectId: 'p1', name: 'db', ...stamped},
+  {id: 't2', projectId: 'p1', name: 'ui', ...stamped},
+  {id: 'other', projectId: 'p2', name: 'db', ...stamped},
 ];
 
 const fact = (key: string, value = 'x'): NewFact => ({
@@ -50,15 +54,18 @@ function setup(stored: NewFact[] = []) {
     const existing = facts.find(
       f => f.projectId === input.projectId && f.key === input.key,
     );
+    // Like the real one: a replaced fact keeps when it was made.
     const saved: FactRecord = existing
       ? {
           ...existing,
           label: input.label,
           value: input.value,
           tagIds: input.tagIds,
+          updatedAt: new Date(1),
         }
       : {
           ...input,
+          ...stamped,
           id: `f${nextId++}`,
           position:
             Math.max(
@@ -163,6 +170,7 @@ describe('setFact', () => {
       value: 'TypeScript',
       tagIds: [],
       position: 2,
+      ...stamped,
     });
     expect(keys()).toEqual([
       ['summary', 'x'],
@@ -209,6 +217,7 @@ describe('setFact', () => {
       value: "It's production",
       tagIds: ['t1'],
       position: 1,
+      ...stamped,
     });
   });
 

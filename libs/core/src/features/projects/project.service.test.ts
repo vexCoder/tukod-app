@@ -11,14 +11,24 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
   AlreadyAGitRepoError,
   BlankProjectNameError,
+  InvalidProjectKeyError,
   NotAGitRepoError,
   ProjectAlreadyAddedError,
+  ProjectKeyTakenError,
   ProjectNotFoundError,
   UnknownBaseBranchError,
 } from './project.errors';
 import type {FactService} from './fact.service';
 import {ProjectService} from './project.service';
 import type {TagService} from './tag.service';
+import type {
+  ColumnService,
+  GoalService,
+  MilestoneService,
+  QuestionService,
+  TaskService,
+  WorkItemService,
+} from '../tasks';
 
 const now = new Date(Date.UTC(2026, 10, 28, 10, 0));
 
@@ -34,12 +44,24 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
   const projectRepository = {
     createProject: vi
       .fn<ProjectRepository['createProject']>()
-      .mockImplementation(project => Promise.resolve({id: 'p1', ...project})),
+      // Like the real one, it stamps the project when it was made.
+      .mockImplementation(project =>
+        Promise.resolve({
+          id: 'p1',
+          ...project,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }),
+      ),
     getProject: vi
       .fn<ProjectRepository['getProject']>()
       .mockResolvedValue(null),
     getProjectByPath: vi
       .fn<ProjectRepository['getProjectByPath']>()
+      .mockResolvedValue(null),
+    // No project has a key until a test says so.
+    getProjectByKey: vi
+      .fn<ProjectRepository['getProjectByKey']>()
       .mockResolvedValue(null),
     listProjects: vi
       .fn<ProjectRepository['listProjects']>()
@@ -63,6 +85,13 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     projectRepository: projectRepository as unknown as ProjectRepository,
     factService: factService as unknown as FactService,
     tagService: tagService as unknown as TagService,
+    // Only the session's task tools use these, and nothing here runs them.
+    taskService: {} as TaskService,
+    questionService: {} as QuestionService,
+    milestoneService: {} as MilestoneService,
+    goalService: {} as GoalService,
+    workItemService: {} as WorkItemService,
+    columnService: {} as ColumnService,
   });
 
   /** Makes git see a repo at `root`, with these branches. */
@@ -77,9 +106,11 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
 const linkhq: ProjectRecord = {
   id: 'p0',
   name: 'linkhq',
+  key: 'LIN',
   path: '/work/linkhq',
   baseBranch: 'dev',
   createdAt: now,
+  updatedAt: now,
 };
 
 beforeEach(() => {
@@ -126,12 +157,17 @@ describe('add', () => {
 
     const saved = {
       name: 'linkhq',
+      key: 'LIN',
       path: '/work/linkhq',
       baseBranch: 'dev',
-      createdAt: now,
     };
     expect(projectRepository.createProject).toHaveBeenCalledWith(saved);
-    expect(project).toEqual({id: 'p1', ...saved});
+    expect(project).toEqual({
+      id: 'p1',
+      ...saved,
+      createdAt: now,
+      updatedAt: now,
+    });
   });
 
   it('saves the name it is given, trimmed', async () => {
@@ -173,6 +209,69 @@ describe('add', () => {
     expect(projectRepository.createProject).not.toHaveBeenCalled();
   });
 
+  it('takes the key it is given, trimmed', async () => {
+    const {projectRepository, service, repoAt} = setup();
+    repoAt('/work/linkhq', ['dev']);
+
+    await service.addProject({
+      folder: '/work/linkhq',
+      baseBranch: 'dev',
+      key: ' LHQ2 ',
+    });
+
+    expect(projectRepository.createProject).toHaveBeenCalledWith(
+      expect.objectContaining({key: 'LHQ2'}),
+    );
+  });
+
+  it('makes a key from the name, with a number when another project has it', async () => {
+    const {projectRepository, service, repoAt} = setup();
+    repoAt('/work/linkhq', ['dev']);
+    projectRepository.getProjectByKey.mockImplementation(key =>
+      Promise.resolve(['LIN', 'LIN2'].includes(key) ? linkhq : null),
+    );
+
+    await service.addProject({folder: '/work/linkhq', baseBranch: 'dev'});
+
+    expect(projectRepository.createProject).toHaveBeenCalledWith(
+      expect.objectContaining({key: 'LIN3'}),
+    );
+  });
+
+  it('makes a key from letters and digits, starting with a letter', async () => {
+    const keyFor = async (name: string) => {
+      const {projectRepository, service, repoAt} = setup();
+      repoAt('/work/repo', ['dev']);
+      await service.addProject({folder: '/work/repo', baseBranch: 'dev', name});
+      return projectRepository.createProject.mock.calls[0]?.[0].key;
+    };
+
+    expect(await keyFor('tukod')).toBe('TUK');
+    expect(await keyFor('3d-printer')).toBe('DPR');
+    expect(await keyFor('io')).toBe('IO');
+    expect(await keyFor('2024')).toBe('P');
+  });
+
+  it("refuses a key that isn't one, or that another project has, and saves nothing", async () => {
+    const {projectRepository, service, repoAt} = setup();
+    repoAt('/work/linkhq', ['dev']);
+    projectRepository.getProjectByKey.mockImplementation(key =>
+      Promise.resolve(key === 'LIN' ? linkhq : null),
+    );
+    const add = (key: string) =>
+      service.addProject({folder: '/work/linkhq', baseBranch: 'dev', key});
+
+    for (const key of ['lin', '1AB', 'A-B', 'ABCDEFGHIJK', '']) {
+      await expect(add(key)).rejects.toStrictEqual(
+        new InvalidProjectKeyError(key),
+      );
+    }
+    await expect(add('LIN')).rejects.toStrictEqual(
+      new ProjectKeyTakenError('LIN'),
+    );
+    expect(projectRepository.createProject).not.toHaveBeenCalled();
+  });
+
   it('refuses a repo that is already a project, and saves nothing', async () => {
     const {projectRepository, service, repoAt} = setup();
     repoAt('/work/linkhq', ['dev']);
@@ -202,11 +301,32 @@ describe('create', () => {
     expect(project).toEqual({
       id: 'p1',
       name: 'pixel-tool',
+      key: 'PIX',
       path: folder,
       baseBranch: 'dev',
       createdAt: now,
+      updatedAt: now,
     });
-    expect(projectRepository.createProject).toHaveBeenCalledOnce();
+    expect(projectRepository.createProject).toHaveBeenCalledWith({
+      name: 'pixel-tool',
+      key: 'PIX',
+      path: folder,
+      baseBranch: 'dev',
+    });
+  });
+
+  it('refuses a key another project has before making the repo', async () => {
+    const {git, projectRepository, service} = setup();
+    projectRepository.getProjectByKey.mockResolvedValue(linkhq);
+
+    await expect(
+      service.createProject({
+        folder: '/work/pixel-tool',
+        baseBranch: 'dev',
+        key: 'LIN',
+      }),
+    ).rejects.toStrictEqual(new ProjectKeyTakenError('LIN'));
+    expect(git.createRepo).not.toHaveBeenCalled();
   });
 
   it('refuses a blank name before touching git', async () => {
@@ -290,9 +410,11 @@ describe('remove', () => {
 const tukod: ProjectRecord = {
   id: 'p1',
   name: 'tukod',
+  key: 'TUK',
   path: 'W:\\work\\tukod',
   baseBranch: 'dev',
   createdAt: new Date(0),
+  updatedAt: new Date(0),
 };
 
 let position = 0;
@@ -309,6 +431,8 @@ const fact = (
   value,
   tagIds,
   position,
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
 });
 
 const tukodFacts: FactRecord[] = [
@@ -321,7 +445,15 @@ const tukodFacts: FactRecord[] = [
   fact('folder.ui', 'ui/', 'the UI', ['gone']),
 ];
 
-const tukodTags: TagRecord[] = [{id: 't1', projectId: 'p1', name: 'db'}];
+const tukodTags: TagRecord[] = [
+  {
+    id: 't1',
+    projectId: 'p1',
+    name: 'db',
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  },
+];
 
 describe('describeProject', () => {
   it('lists rules first, then the other facts by section, then tags, leaving out tags that are gone', async () => {
@@ -420,6 +552,17 @@ describe('sessionOptions', () => {
       'add_tag',
       'rename_tag',
       'remove_tag',
+      'list_tasks',
+      'get_task',
+      'create_task',
+      'update_task',
+      'ask_question',
+      'remove_question',
+      'add_milestone',
+      'add_goal',
+      'add_work_item',
+      'update_work_item',
+      'remove_work_item',
     ]);
   });
 

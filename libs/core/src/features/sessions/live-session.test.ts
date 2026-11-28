@@ -40,6 +40,7 @@ const session = (
   agent: 'fake',
   agentSessionId,
   createdAt: new Date(0),
+  updatedAt: new Date(0),
 });
 
 /**

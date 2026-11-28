@@ -371,7 +371,7 @@ export class LiveSession {
     this.inOrder(async () => {
       const record = await this.sessionEventRepository.createEvent({
         sessionId: this.sessionId,
-        at: event.at,
+        createdAt: event.at,
         type: event.type,
         data: event.data,
       });

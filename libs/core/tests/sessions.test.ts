@@ -1,19 +1,16 @@
 import {AgentLoginRequiredError, type Agent} from '@tukod/infra-agent';
 import {FakeAgent} from '@tukod/infra-agent/testing';
 import {openDatabase, type Database} from '@tukod/infra-db';
-import {Git} from '@tukod/infra-git';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
+import {servicesFor} from './services';
 import {
   AgentExitedError,
   AgentHost,
-  FactService,
   type LiveSession,
   PermissionRequestNotFoundError,
   ProjectNotFoundError,
-  ProjectService,
   SessionNotFoundError,
   SessionService,
-  TagService,
   type SessionUpdate,
 } from '../src/index';
 
@@ -36,19 +33,7 @@ function service(
     start = () => Promise.resolve(withAgent),
   }: {askThePerson?: boolean; start?: () => Promise<Agent>} = {},
 ): SessionService {
-  const repositories = {
-    projectRepository: db.projects,
-    factRepository: db.facts,
-    tagRepository: db.tags,
-  };
-  const factService = new FactService(repositories);
-  const tagService = new TagService(repositories);
-  const projectService = new ProjectService({
-    ...repositories,
-    git: new Git(),
-    factService,
-    tagService,
-  });
+  const {projectService} = servicesFor(db);
   if (askThePerson) {
     const projectOptions = projectService.sessionOptions.bind(projectService);
     projectService.sessionOptions = async id => {
@@ -88,9 +73,9 @@ beforeEach(async () => {
   agent = new FakeAgent();
   ({id: projectId} = await db.projects.createProject({
     name: 'tukod',
+    key: 'TUK',
     path: 'W:\\work\\tukod',
     baseBranch: 'dev',
-    createdAt: new Date(0),
   }));
 });
 
@@ -236,9 +221,9 @@ describe('queueing, interrupting and stopping', () => {
     const {id} = await sessions.getProjectSession(projectId);
     const other = await db.projects.createProject({
       name: 'other',
+      key: 'OTH',
       path: 'W:\\work\\other',
       baseBranch: 'dev',
-      createdAt: new Date(0),
     });
     const {id: otherId} = await sessions.getProjectSession(other.id);
     const turns = [sessions.send(id, 'wait'), sessions.send(otherId, 'wait')];

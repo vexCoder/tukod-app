@@ -1,0 +1,149 @@
+import type {
+  MilestoneRecord,
+  MilestoneRepository,
+  TaskRecord,
+  TaskRepository,
+} from '@tukod/infra-db';
+import {describe, expect, it, vi} from 'vite-plus/test';
+import {
+  BlankMilestoneTitleError,
+  MilestoneNotFoundError,
+} from './milestone.errors';
+import {MilestoneService} from './milestone.service';
+import {TaskNotFoundError} from './task.errors';
+
+const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
+
+const task: TaskRecord = {
+  id: 't1',
+  projectId: 'p1',
+  number: 1,
+  title: 'Sessions',
+  goal: '',
+  scope: '',
+  cancelledAt: null,
+  ...stamped,
+};
+
+/** Mocks that answer the way the real repositories do: `t1` is the only task. */
+function setup() {
+  let milestones: MilestoneRecord[] = [];
+  const taskRepository = {
+    getTask: vi
+      .fn<TaskRepository['getTask']>()
+      .mockImplementation(id => Promise.resolve(id === 't1' ? task : null)),
+  };
+  const milestoneRepository = {
+    createMilestone: vi
+      .fn<MilestoneRepository['createMilestone']>()
+      .mockImplementation(input => {
+        const created = {
+          id: `m${milestones.length + 1}`,
+          ...input,
+          number: milestones.length + 1,
+          ...stamped,
+        };
+        milestones.push(created);
+        return Promise.resolve(created);
+      }),
+    getMilestoneByNumber: vi
+      .fn<MilestoneRepository['getMilestoneByNumber']>()
+      .mockImplementation((taskId, number) =>
+        Promise.resolve(
+          milestones.find(m => m.taskId === taskId && m.number === number) ??
+            null,
+        ),
+      ),
+    listMilestonesByTask: vi
+      .fn<MilestoneRepository['listMilestonesByTask']>()
+      .mockImplementation(taskId =>
+        Promise.resolve(milestones.filter(m => m.taskId === taskId)),
+      ),
+    updateMilestone: vi
+      .fn<MilestoneRepository['updateMilestone']>()
+      .mockImplementation((id, changes) => {
+        milestones = milestones.map(m =>
+          m.id === id ? {...m, ...changes} : m,
+        );
+        return Promise.resolve(true);
+      }),
+    deleteMilestone: vi
+      .fn<MilestoneRepository['deleteMilestone']>()
+      .mockImplementation(id => {
+        milestones = milestones.filter(m => m.id !== id);
+        return Promise.resolve(true);
+      }),
+  };
+  // MilestoneService only uses these methods, so only those are mocked.
+  const service = new MilestoneService({
+    taskRepository: taskRepository as unknown as TaskRepository,
+    milestoneRepository: milestoneRepository as unknown as MilestoneRepository,
+  });
+  return {service, milestoneRepository};
+}
+
+describe('milestones', () => {
+  it('adds them numbered, with the title trimmed, and lists them', async () => {
+    const {service, milestoneRepository} = setup();
+
+    const first = await service.addMilestone('t1', ' Backend ');
+    await service.addMilestone('t1', 'UI');
+
+    expect(milestoneRepository.createMilestone).toHaveBeenCalledWith({
+      taskId: 't1',
+      title: 'Backend',
+    });
+    expect(first).toMatchObject({number: 1, title: 'Backend'});
+    expect(
+      (await service.listMilestones('t1')).map(m => [m.number, m.title]),
+    ).toEqual([
+      [1, 'Backend'],
+      [2, 'UI'],
+    ]);
+  });
+
+  it('renames one by number, trimmed', async () => {
+    const {service, milestoneRepository} = setup();
+    await service.addMilestone('t1', 'Backend');
+
+    await service.renameMilestone('t1', 1, ' Server ');
+
+    expect(milestoneRepository.updateMilestone).toHaveBeenCalledWith('m1', {
+      title: 'Server',
+    });
+  });
+
+  it('removes one by number', async () => {
+    const {service, milestoneRepository} = setup();
+    await service.addMilestone('t1', 'Backend');
+
+    await service.removeMilestone('t1', 1);
+
+    expect(milestoneRepository.deleteMilestone).toHaveBeenCalledWith('m1');
+    expect(await service.listMilestones('t1')).toEqual([]);
+  });
+
+  it('refuses a blank title, a missing task, or a number it lacks', async () => {
+    const {service, milestoneRepository} = setup();
+    await service.addMilestone('t1', 'Backend');
+
+    await expect(service.addMilestone('t1', ' ')).rejects.toStrictEqual(
+      new BlankMilestoneTitleError(),
+    );
+    await expect(service.addMilestone('nope', 'x')).rejects.toStrictEqual(
+      new TaskNotFoundError('nope'),
+    );
+    await expect(service.renameMilestone('t1', 1, ' ')).rejects.toStrictEqual(
+      new BlankMilestoneTitleError(),
+    );
+    await expect(service.renameMilestone('t1', 2, 'x')).rejects.toStrictEqual(
+      new MilestoneNotFoundError(2),
+    );
+    await expect(service.removeMilestone('t1', 2)).rejects.toStrictEqual(
+      new MilestoneNotFoundError(2),
+    );
+    expect(milestoneRepository.createMilestone).toHaveBeenCalledOnce();
+    expect(milestoneRepository.updateMilestone).not.toHaveBeenCalled();
+    expect(milestoneRepository.deleteMilestone).not.toHaveBeenCalled();
+  });
+});

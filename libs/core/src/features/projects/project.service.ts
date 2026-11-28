@@ -12,19 +12,25 @@ import type {
   TagRecord,
 } from '@tukod/infra-db';
 import type {Git} from '@tukod/infra-git';
+import {taskTools, type TaskToolServices} from '../tasks/task.tools';
 import type {FactService} from './fact.service';
 import {
   AlreadyAGitRepoError,
   BlankProjectNameError,
+  InvalidProjectKeyError,
   NotAGitRepoError,
   ProjectAlreadyAddedError,
+  ProjectKeyTakenError,
   ProjectNotFoundError,
   UnknownBaseBranchError,
 } from './project.errors';
 import {projectTools} from './project.tools';
 import type {TagService} from './tag.service';
 
-export interface ProjectServiceDeps {
+export interface ProjectServiceDeps extends Omit<
+  TaskToolServices,
+  'tagService'
+> {
   projectRepository: ProjectRepository;
   git: Git;
   factService: FactService;
@@ -44,7 +50,12 @@ export interface ProjectInput {
   baseBranch: string;
   /** Defaults to the repo's folder name. */
   name?: string;
+  /** Short and unique, like TUK. Defaults to letters from the name. */
+  key?: string;
 }
+
+/** A capital letter, then capital letters or digits: ten at most. */
+const KEY = /^[A-Z][A-Z0-9]{0,9}$/;
 
 /** Adds, creates and keeps the list of projects. A project is one git repo. */
 export class ProjectService {
@@ -52,17 +63,34 @@ export class ProjectService {
   private readonly git: Git;
   private readonly factService: FactService;
   private readonly tagService: TagService;
+  /** What the session's task tools work through. */
+  private readonly taskToolServices: TaskToolServices;
 
   constructor({
     projectRepository,
     git,
     factService,
     tagService,
+    taskService,
+    questionService,
+    milestoneService,
+    goalService,
+    workItemService,
+    columnService,
   }: ProjectServiceDeps) {
     this.projectRepository = projectRepository;
     this.git = git;
     this.factService = factService;
     this.tagService = tagService;
+    this.taskToolServices = {
+      taskService,
+      questionService,
+      milestoneService,
+      goalService,
+      workItemService,
+      columnService,
+      tagService,
+    };
   }
 
   /** Looks at the repo `folder` is in, so a base branch can be picked. */
@@ -79,12 +107,22 @@ export class ProjectService {
     folder,
     baseBranch,
     name,
+    key,
   }: ProjectInput): Promise<ProjectRecord> {
     const {root, branches} = await this.inspectFolder(folder);
     if (!branches.includes(baseBranch)) {
       throw new UnknownBaseBranchError(root, baseBranch);
     }
-    return this.save(root, baseBranch, projectName(name ?? basename(root)));
+    const checkedName = projectName(name ?? basename(root));
+    if ((await this.projectRepository.getProjectByPath(root)) !== null) {
+      throw new ProjectAlreadyAddedError(root);
+    }
+    return this.projectRepository.createProject({
+      name: checkedName,
+      key: await this.projectKey(key, checkedName),
+      path: root,
+      baseBranch,
+    });
   }
 
   /** Makes `folder` a new repo on `baseBranch`, creating it if it's missing. */
@@ -92,14 +130,25 @@ export class ProjectService {
     folder,
     baseBranch,
     name,
+    key,
   }: ProjectInput): Promise<ProjectRecord> {
     const path = resolve(folder);
     const checkedName = projectName(name ?? basename(path));
+    // The key is settled before the repo is made, so a refusal leaves no repo.
+    const checkedKey = await this.projectKey(key, checkedName);
     if ((await this.git.getRepoRoot(path)) !== null) {
       throw new AlreadyAGitRepoError(path);
     }
     const root = await this.git.createRepo(path, baseBranch);
-    return this.save(root, baseBranch, checkedName);
+    if ((await this.projectRepository.getProjectByPath(root)) !== null) {
+      throw new ProjectAlreadyAddedError(root);
+    }
+    return this.projectRepository.createProject({
+      name: checkedName,
+      key: checkedKey,
+      path: root,
+      baseBranch,
+    });
   }
 
   /** By name, ignoring case. */
@@ -144,7 +193,7 @@ export class ProjectService {
 
   /**
    * How the project's session starts: in the project's folder, told its
-   * details, reading only, and keeping the details with its tools.
+   * details, reading only, and keeping the details and tasks with its tools.
    */
   async sessionOptions(projectId: string): Promise<SessionOptions> {
     const project = await this.projectRepository.getProject(projectId);
@@ -157,38 +206,61 @@ export class ProjectService {
           `You are the project assistant in tukod for "${project.name}".`,
           "You can read the project's code, but you can't change it: edits and commands are refused.",
           "Keep the project's details current with your tukod tools: its facts (summary, language, commands, folders, rules and so on) and its tags.",
+          "Plan the project's work as tasks with your tukod tools. A task is a dev plan: its goal and scope, questions for the person to answer, milestones, goals, and work items done in order.",
           'Below are the details as they were when this session started. Call get_project_details to see them as they are now.',
           '',
           await this.describeProject(projectId),
         ].join('\n'),
       },
-      tools: projectTools(
-        {
-          projectService: this,
-          factService: this.factService,
-          tagService: this.tagService,
-        },
-        projectId,
-      ),
+      tools: [
+        ...projectTools(
+          {
+            projectService: this,
+            factService: this.factService,
+            tagService: this.tagService,
+          },
+          projectId,
+        ),
+        ...taskTools(this.taskToolServices, projectId),
+      ],
       canUseTool: readOnly,
     };
   }
 
-  private async save(
-    root: string,
-    baseBranch: string,
+  /**
+   * The key given, checked and free; or, with none given, letters from the
+   * name with a number after them if another project has those.
+   */
+  private async projectKey(
+    key: string | undefined,
     name: string,
-  ): Promise<ProjectRecord> {
-    if ((await this.projectRepository.getProjectByPath(root)) !== null) {
-      throw new ProjectAlreadyAddedError(root);
+  ): Promise<string> {
+    if (key !== undefined) {
+      const given = key.trim();
+      if (!KEY.test(given)) throw new InvalidProjectKeyError(given);
+      if ((await this.projectRepository.getProjectByKey(given)) !== null) {
+        throw new ProjectKeyTakenError(given);
+      }
+      return given;
     }
-    return this.projectRepository.createProject({
-      name,
-      path: root,
-      baseBranch,
-      createdAt: new Date(),
-    });
+    const base = keyFrom(name);
+    for (let n = 1; ; n += 1) {
+      const candidate = n === 1 ? base : `${base}${n}`;
+      if ((await this.projectRepository.getProjectByKey(candidate)) === null) {
+        return candidate;
+      }
+    }
   }
+}
+
+/**
+ * The first three letters or digits of the name, in capitals, starting with
+ * a letter: tukod is TUK. A name with no letters gets P.
+ */
+function keyFrom(name: string): string {
+  const letters = name.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const start = letters.replace(/^[0-9]+/, '');
+  return start.slice(0, 3) || 'P';
 }
 
 /** A project's name, trimmed. A blank name is refused. */
