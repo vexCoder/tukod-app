@@ -1,0 +1,400 @@
+import {
+  AgentLoginRequiredError,
+  type PermissionDecision,
+  type PermissionRequest,
+  type Session,
+  type SessionEvent,
+  type StopReason,
+  type TextChunk,
+} from '@tukod/infra-agent';
+import type {
+  SessionEventRecord,
+  SessionEventRepository,
+  SessionRecord,
+  SessionRepository,
+} from '@tukod/infra-db';
+import type {ProjectService} from '../projects';
+import type {AgentHost, AgentRun} from './agent-host';
+import {
+  PermissionRequestNotFoundError,
+  SessionNotFoundError,
+} from './session.errors';
+
+export interface LiveSessionDeps {
+  agentHost: AgentHost<LiveSession>;
+  projectService: ProjectService;
+  sessionRepository: SessionRepository;
+  sessionEventRepository: SessionEventRepository;
+}
+
+/**
+ * What a session is doing: nothing, a turn, or a turn that waits for a person
+ * to answer a permission question.
+ */
+export type SessionStatus = 'idle' | 'working' | 'waiting';
+
+export interface StatusUpdate {
+  status: SessionStatus;
+  /** Prompts waiting for the turn in progress to end, in order. */
+  queued: string[];
+}
+
+/** What a watcher hears, in the order it happened. */
+export type SessionUpdate =
+  /** An event saved to the session's log. */
+  | {type: 'event'; event: SessionEventRecord}
+  /**
+   * A piece of a message or thought as it streams in. It isn't saved: the log
+   * gets the whole message or thought as an event once it ends. A `message`,
+   * `thought`, `stop` or `failed` event ends the text streamed so far.
+   */
+  | {type: 'text'; chunk: TextChunk}
+  | ({type: 'status'} & StatusUpdate);
+
+export interface SendOptions {
+  /**
+   * When the agent is on a turn: `queue` waits for it to end, and `interrupt`
+   * stops it and goes next. Defaults to `queue`.
+   */
+  whenBusy?: 'queue' | 'interrupt';
+}
+
+/** Why a turn failed: what a `failed` event in the log says. */
+export interface TurnFailure {
+  reason: 'login_required' | 'agent_exited' | 'error';
+  message: string;
+}
+
+export type Watcher = (update: SessionUpdate) => void;
+
+/** Events after which no streamed text is in progress. */
+const DRAFT_ENDS = new Set(['message', 'thought', 'stop', 'failed']);
+
+interface Queued {
+  text: string;
+  resolve: (stopReason: StopReason) => void;
+  reject: (error: unknown) => void;
+}
+
+/**
+ * One session while the app runs: its conversation with the agent, its turns
+ * one at a time, what is queued, the questions waiting for a person, and who
+ * is watching. Nothing here is saved; the log is. A session whose options
+ * have no `canUseTool` asks the person.
+ */
+export class LiveSession {
+  private readonly agentHost: AgentHost<LiveSession>;
+  private readonly projectService: ProjectService;
+  private readonly sessionRepository: SessionRepository;
+  private readonly sessionEventRepository: SessionEventRepository;
+
+  /** Its conversation with the agent, and the program run it is in. */
+  private conversation: {session: Session; run: AgentRun} | null = null;
+  private turnRunning = false;
+  private closing = false;
+  private readonly queue: Queued[] = [];
+  /** Permission questions waiting for a person, by tool call. */
+  private readonly asks = new Map<
+    string,
+    (decision: PermissionDecision) => void
+  >();
+  private readonly watchers = new Set<Watcher>();
+  /** The message or thought streaming in now, as far as watchers have heard. */
+  private draft: TextChunk | null = null;
+  /** The status watchers heard last. */
+  private heard: StatusUpdate = {status: 'idle', queued: []};
+  /**
+   * Everything watchers hear goes through here, one after another: saved
+   * events, live text and status, in the order they happened.
+   */
+  private order: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    readonly sessionId: string,
+    {
+      agentHost,
+      projectService,
+      sessionRepository,
+      sessionEventRepository,
+    }: LiveSessionDeps,
+  ) {
+    this.agentHost = agentHost;
+    this.projectService = projectService;
+    this.sessionRepository = sessionRepository;
+    this.sessionEventRepository = sessionEventRepository;
+  }
+
+  get status(): StatusUpdate {
+    const status =
+      this.asks.size > 0 ? 'waiting' : this.turnRunning ? 'working' : 'idle';
+    return {status, queued: this.queue.map(item => item.text)};
+  }
+
+  /**
+   * Gives the agent a prompt, and resolves when its turn ends. The first
+   * time, it starts the agent, or resumes the conversation it had before. A
+   * prompt dropped by a stop resolves `cancelled`.
+   */
+  send(
+    text: string,
+    {whenBusy = 'queue'}: SendOptions = {},
+  ): Promise<StopReason> {
+    // It joins the queue at once, so prompts and stops keep the order they
+    // were called in.
+    let item!: Queued;
+    const done = new Promise<StopReason>((resolve, reject) => {
+      item = {text, resolve, reject};
+    });
+    if (whenBusy === 'interrupt' && this.turnRunning) {
+      this.queue.unshift(item);
+      this.stopTurn().catch((error: unknown) => {
+        const at = this.queue.indexOf(item);
+        if (at === -1) return;
+        this.queue.splice(at, 1);
+        item.reject(error);
+      });
+    } else {
+      this.queue.push(item);
+    }
+    void this.drain();
+    return done;
+  }
+
+  /** Stops the agent's turn, and drops the prompts queued after it. */
+  async stop(): Promise<void> {
+    for (const item of this.queue.splice(0)) item.resolve('cancelled');
+    await this.stopTurn();
+    this.publishStatus();
+  }
+
+  /** Answers the permission question the turn is waiting on. */
+  answerPermission(toolCallId: string, decision: PermissionDecision): void {
+    const answer = this.asks.get(toolCallId);
+    if (!answer) throw new PermissionRequestNotFoundError(toolCallId);
+    this.asks.delete(toolCallId);
+    answer(decision);
+    this.publishStatus();
+  }
+
+  /**
+   * Calls `watcher` with the status, then the saved events after `afterSeq`,
+   * then the text streaming in so far, and then everything new as it
+   * happens. Nothing is missed or heard twice.
+   */
+  watch(watcher: Watcher, afterSeq = 0): () => void {
+    let watching = true;
+    this.inOrder(async () => {
+      if (!watching) return;
+      const missed = await this.sessionEventRepository.listEventsBySession(
+        this.sessionId,
+        afterSeq,
+      );
+      watcher({type: 'status', ...this.heard});
+      for (const event of missed) watcher({type: 'event', event});
+      if (this.draft) watcher({type: 'text', chunk: this.draft});
+      this.watchers.add(watcher);
+    });
+    return () => {
+      watching = false;
+      this.watchers.delete(watcher);
+    };
+  }
+
+  /** The app is closing: queued prompts resolve `cancelled`, and no failure is logged. */
+  close(): void {
+    this.closing = true;
+    this.conversation = null;
+    this.dropAsks();
+    for (const item of this.queue.splice(0)) item.resolve('cancelled');
+  }
+
+  /** Runs the queued prompts one turn at a time. */
+  private async drain(): Promise<void> {
+    if (this.turnRunning) {
+      this.publishStatus();
+      return;
+    }
+    this.turnRunning = true;
+    for (let next = this.queue.shift(); next; next = this.queue.shift()) {
+      this.publishStatus();
+      try {
+        next.resolve(await this.runTurn(next.text));
+      } catch (error) {
+        next.reject(error);
+      }
+    }
+    this.turnRunning = false;
+    this.publishStatus();
+  }
+
+  private async runTurn(text: string): Promise<StopReason> {
+    const current =
+      this.conversation && !this.conversation.run.hasExited
+        ? this.conversation
+        : null;
+    // A session that doesn't exist fails before the agent starts or the log
+    // hears of it.
+    const record = current ? null : await this.record();
+    const run = current?.run ?? this.agentHost.run();
+    const turn = (async () => {
+      const session =
+        current?.session ?? (await this.open(record as SessionRecord, run));
+      return session.send(text);
+    })();
+    // If the program exits first, the turn is over; whatever it does after
+    // that is too late to matter.
+    turn.catch(() => {});
+    try {
+      return await Promise.race([turn, run.exited]);
+    } catch (error) {
+      // Nobody can answer what the gone program asked.
+      if (run.hasExited) this.dropAsks();
+      if (!this.closing) {
+        this.save({
+          type: 'failed',
+          at: new Date(),
+          data: failureOf(error, run),
+        });
+      }
+      throw error;
+    } finally {
+      await this.order;
+    }
+  }
+
+  private async stopTurn(): Promise<void> {
+    // The agent hears the stop first, so a question it is waiting on is
+    // answered as cancelled.
+    const stopping = this.conversation?.session.stop();
+    this.dropAsks();
+    await stopping;
+  }
+
+  private async open(record: SessionRecord, run: AgentRun): Promise<Session> {
+    const agent = await run.agent;
+    const options = await this.projectService.sessionOptions(record.projectId);
+    const scoped = {
+      ...options,
+      canUseTool:
+        options.canUseTool ??
+        ((request: PermissionRequest) => this.ask(request)),
+    };
+
+    let session: Session | null = null;
+    if (record.agentSessionId !== null) {
+      try {
+        session = await agent.resumeSession(record.agentSessionId, scoped);
+      } catch (error) {
+        // The agent no longer has it, so it starts over. The log says so.
+        this.save({
+          type: 'resume_failed',
+          at: new Date(),
+          data: {
+            message: error instanceof Error ? error.message : String(error),
+          },
+        });
+      }
+    }
+    if (session === null) {
+      session = await agent.newSession(scoped);
+      await this.sessionRepository.updateSession(this.sessionId, {
+        agentSessionId: session.id,
+      });
+    }
+
+    session.onEvent(event => this.save(event));
+    session.onChunk(chunk => this.publishText(chunk));
+    if (!run.hasExited && !this.closing) this.conversation = {session, run};
+    return session;
+  }
+
+  /** Puts the agent's question to the person, and waits for their answer. */
+  private ask({toolCall}: PermissionRequest): Promise<PermissionDecision> {
+    return new Promise(answer => {
+      this.asks.set(toolCall.id, answer);
+      this.save({
+        type: 'permission_asked',
+        at: new Date(),
+        data: {toolCallId: toolCall.id, toolCall},
+      });
+      this.publishStatus();
+    });
+  }
+
+  /** Questions nobody can answer anymore are answered as rejected. */
+  private dropAsks(): void {
+    if (this.asks.size === 0) return;
+    const answers = [...this.asks.values()];
+    this.asks.clear();
+    for (const answer of answers) answer('reject');
+    this.publishStatus();
+  }
+
+  private async record(): Promise<SessionRecord> {
+    const session = await this.sessionRepository.getSession(this.sessionId);
+    if (session === null) throw new SessionNotFoundError(this.sessionId);
+    return session;
+  }
+
+  private publishStatus(): void {
+    const now = this.status;
+    this.inOrder(() => {
+      if (
+        this.heard.status === now.status &&
+        this.heard.queued.join('\0') === now.queued.join('\0')
+      ) {
+        return;
+      }
+      this.heard = now;
+      this.tell({type: 'status', ...now});
+    });
+  }
+
+  private publishText(chunk: TextChunk): void {
+    this.inOrder(() => {
+      const draft = this.draft;
+      this.draft =
+        draft?.kind === chunk.kind
+          ? {
+              kind: chunk.kind,
+              text: draft.text + chunk.text,
+              messageId: chunk.messageId ?? draft.messageId,
+            }
+          : chunk;
+      this.tell({type: 'text', chunk});
+    });
+  }
+
+  private save(
+    event: SessionEvent | {type: string; at: Date; data: unknown},
+  ): void {
+    this.inOrder(async () => {
+      const record = await this.sessionEventRepository.createEvent({
+        sessionId: this.sessionId,
+        at: event.at,
+        type: event.type,
+        data: event.data,
+      });
+      // The streamed text is done once it is saved whole, or its turn is over.
+      if (DRAFT_ENDS.has(record.type)) this.draft = null;
+      this.tell({type: 'event', event: record});
+    });
+  }
+
+  private inOrder(work: () => unknown): void {
+    this.order = this.order.then(work);
+  }
+
+  private tell(update: SessionUpdate): void {
+    for (const watcher of this.watchers) watcher(update);
+  }
+}
+
+function failureOf(error: unknown, run: AgentRun): TurnFailure {
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof AgentLoginRequiredError) {
+    return {reason: 'login_required', message};
+  }
+  if (run.hasExited) return {reason: 'agent_exited', message};
+  return {reason: 'error', message};
+}

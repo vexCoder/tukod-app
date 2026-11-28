@@ -1,6 +1,18 @@
 import {basename, resolve} from 'node:path';
-import type {ProjectRecord, ProjectRepository} from '@tukod/infra-db';
+import type {
+  PermissionDecision,
+  PermissionRequest,
+  SessionOptions,
+  ToolKind,
+} from '@tukod/infra-agent';
+import type {
+  FactRecord,
+  ProjectRecord,
+  ProjectRepository,
+  TagRecord,
+} from '@tukod/infra-db';
 import type {Git} from '@tukod/infra-git';
+import type {FactService} from './fact.service';
 import {
   AlreadyAGitRepoError,
   BlankProjectNameError,
@@ -9,10 +21,14 @@ import {
   ProjectNotFoundError,
   UnknownBaseBranchError,
 } from './project.errors';
+import {projectTools} from './project.tools';
+import type {TagService} from './tag.service';
 
 export interface ProjectServiceDeps {
   projectRepository: ProjectRepository;
   git: Git;
+  factService: FactService;
+  tagService: TagService;
 }
 
 /** A folder's repo, as seen before it's added. */
@@ -34,10 +50,19 @@ export interface ProjectInput {
 export class ProjectService {
   private readonly projectRepository: ProjectRepository;
   private readonly git: Git;
+  private readonly factService: FactService;
+  private readonly tagService: TagService;
 
-  constructor({projectRepository, git}: ProjectServiceDeps) {
+  constructor({
+    projectRepository,
+    git,
+    factService,
+    tagService,
+  }: ProjectServiceDeps) {
     this.projectRepository = projectRepository;
     this.git = git;
+    this.factService = factService;
+    this.tagService = tagService;
   }
 
   /** Looks at the repo `folder` is in, so a base branch can be picked. */
@@ -103,6 +128,52 @@ export class ProjectService {
     }
   }
 
+  /**
+   * The project's details as text for an agent: its rules first, then its
+   * other facts by section, and its tags.
+   */
+  async describeProject(projectId: string): Promise<string> {
+    const project = await this.projectRepository.getProject(projectId);
+    if (project === null) throw new ProjectNotFoundError(projectId);
+    return detailsText({
+      project,
+      facts: await this.factService.listFacts(projectId),
+      tags: await this.tagService.listTags(projectId),
+    });
+  }
+
+  /**
+   * How the project's session starts: in the project's folder, told its
+   * details, reading only, and keeping the details with its tools.
+   */
+  async sessionOptions(projectId: string): Promise<SessionOptions> {
+    const project = await this.projectRepository.getProject(projectId);
+    if (project === null) throw new ProjectNotFoundError(projectId);
+    return {
+      cwd: project.path,
+      systemPrompt: {
+        mode: 'append',
+        text: [
+          `You are the project assistant in tukod for "${project.name}".`,
+          "You can read the project's code, but you can't change it: edits and commands are refused.",
+          "Keep the project's details current with your tukod tools: its facts (summary, language, commands, folders, rules and so on) and its tags.",
+          'Below are the details as they were when this session started. Call get_project_details to see them as they are now.',
+          '',
+          await this.describeProject(projectId),
+        ].join('\n'),
+      },
+      tools: projectTools(
+        {
+          projectService: this,
+          factService: this.factService,
+          tagService: this.tagService,
+        },
+        projectId,
+      ),
+      canUseTool: readOnly,
+    };
+  }
+
   private async save(
     root: string,
     baseBranch: string,
@@ -127,4 +198,77 @@ function projectName(name: string): string {
     throw new BlankProjectNameError();
   }
   return trimmed;
+}
+
+/** What reading needs, and nothing that changes the repo or the machine. */
+const READING: ReadonlySet<ToolKind> = new Set([
+  'read',
+  'search',
+  'think',
+  'fetch',
+]);
+
+/**
+ * Lets the agent read, and refuses edits, deletes, moves, commands and
+ * anything else. The project's own tools are allowed before this is asked.
+ */
+function readOnly({toolCall}: PermissionRequest): PermissionDecision {
+  return READING.has(toolCall.kind) ? 'allow' : 'reject';
+}
+
+/** Which section a fact is in: its key, up to the first dot. */
+const sectionOf = (key: string) => key.split('.')[0] ?? key;
+
+/**
+ * The project's details as text for an agent: the rules every agent must
+ * follow first, then the other facts by section, then the tags. Facts keep
+ * their order.
+ */
+function detailsText({
+  project,
+  facts,
+  tags,
+}: {
+  project: ProjectRecord;
+  facts: FactRecord[];
+  tags: TagRecord[];
+}): string {
+  const tagName = new Map(tags.map(tag => [tag.id, tag.name]));
+  const tagged = (fact: FactRecord) => {
+    const names = fact.tagIds.flatMap(id => tagName.get(id) ?? []);
+    return names.length > 0 ? ` [${names.join(', ')}]` : '';
+  };
+  const lines = [
+    `# Project: ${project.name}`,
+    `Folder: ${project.path}`,
+    `Work starts from the branch: ${project.baseBranch}`,
+  ];
+
+  const rules = facts.filter(fact => sectionOf(fact.key) === 'rule');
+  lines.push('', '## Rules');
+  if (rules.length === 0) lines.push('None yet.');
+  else lines.push('Every agent working on this project must follow these.');
+  for (const rule of rules) {
+    const why = rule.value ? ` Why: ${rule.value}` : '';
+    lines.push(`- ${rule.label}${why}${tagged(rule)} (key: ${rule.key})`);
+  }
+
+  const sections = new Map<string, string[]>();
+  for (const fact of facts) {
+    const section = sectionOf(fact.key);
+    if (section === 'rule') continue;
+    const line = `- ${fact.label}: ${fact.value}${tagged(fact)} (key: ${fact.key})`;
+    sections.set(section, [...(sections.get(section) ?? []), line]);
+  }
+  lines.push('', '## Facts');
+  if (sections.size === 0) lines.push('None yet.');
+  for (const [section, sectionLines] of sections) {
+    lines.push(`### ${section}`, ...sectionLines);
+  }
+
+  lines.push('', '## Tags');
+  lines.push(
+    tags.length === 0 ? 'None yet.' : tags.map(t => t.name).join(', '),
+  );
+  return lines.join('\n');
 }

@@ -1,14 +1,20 @@
-import type {Fact, ProjectRepository, TagRepository} from '@tukod/infra-db';
-import {ProjectNotFoundError} from './project.errors';
-import {TagNotFoundError} from './tag.errors';
+import type {
+  FactRecord,
+  FactRepository,
+  ProjectRepository,
+  TagRepository,
+} from '@tukod/infra-db';
 import {
   BlankFactLabelError,
   FactNotFoundError,
   InvalidFactKeyError,
 } from './fact.errors';
+import {ProjectNotFoundError} from './project.errors';
+import {TagNotFoundError} from './tag.errors';
 
 export interface FactServiceDeps {
   projectRepository: ProjectRepository;
+  factRepository: FactRepository;
   tagRepository: TagRepository;
 }
 
@@ -24,51 +30,57 @@ export interface FactInput {
 const KEY = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
 
 /**
- * A project's facts: its summary, language, commands, folders and so on. The
- * part of the key before the first dot says which section a fact shows in.
+ * A project's facts: its summary, language, commands, folders, rules and so
+ * on. The part of the key before the first dot says which section a fact is
+ * in; a rule every agent must follow is in the `rule` section.
  */
 export class FactService {
   private readonly projectRepository: ProjectRepository;
+  private readonly factRepository: FactRepository;
   private readonly tagRepository: TagRepository;
 
-  constructor({projectRepository, tagRepository}: FactServiceDeps) {
+  constructor({
+    projectRepository,
+    factRepository,
+    tagRepository,
+  }: FactServiceDeps) {
     this.projectRepository = projectRepository;
+    this.factRepository = factRepository;
     this.tagRepository = tagRepository;
   }
 
+  /** In their order. */
+  listFacts(projectId: string): Promise<FactRecord[]> {
+    return this.factRepository.listFactsByProject(projectId);
+  }
+
   /** Adds the fact, or replaces the one with its key and keeps its place. */
-  async setFact(projectId: string, input: FactInput): Promise<Fact> {
-    const fact = await this.checked(projectId, input);
-    const found = await this.projectRepository.updateFacts(projectId, facts =>
-      facts.some(f => f.key === fact.key)
-        ? facts.map(f => (f.key === fact.key ? fact : f))
-        : [...facts, fact],
-    );
-    if (!found) throw new ProjectNotFoundError(projectId);
-    return fact;
-  }
-
-  async removeFact(projectId: string, key: string): Promise<void> {
-    let removed = false;
-    const found = await this.projectRepository.updateFacts(projectId, facts => {
-      const kept = facts.filter(f => f.key !== key);
-      removed = kept.length < facts.length;
-      return kept;
-    });
-    if (!found) throw new ProjectNotFoundError(projectId);
-    if (!removed) throw new FactNotFoundError(key);
-  }
-
-  private async checked(projectId: string, input: FactInput): Promise<Fact> {
+  async setFact(projectId: string, input: FactInput): Promise<FactRecord> {
     if (!KEY.test(input.key)) throw new InvalidFactKeyError(input.key);
     const label = input.label.trim();
     if (label === '') throw new BlankFactLabelError();
+    if ((await this.projectRepository.getProject(projectId)) === null) {
+      throw new ProjectNotFoundError(projectId);
+    }
 
     const tagIds = [...new Set(input.tagIds ?? [])];
     for (const tagId of tagIds) {
       const tag = await this.tagRepository.getTag(tagId);
       if (tag?.projectId !== projectId) throw new TagNotFoundError(tagId);
     }
-    return {key: input.key, label, value: input.value.trim(), tagIds};
+    return this.factRepository.upsertFact({
+      projectId,
+      key: input.key,
+      label,
+      value: input.value.trim(),
+      tagIds,
+    });
+  }
+
+  async removeFact(projectId: string, key: string): Promise<void> {
+    const fact = await this.factRepository.getFactByKey(projectId, key);
+    if (fact === null || !(await this.factRepository.deleteFact(fact.id))) {
+      throw new FactNotFoundError(key);
+    }
   }
 }

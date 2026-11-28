@@ -18,8 +18,10 @@
     "test": "vp test"
   },
   "dependencies": {
+    "@tukod/infra-agent": "workspace:*",
     "@tukod/infra-db": "workspace:*",
-    "@tukod/infra-git": "workspace:*"
+    "@tukod/infra-git": "workspace:*",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "vite-plus": "^1.8.0"

@@ -18,7 +18,6 @@ const project: ProjectRecord = {
   name: 'linkhq',
   path: '/work/linkhq',
   baseBranch: 'dev',
-  facts: [],
   createdAt: new Date(0),
 };
 const dbTag: TagRecord = {id: 't1', projectId: 'p1', name: 'db'};

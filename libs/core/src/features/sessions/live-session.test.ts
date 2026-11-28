@@ -1,0 +1,646 @@
+import {
+  AgentLoginRequiredError,
+  type Agent,
+  type SessionOptions,
+} from '@tukod/infra-agent';
+import {FakeAgent} from '@tukod/infra-agent/testing';
+import type {
+  SessionEventRecord,
+  SessionEventRepository,
+  SessionRecord,
+  SessionRepository,
+} from '@tukod/infra-db';
+import {describe, expect, it, vi} from 'vite-plus/test';
+import {ProjectNotFoundError, type ProjectService} from '../projects';
+import type {AgentHost, AgentRun} from './agent-host';
+import {LiveSession, type SessionUpdate} from './live-session';
+import {
+  AgentExitedError,
+  PermissionRequestNotFoundError,
+  SessionNotFoundError,
+} from './session.errors';
+
+/** What the project's sessionOptions gives: reads are allowed, nothing else. */
+const options: SessionOptions = {
+  cwd: 'W:\\work\\tukod',
+  systemPrompt: {mode: 'append', text: '# Project: tukod'},
+  tools: [],
+  canUseTool: ({toolCall}) => (toolCall.kind === 'read' ? 'allow' : 'reject'),
+};
+
+/** Options with no rule of their own: the person decides. */
+const {canUseTool: _, ...askThePerson} = options;
+
+const session = (
+  agentSessionId: string | null = null,
+  id = 's1',
+): SessionRecord => ({
+  id,
+  projectId: 'p1',
+  agent: 'fake',
+  agentSessionId,
+  createdAt: new Date(0),
+});
+
+/**
+ * Behaves like AgentHost: one run of the program at a time, and a new one
+ * once the last exited or never started.
+ */
+function hostFor(agent: FakeAgent, start: () => Promise<Agent>) {
+  let current: (AgentRun & {hasExited: boolean}) | null = null;
+  let failed = false;
+  const run = vi.fn<() => AgentRun>(() => {
+    if (current && !current.hasExited && !failed) return current;
+    failed = false;
+    let exit!: (error: Error) => void;
+    const exited = new Promise<never>((_, reject) => {
+      exit = reject;
+    });
+    exited.catch(() => {});
+    const next = {agent: start(), exited, hasExited: false};
+    next.agent.catch(() => {
+      if (current === next) failed = true;
+    });
+    agent.onExit(code => {
+      next.hasExited = true;
+      exit(new AgentExitedError(code));
+    });
+    current = next;
+    return next;
+  });
+  return {host: {run} as unknown as AgentHost<LiveSession>, run};
+}
+
+/**
+ * Mocks that answer the way the real ones do: `stored` holds the sessions,
+ * and events get the next number in their session.
+ */
+function setup(
+  stored: SessionRecord[] = [session()],
+  {
+    agent = new FakeAgent(),
+    start = () => Promise.resolve(agent),
+    sessionOptions = options,
+  }: {
+    agent?: FakeAgent;
+    start?: () => Promise<Agent>;
+    sessionOptions?: SessionOptions;
+  } = {},
+) {
+  const sessions = [...stored];
+  const events: SessionEventRecord[] = [];
+  const projectService = {
+    sessionOptions: vi
+      .fn<ProjectService['sessionOptions']>()
+      .mockImplementation(id =>
+        id === 'p1'
+          ? Promise.resolve(sessionOptions)
+          : Promise.reject(new ProjectNotFoundError(id)),
+      ),
+  };
+  const sessionRepository = {
+    getSession: vi
+      .fn<SessionRepository['getSession']>()
+      .mockImplementation(id =>
+        Promise.resolve(sessions.find(s => s.id === id) ?? null),
+      ),
+    updateSession: vi
+      .fn<SessionRepository['updateSession']>()
+      .mockImplementation((id, changes) => {
+        const at = sessions.findIndex(s => s.id === id);
+        if (at === -1) return Promise.resolve(false);
+        sessions[at] = {...(sessions[at] as SessionRecord), ...changes};
+        return Promise.resolve(true);
+      }),
+  };
+  const sessionEventRepository = {
+    createEvent: vi
+      .fn<SessionEventRepository['createEvent']>()
+      .mockImplementation(event => {
+        const seq =
+          events.filter(e => e.sessionId === event.sessionId).length + 1;
+        const record = {id: `e${events.length + 1}`, seq, ...event};
+        events.push(record);
+        return Promise.resolve(record);
+      }),
+    listEventsBySession: vi
+      .fn<SessionEventRepository['listEventsBySession']>()
+      .mockImplementation((sessionId, afterSeq = 0) =>
+        Promise.resolve(
+          events.filter(e => e.sessionId === sessionId && e.seq > afterSeq),
+        ),
+      ),
+  };
+  const {host, run} = hostFor(agent, start);
+  // LiveSession only uses these methods, so only those are mocked.
+  const live = new LiveSession('s1', {
+    agentHost: host,
+    projectService: projectService as unknown as ProjectService,
+    sessionRepository: sessionRepository as unknown as SessionRepository,
+    sessionEventRepository,
+  });
+  /** The types of the saved events, in order. */
+  const log = () => events.map(e => e.type);
+  return {live, run, sessionRepository, projectService, events, agent, log};
+}
+
+/** Everything a watcher hears, short enough to compare. */
+function hear(live: LiveSession, afterSeq?: number) {
+  const heard: string[] = [];
+  const unwatch = live.watch((update: SessionUpdate) => {
+    if (update.type === 'event') {
+      heard.push(`event ${update.event.seq} ${update.event.type}`);
+    } else if (update.type === 'text') {
+      heard.push(`text ${update.chunk.text}`);
+    } else {
+      heard.push(`status ${update.status} [${update.queued.join(', ')}]`);
+    }
+  }, afterSeq);
+  return {heard, unwatch};
+}
+
+describe('send', () => {
+  it("starts a new agent session with the project's options, and keeps the agent's id", async () => {
+    const {live, sessionRepository, projectService, agent} = setup();
+
+    expect(await live.send('hello')).toBe('end_turn');
+
+    expect(projectService.sessionOptions).toHaveBeenCalledWith('p1');
+    expect(agent.started).toEqual([{how: 'new', id: 'acp-1', options}]);
+    expect(sessionRepository.updateSession).toHaveBeenCalledWith('s1', {
+      agentSessionId: 'acp-1',
+    });
+  });
+
+  it("saves each of the agent's events, in order, before it resolves", async () => {
+    const {live, events} = setup();
+
+    await live.send('hello');
+
+    expect(events.map(e => [e.sessionId, e.seq, e.type, e.data])).toEqual([
+      ['s1', 1, 'prompt', {text: 'hello'}],
+      ['s1', 2, 'message', {text: 'You said: hello', messageId: null}],
+      ['s1', 3, 'stop', {stopReason: 'end_turn'}],
+    ]);
+  });
+
+  it('resumes the agent session it had, and keeps its id', async () => {
+    const agent = new FakeAgent();
+    agent.known.add('acp-old');
+    const {live, sessionRepository} = setup([session('acp-old')], {agent});
+
+    await live.send('hello');
+
+    expect(agent.started.map(s => [s.how, s.id])).toEqual([
+      ['resume', 'acp-old'],
+    ]);
+    expect(sessionRepository.updateSession).not.toHaveBeenCalled();
+  });
+
+  it('starts over when the agent no longer has it, and logs why first', async () => {
+    const {live, sessionRepository, events, agent} = setup([
+      session('acp-gone'),
+    ]);
+
+    await live.send('hello');
+
+    expect(agent.started.map(s => s.how)).toEqual(['new']);
+    expect(sessionRepository.updateSession).toHaveBeenCalledWith('s1', {
+      agentSessionId: 'acp-1',
+    });
+    expect(events[0]).toMatchObject({
+      type: 'resume_failed',
+      data: {message: 'No conversation found with session ID: acp-gone'},
+    });
+  });
+
+  it("lets the project's canUseTool decide what the agent asks to do", async () => {
+    const {live, events} = setup();
+
+    await live.send('ask edit');
+    await live.send('ask read');
+
+    expect(events.filter(e => e.type === 'message').map(e => e.data)).toEqual([
+      {text: 'It was rejected.', messageId: null},
+      {text: 'It was allowed.', messageId: null},
+    ]);
+  });
+
+  it("opens its agent session once, in the program's current run", async () => {
+    const {live, agent, run} = setup();
+
+    await live.send('one');
+    await live.send('two');
+
+    expect(agent.started.map(s => s.how)).toEqual(['new']);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a session that does not exist, before starting the agent or logging anything', async () => {
+    const {live, events, run} = setup([]);
+
+    await expect(live.send('hello')).rejects.toStrictEqual(
+      new SessionNotFoundError('s1'),
+    );
+    expect(run).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+  });
+});
+
+describe('queueing and interrupting', () => {
+  it('queues a prompt sent while the agent works, and runs it after', async () => {
+    const {live, agent, events} = setup();
+    const first = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+
+    const second = live.send('two');
+    expect(live.status).toEqual({status: 'working', queued: ['two']});
+    agent.sessions[0]?.finish();
+
+    expect(await first).toBe('end_turn');
+    expect(await second).toBe('end_turn');
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'wait'},
+      {text: 'two'},
+    ]);
+    expect(live.status).toEqual({status: 'idle', queued: []});
+  });
+
+  it('interrupts: stops the turn, then goes before anything queued', async () => {
+    const {live, agent, events, log} = setup();
+    const first = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    const queued = live.send('later');
+
+    const now = live.send('now', {whenBusy: 'interrupt'});
+
+    expect(await first).toBe('cancelled');
+    expect(await now).toBe('end_turn');
+    expect(await queued).toBe('end_turn');
+    expect(log()).toEqual([
+      'prompt',
+      'cancel',
+      'message',
+      'stop',
+      'prompt',
+      'message',
+      'stop',
+      'prompt',
+      'message',
+      'stop',
+    ]);
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'wait'},
+      {text: 'now'},
+      {text: 'later'},
+    ]);
+  });
+
+  it('sends an interrupt at once when the agent is not working', async () => {
+    const {live} = setup();
+
+    expect(await live.send('hello', {whenBusy: 'interrupt'})).toBe('end_turn');
+  });
+});
+
+describe('stop', () => {
+  it('stops the turn and drops what was queued', async () => {
+    const {live, agent, log} = setup();
+    const first = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    const queued = live.send('two');
+
+    await live.stop();
+
+    expect(await first).toBe('cancelled');
+    expect(await queued).toBe('cancelled');
+    expect(log()).toEqual(['prompt', 'cancel', 'message', 'stop']);
+    expect(live.status).toEqual({status: 'idle', queued: []});
+  });
+
+  it('does nothing when no turn is running', async () => {
+    const {live, log} = setup();
+
+    await live.stop();
+
+    expect(log()).toEqual([]);
+  });
+});
+
+describe('failed turns', () => {
+  it('logs a failed turn with why, and fails the send', async () => {
+    const {live, events} = setup();
+
+    await expect(live.send('fail')).rejects.toStrictEqual(
+      new Error('The agent hit an error.'),
+    );
+
+    expect(events.map(e => [e.type, e.data])).toEqual([
+      ['prompt', {text: 'fail'}],
+      ['failed', {reason: 'error', message: 'The agent hit an error.'}],
+    ]);
+  });
+
+  it('says when the agent needs its user to log in', async () => {
+    const {live, events} = setup();
+
+    await expect(live.send('login')).rejects.toBeInstanceOf(
+      AgentLoginRequiredError,
+    );
+
+    expect(events.at(-1)?.data).toEqual({
+      reason: 'login_required',
+      message: 'Log in to the agent first.',
+    });
+  });
+
+  it('logs a failure when the agent program cannot start, and asks for a new run next time', async () => {
+    const agent = new FakeAgent();
+    const start = vi
+      .fn<() => Promise<Agent>>()
+      .mockRejectedValueOnce(new Error('spawn claude ENOENT'))
+      .mockResolvedValue(agent);
+    const {live, events} = setup([session()], {agent, start});
+
+    await expect(live.send('hello')).rejects.toStrictEqual(
+      new Error('spawn claude ENOENT'),
+    );
+    expect(events.map(e => [e.type, e.data])).toEqual([
+      ['failed', {reason: 'error', message: 'spawn claude ENOENT'}],
+    ]);
+
+    expect(await live.send('hello')).toBe('end_turn');
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails the turn when the agent program exits, and resumes in the next run', async () => {
+    const agent = new FakeAgent();
+    const start = vi
+      .fn<() => Promise<Agent>>()
+      .mockImplementation(() => Promise.resolve(agent));
+    const {live, events} = setup([session()], {agent, start});
+    const turn = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+
+    agent.exit(1);
+
+    await expect(turn).rejects.toStrictEqual(new AgentExitedError(1));
+    expect(events.at(-1)?.data).toEqual({
+      reason: 'agent_exited',
+      message: 'The agent program stopped, with exit code 1.',
+    });
+    expect(await live.send('again')).toBe('end_turn');
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(agent.started.map(s => [s.how, s.id])).toEqual([
+      ['new', 'acp-1'],
+      ['resume', 'acp-1'],
+    ]);
+  });
+});
+
+describe('permission questions', () => {
+  it('puts the question to the person when the options leave it to them, and waits for the answer', async () => {
+    const {live, events} = setup([session()], {sessionOptions: askThePerson});
+    const turn = live.send('ask edit');
+    await vi.waitFor(() => expect(live.status.status).toBe('waiting'));
+    expect(events.at(-1)).toMatchObject({
+      type: 'permission_asked',
+      data: {toolCallId: 'call-1', toolCall: {id: 'call-1', kind: 'edit'}},
+    });
+
+    live.answerPermission('call-1', 'allow');
+
+    expect(await turn).toBe('end_turn');
+    expect(events.find(e => e.type === 'message')?.data).toEqual({
+      text: 'It was allowed.',
+      messageId: null,
+    });
+    expect(() => live.answerPermission('call-1', 'allow')).toThrowError(
+      new PermissionRequestNotFoundError('call-1'),
+    );
+  });
+
+  it('takes a rejection as the answer', async () => {
+    const {live, events} = setup([session()], {sessionOptions: askThePerson});
+    const turn = live.send('ask delete');
+    await vi.waitFor(() => expect(live.status.status).toBe('waiting'));
+
+    live.answerPermission('call-1', 'reject');
+
+    await turn;
+    expect(events.find(e => e.type === 'message')?.data).toEqual({
+      text: 'It was rejected.',
+      messageId: null,
+    });
+  });
+
+  it('answers a waiting question as cancelled when the turn is stopped', async () => {
+    const {live, events} = setup([session()], {sessionOptions: askThePerson});
+    const turn = live.send('ask edit');
+    await vi.waitFor(() => expect(live.status.status).toBe('waiting'));
+
+    await live.stop();
+
+    expect(await turn).toBe('cancelled');
+    expect(events.find(e => e.type === 'permission')?.data).toMatchObject({
+      decision: 'cancelled',
+    });
+    expect(live.status.status).toBe('idle');
+    expect(() => live.answerPermission('call-1', 'allow')).toThrowError(
+      new PermissionRequestNotFoundError('call-1'),
+    );
+  });
+
+  it('drops a waiting question when the agent program exits', async () => {
+    const {live, agent} = setup([session()], {sessionOptions: askThePerson});
+    const turn = live.send('ask edit');
+    await vi.waitFor(() => expect(live.status.status).toBe('waiting'));
+
+    agent.exit(1);
+
+    await expect(turn).rejects.toStrictEqual(new AgentExitedError(1));
+    expect(live.status.status).toBe('idle');
+    expect(() => live.answerPermission('call-1', 'allow')).toThrowError(
+      new PermissionRequestNotFoundError('call-1'),
+    );
+  });
+
+  it('never asks the person when the options have their own rule', async () => {
+    const {live, events} = setup();
+
+    await live.send('ask edit');
+
+    expect(events.map(e => e.type)).not.toContain('permission_asked');
+  });
+});
+
+describe('watch', () => {
+  it('hears the status, each saved event and the live text, in order', async () => {
+    const {live} = setup();
+    const {heard} = hear(live);
+
+    await live.send('hello');
+
+    await vi.waitFor(() =>
+      expect(heard).toEqual([
+        'status idle []',
+        'status working []',
+        'event 1 prompt',
+        'text You ',
+        'text said: ',
+        'text hello',
+        'event 2 message',
+        'event 3 stop',
+        'status idle []',
+      ]),
+    );
+  });
+
+  it('first hears what was saved after the position it gives, then what is new', async () => {
+    const {live} = setup();
+    await live.send('one');
+
+    const {heard} = hear(live, 1);
+    await live.send('two');
+
+    await vi.waitFor(() =>
+      expect(heard.filter(h => h.startsWith('event'))).toEqual([
+        'event 2 message',
+        'event 3 stop',
+        'event 4 prompt',
+        'event 5 message',
+        'event 6 stop',
+      ]),
+    );
+  });
+
+  it('hears the text streamed so far when it starts watching mid-message', async () => {
+    const {live, agent} = setup();
+    const turn = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+
+    const {heard} = hear(live);
+
+    await vi.waitFor(() =>
+      expect(heard).toEqual([
+        'status working []',
+        'event 1 prompt',
+        'text You said: wait',
+      ]),
+    );
+    agent.sessions[0]?.finish();
+    await turn;
+    await vi.waitFor(() =>
+      expect(heard.slice(3)).toEqual([
+        'event 2 message',
+        'event 3 stop',
+        'status idle []',
+      ]),
+    );
+  });
+
+  it('hears no text left over after a turn fails', async () => {
+    const {live, agent} = setup();
+    const turn = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    agent.exit(1);
+    await turn.catch(() => {});
+
+    const {heard} = hear(live);
+
+    await vi.waitFor(() =>
+      expect(heard).toEqual([
+        'status idle []',
+        'event 1 prompt',
+        'event 2 failed',
+      ]),
+    );
+  });
+
+  it('hears what is queued, and when it waits for an answer', async () => {
+    const {live, agent} = setup([session()], {sessionOptions: askThePerson});
+    const {heard} = hear(live);
+    const first = live.send('ask edit');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    const second = live.send('two');
+    await vi.waitFor(() => expect(heard).toContain('status waiting [two]'));
+
+    live.answerPermission('call-1', 'allow');
+    await Promise.all([first, second]);
+
+    await vi.waitFor(() =>
+      expect(heard.filter(h => h.startsWith('status'))).toEqual([
+        'status idle []',
+        'status working []',
+        'status waiting []',
+        'status waiting [two]',
+        'status working [two]',
+        'status working []',
+        'status idle []',
+      ]),
+    );
+  });
+
+  it('hears each status change once, also through a stop', async () => {
+    const {live, agent} = setup();
+    const {heard} = hear(live);
+    const turn = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+
+    await live.stop();
+    await turn;
+
+    await vi.waitFor(() =>
+      expect(heard.filter(h => h.startsWith('status'))).toEqual([
+        'status idle []',
+        'status working []',
+        'status idle []',
+      ]),
+    );
+  });
+
+  it('hears nothing after it stops watching', async () => {
+    const {live} = setup();
+    const {heard, unwatch} = hear(live);
+    await live.send('one');
+    await vi.waitFor(() => expect(heard.at(-1)).toBe('status idle []'));
+
+    unwatch();
+    const count = heard.length;
+    await live.send('two');
+
+    expect(heard).toHaveLength(count);
+  });
+});
+
+describe('close', () => {
+  it('drops what is queued, and logs no failure when the program closes after', async () => {
+    const {live, agent, log} = setup();
+    const first = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    const queued = live.send('two');
+    const firstFailed = first.catch((error: unknown) => error);
+
+    live.close();
+    await agent.close();
+
+    expect(await queued).toBe('cancelled');
+    expect(await firstFailed).toStrictEqual(new AgentExitedError(null));
+    expect(log()).toEqual(['prompt']);
+  });
+
+  it('answers a waiting question as rejected', async () => {
+    const {live, events} = setup([session()], {sessionOptions: askThePerson});
+    const turn = live.send('ask edit');
+    await vi.waitFor(() => expect(live.status.status).toBe('waiting'));
+
+    live.close();
+
+    expect(await turn).toBe('end_turn');
+    expect(events.find(e => e.type === 'message')?.data).toEqual({
+      text: 'It was rejected.',
+      messageId: null,
+    });
+    expect(live.status.status).toBe('idle');
+  });
+});

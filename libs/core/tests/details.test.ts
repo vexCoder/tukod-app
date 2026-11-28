@@ -1,8 +1,8 @@
 import {openDatabase, type Database} from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
 import {
+  FactNotFoundError,
   FactService,
-  RuleService,
   TagNameTakenError,
   TagNotFoundError,
   TagService,
@@ -10,7 +10,6 @@ import {
 
 let db: Database;
 let facts: FactService;
-let rules: RuleService;
 let tags: TagService;
 let projectId: string;
 
@@ -18,11 +17,10 @@ beforeEach(async () => {
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
   const deps = {
     projectRepository: db.projects,
-    ruleRepository: db.rules,
+    factRepository: db.facts,
     tagRepository: db.tags,
   };
   facts = new FactService(deps);
-  rules = new RuleService(deps);
   tags = new TagService(deps);
   ({id: projectId} = await db.projects.createProject({
     name: 'tukod',
@@ -36,7 +34,15 @@ afterEach(async () => {
   await db.close();
 });
 
-const factsOf = async (id: string) => (await db.projects.getProject(id))?.facts;
+/** What's saved, without the ids. */
+const saved = async (id: string) =>
+  (await facts.listFacts(id)).map(({key, label, value, tagIds, position}) => ({
+    key,
+    label,
+    value,
+    tagIds,
+    position,
+  }));
 
 describe('facts', () => {
   it('sets, replaces and removes facts, keeping their order', async () => {
@@ -56,19 +62,48 @@ describe('facts', () => {
       value: 'Wraps coding agents',
     });
 
-    expect(await factsOf(projectId)).toEqual([
+    expect(await saved(projectId)).toEqual([
       {
         key: 'summary',
         label: 'Summary',
         value: 'Wraps coding agents',
         tagIds: [],
+        position: 1,
       },
-      {key: 'command.test', label: 'test', value: 'npm test', tagIds: []},
+      {
+        key: 'command.test',
+        label: 'test',
+        value: 'npm test',
+        tagIds: [],
+        position: 2,
+      },
     ]);
 
     await facts.removeFact(projectId, 'summary');
-    expect((await factsOf(projectId))?.map(f => f.key)).toEqual([
-      'command.test',
+    expect((await saved(projectId)).map(f => f.key)).toEqual(['command.test']);
+    await expect(facts.removeFact(projectId, 'summary')).rejects.toStrictEqual(
+      new FactNotFoundError('summary'),
+    );
+  });
+
+  it('keeps rules as facts in the rule section, with why and tags', async () => {
+    const dbTag = await tags.addTag(projectId, 'db');
+
+    await facts.setFact(projectId, {
+      key: 'rule.no-xero',
+      label: 'Never call Xero',
+      value: 'It is production',
+      tagIds: [dbTag.id],
+    });
+
+    expect(await saved(projectId)).toEqual([
+      {
+        key: 'rule.no-xero',
+        label: 'Never call Xero',
+        value: 'It is production',
+        tagIds: [dbTag.id],
+        position: 1,
+      },
     ]);
   });
 
@@ -89,31 +124,27 @@ describe('facts', () => {
         tagIds: [theirs.id],
       }),
     ).rejects.toStrictEqual(new TagNotFoundError(theirs.id));
-    expect(await factsOf(projectId)).toEqual([]);
+    expect(await saved(projectId)).toEqual([]);
   });
-});
 
-describe('rules', () => {
-  it('adds rules in order, updates and removes them', async () => {
-    const xero = await rules.addRule(projectId, {
-      text: 'Never call Xero',
-      why: 'It is production',
+  it("keeps each project's facts apart, even with the same key", async () => {
+    const other = await db.projects.createProject({
+      name: 'other',
+      path: '/work/other',
+      baseBranch: 'dev',
+      createdAt: new Date(0),
     });
-    const git = await rules.addRule(projectId, {
-      text: 'Keep tests out of git',
-      why: '',
+
+    await facts.setFact(projectId, {key: 'summary', label: 'S', value: 'mine'});
+    await facts.setFact(other.id, {
+      key: 'summary',
+      label: 'S',
+      value: 'theirs',
     });
-    await rules.updateRule(git.id, {why: 'The repo is not ours'});
+    await facts.removeFact(other.id, 'summary');
 
-    expect(await rules.listRules(projectId)).toEqual([
-      xero,
-      {...git, why: 'The repo is not ours'},
-    ]);
-
-    await rules.removeRule(xero.id);
-    expect((await rules.listRules(projectId)).map(r => r.text)).toEqual([
-      'Keep tests out of git',
-    ]);
+    expect((await saved(projectId)).map(f => f.value)).toEqual(['mine']);
+    expect(await saved(other.id)).toEqual([]);
   });
 });
 
@@ -138,17 +169,18 @@ describe('tags', () => {
 
   it('keeps a renamed tag on its facts, and takes a removed one off', async () => {
     const dbTag = await tags.addTag(projectId, 'db');
+    const uiTag = await tags.addTag(projectId, 'ui');
     await facts.setFact(projectId, {
       key: 'folder.infra-db',
       label: 'libs/infra-db/',
       value: 'the database',
-      tagIds: [dbTag.id],
+      tagIds: [dbTag.id, uiTag.id],
     });
 
     await tags.renameTag(dbTag.id, 'database');
-    expect((await factsOf(projectId))?.[0]?.tagIds).toEqual([dbTag.id]);
+    expect((await saved(projectId))[0]?.tagIds).toEqual([dbTag.id, uiTag.id]);
 
     await tags.removeTag(dbTag.id);
-    expect((await factsOf(projectId))?.[0]?.tagIds).toEqual([]);
+    expect((await saved(projectId))[0]?.tagIds).toEqual([uiTag.id]);
   });
 });

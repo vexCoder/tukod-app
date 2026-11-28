@@ -7,6 +7,8 @@ import {Git} from '@tukod/infra-git';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
   AlreadyAGitRepoError,
+  FactService,
+  TagService,
   BlankProjectNameError,
   NotAGitRepoError,
   ProjectAlreadyAddedError,
@@ -53,9 +55,16 @@ beforeEach(async () => {
   vi.setSystemTime(now);
   dir = mkdtempSync(join(tmpdir(), 'tukod-projects-'));
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
-  projects = new ProjectService({
+  const repositories = {
     projectRepository: db.projects,
+    factRepository: db.facts,
+    tagRepository: db.tags,
+  };
+  projects = new ProjectService({
+    ...repositories,
     git: new Git(),
+    factService: new FactService(repositories),
+    tagService: new TagService(repositories),
   });
 });
 
@@ -96,7 +105,6 @@ describe('add', () => {
       name: 'linkhq',
       path: folder,
       baseBranch: 'dev',
-      facts: [],
       createdAt: now,
     });
     expect(await projects.listProjects()).toEqual([project]);
@@ -151,7 +159,6 @@ describe('create', () => {
       name: 'pixel-tool',
       path: folder,
       baseBranch: 'dev',
-      facts: [],
       createdAt: now,
     });
     run(folder, 'commit', '--quiet', '--allow-empty', '-m', 'start');

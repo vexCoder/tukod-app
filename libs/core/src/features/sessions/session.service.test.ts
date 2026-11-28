@@ -1,0 +1,290 @@
+import type {
+  ProjectRecord,
+  SessionEventRecord,
+  SessionEventRepository,
+  SessionRecord,
+  SessionRepository,
+} from '@tukod/infra-db';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
+import {ProjectNotFoundError, type ProjectService} from '../projects';
+import type {AgentHost} from './agent-host';
+import {LiveSession, type StatusUpdate} from './live-session';
+import {
+  PermissionRequestNotFoundError,
+  SessionNotFoundError,
+} from './session.errors';
+import {SessionService} from './session.service';
+
+const now = new Date(Date.UTC(2026, 10, 28, 10, 0));
+
+const project: ProjectRecord = {
+  id: 'p1',
+  name: 'tukod',
+  path: 'W:\\work\\tukod',
+  baseBranch: 'dev',
+  createdAt: new Date(0),
+};
+
+const session = (id = 's1'): SessionRecord => ({
+  id,
+  projectId: 'p1',
+  agent: 'fake',
+  agentSessionId: null,
+  createdAt: new Date(0),
+});
+
+/** A live session as SessionService sees it: what it is doing, and its calls. */
+function liveMock(status: StatusUpdate = {status: 'idle', queued: []}) {
+  return {
+    status,
+    send: vi.fn<LiveSession['send']>().mockResolvedValue('end_turn'),
+    stop: vi.fn<LiveSession['stop']>().mockResolvedValue(),
+    answerPermission: vi.fn<LiveSession['answerPermission']>(),
+    watch: vi.fn<LiveSession['watch']>().mockReturnValue(() => {}),
+  };
+}
+
+/**
+ * Mocks that answer the way the real ones do. The host keeps `lives` by id,
+ * and makes one with `create` the first time it is asked.
+ */
+function setup(stored: SessionRecord[] = [session()]) {
+  const sessions = [...stored];
+  const events: SessionEventRecord[] = [];
+  const lives = new Map<string, ReturnType<typeof liveMock>>();
+  const projectService = {
+    getProject: vi
+      .fn<ProjectService['getProject']>()
+      .mockImplementation(id =>
+        Promise.resolve(id === project.id ? project : null),
+      ),
+  };
+  const sessionRepository = {
+    createSession: vi
+      .fn<SessionRepository['createSession']>()
+      .mockImplementation(record => {
+        const created = {id: 's-new', ...record, agentSessionId: null};
+        sessions.push(created);
+        return Promise.resolve(created);
+      }),
+    getSession: vi
+      .fn<SessionRepository['getSession']>()
+      .mockImplementation(id =>
+        Promise.resolve(sessions.find(s => s.id === id) ?? null),
+      ),
+    getSessionByProject: vi
+      .fn<SessionRepository['getSessionByProject']>()
+      .mockImplementation(projectId =>
+        Promise.resolve(sessions.find(s => s.projectId === projectId) ?? null),
+      ),
+  };
+  const sessionEventRepository = {
+    listEventsBySession: vi
+      .fn<SessionEventRepository['listEventsBySession']>()
+      .mockImplementation(sessionId =>
+        Promise.resolve(events.filter(e => e.sessionId === sessionId)),
+      ),
+  };
+  type Live = ReturnType<typeof liveMock>;
+  const agentHost = {
+    agentId: 'fake',
+    // Like the real host, it makes one the first time; a mock in place of
+    // what `create` would make.
+    liveSession: vi.fn<(id: string, create: () => LiveSession) => Live>(id => {
+      const live = lives.get(id) ?? liveMock();
+      lives.set(id, live);
+      return live;
+    }),
+    findLiveSession: vi.fn<(id: string) => Live | undefined>(id =>
+      lives.get(id),
+    ),
+    liveSessions: vi.fn<() => Live[]>(() => [...lives.values()]),
+  };
+  // SessionService only uses these methods, so only those are mocked.
+  const service = new SessionService({
+    projectService: projectService as unknown as ProjectService,
+    sessionRepository: sessionRepository as unknown as SessionRepository,
+    sessionEventRepository:
+      sessionEventRepository as unknown as SessionEventRepository,
+    agentHost: agentHost as unknown as AgentHost<LiveSession>,
+  });
+  return {service, sessionRepository, agentHost, lives, events};
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({toFake: ['Date']});
+  vi.setSystemTime(now);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('getProjectSession', () => {
+  it('gives back the session the project has, idle when nothing runs it', async () => {
+    const {service, sessionRepository} = setup();
+
+    expect(await service.getProjectSession('p1')).toEqual({
+      ...session(),
+      status: 'idle',
+      queued: [],
+    });
+    expect(sessionRepository.createSession).not.toHaveBeenCalled();
+  });
+
+  it('makes one, with the agent the host runs, when the project has none', async () => {
+    const {service, sessionRepository} = setup([]);
+
+    expect(await service.getProjectSession('p1')).toMatchObject({
+      id: 's-new',
+      status: 'idle',
+    });
+    expect(sessionRepository.createSession).toHaveBeenCalledWith({
+      projectId: 'p1',
+      agent: 'fake',
+      createdAt: now,
+    });
+  });
+
+  it('refuses a project that does not exist, and makes nothing', async () => {
+    const {service, sessionRepository} = setup([]);
+
+    await expect(service.getProjectSession('nope')).rejects.toStrictEqual(
+      new ProjectNotFoundError('nope'),
+    );
+    expect(sessionRepository.createSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('getSession', () => {
+  it('gives what its live session is doing', async () => {
+    const {service, lives} = setup();
+    lives.set('s1', liveMock({status: 'working', queued: ['two']}));
+
+    expect(await service.getSession('s1')).toEqual({
+      ...session(),
+      status: 'working',
+      queued: ['two'],
+    });
+  });
+
+  it('refuses a session that does not exist', async () => {
+    const {service} = setup();
+
+    await expect(service.getSession('nope')).rejects.toStrictEqual(
+      new SessionNotFoundError('nope'),
+    );
+  });
+});
+
+describe('send', () => {
+  it("hands the prompt to the session's live session, made for it the first time", async () => {
+    const {service, agentHost, lives} = setup();
+
+    expect(await service.send('s1', 'hello', {whenBusy: 'interrupt'})).toBe(
+      'end_turn',
+    );
+    await service.send('s1', 'again');
+
+    expect(agentHost.liveSession).toHaveBeenCalledWith(
+      's1',
+      expect.any(Function),
+    );
+    expect(lives.size).toBe(1);
+    expect(lives.get('s1')?.send.mock.calls).toEqual([
+      ['hello', {whenBusy: 'interrupt'}],
+      ['again', undefined],
+    ]);
+  });
+
+  it('makes a LiveSession for that session id', () => {
+    const {service, agentHost} = setup();
+
+    void service.send('s1', 'hello');
+
+    const create = agentHost.liveSession.mock.calls[0]?.[1];
+    const made = create?.();
+    expect(made).toBeInstanceOf(LiveSession);
+    expect(made?.sessionId).toBe('s1');
+  });
+});
+
+describe('stop', () => {
+  it("stops the session's live session", async () => {
+    const {service, lives} = setup();
+    const live = liveMock();
+    lives.set('s1', live);
+
+    await service.stop('s1');
+
+    expect(live.stop).toHaveBeenCalledOnce();
+  });
+
+  it('does nothing for a session with nothing running', async () => {
+    const {service, agentHost} = setup();
+
+    await service.stop('s1');
+
+    expect(agentHost.liveSession).not.toHaveBeenCalled();
+  });
+
+  it('stops every live session at once', async () => {
+    const {service, lives} = setup();
+    const one = liveMock();
+    const two = liveMock();
+    lives.set('s1', one).set('s2', two);
+
+    await service.stopAll();
+
+    expect(one.stop).toHaveBeenCalledOnce();
+    expect(two.stop).toHaveBeenCalledOnce();
+  });
+});
+
+describe('answerPermission', () => {
+  it("hands the answer to the session's live session", () => {
+    const {service, lives} = setup();
+    const live = liveMock();
+    lives.set('s1', live);
+
+    service.answerPermission('s1', 'call-1', 'allow');
+
+    expect(live.answerPermission).toHaveBeenCalledWith('call-1', 'allow');
+  });
+
+  it('refuses when nothing is running in the session', () => {
+    const {service} = setup();
+
+    expect(() =>
+      service.answerPermission('s1', 'call-1', 'allow'),
+    ).toThrowError(new PermissionRequestNotFoundError('call-1'));
+  });
+});
+
+describe('watch', () => {
+  it("watches the session's live session from the position given", () => {
+    const {service, lives} = setup();
+    const watcher = () => {};
+
+    service.watch('s1', watcher, 4);
+
+    expect(lives.get('s1')?.watch).toHaveBeenCalledWith(watcher, 4);
+  });
+});
+
+describe('listEvents', () => {
+  it("gives the session's whole saved log", async () => {
+    const {service, events} = setup();
+    const event = {
+      id: 'e1',
+      sessionId: 's1',
+      seq: 1,
+      at: now,
+      type: 'prompt',
+      data: {text: 'hello'},
+    };
+    events.push(event, {...event, id: 'e2', sessionId: 's2'});
+
+    expect(await service.listEvents('s1')).toEqual([event]);
+  });
+});
