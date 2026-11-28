@@ -20,7 +20,8 @@ export default defineConfig({
       format: ['cjs'],
       platform: 'node',
       sourcemap: true,
-      deps: {neverBundle: ['electron']},
+      // A sandboxed preload can only load `electron` itself.
+      deps: {neverBundle: ['electron'], alwaysBundle: [/^electron-trpc\//]},
     },
   ],
 });

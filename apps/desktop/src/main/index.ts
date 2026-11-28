@@ -1,6 +1,15 @@
+import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
-import type {AppInfo} from '@tukod/web/bridge';
-import {app, BrowserWindow, ipcMain} from 'electron';
+import {app, BrowserWindow} from 'electron';
+import {createIPCHandler} from 'electron-trpc/main';
+import {appRouter} from '../api/routers/api.router';
+import {consoleLogger} from './console-logger';
+import {createAppContainer} from './container';
+import {ElectronFolderPicker} from './folder-picker';
+
+// Where tukod keeps its database. Tests point this at a temporary folder.
+const dataDir = process.env['TUKOD_DATA_DIR'];
+if (dataDir) app.setPath('userData', dataDir);
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -19,12 +28,34 @@ function createWindow(): void {
   }
 }
 
-ipcMain.handle('app:info', (): AppInfo => ({
-  name: 'tukod',
-  version: app.getVersion(),
-}));
+async function start(): Promise<void> {
+  const userData = app.getPath('userData');
+  mkdirSync(userData, {recursive: true});
+  const container = await createAppContainer({
+    databasePath: join(userData, 'tukod.db'),
+    folderPicker: new ElectronFolderPicker(),
+    logger: consoleLogger,
+  });
 
-void app.whenReady().then(createWindow);
+  // Every call gets the container's cradle as its context. Our own preload
+  // exposes electron-trpc, so it doesn't add one of its own.
+  createIPCHandler({
+    router: appRouter,
+    createContext: () => container.cradle,
+    preload: false,
+  });
+
+  // Close the database, then exit. `app.exit()` skips the quit events, so
+  // this runs once.
+  app.on('will-quit', event => {
+    event.preventDefault();
+    void container.dispose().finally(() => app.exit());
+  });
+
+  createWindow();
+}
+
+void app.whenReady().then(start);
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

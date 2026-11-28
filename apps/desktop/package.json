@@ -7,11 +7,26 @@
   "scripts": {
     "build": "vp pack",
     "dev": "vp pack && node scripts/dev.mjs",
-    "start": "electron ."
+    "start": "electron .",
+    "test": "vp test",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@trpc/client": "^11.31.6",
+    "@trpc/server": "^11.31.6",
+    "@tukod/core": "workspace:*",
+    "@tukod/infra-db": "workspace:*",
+    "@tukod/infra-git": "workspace:*",
+    "awilix": "^14.0.1",
+    "electron-trpc": "^1.0.0",
+    "superjson": "^2.2.7",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@tukod/web": "workspace:*",
     "electron": "^45.5.0",
     "vite-plus": "^1.8.0"
-  }
+  },
+  "productName": "tukod"
 }
