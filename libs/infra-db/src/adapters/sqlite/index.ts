@@ -1,10 +1,7 @@
 import {DatabaseAdapter} from '../../adapter';
 import {sqliteMigrations} from '../../paths';
 import type {RepositoryContext} from '../../repositories/context';
-import {EventRepository} from '../../repositories/events';
-import {SessionRepository} from '../../repositories/sessions';
-import {ToolCallRepository} from '../../repositories/tool-calls';
-import {TurnRepository} from '../../repositories/turns';
+import {DrizzleProjectRepository} from '../../repositories/projects';
 import type {Database} from '../../types';
 import {openConnection, tables} from './connection';
 import {sqliteTransactions} from './transaction';
@@ -24,10 +21,7 @@ export class SqliteAdapter extends DatabaseAdapter<'sqlite'> {
       transaction: sqliteTransactions(client, db),
     };
     return {
-      sessions: new SessionRepository(ctx),
-      turns: new TurnRepository(ctx),
-      events: new EventRepository(ctx),
-      toolCalls: new ToolCallRepository(ctx),
+      projects: new DrizzleProjectRepository(ctx),
       close: async () => close(),
     };
   }
