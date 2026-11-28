@@ -1,7 +1,7 @@
 import type {
   FactService,
   ProjectService,
-  RuleService,
+  SessionService,
   TagService,
 } from '@tukod/core';
 
@@ -25,8 +25,8 @@ export interface Logger {
 export interface ApiContext {
   projectService: ProjectService;
   factService: FactService;
-  ruleService: RuleService;
   tagService: TagService;
+  sessionService: SessionService;
   folderPicker: FolderPicker;
   logger: Logger;
 }

@@ -2,12 +2,18 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {FakeAgent} from '@tukod/infra-agent/testing';
 import type {AwilixContainer} from 'awilix';
 import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
 import {appRouter} from '../src/api/routers/api.router';
 import {createAppContainer, type Cradle} from '../src/main/container';
 
 const silent = {info: () => {}, error: () => {}};
+let agent: FakeAgent;
+const agentStarter = {
+  agentId: 'fake',
+  start: () => Promise.resolve(agent),
+};
 
 let dir: string;
 let container: AwilixContainer<Cradle> | null;
@@ -30,6 +36,7 @@ function repo(name: string): string {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'tukod-container-'));
   container = null;
+  agent = new FakeAgent();
 });
 
 afterEach(async () => {
@@ -43,6 +50,7 @@ describe('the app container', () => {
       databasePath: join(dir, 'tukod.db'),
       folderPicker: {pickFolder: () => Promise.resolve('W:\\work\\app')},
       logger: silent,
+      agentStarter,
     });
     const api = appRouter.createCaller(container.cradle);
     const folder = repo('linkhq');
@@ -58,6 +66,7 @@ describe('the app container', () => {
       databasePath: ':memory:',
       folderPicker: {pickFolder: () => Promise.resolve(null)},
       logger: silent,
+      agentStarter,
     });
 
     expect(container.cradle.projectService).toBe(
@@ -73,6 +82,7 @@ describe('the app container', () => {
       databasePath: join(dir, 'tukod.db'),
       folderPicker: {pickFolder: () => Promise.resolve(null)},
       logger: silent,
+      agentStarter,
     });
     const api = appRouter.createCaller(container.cradle);
     await api.projects.listProjects();
@@ -81,5 +91,29 @@ describe('the app container', () => {
 
     await expect(api.projects.listProjects()).rejects.toBeInstanceOf(Error);
     container = null;
+  });
+
+  it('closes the agent program when disposed, and keeps one host for every call', async () => {
+    container = await createAppContainer({
+      databasePath: join(dir, 'tukod.db'),
+      folderPicker: {pickFolder: () => Promise.resolve(null)},
+      logger: silent,
+      agentStarter,
+    });
+    expect(container.cradle.agentHost).toBe(container.cradle.agentHost);
+    const api = appRouter.createCaller(container.cradle);
+    const project = await api.projects.addProject({
+      folder: repo('linkhq'),
+      baseBranch: 'dev',
+    });
+    const session = await api.sessions.getProjectSession({
+      projectId: project.id,
+    });
+    await api.sessions.sendMessage({sessionId: session.id, text: 'hello'});
+
+    await container.dispose();
+    container = null;
+
+    expect(agent.closed).toBe(true);
   });
 });

@@ -1,0 +1,72 @@
+import type {SessionUpdate} from '@tukod/core';
+import {z} from 'zod';
+import {listen} from '../trpc/listen';
+import {procedure, router} from '../trpc/procedure';
+
+const bySession = z.object({sessionId: z.string()});
+
+/** What the UI can ask of sessions with an agent. Each one hands off to SessionService. */
+export const sessionRouter = router({
+  /** The project's own session, made the first time it is asked for, with what it is doing now. */
+  getProjectSession: procedure
+    .input(z.object({projectId: z.string()}))
+    .query(({ctx, input}) =>
+      ctx.sessionService.getProjectSession(input.projectId),
+    ),
+  /**
+   * Resolves when the prompt's turn ends. While the agent is on a turn,
+   * `queue` waits for it and `interrupt` stops it and goes next.
+   */
+  sendMessage: procedure
+    .input(
+      z.object({
+        sessionId: z.string(),
+        text: z.string(),
+        whenBusy: z.enum(['queue', 'interrupt']).optional(),
+      }),
+    )
+    .mutation(({ctx, input: {sessionId, text, ...options}}) =>
+      ctx.sessionService.send(sessionId, text, options),
+    ),
+  /** Stops the agent's turn, and drops what was queued after it. */
+  stopSession: procedure
+    .input(bySession)
+    .mutation(({ctx, input}) => ctx.sessionService.stop(input.sessionId)),
+  /** Stops every session's turn, and drops everything queued. */
+  stopAllSessions: procedure.mutation(({ctx}) => ctx.sessionService.stopAll()),
+  /** Answers the permission question the session's turn is waiting on. */
+  answerPermission: procedure
+    .input(
+      z.object({
+        sessionId: z.string(),
+        toolCallId: z.string(),
+        decision: z.enum(['allow', 'reject']),
+      }),
+    )
+    .mutation(({ctx, input}) =>
+      ctx.sessionService.answerPermission(
+        input.sessionId,
+        input.toolCallId,
+        input.decision,
+      ),
+    ),
+  /**
+   * The session's status, its saved events after `after` (all of them
+   * without it), the text streaming in so far, then everything new as it
+   * happens.
+   */
+  watchEvents: procedure
+    .input(
+      z.object({
+        sessionId: z.string(),
+        after: z.number().int().min(0).optional(),
+      }),
+    )
+    .subscription(async function* ({ctx, input, signal}) {
+      yield* listen<SessionUpdate>(
+        listener =>
+          ctx.sessionService.watch(input.sessionId, listener, input.after),
+        signal ?? new AbortController().signal,
+      );
+    }),
+});

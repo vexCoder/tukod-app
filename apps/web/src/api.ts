@@ -13,9 +13,15 @@ export type Api = ReturnType<typeof createApi>;
 
 type Outputs = inferRouterOutputs<AppRouter>;
 export type Project = Outputs['projects']['listProjects'][number];
-export type Fact = Project['facts'][number];
-export type Rule = Outputs['projects']['rules']['listRules'][number];
+export type Fact = Outputs['projects']['facts']['listFacts'][number];
 export type Tag = Outputs['projects']['tags']['listTags'][number];
+/** What the session stream sends: its status, saved events and live text. */
+export type SessionUpdate =
+  Outputs['sessions']['watchEvents'] extends AsyncIterable<infer Update>
+    ? Update
+    : never;
+export type SessionEvent = Extract<SessionUpdate, {type: 'event'}>['event'];
+export type SessionStatus = Extract<SessionUpdate, {type: 'status'}>['status'];
 
 /** What to show when a call fails: a refusal's message says why. */
 export function messageOf(error: unknown): string {

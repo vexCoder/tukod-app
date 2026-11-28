@@ -1,8 +1,16 @@
 import {describe, expect, it} from 'vite-plus/test';
 import type {Fact} from './api';
-import {groupFacts, sectionOf} from './facts.panel';
+import {groupFacts, sectionOf} from './FactsPanel';
 
-const fact = (key: string): Fact => ({key, label: key, value: '', tagIds: []});
+const fact = (key: string): Fact => ({
+  id: key,
+  projectId: 'p1',
+  key,
+  label: key,
+  value: '',
+  tagIds: [],
+  position: 1,
+});
 
 describe('sectionOf', () => {
   it('is the part of the key before the first dot, or the whole key', () => {

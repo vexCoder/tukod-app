@@ -8,8 +8,8 @@ const projectInput = z.object({
 });
 
 /**
- * What the UI can ask of projects and their details: facts, rules and tags.
- * Each one hands off to its service.
+ * What the UI can ask of projects and their details: facts, rules among them,
+ * and tags. Each one hands off to its service.
  */
 export const projectRouter = router({
   inspectFolder: procedure
@@ -27,6 +27,9 @@ export const projectRouter = router({
     .query(({ctx, input}) => ctx.projectService.getProject(input.id)),
 
   facts: router({
+    listFacts: procedure
+      .input(z.object({projectId: z.string()}))
+      .query(({ctx, input}) => ctx.factService.listFacts(input.projectId)),
     setFact: procedure
       .input(
         z.object({
@@ -45,33 +48,6 @@ export const projectRouter = router({
       .mutation(({ctx, input}) =>
         ctx.factService.removeFact(input.projectId, input.key),
       ),
-  }),
-
-  rules: router({
-    listRules: procedure
-      .input(z.object({projectId: z.string()}))
-      .query(({ctx, input}) => ctx.ruleService.listRules(input.projectId)),
-    addRule: procedure
-      .input(
-        z.object({projectId: z.string(), text: z.string(), why: z.string()}),
-      )
-      .mutation(({ctx, input: {projectId, ...rule}}) =>
-        ctx.ruleService.addRule(projectId, rule),
-      ),
-    updateRule: procedure
-      .input(
-        z.object({
-          id: z.string(),
-          text: z.string().optional(),
-          why: z.string().optional(),
-        }),
-      )
-      .mutation(({ctx, input: {id, ...rule}}) =>
-        ctx.ruleService.updateRule(id, rule),
-      ),
-    removeRule: procedure
-      .input(z.object({id: z.string()}))
-      .mutation(({ctx, input}) => ctx.ruleService.removeRule(input.id)),
   }),
 
   tags: router({

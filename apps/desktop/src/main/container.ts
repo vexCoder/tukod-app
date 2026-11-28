@@ -1,14 +1,19 @@
 import {
   FactService,
   ProjectService,
-  RuleService,
+  AgentHost,
+  SessionService,
+  type LiveSession,
   TagService,
+  type AgentStarter,
 } from '@tukod/core';
 import {
   openDatabase,
   type Database,
+  type FactRepository,
   type ProjectRepository,
-  type RuleRepository,
+  type SessionEventRepository,
+  type SessionRepository,
   type TagRepository,
 } from '@tukod/infra-db';
 import {Git} from '@tukod/infra-git';
@@ -30,8 +35,12 @@ export interface Cradle extends ApiContext {
   database: Database;
   git: Git;
   projectRepository: ProjectRepository;
-  ruleRepository: RuleRepository;
+  factRepository: FactRepository;
   tagRepository: TagRepository;
+  sessionRepository: SessionRepository;
+  sessionEventRepository: SessionEventRepository;
+  agentStarter: AgentStarter;
+  agentHost: AgentHost<LiveSession>;
 }
 
 export interface AppContainerOptions {
@@ -39,6 +48,8 @@ export interface AppContainerOptions {
   /** The platform's own, like Electron's dialog. */
   folderPicker: FolderPicker;
   logger: Logger;
+  /** Starts the agent program that sessions run in. */
+  agentStarter: AgentStarter;
 }
 
 /**
@@ -49,6 +60,7 @@ export async function createAppContainer({
   databasePath,
   folderPicker,
   logger,
+  agentStarter,
 }: AppContainerOptions): Promise<AwilixContainer<Cradle>> {
   const database = await openDatabase({kind: 'sqlite', path: databasePath});
   const container = createContainer<Cradle>({
@@ -67,16 +79,28 @@ export async function createAppContainer({
     projectRepository: asFunction(
       ({database}: Cradle) => database.projects,
     ).singleton(),
-    ruleRepository: asFunction(
-      ({database}: Cradle) => database.rules,
+    factRepository: asFunction(
+      ({database}: Cradle) => database.facts,
     ).singleton(),
     tagRepository: asFunction(
       ({database}: Cradle) => database.tags,
     ).singleton(),
     projectService: asClass(ProjectService).singleton(),
     factService: asClass(FactService).singleton(),
-    ruleService: asClass(RuleService).singleton(),
     tagService: asClass(TagService).singleton(),
+
+    // Sessions
+    sessionRepository: asFunction(
+      ({database}: Cradle) => database.sessions,
+    ).singleton(),
+    sessionEventRepository: asFunction(
+      ({database}: Cradle) => database.sessionEvents,
+    ).singleton(),
+    agentStarter: asValue(agentStarter),
+    agentHost: asClass(AgentHost<LiveSession>)
+      .singleton()
+      .disposer(host => host.close()),
+    sessionService: asClass(SessionService).singleton(),
 
     // Dialogs
     folderPicker: asValue(folderPicker),

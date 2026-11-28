@@ -2,22 +2,23 @@ import {
   AlreadyAGitRepoError,
   BlankFactLabelError,
   BlankProjectNameError,
-  BlankRuleTextError,
   BlankTagNameError,
   FactNotFoundError,
   InvalidFactKeyError,
   NotAGitRepoError,
+  PermissionRequestNotFoundError,
   ProjectAlreadyAddedError,
   ProjectNotFoundError,
-  RuleNotFoundError,
+  SessionNotFoundError,
   TagNameTakenError,
   TagNotFoundError,
   UnknownBaseBranchError,
 } from '@tukod/core';
+import {AgentLoginRequiredError} from '@tukod/infra-agent';
 import type {ErrorCodes} from './error.middleware';
 
 /**
- * Core's refusals, in tRPC's terms. Anything not listed stays
+ * Refusals from core and the agent, in tRPC's terms. Anything not listed stays
  * `INTERNAL_SERVER_ERROR`: a real failure, which gets logged as one.
  */
 export const errorCodes: ErrorCodes = [
@@ -31,9 +32,12 @@ export const errorCodes: ErrorCodes = [
   [FactNotFoundError, 'NOT_FOUND'],
   [InvalidFactKeyError, 'BAD_REQUEST'],
   [BlankFactLabelError, 'BAD_REQUEST'],
-  [RuleNotFoundError, 'NOT_FOUND'],
-  [BlankRuleTextError, 'BAD_REQUEST'],
   [TagNotFoundError, 'NOT_FOUND'],
   [BlankTagNameError, 'BAD_REQUEST'],
   [TagNameTakenError, 'CONFLICT'],
+
+  // Sessions
+  [SessionNotFoundError, 'NOT_FOUND'],
+  [PermissionRequestNotFoundError, 'NOT_FOUND'],
+  [AgentLoginRequiredError, 'UNAUTHORIZED'],
 ];

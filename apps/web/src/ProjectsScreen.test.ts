@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vite-plus/test';
-import {defaultBaseBranch, folderName} from './projects.screen';
+import {defaultBaseBranch, folderName} from './ProjectsScreen';
 
 describe('folderName', () => {
   it('gives the last folder of a Windows or a POSIX path', () => {

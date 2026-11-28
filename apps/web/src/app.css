@@ -134,3 +134,26 @@ button.link:hover {
   margin: 0;
   padding: 0;
 }
+
+.session-log {
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.session-log li {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  gap: 12px;
+  white-space: pre-wrap;
+}
+
+.session-log .who-thinking,
+.session-log .who-tool,
+.session-log .who-asked {
+  opacity: 0.6;
+}
+
+.row-form textarea {
+  min-width: 480px;
+  min-height: 60px;
+}

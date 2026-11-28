@@ -1,5 +1,6 @@
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
+import {startAgent} from '@tukod/infra-agent';
 import {app, BrowserWindow} from 'electron';
 import {createIPCHandler} from 'electron-trpc/main';
 import {appRouter} from '../api/routers/api.router';
@@ -35,6 +36,10 @@ async function start(): Promise<void> {
     databasePath: join(userData, 'tukod.db'),
     folderPicker: new ElectronFolderPicker(),
     logger: consoleLogger,
+    agentStarter: {
+      agentId: 'claude-code',
+      start: () => startAgent('claude-code'),
+    },
   });
 
   // Every call gets the container's cradle as its context. Our own preload

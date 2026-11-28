@@ -6,7 +6,13 @@ export function sectionOf(key: string): string {
   return key.split('.')[0] ?? key;
 }
 
-/** Facts by section, in the order each section first appears. */
+/** What the fact forms edit and save. */
+export type FactDraft = Pick<Fact, 'key' | 'label' | 'value' | 'tagIds'>;
+
+/**
+ * Facts by section, in the order each section first appears. Rules are the
+ * facts in the `rule` section.
+ */
 export function groupFacts(
   facts: Fact[],
 ): Array<{section: string; facts: Fact[]}> {
@@ -28,7 +34,7 @@ export function FactsPanel({
 }: {
   facts: Fact[];
   tags: Tag[];
-  onSave: (fact: Fact) => Promise<boolean>;
+  onSave: (fact: FactDraft) => Promise<boolean>;
   onRemove: (key: string) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
@@ -89,7 +95,7 @@ export function FactsPanel({
   );
 }
 
-const empty: Fact = {key: '', label: '', value: '', tagIds: []};
+const empty: FactDraft = {key: '', label: '', value: '', tagIds: []};
 
 function FactForm({
   name,
@@ -99,12 +105,17 @@ function FactForm({
   onCancel,
 }: {
   name: string;
-  fact?: Fact;
+  fact?: FactDraft;
   tags: Tag[];
-  onSave: (fact: Fact) => Promise<boolean>;
+  onSave: (fact: FactDraft) => Promise<boolean>;
   onCancel?: () => void;
 }) {
-  const [draft, setDraft] = useState(fact);
+  const [draft, setDraft] = useState<FactDraft>({
+    key: fact.key,
+    label: fact.label,
+    value: fact.value,
+    tagIds: fact.tagIds,
+  });
   // Only an edit can be cancelled, and its key stays as it is.
   const editing = onCancel !== undefined;
 
@@ -129,7 +140,7 @@ function FactForm({
         <input
           value={draft.key}
           disabled={editing}
-          placeholder="glance.language"
+          placeholder="glance.language or rule.no-xero"
           onChange={e => setDraft({...draft, key: e.target.value})}
         />
       </label>

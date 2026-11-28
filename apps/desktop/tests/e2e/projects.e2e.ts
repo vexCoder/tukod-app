@@ -146,7 +146,7 @@ async function addAndOpen(page: Page, folder: string): Promise<void> {
   await page.getByRole('button', {name: 'linkhq'}).click();
 }
 
-test("keeps a project's facts, rules and tags, through a restart", async () => {
+test("keeps a project's facts, rules among them, and tags, through a restart", async () => {
   const folder = repo('linkhq');
   let page = await launch();
   await addAndOpen(page, folder);
@@ -155,12 +155,15 @@ test("keeps a project's facts, rules and tags, through a restart", async () => {
   await tagForm.getByLabel('Name').fill('db');
   await tagForm.getByRole('button', {name: 'Add'}).click();
 
-  const ruleForm = page.getByRole('form', {name: 'Add rule'});
-  await ruleForm.getByLabel('Text').fill('Never call Xero');
-  await ruleForm.getByLabel('Why').fill('It is production');
-  await ruleForm.getByRole('button', {name: 'Add'}).click();
-
+  const facts = page.getByRole('region', {name: 'Facts'});
   const factForm = page.getByRole('form', {name: 'Add fact'});
+  await factForm.getByLabel('Key').fill('rule.no-xero');
+  await factForm.getByLabel('Label').fill('Never call Xero');
+  await factForm.getByLabel('Value').fill('It is production');
+  await factForm.getByRole('button', {name: 'Add'}).click();
+  // The form empties once the fact is saved; wait for that before the next.
+  await expect(facts.getByRole('listitem')).toHaveCount(1);
+
   await factForm.getByLabel('Key').fill('folder.infra-db');
   await factForm.getByLabel('Label').fill('libs/infra-db/');
   await factForm.getByLabel('Value').fill('the database');
@@ -168,19 +171,20 @@ test("keeps a project's facts, rules and tags, through a restart", async () => {
   await factForm.getByRole('button', {name: 'Add'}).click();
 
   const shows = async (screen: Page) => {
-    const fact = screen
-      .getByRole('region', {name: 'Facts'})
+    const shown = screen.getByRole('region', {name: 'Facts'});
+    await expect(shown.getByRole('listitem')).toHaveCount(2);
+    const rule = shown.getByRole('list', {name: 'rule'}).getByRole('listitem');
+    await expect(rule).toHaveCount(1);
+    await expect(rule).toContainText('Never call Xero');
+    await expect(rule).toContainText('It is production');
+    await expect(rule.locator('.tags')).toHaveText('');
+    const fact = shown
+      .getByRole('list', {name: 'folder'})
       .getByRole('listitem');
     await expect(fact).toHaveCount(1);
     await expect(fact).toContainText('libs/infra-db/');
     await expect(fact).toContainText('the database');
     await expect(fact.locator('.tags')).toHaveText('db');
-    const rule = screen
-      .getByRole('region', {name: 'Rules'})
-      .getByRole('listitem');
-    await expect(rule).toHaveCount(1);
-    await expect(rule).toContainText('Never call Xero');
-    await expect(rule).toContainText('It is production');
     const tag = screen
       .getByRole('region', {name: 'Tags'})
       .getByRole('listitem');

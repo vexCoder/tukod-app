@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {createApi, hasDesktopHost} from './api';
-import {ProjectScreen} from './project.screen';
-import {ProjectsScreen} from './projects.screen';
+import {ProjectScreen} from './ProjectScreen';
+import {ProjectsScreen} from './ProjectsScreen';
 
 const api = hasDesktopHost() ? createApi() : null;
 
