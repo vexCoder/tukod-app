@@ -195,6 +195,11 @@ export interface AgentTool {
 
 export interface SessionOptions {
   cwd: string;
+  /**
+   * More folders the agent may work in besides `cwd`, each a full path.
+   * Relative paths still start from `cwd`.
+   */
+  additionalDirectories?: string[];
   /** Applied right after the session opens, e.g. `{ model: 'opus', effort: 'high' }`. */
   settings?: Record<string, string | boolean>;
   systemPrompt?: {mode: 'append' | 'override'; text: string};

@@ -65,6 +65,7 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
     resumeId: string | null,
     {
       cwd,
+      additionalDirectories = [],
       settings = {},
       systemPrompt,
       mcpServers = [],
@@ -95,6 +96,7 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
     if (resumeId === null) {
       const created = (await peer.request('session/new', {
         cwd,
+        ...(additionalDirectories.length > 0 && {additionalDirectories}),
         mcpServers: servers,
         ...(systemPrompt && {
           systemPrompt: {
@@ -109,6 +111,7 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
       const resumed = (await peer.request('session/resume', {
         sessionId: resumeId,
         cwd,
+        ...(additionalDirectories.length > 0 && {additionalDirectories}),
         mcpServers: servers,
       })) as ResumeSessionResponse;
       sessionId = resumeId;

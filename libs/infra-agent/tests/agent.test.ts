@@ -53,6 +53,12 @@ function streamPair(): {client: Stream; agent: Stream} {
 }
 
 interface Seen {
+  /** What each session/new and session/resume asked for, in order. */
+  opened: Array<{
+    method: string;
+    cwd: string;
+    additionalDirectories?: string[];
+  }>;
   modes: string[];
   configs: string[];
   cancelled: string[];
@@ -84,10 +90,26 @@ function fakeAgent(seen: Seen): AgentApp {
       protocolVersion: params.protocolVersion,
       agentInfo: {name: 'fake-agent', version: '1.2.3'},
     }))
-    .onRequest('session/new', () => ({
-      sessionId: 'session-1',
-      configOptions: configOptions(),
-    }))
+    .onRequest('session/new', ({params}) => {
+      seen.opened.push({
+        method: 'session/new',
+        cwd: params.cwd,
+        ...(params.additionalDirectories && {
+          additionalDirectories: params.additionalDirectories,
+        }),
+      });
+      return {sessionId: 'session-1', configOptions: configOptions()};
+    })
+    .onRequest('session/resume', ({params}) => {
+      seen.opened.push({
+        method: 'session/resume',
+        cwd: params.cwd,
+        ...(params.additionalDirectories && {
+          additionalDirectories: params.additionalDirectories,
+        }),
+      });
+      return {configOptions: configOptions()};
+    })
     .onRequest('session/set_mode', ({params}) => {
       seen.modes.push(params.modeId);
       return {};
@@ -219,7 +241,7 @@ function fakeAgent(seen: Seen): AgentApp {
 
 async function setup(options: {mode?: string} = {}) {
   const pipes = streamPair();
-  const seen: Seen = {modes: [], configs: [], cancelled: []};
+  const seen: Seen = {opened: [], modes: [], configs: [], cancelled: []};
   fakeAgent(seen).connect(pipes.agent);
   const agent = await connectAgent(
     pipes.client,
@@ -388,6 +410,37 @@ describe('infra-agent', () => {
       'call-2': 'ls -la',
       'call-3': 'Show version',
     });
+    await agent.close();
+  });
+
+  it('opens a session in its folder, with the other folders it may work in', async () => {
+    const {agent, seen} = await setup();
+
+    await agent.newSession({cwd: '/work'});
+    await agent.newSession({
+      cwd: '/work',
+      additionalDirectories: ['/docs', '/shared'],
+    });
+    await agent.resumeSession('session-1', {
+      cwd: '/work',
+      additionalDirectories: ['/docs'],
+    });
+    await agent.resumeSession('session-1', {cwd: '/work'});
+
+    expect(seen.opened).toEqual([
+      {method: 'session/new', cwd: '/work'},
+      {
+        method: 'session/new',
+        cwd: '/work',
+        additionalDirectories: ['/docs', '/shared'],
+      },
+      {
+        method: 'session/resume',
+        cwd: '/work',
+        additionalDirectories: ['/docs'],
+      },
+      {method: 'session/resume', cwd: '/work'},
+    ]);
     await agent.close();
   });
 
