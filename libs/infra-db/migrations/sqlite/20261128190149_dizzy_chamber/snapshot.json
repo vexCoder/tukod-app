@@ -1,11 +1,15 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "7a0241ed-1324-416e-b051-9cae1159c681",
+  "id": "4275e010-7285-40ed-98b5-0c8794ceff7f",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
       "name": "workflow_columns",
+      "entityType": "tables"
+    },
+    {
+      "name": "project_counters",
       "entityType": "tables"
     },
     {
@@ -218,6 +222,46 @@
     },
     {
       "table": "workflow_columns",
+      "name": "updated_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_counters",
+      "name": "project_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_counters",
+      "name": "value",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_counters",
+      "name": "created_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "project_counters",
       "name": "updated_at",
       "type": "integer",
       "notNull": true,
@@ -878,28 +922,18 @@
     },
     {
       "table": "tasks",
+      "name": "type",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "tasks",
       "name": "cancelled_at",
       "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "tasks",
-      "name": "branch",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "tasks",
-      "name": "worktree_path",
-      "type": "text",
       "notNull": false,
       "autoincrement": false,
       "default": null,
@@ -1730,6 +1764,17 @@
       "entityType": "fks"
     },
     {
+      "table": "project_counters",
+      "name": "fk_project_counters_project_id_projects_id_fk",
+      "columns": ["project_id"],
+      "tableTo": "projects",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
       "table": "fact_tags",
       "name": "fk_fact_tags_fact_id_facts_id_fk",
       "columns": ["fact_id"],
@@ -2036,6 +2081,13 @@
       "table": "workflow_columns",
       "name": "workflow_columns_pk",
       "columns": ["id"],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "project_counters",
+      "name": "project_counters_pk",
+      "columns": ["project_id"],
       "nameExplicit": false,
       "entityType": "pks"
     },

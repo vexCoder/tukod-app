@@ -27,6 +27,12 @@ export type NewProject = Pick<
 
 export type ProjectChanges = Pick<ProjectRecord, 'name'>;
 
+/** A count per project that only goes up: 1, 2, 3, … */
+export interface CounterRepository {
+  /** One more than the project's last, saved in one step. The first is 1. */
+  nextCounter(projectId: string): Promise<number>;
+}
+
 export interface ProjectRepository {
   createProject(project: NewProject): Promise<ProjectRecord>;
   getProject(id: string): Promise<ProjectRecord | null>;
@@ -102,27 +108,41 @@ export interface TagRepository {
   deleteTag(id: string): Promise<boolean>;
 }
 
-/** A ready-made step tukod runs at a point of a workflow. */
+/**
+ * A ready-made step tukod runs at a point of a workflow, for the work item
+ * moving. An action does its one job, the way git or the app does it, and
+ * fails with the reason when it can't; setting a workflow up so they make
+ * sense is the workflow's job. Text in an action can use fill-ins, like
+ * `tukod/{task.key}-W{item.number}`.
+ */
 export type WorkflowAction =
-  /** Makes a worktree on its own branch: one for the whole task, or one per work item. */
-  | {type: 'create_worktree'; scope: 'task' | 'work_item'}
-  /** Commits every change in the work item's worktree. */
-  | {type: 'commit'}
-  /** Merges the work item's branch into the task's branch. */
-  | {type: 'merge'}
+  /** Makes a branch from `from`, and switches the work item's folder onto it. */
+  | {type: 'create_branch'; name: string; from: string}
+  /** Makes a branch from `from` in a new worktree, and moves the work item there. */
+  | {type: 'create_worktree'; name: string; from: string}
+  /** Merges the work item's branch into `into`, where that is checked out. */
+  | {type: 'merge'; into: string}
   /** Removes the work item's worktree. Its branch stays. */
   | {type: 'remove_worktree'}
-  /**
-   * Runs a command in the work item's worktree. Before a move, a failing exit
-   * code stops it. `null` runs the project's `command.test` fact.
-   */
-  | {type: 'run_check'; command: string | null}
+  /** Deletes the branch, if git lets it: merged, and checked out nowhere. */
+  | {type: 'remove_branch'; name: string}
   /** Approves the work item. */
   | {type: 'approve'}
   /** Gives the work item's agent this prompt. */
   | {type: 'send_prompt'; text: string}
-  /** Asks the person this, as a question of the task the work item depends on. */
-  | {type: 'ask_question'; text: string};
+  // Gates: each says yes or no, and a no is the failure.
+  /** Runs the command in the work item's folder; exit code 0 passes. `null` runs nothing, and passes. */
+  | {type: 'run_check'; command: string | null}
+  /** Passes when the work item's folder has nothing uncommitted. */
+  | {type: 'no_uncommitted_changes'}
+  /** Passes when the work item has a branch. */
+  | {type: 'has_branch'}
+  /** Passes when the work item has a worktree. */
+  | {type: 'has_worktree'}
+  /** Passes when every one of the work item's test cases is marked passed. */
+  | {type: 'test_cases_passed'}
+  /** Passes when every question the work item depends on is answered. */
+  | {type: 'questions_answered'};
 
 /** Who works a column: an agent, with its prompt, or the person. */
 export type ColumnKind = 'agent' | 'manual';
@@ -269,6 +289,9 @@ export interface WorkflowRepository {
 }
 
 /** A piece of work on a project, planned before it's done: its dev plan. */
+/** What kind of change a task is. */
+export type TaskType = 'feat' | 'fix' | 'chore' | 'docs' | 'refactor' | 'test';
+
 export interface TaskRecord extends Timestamps {
   id: string;
   projectId: string;
@@ -279,24 +302,19 @@ export interface TaskRecord extends Timestamps {
   goal: string;
   /** What it covers, and what it leaves out. */
   scope: string;
+  /** What kind of change it is, as in its branch names: feat, fix, … */
+  type: TaskType;
   /** When it was dropped. `null` while it isn't. */
   cancelledAt: Date | null;
-  /** The branch its work items' branches merge into, once it has one. */
-  branch: string | null;
-  /** Where that branch is checked out, once it is. */
-  worktreePath: string | null;
 }
 
 export type NewTask = Pick<
   TaskRecord,
-  'projectId' | 'title' | 'goal' | 'scope'
+  'projectId' | 'title' | 'goal' | 'scope' | 'type'
 >;
 
 export type TaskChanges = Partial<
-  Pick<
-    TaskRecord,
-    'title' | 'goal' | 'scope' | 'cancelledAt' | 'branch' | 'worktreePath'
-  >
+  Pick<TaskRecord, 'title' | 'goal' | 'scope' | 'type' | 'cancelledAt'>
 >;
 
 export interface TaskRepository {
@@ -576,6 +594,7 @@ export interface SessionEventRepository {
 
 export interface Database {
   readonly projects: ProjectRepository;
+  readonly counters: CounterRepository;
   readonly facts: FactRepository;
   readonly tags: TagRepository;
   readonly workflows: WorkflowRepository;

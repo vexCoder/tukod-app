@@ -17,6 +17,14 @@ CREATE TABLE `workflow_columns` (
 	CONSTRAINT `fk_workflow_columns_workflow_id_workflows_id_fk` FOREIGN KEY (`workflow_id`) REFERENCES `workflows`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
+CREATE TABLE `project_counters` (
+	`project_id` text PRIMARY KEY,
+	`value` integer NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_project_counters_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
 CREATE TABLE `fact_tags` (
 	`fact_id` text NOT NULL,
 	`tag_id` text NOT NULL,
@@ -121,9 +129,8 @@ CREATE TABLE `tasks` (
 	`title` text NOT NULL,
 	`goal` text NOT NULL,
 	`scope` text NOT NULL,
+	`type` text NOT NULL,
 	`cancelled_at` integer,
-	`branch` text,
-	`worktree_path` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_tasks_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE

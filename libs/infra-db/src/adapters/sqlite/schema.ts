@@ -13,6 +13,7 @@ import type {
   ColumnCategory,
   ColumnKind,
   QuestionOption,
+  TaskType,
   TestStatus,
   TransitionTrigger,
   WorkflowAction,
@@ -43,6 +44,15 @@ export const projects = sqliteTable(
     uniqueIndex('projects_key').on(t.key),
   ],
 );
+
+/** Each project's counter: the last number it gave. */
+export const counters = sqliteTable('project_counters', {
+  projectId: text('project_id')
+    .primaryKey()
+    .references(() => projects.id, {onDelete: 'cascade'}),
+  value: integer('value').notNull(),
+  ...stamps(),
+});
 
 /** A project's tags, for its facts and work items to be about. */
 export const tags = sqliteTable(
@@ -175,9 +185,8 @@ export const tasks = sqliteTable(
     title: text('title').notNull(),
     goal: text('goal').notNull(),
     scope: text('scope').notNull(),
+    type: text('type').$type<TaskType>().notNull(),
     cancelledAt: time('cancelled_at'),
-    branch: text('branch'),
-    worktreePath: text('worktree_path'),
     ...stamps(),
   },
   t => [

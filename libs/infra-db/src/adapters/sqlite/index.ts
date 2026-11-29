@@ -2,6 +2,7 @@ import {DatabaseAdapter} from '../../adapter';
 import {sqliteMigrations} from '../../paths';
 import type {RepositoryContext} from '../../repositories/context';
 import {DrizzleColumnRepository} from '../../repositories/columns';
+import {DrizzleCounterRepository} from '../../repositories/counters';
 import {DrizzleFactRepository} from '../../repositories/facts';
 import {DrizzleGoalRepository} from '../../repositories/goals';
 import {DrizzleMilestoneRepository} from '../../repositories/milestones';
@@ -35,6 +36,7 @@ export class SqliteAdapter extends DatabaseAdapter<'sqlite'> {
     };
     return {
       projects: new DrizzleProjectRepository(ctx),
+      counters: new DrizzleCounterRepository(ctx),
       facts: new DrizzleFactRepository(ctx),
       tags: new DrizzleTagRepository(ctx),
       workflows: new DrizzleWorkflowRepository(ctx),

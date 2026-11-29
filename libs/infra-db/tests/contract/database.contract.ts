@@ -87,6 +87,7 @@ export function describeDatabaseContract(
         title,
         goal: 'Talk to the agent',
         scope: 'No UI',
+        type: 'feat',
       });
       const board = await db.workflows.createWorkflow({
         name: 'Board',
@@ -447,6 +448,43 @@ export function describeDatabaseContract(
       });
     });
 
+    describe('counters', () => {
+      it('counts up from 1 for each project on its own, and goes with its project', async () => {
+        const app = await newProject('app');
+        const other = await newProject('other');
+
+        const counted = [
+          await db.counters.nextCounter(app.id),
+          await db.counters.nextCounter(app.id),
+          await db.counters.nextCounter(other.id),
+          await db.counters.nextCounter(app.id),
+        ];
+
+        expect(counted).toEqual([1, 2, 1, 3]);
+        await db.projects.deleteProject(app.id);
+        const again = await newProject('app');
+        expect(await db.counters.nextCounter(again.id)).toBe(1);
+      });
+
+      it('never gives two at once the same number', async () => {
+        const app = await newProject('app');
+
+        const counted = await Promise.all(
+          Array.from({length: 8}, () => db.counters.nextCounter(app.id)),
+        );
+
+        expect([...counted].sort((a, b) => a - b)).toEqual([
+          1, 2, 3, 4, 5, 6, 7, 8,
+        ]);
+      });
+
+      it('refuses a project that does not exist', async () => {
+        await expect(db.counters.nextCounter('nope')).rejects.toBeInstanceOf(
+          Error,
+        );
+      });
+    });
+
     describe('workflows', () => {
       it('creates saved workflows and boards, and lists only the saved ones, oldest first', async () => {
         const {task} = await newTask();
@@ -544,8 +582,14 @@ export function describeDatabaseContract(
             prompt: 'Build it.',
             canEdit: true,
             freshSession: true,
-            onEnter: [{type: 'create_worktree', scope: 'work_item'}],
-            onLeave: [{type: 'commit'}],
+            onEnter: [
+              {
+                type: 'create_worktree',
+                name: 'tukod/{task.key}',
+                from: '{project.base}',
+              },
+            ],
+            onLeave: [{type: 'no_uncommitted_changes'}],
           }),
         );
 
@@ -561,8 +605,14 @@ export function describeDatabaseContract(
           prompt: 'Build it.',
           canEdit: true,
           freshSession: true,
-          onEnter: [{type: 'create_worktree', scope: 'work_item'}],
-          onLeave: [{type: 'commit'}],
+          onEnter: [
+            {
+              type: 'create_worktree',
+              name: 'tukod/{task.key}',
+              from: '{project.base}',
+            },
+          ],
+          onLeave: [{type: 'no_uncommitted_changes'}],
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -636,7 +686,7 @@ export function describeDatabaseContract(
             prompt: 'Wrap it up.',
             formLabel: 'Anything else?',
             before: [{type: 'run_check', command: null}],
-            after: [{type: 'merge'}, {type: 'approve'}],
+            after: [{type: 'merge', into: '{project.base}'}, {type: 'approve'}],
           }),
         );
         clockAt(1);
@@ -654,7 +704,7 @@ export function describeDatabaseContract(
           prompt: 'Wrap it up.',
           formLabel: 'Anything else?',
           before: [{type: 'run_check', command: null}],
-          after: [{type: 'merge'}, {type: 'approve'}],
+          after: [{type: 'merge', into: '{project.base}'}, {type: 'approve'}],
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -727,13 +777,13 @@ export function describeDatabaseContract(
           await db.transitions.updateTransition(way.id, {
             name: 'Ship',
             trigger: 'auto',
-            after: [{type: 'commit'}],
+            after: [{type: 'remove_branch', name: '{item.branch}'}],
           }),
         ).toBe(true);
         expect(await db.transitions.getTransition(way.id)).toMatchObject({
           name: 'Ship',
           trigger: 'auto',
-          after: [{type: 'commit'}],
+          after: [{type: 'remove_branch', name: '{item.branch}'}],
           updatedAt: t(4),
         });
         expect(await db.transitions.deleteTransition(way.id)).toBe(true);
@@ -759,7 +809,9 @@ export function describeDatabaseContract(
         await db.transitions.createTransition(
           transition(saved.id, todo.id, doing.id, {
             name: 'Start',
-            after: [{type: 'create_worktree', scope: 'task'}],
+            after: [
+              {type: 'create_branch', name: 'feat/{task.slug}', from: 'dev'},
+            ],
           }),
         );
         await db.tasks.deleteTask(task.id);
@@ -791,7 +843,9 @@ export function describeDatabaseContract(
           name: 'Start',
           fromColumnId: columns[0]?.id,
           toColumnId: columns[1]?.id,
-          after: [{type: 'create_worktree', scope: 'task'}],
+          after: [
+            {type: 'create_branch', name: 'feat/{task.slug}', from: 'dev'},
+          ],
         });
         expect(await db.columns.listColumnsByWorkflow(saved.id)).toHaveLength(
           2,
@@ -945,6 +999,7 @@ export function describeDatabaseContract(
           title: 'Sessions',
           goal: 'Talk to the agent',
           scope: 'No UI',
+          type: 'feat',
         });
 
         expect(task).toEqual({
@@ -954,9 +1009,8 @@ export function describeDatabaseContract(
           title: 'Sessions',
           goal: 'Talk to the agent',
           scope: 'No UI',
+          type: 'feat',
           cancelledAt: null,
-          branch: null,
-          worktreePath: null,
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -970,7 +1024,13 @@ export function describeDatabaseContract(
         const app = await newProject('app');
         const other = await newProject('other');
         const task = (projectId: string, title: string) =>
-          db.tasks.createTask({projectId, title, goal: '', scope: ''});
+          db.tasks.createTask({
+            projectId,
+            title,
+            goal: '',
+            scope: '',
+            type: 'fix',
+          });
 
         await Promise.all(['a', 'b', 'c'].map(title => task(app.id, title)));
         const theirs = await task(other.id, 'x');
@@ -989,7 +1049,13 @@ export function describeDatabaseContract(
         const app = await newProject('app');
         const other = await newProject('other');
         const task = (projectId: string, title: string) =>
-          db.tasks.createTask({projectId, title, goal: '', scope: ''});
+          db.tasks.createTask({
+            projectId,
+            title,
+            goal: '',
+            scope: '',
+            type: 'fix',
+          });
         const titles = ['one', 'two', 'three', 'four', 'five', 'six'];
         for (const title of titles) await task(app.id, title);
         await task(other.id, 'elsewhere');
@@ -1009,12 +1075,14 @@ export function describeDatabaseContract(
         expect(
           await db.tasks.updateTask(task.id, {
             goal: 'Talk to any agent',
+            type: 'refactor',
             cancelledAt: t(4),
           }),
         ).toBe(true);
         expect(await db.tasks.getTask(task.id)).toEqual({
           ...task,
           goal: 'Talk to any agent',
+          type: 'refactor',
           cancelledAt: t(4),
           updatedAt: t(4),
         });
