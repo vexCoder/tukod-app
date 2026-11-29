@@ -116,6 +116,7 @@ export function describeDatabaseContract(
           name: 'tukod',
           key: 'TUK',
           path: '/work/tukod',
+          folders: [],
           baseBranch: 'dev',
           createdAt: t(0),
           updatedAt: t(0),
@@ -184,6 +185,41 @@ export function describeDatabaseContract(
         expect(await db.projects.updateProject('nope', {name: 'new'})).toBe(
           false,
         );
+      });
+
+      it('makes a project with the other folders it is given, in order', async () => {
+        const project = await db.projects.createProject({
+          name: 'app',
+          key: 'APP',
+          path: '/work/app',
+          baseBranch: 'dev',
+          folders: ['/work/docs', '/work/api'],
+        });
+
+        expect(project.folders).toEqual(['/work/docs', '/work/api']);
+        expect((await db.projects.getProject(project.id))?.folders).toEqual([
+          '/work/docs',
+          '/work/api',
+        ]);
+      });
+
+      it('keeps the other folders its agents may work in, in order, none at first', async () => {
+        const {id, folders} = await newProject('app');
+        clockAt(6);
+
+        expect(folders).toEqual([]);
+        expect(
+          await db.projects.updateProject(id, {
+            folders: ['/work/docs', '/work/api'],
+          }),
+        ).toBe(true);
+        expect(await db.projects.getProject(id)).toMatchObject({
+          name: 'app',
+          folders: ['/work/docs', '/work/api'],
+          updatedAt: t(6),
+        });
+        await db.projects.updateProject(id, {folders: []});
+        expect((await db.projects.getProject(id))?.folders).toEqual([]);
       });
 
       it('removes a project', async () => {

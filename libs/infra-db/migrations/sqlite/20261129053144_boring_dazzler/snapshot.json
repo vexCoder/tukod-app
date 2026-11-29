@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "4275e010-7285-40ed-98b5-0c8794ceff7f",
+  "id": "e7267bcf-69c7-4ff7-b53c-45339935f7ba",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
@@ -533,6 +533,16 @@
     {
       "table": "projects",
       "name": "path",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "projects",
+      "name": "folders",
       "type": "text",
       "notNull": true,
       "autoincrement": false,

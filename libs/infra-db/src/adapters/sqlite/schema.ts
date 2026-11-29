@@ -36,6 +36,8 @@ export const projects = sqliteTable(
     key: text('key').notNull(),
     /** The repo's top folder. */
     path: text('path').notNull(),
+    /** Other folders its agents may work in, in order. */
+    folders: text('folders', {mode: 'json'}).$type<string[]>().notNull(),
     baseBranch: text('base_branch').notNull(),
     ...stamps(),
   },

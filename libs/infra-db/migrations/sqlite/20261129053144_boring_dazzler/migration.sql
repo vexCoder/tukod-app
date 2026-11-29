@@ -71,6 +71,7 @@ CREATE TABLE `projects` (
 	`name` text NOT NULL,
 	`key` text NOT NULL,
 	`path` text NOT NULL,
+	`folders` text NOT NULL,
 	`base_branch` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL

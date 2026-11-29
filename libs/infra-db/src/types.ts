@@ -14,18 +14,28 @@ export interface ProjectRecord extends Timestamps {
   name: string;
   /** Short and unique, like `TUK`. Its tasks are named from it: TUK-12. */
   key: string;
-  /** The repo's top folder. No two projects share one. */
+  /**
+   * The repo's top folder: where its agents start, and what git works in. No
+   * two projects share one.
+   */
   path: string;
+  /**
+   * Other folders its agents may work in, in order, each a full path. They
+   * are only handed to the agent; tukod does nothing else with them.
+   */
+  folders: string[];
   /** The branch tickets start from, like `dev`. */
   baseBranch: string;
 }
 
+/** A new project. With no folders given, it has none. */
 export type NewProject = Pick<
   ProjectRecord,
   'name' | 'key' | 'path' | 'baseBranch'
->;
+> &
+  Partial<Pick<ProjectRecord, 'folders'>>;
 
-export type ProjectChanges = Pick<ProjectRecord, 'name'>;
+export type ProjectChanges = Partial<Pick<ProjectRecord, 'name' | 'folders'>>;
 
 /** A count per project that only goes up: 1, 2, 3, … */
 export interface CounterRepository {

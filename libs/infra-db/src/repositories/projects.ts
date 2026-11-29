@@ -17,6 +17,7 @@ export class DrizzleProjectRepository implements ProjectRepository {
     const record: ProjectRecord = {
       id: randomUUID(),
       ...project,
+      folders: project.folders ?? [],
       createdAt: now,
       updatedAt: now,
     };
