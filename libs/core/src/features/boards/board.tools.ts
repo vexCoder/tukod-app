@@ -139,7 +139,7 @@ export function actionText(action: WorkflowAction): string {
     case 'test_cases_passed':
       return 'every test case is marked passed';
     case 'questions_answered':
-      return 'every question it depends on is answered';
+      return 'every question its agent asked is answered';
   }
 }
 

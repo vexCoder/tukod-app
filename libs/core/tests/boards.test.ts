@@ -726,7 +726,7 @@ describe('a board of its own', () => {
     });
   });
 
-  it("tells each work item's agent a name from the project's counter, and holds it at its gates", async () => {
+  it("tells each work item's agent a name from the project's counter, and holds it at its gates until the questions its agent asked are answered", async () => {
     const {
       workflowService,
       taskService,
@@ -773,13 +773,7 @@ describe('a board of its own', () => {
       title: 'Login',
       workflowId: flow.id,
     });
-    const question = await questionService.askQuestion(task.id, {
-      text: 'Which provider?',
-    });
-    await workItemService.addWorkItem(task.id, {
-      title: 'Google auth',
-      questions: [question.number],
-    });
+    await workItemService.addWorkItem(task.id, {title: 'Google auth'});
     await workItemService.addWorkItem(task.id, {title: 'Sign out'});
     await testCaseService.addTestCase(task.id, 1, {
       text: 'Signing in',
@@ -799,6 +793,23 @@ describe('a board of its own', () => {
         'Name your branch fix/ivan-0002-sign-out.',
       ),
     );
+    // W1's agent asks; a question asked any other way doesn't hold W1.
+    const own = await ownSessionOf(task.id, 1);
+    const options = await optionsOf(own);
+    expect(
+      await call(options, 'ask_question', {
+        text: 'Which provider?',
+        options: [{label: 'Google'}, {label: 'GitHub'}],
+      }),
+    ).toBe('Asked Q1. The answer is sent to you here once the person answers.');
+    await questionService.askQuestion(task.id, {text: 'Who reviews it?'});
+    expect(await call(options, 'get_task', {})).toContain(
+      '- Q1: Which provider? (asked by W1)\n  1. Google\n  2. GitHub\n  Not answered yet.\n- Q2: Who reviews it?\n',
+    );
+    const w1 = await itemOf(task.id, 1);
+    expect(
+      (await questionService.listWorkItemQuestions(w1.id)).map(q => q.number),
+    ).toEqual([1]);
     const ship = await way(task.id, 'Ship');
     const refusal = async () =>
       (await boardService.moveWorkItem(task.id, 1, ship)).failure?.message;
@@ -806,7 +817,38 @@ describe('a board of its own', () => {
     expect(await refusal()).toBe('Not passed yet: T1 (untested).');
     await testCaseService.setTestResult(task.id, 1, 1, {status: 'passed'});
     expect(await refusal()).toBe('Not answered yet: Q1.');
-    await questionService.answerQuestion(task.id, 1, {text: 'Google'});
+    await questionService.answerQuestion(task.id, 1, {
+      options: [0],
+      text: 'with PKCE',
+    });
+
+    // The asking agent's session logs the question and its answer, and the
+    // agent is told the answer.
+    await vi.waitFor(async () =>
+      expect((await prompts(own)).at(-1)).toBe(
+        'The person answered Q1, "Which provider?": Google, with PKCE',
+      ),
+    );
+    const events = await db.sessionEvents.listEventsBySession(own);
+    expect(
+      events
+        .filter(e => e.type.startsWith('question_'))
+        .map(e => [e.type, e.data]),
+    ).toEqual([
+      [
+        'question_asked',
+        {
+          number: 1,
+          text: 'Which provider?',
+          options: [
+            {label: 'Google', description: null},
+            {label: 'GitHub', description: null},
+          ],
+          multiple: false,
+        },
+      ],
+      ['question_answered', {number: 1, answer: 'Google, with PKCE'}],
+    ]);
     expect(await boardService.moveWorkItem(task.id, 1, ship)).toMatchObject({
       moved: true,
       failure: null,

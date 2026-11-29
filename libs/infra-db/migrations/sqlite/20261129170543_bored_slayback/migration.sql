@@ -87,9 +87,13 @@ CREATE TABLE `questions` (
 	`chosen_options` text NOT NULL,
 	`custom_answer` text,
 	`answered_at` integer,
+	`work_item_id` text,
+	`session_id` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
-	CONSTRAINT `fk_questions_task_id_tasks_id_fk` FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON DELETE CASCADE
+	CONSTRAINT `fk_questions_task_id_tasks_id_fk` FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_questions_work_item_id_work_items_id_fk` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE SET NULL,
+	CONSTRAINT `fk_questions_session_id_sessions_id_fk` FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON DELETE SET NULL
 );
 --> statement-breakpoint
 CREATE TABLE `session_events` (
@@ -178,15 +182,6 @@ CREATE TABLE `work_item_goals` (
 	CONSTRAINT `work_item_goals_pk` PRIMARY KEY(`work_item_id`, `goal_id`),
 	CONSTRAINT `fk_work_item_goals_work_item_id_work_items_id_fk` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE CASCADE,
 	CONSTRAINT `fk_work_item_goals_goal_id_goals_id_fk` FOREIGN KEY (`goal_id`) REFERENCES `goals`(`id`) ON DELETE CASCADE
-);
---> statement-breakpoint
-CREATE TABLE `work_item_questions` (
-	`work_item_id` text NOT NULL,
-	`question_id` text NOT NULL,
-	`position` integer NOT NULL,
-	CONSTRAINT `work_item_questions_pk` PRIMARY KEY(`work_item_id`, `question_id`),
-	CONSTRAINT `fk_work_item_questions_work_item_id_work_items_id_fk` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE CASCADE,
-	CONSTRAINT `fk_work_item_questions_question_id_questions_id_fk` FOREIGN KEY (`question_id`) REFERENCES `questions`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
 CREATE TABLE `work_item_tags` (

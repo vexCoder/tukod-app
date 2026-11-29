@@ -70,7 +70,6 @@ describe('the app container', () => {
       title: 'W',
       milestone: 1,
       goals: [1],
-      questions: [1],
     });
 
     expect(await api.projects.listProjects()).toEqual([project]);

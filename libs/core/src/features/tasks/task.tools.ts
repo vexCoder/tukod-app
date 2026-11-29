@@ -79,6 +79,8 @@ const number = z.number().int().min(1);
 export function taskTools(
   services: TaskToolServices,
   projectId: string,
+  /** The chat they are used in, which asks the questions and hears their answers. */
+  sessionId: string | null = null,
 ): AgentTool[] {
   const {
     taskService,
@@ -117,10 +119,6 @@ export function taskTools(
       .array(number)
       .optional()
       .describe('The goals it serves, by number.'),
-    questions: z
-      .array(number)
-      .optional()
-      .describe('The questions it depends on, by number.'),
     tags: z
       .array(z.string())
       .optional()
@@ -207,7 +205,7 @@ export function taskTools(
     defineTool({
       name: 'ask_question',
       description:
-        "Asks the person something about the task that is still to be decided. Give options when there are clear choices, and say if several can be picked; they can still answer in their own words. It doesn't wait: their answer comes later, and get_task shows it.",
+        "Asks the person something about the task that is still to be decided. Give options when there are clear choices, and say if several can be picked; they can still answer in their own words. It doesn't wait: their answer is sent to you here once they answer, and get_task shows it.",
       input: z.object({
         task: taskKey,
         text: z.string(),
@@ -229,14 +227,17 @@ export function taskTools(
       }),
       run: async ({task, ...question}) => {
         const found = await ownTask(task);
-        const asked = await questionService.askQuestion(found.id, question);
+        const asked = await questionService.askQuestion(
+          found.id,
+          question,
+          sessionId === null ? undefined : {sessionId, workItemId: null},
+        );
         return `Asked Q${asked.number}.`;
       },
     }),
     defineTool({
       name: 'remove_question',
-      description:
-        'Removes a question, by number, and takes it off the work items that depended on it.',
+      description: 'Removes a question, by number.',
       input: z.object({task: taskKey, number}),
       run: async ({task, number: n}) => {
         const found = await ownTask(task);
@@ -426,7 +427,12 @@ export function taskText({
   };
   const milestone = numberOf(milestones, 'M');
   const goal = numberOf(goals, 'G');
-  const question = numberOf(questions, 'Q');
+  const itemNumber = new Map(workItems.map(i => [i.id, i.number]));
+  /** Which work item's agent asked the question, if one did. */
+  const askedBy = (q: QuestionRecord) => {
+    const n = q.workItemId === null ? undefined : itemNumber.get(q.workItemId);
+    return n === undefined ? '' : ` (asked by W${n})`;
+  };
   const tagName = new Map(tags.map(t => [t.id, t.name]));
   const columnName = new Map(columns.map(c => [c.id, c.name]));
   const none = (lines: string[]) => (lines.length > 0 ? lines : ['None yet.']);
@@ -442,7 +448,7 @@ export function taskText({
     '## Questions',
     ...none(
       questions.flatMap(q => [
-        `- Q${q.number}: ${q.text}${q.multiple ? ' (pick any)' : ''}`,
+        `- Q${q.number}: ${q.text}${q.multiple ? ' (pick any)' : ''}${askedBy(q)}`,
         ...q.options.map(
           (o, at) =>
             `  ${at + 1}. ${o.label}${o.description ? `: ${o.description}` : ''}`,
@@ -465,7 +471,6 @@ export function taskText({
         const marks = [
           ...(item.milestoneId ? [milestone(item.milestoneId)].flat() : []),
           ...item.goalIds.flatMap(goal),
-          ...item.questionIds.flatMap(question),
           ...item.tagIds.flatMap(id => tagName.get(id) ?? []),
         ];
         const column =

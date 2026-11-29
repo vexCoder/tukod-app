@@ -126,7 +126,7 @@ function contextFor(database: Database): ApiContext {
       locks,
       worktreeRoot: join(dir, 'worktrees'),
     }),
-    questionService: new QuestionService(repositories),
+    questionService: new QuestionService({...repositories, sessionService}),
     milestoneService: new MilestoneService(repositories),
     goalService: new GoalService(repositories),
     workItemService: new WorkItemService({
@@ -601,7 +601,7 @@ describe('tasks', () => {
       board?.columns.find(c => c.name === name)?.id;
     const finish = board?.transitions.find(t => t.name === 'Finish')?.id;
 
-    const question = await api.tasks.questions.askQuestion({
+    await api.tasks.questions.askQuestion({
       taskId,
       text: 'Which table?',
       options: [{label: 'Reuse it'}, {label: 'A new one', description: null}],
@@ -614,7 +614,6 @@ describe('tasks', () => {
       title: 'Schema',
       milestone: 1,
       goals: [1],
-      questions: [question.number],
       tagIds: [dbTag.id],
     });
     await api.tasks.questions.answerQuestion({

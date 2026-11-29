@@ -173,15 +173,11 @@ export class ActionService {
   }
 
   private async questionsAnswered({item}: Context): Promise<ActionResult> {
-    const open: number[] = [];
-    for (const id of item.questionIds) {
-      const question = await this.questionRepository.getQuestion(id);
-      if (question !== null && question.answeredAt === null) {
-        open.push(question.number);
-      }
-    }
+    const asked = await this.questionRepository.listQuestionsByWorkItem(
+      item.id,
+    );
+    const open = asked.filter(q => q.answeredAt === null).map(q => q.number);
     if (open.length === 0) return {ok: true, note: null};
-    open.sort((a, b) => a - b);
     return {
       ok: false,
       message: `Not answered yet: ${open.map(n => `Q${n}`).join(', ')}.`,

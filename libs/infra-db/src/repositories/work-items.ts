@@ -9,17 +9,15 @@ import type {
 } from '../types';
 import type {RepositoryContext} from './context';
 
-type WorkItemRow = Omit<WorkItemRecord, 'goalIds' | 'questionIds' | 'tagIds'>;
-type Links = Partial<
-  Pick<WorkItemRecord, 'goalIds' | 'questionIds' | 'tagIds'>
->;
+type WorkItemRow = Omit<WorkItemRecord, 'goalIds' | 'tagIds'>;
+type Links = Partial<Pick<WorkItemRecord, 'goalIds' | 'tagIds'>>;
 
 export class DrizzleWorkItemRepository implements WorkItemRepository {
   constructor(private readonly ctx: RepositoryContext) {}
 
   createWorkItem(item: NewWorkItem): Promise<WorkItemRecord> {
     const {workItems} = this.ctx.tables;
-    const {goalIds, questionIds, tagIds, ...fields} = item;
+    const {goalIds, tagIds, ...fields} = item;
     // Numbered and linked in the same transaction: all of it lands, or none.
     return this.ctx.transaction(async db => {
       const [last] = await db
@@ -38,8 +36,8 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
         updatedAt: now,
       };
       await db.insert(workItems).values(row);
-      await this.writeLinks(db, row.id, {goalIds, questionIds, tagIds});
-      return {...row, goalIds, questionIds, tagIds};
+      await this.writeLinks(db, row.id, {goalIds, tagIds});
+      return {...row, goalIds, tagIds};
     });
   }
 
@@ -90,7 +88,7 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
 
   updateWorkItem(id: string, changes: WorkItemChanges): Promise<boolean> {
     const {workItems} = this.ctx.tables;
-    const {goalIds, questionIds, tagIds, ...fields} = changes;
+    const {goalIds, tagIds, ...fields} = changes;
     return this.ctx.transaction(async db => {
       const updated = await db
         .update(workItems)
@@ -98,7 +96,7 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
         .where(eq(workItems.id, id))
         .returning({id: workItems.id});
       if (updated.length === 0) return false;
-      await this.writeLinks(db, id, {goalIds, questionIds, tagIds});
+      await this.writeLinks(db, id, {goalIds, tagIds});
       return true;
     });
   }
@@ -119,9 +117,9 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
   private async writeLinks(
     db: Db,
     workItemId: string,
-    {goalIds, questionIds, tagIds}: Links,
+    {goalIds, tagIds}: Links,
   ): Promise<void> {
-    const {workItemGoals, workItemQuestions, workItemTags} = this.ctx.tables;
+    const {workItemGoals, workItemTags} = this.ctx.tables;
     if (goalIds) {
       await db
         .delete(workItemGoals)
@@ -132,20 +130,6 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
           .values(
             goalIds.map((goalId, position) => ({workItemId, goalId, position})),
           );
-      }
-    }
-    if (questionIds) {
-      await db
-        .delete(workItemQuestions)
-        .where(eq(workItemQuestions.workItemId, workItemId));
-      if (questionIds.length > 0) {
-        await db.insert(workItemQuestions).values(
-          questionIds.map((questionId, position) => ({
-            workItemId,
-            questionId,
-            position,
-          })),
-        );
       }
     }
     if (tagIds) {
@@ -167,18 +151,13 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
     rows: WorkItemRow[],
   ): Promise<WorkItemRecord[]> {
     if (rows.length === 0) return [];
-    const {workItemGoals, workItemQuestions, workItemTags} = this.ctx.tables;
+    const {workItemGoals, workItemTags} = this.ctx.tables;
     const ids = rows.map(row => row.id);
     const goals = await db
       .select()
       .from(workItemGoals)
       .where(inArray(workItemGoals.workItemId, ids))
       .orderBy(asc(workItemGoals.position));
-    const questions = await db
-      .select()
-      .from(workItemQuestions)
-      .where(inArray(workItemQuestions.workItemId, ids))
-      .orderBy(asc(workItemQuestions.position));
     const tags = await db
       .select()
       .from(workItemTags)
@@ -187,9 +166,6 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
     return rows.map(row => ({
       ...row,
       goalIds: goals.filter(l => l.workItemId === row.id).map(l => l.goalId),
-      questionIds: questions
-        .filter(l => l.workItemId === row.id)
-        .map(l => l.questionId),
       tagIds: tags.filter(l => l.workItemId === row.id).map(l => l.tagId),
     }));
   }

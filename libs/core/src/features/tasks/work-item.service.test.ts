@@ -5,8 +5,6 @@ import type {
   GoalRepository,
   MilestoneRecord,
   MilestoneRepository,
-  QuestionRecord,
-  QuestionRepository,
   TagRecord,
   TagRepository,
   TaskRecord,
@@ -20,7 +18,6 @@ import {TagNotFoundError} from '../projects/tag.errors';
 import type {WorkflowService} from '../workflows/workflow.service';
 import {GoalNotFoundError} from './goal.errors';
 import {MilestoneNotFoundError} from './milestone.errors';
-import {QuestionNotFoundError} from './question.errors';
 import {TaskNotFoundError} from './task.errors';
 import {
   BlankWorkItemTitleError,
@@ -85,20 +82,6 @@ const goals: GoalRecord[] = [1, 2].map(number => ({
   ...stamped,
 }));
 
-/** Q1 has no answer yet; Q2 has one. */
-const questions: QuestionRecord[] = [1, 2].map(number => ({
-  id: `q${number}`,
-  taskId: 't1',
-  number,
-  text: `question ${number}`,
-  options: [],
-  customAnswer: number === 2 ? 'yes' : null,
-  multiple: false,
-  chosenOptions: [],
-  answeredAt: number === 2 ? now : null,
-  ...stamped,
-}));
-
 const tags: TagRecord[] = [
   {id: 'db', projectId: 'p1', name: 'db', ...stamped},
   {id: 'ui', projectId: 'p1', name: 'ui', ...stamped},
@@ -107,7 +90,7 @@ const tags: TagRecord[] = [
 
 /**
  * Mocks that answer the way the real ones do: `t1` is the only task, on a
- * board of `board`, with M1, G1, G2, Q1 (unanswered) and Q2. Board events
+ * board of `board`, with M1, G1 and G2. Board events
  * are only noted.
  */
 function setup(board: ColumnRecord[] = columns) {
@@ -177,16 +160,6 @@ function setup(board: ColumnRecord[] = columns) {
       .fn<GoalRepository['getGoalByNumber']>()
       .mockImplementation(byNumber(goals)),
   };
-  const questionRepository = {
-    getQuestionByNumber: vi
-      .fn<QuestionRepository['getQuestionByNumber']>()
-      .mockImplementation(byNumber(questions)),
-    listQuestionsByTask: vi
-      .fn<QuestionRepository['listQuestionsByTask']>()
-      .mockImplementation(taskId =>
-        Promise.resolve(questions.filter(q => q.taskId === taskId)),
-      ),
-  };
   const tagRepository = {
     getTag: vi
       .fn<TagRepository['getTag']>()
@@ -202,7 +175,6 @@ function setup(board: ColumnRecord[] = columns) {
     workflowService: workflowService as unknown as WorkflowService,
     milestoneRepository: milestoneRepository as unknown as MilestoneRepository,
     goalRepository: goalRepository as unknown as GoalRepository,
-    questionRepository: questionRepository as unknown as QuestionRepository,
     tagRepository: tagRepository as unknown as TagRepository,
     boardEvents: boardEvents as unknown as BoardEvents,
   });
@@ -233,7 +205,6 @@ describe('addWorkItem', () => {
       description: ' The tables ',
       milestone: 1,
       goals: [2, 1, 2],
-      questions: [1],
       tagIds: ['ui', 'db', 'ui'],
     });
 
@@ -244,7 +215,6 @@ describe('addWorkItem', () => {
       columnId: 'todo',
       milestoneId: 'm1',
       goalIds: ['g2', 'g1'],
-      questionIds: ['q1'],
       tagIds: ['ui', 'db'],
     });
     expect(item).toMatchObject({number: 1, columnId: 'todo'});
@@ -286,7 +256,6 @@ describe('addWorkItem', () => {
       columnId: 'todo',
       milestoneId: null,
       goalIds: [],
-      questionIds: [],
       tagIds: [],
     });
   });
@@ -307,9 +276,6 @@ describe('addWorkItem', () => {
     );
     await expect(add({title: 'x', goals: [1, 3]})).rejects.toStrictEqual(
       new GoalNotFoundError(3),
-    );
-    await expect(add({title: 'x', questions: [4]})).rejects.toStrictEqual(
-      new QuestionNotFoundError(4),
     );
     await expect(add({title: 'x', tagIds: ['theirs']})).rejects.toStrictEqual(
       new TagNotFoundError('theirs'),

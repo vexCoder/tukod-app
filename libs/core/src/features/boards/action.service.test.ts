@@ -50,7 +50,6 @@ const baseItem: WorkItemRecord = {
   columnId: 'doing',
   milestoneId: null,
   goalIds: [],
-  questionIds: [],
   tagIds: [],
   approvedAt: null,
   outcome: null,
@@ -72,7 +71,12 @@ const testCase = (
   ...stamped,
 });
 
-const question = (number: number, answered: boolean): QuestionRecord => ({
+/** A question of TUK-12's, asked by `workItemId`'s agent. */
+const question = (
+  number: number,
+  answered: boolean,
+  workItemId: string | null = 'w3',
+): QuestionRecord => ({
   id: `q${number}`,
   taskId: 't1',
   number,
@@ -82,6 +86,8 @@ const question = (number: number, answered: boolean): QuestionRecord => ({
   chosenOptions: [],
   customAnswer: answered ? 'yes' : null,
   answeredAt: answered ? now : null,
+  workItemId,
+  sessionId: workItemId === null ? null : `s-${workItemId}`,
   ...stamped,
 });
 
@@ -140,10 +146,15 @@ function setup({
       ),
   };
   const questionRepository = {
-    getQuestion: vi
-      .fn<QuestionRepository['getQuestion']>()
-      .mockImplementation(id =>
-        Promise.resolve(questions.find(q => q.id === id) ?? null),
+    // Like the real one: by number.
+    listQuestionsByWorkItem: vi
+      .fn<QuestionRepository['listQuestionsByWorkItem']>()
+      .mockImplementation(workItemId =>
+        Promise.resolve(
+          questions
+            .filter(q => q.workItemId === workItemId)
+            .sort((a, b) => a.number - b.number),
+        ),
       ),
   };
   const counterRepository = {
@@ -331,21 +342,30 @@ describe('gates', () => {
     });
   });
 
-  it('passes when every question the work item depends on is answered, and names the ones that are not', async () => {
-    const questions = [
-      question(1, true),
-      question(4, false),
-      question(2, false),
-    ];
-    const open = setup({item: {questionIds: ['q4', 'q1', 'q2']}, questions});
+  it("passes when every question the work item's agent asked is answered, and names the ones that are not", async () => {
+    const open = setup({
+      questions: [
+        question(1, true),
+        question(4, false),
+        question(2, false),
+        // Others' questions don't hold it.
+        question(5, false, 'w9'),
+        question(6, false, null),
+      ],
+    });
     expect(await open.service.run({type: 'questions_answered'}, 'w3')).toEqual({
       ok: false,
       message: 'Not answered yet: Q2, Q4.',
     });
 
-    const answered = setup({item: {questionIds: ['q1']}, questions});
+    const answered = setup({
+      questions: [question(1, true), question(5, false, 'w9')],
+    });
     expect(
       await answered.service.run({type: 'questions_answered'}, 'w3'),
+    ).toEqual({ok: true, note: null});
+    expect(
+      await setup().service.run({type: 'questions_answered'}, 'w3'),
     ).toEqual({ok: true, note: null});
   });
 });

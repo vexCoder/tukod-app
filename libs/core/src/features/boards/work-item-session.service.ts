@@ -444,7 +444,10 @@ export function sessionScopes(
   return {
     sessionOptions: session =>
       session.workItemId === null
-        ? services().projectService.sessionOptions(session.projectId)
+        ? services().projectService.sessionOptions(
+            session.projectId,
+            session.id,
+          )
         : services().workItemSessionService.sessionOptions(session),
   };
 }
@@ -569,6 +572,10 @@ function storyLine(
       ];
     case 'move_failed':
       return [`"${text('transition')}" couldn't move it: ${text('message')}`];
+    case 'question_asked':
+      return [`asked Q${String(d.number)}: ${text('text')}`];
+    case 'question_answered':
+      return [`Q${String(d.number)} answered: ${text('answer')}`];
     case 'worktree_removed':
       return [`the task's worktree at ${text('path')} was removed`];
     case 'worktree_not_removed':

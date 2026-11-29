@@ -135,7 +135,7 @@ export type WorkflowAction =
   | {type: 'run_check'; command: string | null}
   /** Passes when every one of the work item's test cases is marked passed. */
   | {type: 'test_cases_passed'}
-  /** Passes when every question the work item depends on is answered. */
+  /** Passes when every question the work item's agent asked is answered. */
   | {type: 'questions_answered'};
 
 /**
@@ -364,12 +364,23 @@ export interface QuestionRecord extends Timestamps {
   customAnswer: string | null;
   /** When it was answered. `null` until it is. */
   answeredAt: Date | null;
+  /**
+   * The work item whose agent asked it, which it is linked to. `null` for one
+   * asked any other way, or once that work item is gone.
+   */
+  workItemId: string | null;
+  /**
+   * The session that asked it, which hears its answer. `null` for one the
+   * person added, or once that session is gone.
+   */
+  sessionId: string | null;
 }
 
 export type NewQuestion = Pick<
   QuestionRecord,
   'taskId' | 'text' | 'options' | 'multiple'
->;
+> &
+  Partial<Pick<QuestionRecord, 'workItemId' | 'sessionId'>>;
 
 export type QuestionChanges = Partial<
   Pick<
@@ -393,8 +404,9 @@ export interface QuestionRepository {
   ): Promise<QuestionRecord | null>;
   /** By number. */
   listQuestionsByTask(taskId: string): Promise<QuestionRecord[]>;
+  /** The questions the work item's agent asked, by number. */
+  listQuestionsByWorkItem(workItemId: string): Promise<QuestionRecord[]>;
   updateQuestion(id: string, changes: QuestionChanges): Promise<boolean>;
-  /** Also takes it off the work items it held up. */
   deleteQuestion(id: string): Promise<boolean>;
 }
 
@@ -461,8 +473,6 @@ export interface WorkItemRecord extends Timestamps {
   milestoneId: string | null;
   /** The task's goals it serves. */
   goalIds: string[];
-  /** The task's questions it waits on. */
-  questionIds: string[];
   /** The project's tags it is about, in the order given. */
   tagIds: string[];
   /** When it was approved. `null` until it is. */
@@ -485,7 +495,6 @@ export type NewWorkItem = Pick<
   | 'columnId'
   | 'milestoneId'
   | 'goalIds'
-  | 'questionIds'
   | 'tagIds'
 >;
 

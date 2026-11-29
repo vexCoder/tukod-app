@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "aede2773-d8f2-4fc1-ba7f-226cbdec8db9",
+  "id": "c92789d5-35ba-48d6-ae1e-868f27a4817f",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
@@ -62,10 +62,6 @@
     },
     {
       "name": "work_item_goals",
-      "entityType": "tables"
-    },
-    {
-      "name": "work_item_questions",
       "entityType": "tables"
     },
     {
@@ -672,6 +668,26 @@
     },
     {
       "table": "questions",
+      "name": "work_item_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "questions",
+      "name": "session_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "questions",
       "name": "created_at",
       "type": "integer",
       "notNull": true,
@@ -1222,36 +1238,6 @@
     },
     {
       "table": "work_item_goals",
-      "name": "position",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "work_item_questions",
-      "name": "work_item_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "work_item_questions",
-      "name": "question_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "work_item_questions",
       "name": "position",
       "type": "integer",
       "notNull": true,
@@ -1861,6 +1847,28 @@
       "entityType": "fks"
     },
     {
+      "table": "questions",
+      "name": "fk_questions_work_item_id_work_items_id_fk",
+      "columns": ["work_item_id"],
+      "tableTo": "work_items",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "questions",
+      "name": "fk_questions_session_id_sessions_id_fk",
+      "columns": ["session_id"],
+      "tableTo": "sessions",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
       "table": "session_events",
       "name": "fk_session_events_session_id_sessions_id_fk",
       "columns": ["session_id"],
@@ -1993,28 +2001,6 @@
       "entityType": "fks"
     },
     {
-      "table": "work_item_questions",
-      "name": "fk_work_item_questions_work_item_id_work_items_id_fk",
-      "columns": ["work_item_id"],
-      "tableTo": "work_items",
-      "columnsTo": ["id"],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "work_item_questions",
-      "name": "fk_work_item_questions_question_id_questions_id_fk",
-      "columns": ["question_id"],
-      "tableTo": "questions",
-      "columnsTo": ["id"],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
       "table": "work_item_tags",
       "name": "fk_work_item_tags_work_item_id_work_items_id_fk",
       "columns": ["work_item_id"],
@@ -2102,13 +2088,6 @@
       "table": "work_item_goals",
       "name": "work_item_goals_pk",
       "columns": ["work_item_id", "goal_id"],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "work_item_questions",
-      "name": "work_item_questions_pk",
-      "columns": ["work_item_id", "question_id"],
       "nameExplicit": false,
       "entityType": "pks"
     },

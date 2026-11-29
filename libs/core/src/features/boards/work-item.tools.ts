@@ -95,7 +95,7 @@ export function workItemTools(
     defineTool({
       name: 'ask_question',
       description:
-        "Asks the person something about the task that is theirs to decide. Give options when there are clear choices, and say if several can be picked; they can still answer in their own words. It doesn't wait: their answer comes later, and get_task shows it.",
+        "Asks the person something about the task that is theirs to decide. Give options when there are clear choices, and say if several can be picked; they can still answer in their own words. It doesn't wait: their answer is sent to you here once they answer.",
       input: z.object({
         text: z.string(),
         options: z
@@ -119,22 +119,9 @@ export function workItemTools(
         const asked = await textServices.questionService.askQuestion(
           task.id,
           question,
+          {sessionId, workItemId: item.id},
         );
-        await textServices.workItemService.updateWorkItem(
-          task.id,
-          item.number,
-          {
-            questions: [
-              ...(await linkedQuestions(
-                textServices,
-                task.id,
-                item.questionIds,
-              )),
-              asked.number,
-            ],
-          },
-        );
-        return `Asked Q${asked.number}.`;
+        return `Asked Q${asked.number}. The answer is sent to you here once the person answers.`;
       },
     }),
     defineTool({
@@ -194,14 +181,4 @@ export function workItemTools(
       },
     }),
   ];
-}
-
-/** The numbers of the task's questions with these ids. */
-async function linkedQuestions(
-  services: TaskTextServices,
-  taskId: string,
-  ids: string[],
-): Promise<number[]> {
-  const questions = await services.questionService.listQuestions(taskId);
-  return questions.filter(q => ids.includes(q.id)).map(q => q.number);
 }

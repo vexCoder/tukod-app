@@ -105,7 +105,6 @@ const item = (
   columnId,
   milestoneId: null,
   goalIds: [],
-  questionIds: [],
   tagIds: [],
   approvedAt,
   outcome: null,

@@ -139,7 +139,6 @@ describe("a project's task tools", () => {
         description: 'The tables',
         milestone: 1,
         goals: [1],
-        questions: [1],
         tags: ['db'],
       }),
     ).toBe('Added W1.');
@@ -189,7 +188,7 @@ describe("a project's task tools", () => {
         '- G1: Talk to the agent',
         '',
         '## Work items',
-        '- W1: Schema (Todo) [M1, G1, Q1, db]',
+        '- W1: Schema (Todo) [M1, G1, db]',
         '  The tables',
         '  T1: Saving a used key Expected: It replaces the fact [untested]',
         '- W2: Service (Todo)',
@@ -391,6 +390,28 @@ describe("a project's task tools", () => {
     expect(
       await services.workItemService.listWorkItems((await taskOf('TUK-1')).id),
     ).toEqual([]);
+  });
+
+  it("ask the person as the chat they're used in, which hears the answer", async () => {
+    await call('create_task', {type: 'feat', title: 'Sessions'});
+    const chat = await services.sessionService.createProjectSession(projectId);
+    const inChat = taskTools(services, projectId, chat.id);
+    const ask = inChat.find(t => t.name === 'ask_question');
+    if (!ask) throw new Error('No ask_question');
+
+    expect(
+      await ask.run(ask.input.parse({task: 'TUK-1', text: 'Which table?'})),
+    ).toBe('Asked Q1.');
+    const task = await taskOf('TUK-1');
+    expect(
+      (await services.questionService.listQuestions(task.id))[0],
+    ).toMatchObject({number: 1, sessionId: chat.id, workItemId: null});
+    expect(
+      (await db.sessionEvents.listEventsBySession(chat.id)).map(e => e.type),
+    ).toEqual(['question_asked']);
+    expect(await call('get_task', {task: 'TUK-1'})).toContain(
+      '- Q1: Which table?\n  Not answered yet.',
+    );
   });
 
   it('say a task is merged, removing its worktree and keeping its branches', async () => {

@@ -4,6 +4,7 @@ import type {
   QuestionRepository,
   TaskRepository,
 } from '@tukod/infra-db';
+import type {SessionService} from '../sessions/session.service';
 import {
   BlankAnswerError,
   BlankOptionLabelError,
@@ -17,6 +18,13 @@ import {TaskNotFoundError} from './task.errors';
 export interface QuestionServiceDeps {
   taskRepository: TaskRepository;
   questionRepository: QuestionRepository;
+  sessionService: SessionService;
+}
+
+/** The agent that asked a question: its session, and its work item if it has one. */
+export interface Asker {
+  sessionId: string;
+  workItemId: string | null;
 }
 
 export interface QuestionInput {
@@ -37,16 +45,24 @@ export interface Answer {
 }
 
 /**
- * A task's questions: what is still to be decided, numbered Q1, Q2, … The
- * agent asks them; the person answers.
+ * A task's questions: what is still to be decided, numbered Q1, Q2, … An
+ * agent asks them, or the person adds them; the person answers. A question
+ * an agent asked is in its session's log, linked to its work item if it has
+ * one, and the answer goes back to that agent.
  */
 export class QuestionService {
   private readonly taskRepository: TaskRepository;
   private readonly questionRepository: QuestionRepository;
+  private readonly sessionService: SessionService;
 
-  constructor({taskRepository, questionRepository}: QuestionServiceDeps) {
+  constructor({
+    taskRepository,
+    questionRepository,
+    sessionService,
+  }: QuestionServiceDeps) {
     this.taskRepository = taskRepository;
     this.questionRepository = questionRepository;
+    this.sessionService = sessionService;
   }
 
   /** By number. */
@@ -54,9 +70,19 @@ export class QuestionService {
     return this.questionRepository.listQuestionsByTask(taskId);
   }
 
+  /** The questions the work item's agent asked, by number. */
+  listWorkItemQuestions(workItemId: string): Promise<QuestionRecord[]> {
+    return this.questionRepository.listQuestionsByWorkItem(workItemId);
+  }
+
+  /**
+   * Adds the question to the task. Asked by an agent, it is linked to its
+   * work item, if it has one, and logged in its session.
+   */
   async askQuestion(
     taskId: string,
     input: QuestionInput,
+    asker?: Asker,
   ): Promise<QuestionRecord> {
     const text = input.text.trim();
     if (text === '') throw new BlankQuestionError();
@@ -64,15 +90,29 @@ export class QuestionService {
     if ((await this.taskRepository.getTask(taskId)) === null) {
       throw new TaskNotFoundError(taskId);
     }
-    return this.questionRepository.createQuestion({
+    const question = await this.questionRepository.createQuestion({
       taskId,
       text,
       options,
       multiple: input.multiple ?? false,
+      workItemId: asker?.workItemId ?? null,
+      sessionId: asker?.sessionId ?? null,
     });
+    if (asker) {
+      await this.sessionService.log(asker.sessionId, 'question_asked', {
+        number: question.number,
+        text,
+        options,
+        multiple: question.multiple,
+      });
+    }
+    return question;
   }
 
-  /** Saves the answer, replacing any before it. */
+  /**
+   * Saves the answer, replacing any before it. An agent's question has its
+   * answer logged in that agent's session, and sent to it.
+   */
   async answerQuestion(
     taskId: string,
     number: number,
@@ -94,10 +134,24 @@ export class QuestionService {
     }
     const changes = {chosenOptions, customAnswer, answeredAt: new Date()};
     await this.questionRepository.updateQuestion(question.id, changes);
-    return {...question, ...changes, updatedAt: changes.answeredAt};
+    const answered = {...question, ...changes, updatedAt: changes.answeredAt};
+    if (question.sessionId !== null) {
+      const said = answerText(answered) ?? '';
+      await this.sessionService.log(question.sessionId, 'question_answered', {
+        number,
+        answer: said,
+      });
+      // How the turn goes is in the session's log.
+      this.sessionService
+        .send(
+          question.sessionId,
+          `The person answered Q${number}, "${question.text}": ${said}`,
+        )
+        .catch(() => {});
+    }
+    return answered;
   }
 
-  /** Also takes it off the work items that waited on it. */
   async removeQuestion(taskId: string, number: number): Promise<void> {
     const question = await this.question(taskId, number);
     await this.questionRepository.deleteQuestion(question.id);

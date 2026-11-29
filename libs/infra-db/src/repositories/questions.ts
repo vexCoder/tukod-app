@@ -27,6 +27,8 @@ export class DrizzleQuestionRepository implements QuestionRepository {
         chosenOptions: [],
         customAnswer: null,
         answeredAt: null,
+        workItemId: question.workItemId ?? null,
+        sessionId: question.sessionId ?? null,
         createdAt: now,
         updatedAt: now,
       };
@@ -67,6 +69,15 @@ export class DrizzleQuestionRepository implements QuestionRepository {
       .orderBy(asc(questions.number));
   }
 
+  listQuestionsByWorkItem(workItemId: string): Promise<QuestionRecord[]> {
+    const {questions} = this.ctx.tables;
+    return this.ctx.db
+      .select()
+      .from(questions)
+      .where(eq(questions.workItemId, workItemId))
+      .orderBy(asc(questions.number));
+  }
+
   async updateQuestion(id: string, changes: QuestionChanges): Promise<boolean> {
     const {questions} = this.ctx.tables;
     const updated = await this.ctx.transaction(db =>
@@ -81,7 +92,6 @@ export class DrizzleQuestionRepository implements QuestionRepository {
 
   async deleteQuestion(id: string): Promise<boolean> {
     const {questions} = this.ctx.tables;
-    // Its links to work items go with it, by their foreign key.
     const deleted = await this.ctx.transaction(db =>
       db
         .delete(questions)

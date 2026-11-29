@@ -219,6 +219,12 @@ export const questions = sqliteTable(
       .notNull(),
     customAnswer: text('custom_answer'),
     answeredAt: time('answered_at'),
+    workItemId: text('work_item_id').references(() => workItems.id, {
+      onDelete: 'set null',
+    }),
+    sessionId: text('session_id').references(() => sessions.id, {
+      onDelete: 'set null',
+    }),
     ...stamps(),
   },
   t => [uniqueIndex('questions_task_number').on(t.taskId, t.number)],
@@ -316,21 +322,6 @@ export const workItemGoals = sqliteTable(
     position: integer('position').notNull(),
   },
   t => [primaryKey({columns: [t.workItemId, t.goalId]})],
-);
-
-/** Which questions each work item waits on. */
-export const workItemQuestions = sqliteTable(
-  'work_item_questions',
-  {
-    workItemId: text('work_item_id')
-      .notNull()
-      .references(() => workItems.id, {onDelete: 'cascade'}),
-    questionId: text('question_id')
-      .notNull()
-      .references(() => questions.id, {onDelete: 'cascade'}),
-    position: integer('position').notNull(),
-  },
-  t => [primaryKey({columns: [t.workItemId, t.questionId]})],
 );
 
 /** Which of the project's tags each work item is about, in the order given. */

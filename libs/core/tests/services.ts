@@ -69,7 +69,6 @@ export function servicesFor(
   const factService = new FactService(repositories);
   const tagService = new TagService(repositories);
   const workflowService = new WorkflowService(repositories);
-  const questionService = new QuestionService(repositories);
   const milestoneService = new MilestoneService(repositories);
   const goalService = new GoalService(repositories);
   const workItemService = new WorkItemService({
@@ -91,6 +90,10 @@ export function servicesFor(
       workItemSessionService: workItemSessionService as WorkItemSessionService,
     })),
     agentHost,
+  });
+  const questionService = new QuestionService({
+    ...repositories,
+    sessionService,
   });
   const taskService = new TaskService({
     ...repositories,

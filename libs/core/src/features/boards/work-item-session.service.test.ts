@@ -102,7 +102,6 @@ const item = (
   columnId: 'doing',
   milestoneId: null,
   goalIds: [],
-  questionIds: [],
   tagIds: [],
   approvedAt: null,
   outcome: null,
@@ -575,6 +574,13 @@ describe('getWorkItemEvents', () => {
     event('s1', 13, 95, 'worktree_removed', {path: '/wt/TUK-12'}),
     event('s1', 14, 99, 'stop', {stopReason: 'end_turn'}),
     event('s1', 15, 100, 'mystery', {a: 1}),
+    event('s1', 16, 101, 'question_asked', {
+      number: 2,
+      text: 'Which table?',
+      options: [],
+      multiple: false,
+    }),
+    event('s1', 17, 102, 'question_answered', {number: 2, answer: 'facts'}),
   ];
 
   it("tells a work item's story whole, numbered in order across its sessions, saying which each part is in", async () => {
@@ -588,7 +594,7 @@ describe('getWorkItemEvents', () => {
 
     expect(await service.getWorkItemEvents('t1', 2)).toBe(
       [
-        'Events 1–16 of 16 of W2:',
+        'Events 1–18 of 18 of W2:',
         '1. 2026-11-29 09:00:10Z [own session] moved from "Todo" to "In progress" along "Start", by person',
         '2. 2026-11-29 09:00:20Z [own session] told: Build\n\nit.',
         '3. 2026-11-29 09:00:30Z [own session] agent thought: Hmm',
@@ -605,6 +611,8 @@ describe('getWorkItemEvents', () => {
         "14. 2026-11-29 09:01:35Z [own session] the task's worktree at /wt/TUK-12 was removed",
         '15. 2026-11-29 09:01:39Z [own session] turn ended: end_turn',
         '16. 2026-11-29 09:01:40Z [own session] mystery: {"a":1}',
+        '17. 2026-11-29 09:01:41Z [own session] asked Q2: Which table?',
+        '18. 2026-11-29 09:01:42Z [own session] Q2 answered: facts',
       ].join('\n'),
     );
   });
@@ -845,7 +853,7 @@ describe('sessionScopes', () => {
     expect(await scopes.sessionOptions(record(null))).toEqual({
       cwd: '/work/tukod',
     });
-    expect(projectService.sessionOptions).toHaveBeenCalledWith('p1');
+    expect(projectService.sessionOptions).toHaveBeenCalledWith('p1', 's1');
     expect((await scopes.sessionOptions(record('w1'))).cwd).toBe('/wt/TUK-12');
     expect(services).toHaveBeenCalledTimes(2);
   });

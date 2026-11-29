@@ -107,7 +107,7 @@ describe('a task', () => {
       board?.columns.find(c => c.name === name)?.id;
     const way = (name: string) =>
       board?.transitions.find(t => t.name === name)?.id as string;
-    const question = await questionService.askQuestion(task.id, {
+    await questionService.askQuestion(task.id, {
       text: 'Which tables?',
       options: [{label: 'facts'}, {label: 'tags'}, {label: 'tasks'}],
       multiple: true,
@@ -118,7 +118,6 @@ describe('a task', () => {
       title: 'Schema',
       milestone: 1,
       goals: [1],
-      questions: [question.number],
     });
     await workItemService.addWorkItem(task.id, {title: 'Service'});
 
@@ -129,7 +128,7 @@ describe('a task', () => {
     expect(schema).toMatchObject({number: 1, columnId: column('Todo')});
     expect(await statusOf(task.id)).toBe('planning');
 
-    // A question it depends on doesn't hold it back.
+    // An open question doesn't hold it back.
     await boardService.moveWorkItem(task.id, 1, way('Start'));
     expect(await statusOf(task.id)).toBe('in_progress');
 

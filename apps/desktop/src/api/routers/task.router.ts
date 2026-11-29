@@ -8,11 +8,13 @@ const byTask = z.object({taskId: z.string()});
 const number = z.number().int().min(1);
 const byNumber = z.object({taskId: z.string(), number});
 
-/** A work item's links: the task's parts by number, the project's tags by id. */
+/**
+ * A work item's links: the task's parts by number, the project's tags by id.
+ * Its questions are the ones its agent asks, linked as it asks them.
+ */
 const links = {
   milestone: number.nullable().optional(),
   goals: z.array(number).optional(),
-  questions: z.array(number).optional(),
   tagIds: z.array(z.string()).optional(),
 };
 

@@ -154,7 +154,6 @@ describe("a project's chats", () => {
       columnId: null,
       milestoneId: null,
       goalIds: [],
-      questionIds: [],
       tagIds: [],
     });
     await sessions.createWorkItemSession(projectId, item.id);

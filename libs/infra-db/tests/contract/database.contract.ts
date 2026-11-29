@@ -467,7 +467,6 @@ export function describeDatabaseContract(
           columnId: columns[0]?.id as string,
           milestoneId: null,
           goalIds: [],
-          questionIds: [],
           tagIds: [uiTag.id, dbTag.id],
         });
 
@@ -689,7 +688,6 @@ export function describeDatabaseContract(
           columnId: todo,
           milestoneId: null,
           goalIds: [],
-          questionIds: [],
           tagIds: [],
         });
 
@@ -943,7 +941,6 @@ export function describeDatabaseContract(
           columnId: todo,
           milestoneId: null,
           goalIds: [],
-          questionIds: [],
           tagIds: [],
         });
 
@@ -955,7 +952,6 @@ export function describeDatabaseContract(
           columnId: todo,
           milestoneId: null,
           goalIds: [],
-          questionIds: [],
           tagIds: [],
         });
         expect(await db.workItems.listWorkItemsWithPendingMoves()).toEqual([]);
@@ -995,7 +991,6 @@ export function describeDatabaseContract(
           columnId: columns[0]?.id as string,
           milestoneId: null,
           goalIds: [],
-          questionIds: [],
           tagIds: [],
         });
       };
@@ -1201,7 +1196,6 @@ export function describeDatabaseContract(
           columnId: columns[0]?.id as string,
           milestoneId: milestone.id,
           goalIds: [goal.id],
-          questionIds: [question.id],
           tagIds: [],
         });
 
@@ -1256,6 +1250,8 @@ export function describeDatabaseContract(
           chosenOptions: [],
           customAnswer: null,
           answeredAt: null,
+          workItemId: null,
+          sessionId: null,
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -1319,20 +1315,8 @@ export function describeDatabaseContract(
         );
       });
 
-      it('takes a deleted question off the work items it held up', async () => {
-        const {columns, task} = await newTask();
-        const one = await db.questions.createQuestion({
-          taskId: task.id,
-          text: 'one',
-          options: [],
-          multiple: false,
-        });
-        const two = await db.questions.createQuestion({
-          taskId: task.id,
-          text: 'two',
-          options: [],
-          multiple: false,
-        });
+      it("links a question to the work item and session that asked it, and lists a work item's by number", async () => {
+        const {project, columns, task} = await newTask();
         const item = await db.workItems.createWorkItem({
           taskId: task.id,
           title: 'Schema',
@@ -1340,16 +1324,90 @@ export function describeDatabaseContract(
           columnId: columns[0]?.id as string,
           milestoneId: null,
           goalIds: [],
-          questionIds: [one.id, two.id],
           tagIds: [],
         });
+        const asking = await db.sessions.createSession({
+          projectId: project.id,
+          workItemId: item.id,
+          agent: 'claude-code',
+        });
+        const asked = (text: string) =>
+          db.questions.createQuestion({
+            taskId: task.id,
+            text,
+            options: [],
+            multiple: false,
+            workItemId: item.id,
+            sessionId: asking.id,
+          });
 
-        expect(await db.questions.deleteQuestion(one.id)).toBe(true);
+        const first = await asked('Which table?');
+        const plain = await db.questions.createQuestion({
+          taskId: task.id,
+          text: 'Who answers?',
+          options: [],
+          multiple: false,
+        });
+        const third = await asked('Which index?');
 
-        expect((await db.workItems.getWorkItem(item.id))?.questionIds).toEqual([
-          two.id,
+        expect(first).toMatchObject({
+          number: 1,
+          workItemId: item.id,
+          sessionId: asking.id,
+        });
+        expect(plain).toMatchObject({workItemId: null, sessionId: null});
+        expect(await db.questions.getQuestion(first.id)).toEqual(first);
+        expect(await db.questions.listQuestionsByWorkItem(item.id)).toEqual([
+          first,
+          third,
         ]);
-        expect(await db.questions.deleteQuestion(one.id)).toBe(false);
+        expect(await db.questions.listQuestionsByWorkItem('nope')).toEqual([]);
+      });
+
+      it('keeps a question, unlinked, when the session or work item that asked it goes', async () => {
+        const {project, columns, task} = await newTask();
+        const itemNamed = (title: string) =>
+          db.workItems.createWorkItem({
+            taskId: task.id,
+            title,
+            description: '',
+            columnId: columns[0]?.id as string,
+            milestoneId: null,
+            goalIds: [],
+            tagIds: [],
+          });
+        const linked = await itemNamed('Schema');
+        // A session goes only with its work item or its project.
+        const other = await itemNamed('API');
+        const asking = await db.sessions.createSession({
+          projectId: project.id,
+          workItemId: other.id,
+          agent: 'claude-code',
+        });
+        const question = await db.questions.createQuestion({
+          taskId: task.id,
+          text: 'Which table?',
+          options: [],
+          multiple: false,
+          workItemId: linked.id,
+          sessionId: asking.id,
+        });
+
+        await db.workItems.deleteWorkItem(other.id);
+        expect(await db.questions.getQuestion(question.id)).toMatchObject({
+          workItemId: linked.id,
+          sessionId: null,
+        });
+        await db.workItems.deleteWorkItem(linked.id);
+        expect(await db.questions.getQuestion(question.id)).toMatchObject({
+          workItemId: null,
+          sessionId: null,
+        });
+        expect(await db.questions.listQuestionsByWorkItem(linked.id)).toEqual(
+          [],
+        );
+        expect(await db.questions.deleteQuestion(question.id)).toBe(true);
+        expect(await db.questions.deleteQuestion(question.id)).toBe(false);
       });
     });
 
@@ -1402,7 +1460,6 @@ export function describeDatabaseContract(
           columnId: columns[0]?.id as string,
           milestoneId: milestone.id,
           goalIds: [],
-          questionIds: [],
           tagIds: [],
         });
 
@@ -1457,7 +1514,6 @@ export function describeDatabaseContract(
           columnId: columns[0]?.id as string,
           milestoneId: null,
           goalIds: [goal.id],
-          questionIds: [],
           tagIds: [],
         });
 
@@ -1480,12 +1536,6 @@ export function describeDatabaseContract(
           await db.goals.createGoal({taskId: task.id, text: 'one'}),
           await db.goals.createGoal({taskId: task.id, text: 'two'}),
         ];
-        const question = await db.questions.createQuestion({
-          taskId: task.id,
-          text: 'Which table?',
-          options: [],
-          multiple: false,
-        });
         const milestone = await db.milestones.createMilestone({
           taskId: task.id,
           title: 'Backend',
@@ -1501,21 +1551,18 @@ export function describeDatabaseContract(
           columnId: todo.id,
           milestoneId: null,
           goalIds: [],
-          questionIds: [],
           tagIds: [],
         });
-        return {task, todo, done, goals, question, milestone, tags, item};
+        return {task, todo, done, goals, milestone, tags, item};
       };
 
       it('numbers work items per task, with their links in the order given', async () => {
-        const {task, todo, goals, question, milestone, tags, item} =
-          await planned();
+        const {task, todo, goals, milestone, tags, item} = await planned();
 
         const first = await db.workItems.createWorkItem({
           ...item('Schema'),
           milestoneId: milestone.id,
           goalIds: [goals[1]?.id as string, goals[0]?.id as string],
-          questionIds: [question.id],
           tagIds: [tags[1]?.id as string, tags[0]?.id as string],
         });
         const second = await db.workItems.createWorkItem(item('Service'));
@@ -1529,7 +1576,6 @@ export function describeDatabaseContract(
           columnId: todo.id,
           milestoneId: milestone.id,
           goalIds: [goals[1]?.id, goals[0]?.id],
-          questionIds: [question.id],
           tagIds: [tags[1]?.id, tags[0]?.id],
           approvedAt: null,
           outcome: null,
@@ -1552,11 +1598,10 @@ export function describeDatabaseContract(
       });
 
       it('moves, approves and changes a work item, replacing only the links given', async () => {
-        const {done, goals, question, tags, item} = await planned();
+        const {done, goals, tags, item} = await planned();
         const created = await db.workItems.createWorkItem({
           ...item('Schema'),
           goalIds: [goals[0]?.id as string],
-          questionIds: [question.id],
           tagIds: [tags[0]?.id as string],
         });
         clockAt(6);
@@ -1575,7 +1620,6 @@ export function describeDatabaseContract(
           columnId: done.id,
           approvedAt: t(6),
           goalIds: [goals[1]?.id, goals[0]?.id],
-          questionIds: [question.id],
           tagIds: [],
           updatedAt: t(6),
         });
@@ -1708,7 +1752,6 @@ export function describeDatabaseContract(
           columnId: todo,
           milestoneId: null,
           goalIds: [],
-          questionIds: [],
           tagIds: [],
         });
 
@@ -1738,7 +1781,6 @@ export function describeDatabaseContract(
           columnId: columns[0]?.id as string,
           milestoneId: null,
           goalIds: [],
-          questionIds: [],
           tagIds: [],
         });
         const builder = await db.sessions.createSession({
@@ -1778,7 +1820,6 @@ export function describeDatabaseContract(
           columnId: columns[0]?.id as string,
           milestoneId: null,
           goalIds: [],
-          questionIds: [],
           tagIds: [],
         });
         const made = [];

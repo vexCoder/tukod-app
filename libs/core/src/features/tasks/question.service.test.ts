@@ -6,6 +6,7 @@ import type {
   TaskRepository,
 } from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
+import type {SessionService} from '../sessions/session.service';
 import {
   BlankAnswerError,
   BlankOptionLabelError,
@@ -33,9 +34,14 @@ const task: TaskRecord = {
   ...stamped,
 };
 
-/** Mocks that answer the way the real repositories do: `t1` is the only task. */
+/**
+ * Mocks that answer the way the real ones do: `t1` is the only task, and the
+ * sessions log and send what they are given.
+ */
 function setup() {
   let questions: QuestionRecord[] = [];
+  const log: Array<[string, string, unknown]> = [];
+  const sent: Array<[string, string]> = [];
   const taskRepository = {
     getTask: vi
       .fn<TaskRepository['getTask']>()
@@ -58,6 +64,8 @@ function setup() {
           chosenOptions: [],
           customAnswer: null,
           answeredAt: null,
+          workItemId: input.workItemId ?? null,
+          sessionId: input.sessionId ?? null,
           ...stamped,
         };
         questions.push(created);
@@ -76,6 +84,11 @@ function setup() {
       .mockImplementation(taskId =>
         Promise.resolve(questions.filter(q => q.taskId === taskId)),
       ),
+    listQuestionsByWorkItem: vi
+      .fn<QuestionRepository['listQuestionsByWorkItem']>()
+      .mockImplementation(workItemId =>
+        Promise.resolve(questions.filter(q => q.workItemId === workItemId)),
+      ),
     updateQuestion: vi
       .fn<QuestionRepository['updateQuestion']>()
       .mockImplementation((id, changes) => {
@@ -92,12 +105,41 @@ function setup() {
         return Promise.resolve(questions.length < before);
       }),
   };
+  const sessionService = {
+    log: vi
+      .fn<SessionService['log']>()
+      .mockImplementation((sessionId, type, data) => {
+        log.push([sessionId, type, data]);
+        return Promise.resolve({
+          id: `e${log.length}`,
+          sessionId,
+          seq: log.length,
+          createdAt: new Date(),
+          type,
+          data,
+        });
+      }),
+    send: vi
+      .fn<SessionService['send']>()
+      .mockImplementation((sessionId, text) => {
+        sent.push([sessionId, text]);
+        return Promise.resolve('end_turn');
+      }),
+  };
   // QuestionService only uses these methods, so only those are mocked.
   const service = new QuestionService({
     taskRepository: taskRepository as unknown as TaskRepository,
     questionRepository: questionRepository as unknown as QuestionRepository,
+    sessionService: sessionService as unknown as SessionService,
   });
-  return {service, questionRepository, questions: () => questions};
+  return {
+    service,
+    questionRepository,
+    sessionService,
+    log,
+    sent,
+    questions: () => questions,
+  };
 }
 
 beforeEach(() => {
@@ -132,6 +174,8 @@ describe('askQuestion', () => {
         {label: 'Both', description: null},
       ],
       multiple: false,
+      workItemId: null,
+      sessionId: null,
     });
     expect(first.number).toBe(1);
     expect(second).toMatchObject({number: 2, options: [], multiple: false});
@@ -164,6 +208,106 @@ describe('askQuestion', () => {
       service.askQuestion('nope', {text: 'x'}),
     ).rejects.toStrictEqual(new TaskNotFoundError('nope'));
     expect(questionRepository.createQuestion).not.toHaveBeenCalled();
+  });
+});
+
+describe('questions an agent asks', () => {
+  it("links one to the asking agent's work item, and logs it in its session", async () => {
+    const {service, log} = setup();
+
+    const asked = await service.askQuestion(
+      't1',
+      {text: ' Which table? ', options: [{label: 'facts'}]},
+      {sessionId: 's3', workItemId: 'w3'},
+    );
+
+    expect(asked).toMatchObject({
+      number: 1,
+      workItemId: 'w3',
+      sessionId: 's3',
+    });
+    expect(log).toEqual([
+      [
+        's3',
+        'question_asked',
+        {
+          number: 1,
+          text: 'Which table?',
+          options: [{label: 'facts', description: null}],
+          multiple: false,
+        },
+      ],
+    ]);
+  });
+
+  it("links one the project chat asks to no work item, and one the person adds to nothing, logging none of the person's", async () => {
+    const {service, log} = setup();
+
+    const chat = await service.askQuestion(
+      't1',
+      {text: 'Which table?'},
+      {sessionId: 'chat', workItemId: null},
+    );
+    const own = await service.askQuestion('t1', {text: 'Who answers?'});
+
+    expect(chat).toMatchObject({workItemId: null, sessionId: 'chat'});
+    expect(own).toMatchObject({workItemId: null, sessionId: null});
+    expect(log.map(([id]) => id)).toEqual(['chat']);
+  });
+
+  it('logs the answer in the asking session, and sends it to its agent', async () => {
+    const {service, log, sent} = setup();
+    await service.askQuestion(
+      't1',
+      {text: 'Where do tokens live?', options: [{label: 'The OS keychain'}]},
+      {sessionId: 's3', workItemId: 'w3'},
+    );
+
+    await service.answerQuestion('t1', 1, {options: [0], text: 'for now'});
+
+    expect(log.at(-1)).toEqual([
+      's3',
+      'question_answered',
+      {number: 1, answer: 'The OS keychain, for now'},
+    ]);
+    expect(sent).toEqual([
+      [
+        's3',
+        'The person answered Q1, "Where do tokens live?": The OS keychain, for now',
+      ],
+    ]);
+  });
+
+  it("sends nothing for a question the person added, or one that's refused", async () => {
+    const {service, log, sent} = setup();
+    await service.askQuestion('t1', {text: 'Who answers?'});
+    await service.askQuestion(
+      't1',
+      {text: 'Which?', options: [{label: 'a'}]},
+      {sessionId: 's3', workItemId: 'w3'},
+    );
+    log.length = 0;
+
+    await service.answerQuestion('t1', 1, {text: 'Ivan'});
+    await expect(
+      service.answerQuestion('t1', 2, {options: [5]}),
+    ).rejects.toStrictEqual(new InvalidOptionError(2, 5));
+
+    expect(log).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it("lists a work item's questions: the ones its agent asked", async () => {
+    const {service} = setup();
+    const by = (workItemId: string) => ({sessionId: 's', workItemId});
+    await service.askQuestion('t1', {text: 'one'}, by('w3'));
+    await service.askQuestion('t1', {text: 'two'}, by('w4'));
+    await service.askQuestion('t1', {text: 'three'}, by('w3'));
+    await service.askQuestion('t1', {text: 'four'});
+
+    expect(
+      (await service.listWorkItemQuestions('w3')).map(q => q.number),
+    ).toEqual([1, 3]);
   });
 });
 
@@ -282,6 +426,8 @@ describe('answerText', () => {
     chosenOptions: [] as number[],
     customAnswer: null as string | null,
     answeredAt: null as Date | null,
+    workItemId: null,
+    sessionId: null,
     createdAt: now,
     updatedAt: now,
   };

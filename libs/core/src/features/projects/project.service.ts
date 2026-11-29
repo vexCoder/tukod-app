@@ -230,7 +230,11 @@ export class ProjectService {
    * details, reading and running single git commands only, and keeping the
    * details and tasks with its tools.
    */
-  async sessionOptions(projectId: string): Promise<SessionOptions> {
+  async sessionOptions(
+    projectId: string,
+    /** The chat starting, which asks the questions and hears their answers. */
+    sessionId: string | null = null,
+  ): Promise<SessionOptions> {
     const project = await this.projectRepository.getProject(projectId);
     if (project === null) throw new ProjectNotFoundError(projectId);
     return {
@@ -261,7 +265,7 @@ export class ProjectService {
           },
           projectId,
         ),
-        ...taskTools(this.taskToolServices, projectId),
+        ...taskTools(this.taskToolServices, projectId, sessionId),
         ...boardTools(this.taskToolServices, projectId),
       ],
       canUseTool: readOnlyOrGit,
