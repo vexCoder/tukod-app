@@ -123,6 +123,50 @@ describe('the app container', () => {
     container = null;
   });
 
+  it('moves the work items that were waiting to move when the app last stopped', async () => {
+    const options = {
+      databasePath: join(dir, 'tukod.db'),
+      worktreeRoot: join(dir, 'worktrees'),
+      folderPicker: {pickFolder: () => Promise.resolve(null)},
+      logger: silent,
+      agentStarter,
+    };
+    container = await createAppContainer(options);
+    const api = appRouter.createCaller(container.cradle);
+    const project = await api.projects.addProject({
+      folder: repo('linkhq'),
+      baseBranch: 'dev',
+    });
+    const task = await api.tasks.createTask({
+      type: 'feat',
+      projectId: project.id,
+      title: 'Sessions',
+    });
+    await api.tasks.workItems.addWorkItem({taskId: task.id, title: 'Schema'});
+    await api.tasks.board.startWorkItems({taskId: task.id, numbers: [1]});
+    const board = await api.tasks.board.getBoard({taskId: task.id});
+    const finish = board?.transitions.find(t => t.name === 'Finish');
+    const [item] = await api.tasks.board.listWorkItems({taskId: task.id});
+    // Its agent said it was done, and the app stopped before its turn ended.
+    await container.cradle.workItemRepository.updateWorkItem(
+      item?.id as string,
+      {pendingTransitionId: finish?.id as string},
+    );
+    await container.dispose();
+
+    container = await createAppContainer(options);
+
+    const review = board?.columns.find(c => c.name === 'Review');
+    const [moved] = await appRouter
+      .createCaller(container.cradle)
+      .tasks.board.listWorkItems({taskId: task.id});
+    expect(moved).toMatchObject({
+      columnId: review?.id,
+      pendingTransitionId: null,
+    });
+    expect(moved?.sessions.map(s => s.columnId)).toEqual([null, review?.id]);
+  });
+
   it('closes the agent program when disposed, and keeps one host for every call', async () => {
     container = await createAppContainer({
       databasePath: join(dir, 'tukod.db'),

@@ -23,6 +23,8 @@ export type Column = Workflow['columns'][number];
 export type Transition = Workflow['transitions'][number];
 /** A built-in action a column or transition runs. */
 export type WorkflowAction = Column['onEnter'][number];
+/** One of a project's chats with its agent. */
+export type Chat = Outputs['sessions']['listProjectSessions'][number];
 /** What the session stream sends: its status, saved events and live text. */
 export type SessionUpdate =
   Outputs['sessions']['watchEvents'] extends AsyncIterable<infer Update>

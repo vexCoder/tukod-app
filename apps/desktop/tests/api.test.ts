@@ -11,6 +11,8 @@ import {
   ActionService,
   AgentHost,
   AlreadyAGitRepoError,
+  BoardEvents,
+  type BoardWorkItem,
   BlankCommentError,
   BlankTaskTitleError,
   BlankWorkflowNameError,
@@ -76,7 +78,7 @@ const logger: Logger = {
 
 /**
  * Every service the API uses, on the given database, wired the way the app's
- * container does. Worktrees go in the test's folder.
+ * container does. Tasks' worktrees go in the test's folder.
  */
 function contextFor(database: Database): ApiContext {
   const repositories = {
@@ -98,19 +100,10 @@ function contextFor(database: Database): ApiContext {
   };
   const git = new Git();
   const locks = new Locks();
+  const boardEvents = new BoardEvents();
   const factService = new FactService(repositories);
   const tagService = new TagService(repositories);
   const workflowService = new WorkflowService(repositories);
-  const tasks = {
-    workflowService,
-    taskService: new TaskService({...repositories, workflowService}),
-    questionService: new QuestionService(repositories),
-    milestoneService: new MilestoneService(repositories),
-    goalService: new GoalService(repositories),
-    workItemService: new WorkItemService({...repositories, workflowService}),
-    testCaseService: new TestCaseService(repositories),
-    tagService,
-  };
   let projectService: ProjectService | null = null;
   let workItemSessionService: WorkItemSessionService | null = null;
   const sessionService = new SessionService({
@@ -123,18 +116,34 @@ function contextFor(database: Database): ApiContext {
       agentStarter: {agentId: 'fake', start: () => Promise.resolve(agent)},
     }),
   });
+  const tasks = {
+    workflowService,
+    taskService: new TaskService({
+      ...repositories,
+      workflowService,
+      sessionService,
+      git,
+      locks,
+      worktreeRoot: join(dir, 'worktrees'),
+    }),
+    questionService: new QuestionService(repositories),
+    milestoneService: new MilestoneService(repositories),
+    goalService: new GoalService(repositories),
+    workItemService: new WorkItemService({
+      ...repositories,
+      workflowService,
+      boardEvents,
+    }),
+    testCaseService: new TestCaseService(repositories),
+    tagService,
+  };
   const boardService = new BoardService({
     ...repositories,
     workflowService,
     sessionService,
     locks,
-    actionService: new ActionService({
-      ...repositories,
-      git,
-      shell: new Shell(),
-      locks,
-      worktreeRoot: join(dir, 'worktrees'),
-    }),
+    boardEvents,
+    actionService: new ActionService({...repositories, shell: new Shell()}),
   });
   projectService = new ProjectService({
     ...repositories,
@@ -691,20 +700,54 @@ describe('tasks', () => {
     ).toEqual([[2, 'Deleting', 'It is gone', 'untested']]);
   });
 
-  it('starts a work item on the Default board in its own worktree, with its agent on it', async () => {
+  it("gives a task a worktree of its own, and starts a work item's agent in it", async () => {
     await context.workflowService.seedDefaultWorkflow();
-    const {task} = await taskIn(repo('linkhq'));
+    const folder = repo('linkhq');
+    const {task} = await taskIn(folder);
     await api.tasks.workItems.addWorkItem({taskId: task.id, title: 'Schema'});
+
+    const worktree = join(dir, 'worktrees', 'LIN', 'LIN-1');
+    expect(task.worktreePath).toBe(worktree);
+    expect(existsSync(worktree)).toBe(true);
 
     await api.tasks.board.startWorkItems({taskId: task.id, numbers: [1]});
 
-    const folder = join(dir, 'worktrees', 'LIN', 'tukod-LIN-1-W1');
-    expect(
-      (await api.tasks.workItems.listWorkItems({taskId: task.id}))[0],
-    ).toMatchObject({branch: 'tukod/LIN-1-W1', worktreePath: folder});
-    expect(existsSync(folder)).toBe(true);
     await vi.waitFor(() => expect(agent.started).toHaveLength(1));
-    expect(agent.started[0]?.options.cwd).toBe(folder);
+    expect(agent.started[0]?.options.cwd).toBe(worktree);
+    expect(agent.started[0]?.options.additionalDirectories).toEqual([folder]);
+    const [item] = await api.tasks.board.listWorkItems({taskId: task.id});
+    expect(item).toMatchObject({number: 1, title: 'Schema'});
+    expect(item?.sessions.map(s => s.columnId)).toEqual([null]);
+
+    await api.tasks.removeTask({id: task.id});
+    expect(existsSync(worktree)).toBe(false);
+  });
+
+  it("streams a task's work items, with their sessions, as they change", async () => {
+    await context.workflowService.seedDefaultWorkflow();
+    const {task} = await taskIn(repo('linkhq'));
+    const heard: BoardWorkItem[][] = [];
+    const stream = await api.tasks.board.watchBoard({taskId: task.id});
+    const reading = (async () => {
+      for await (const items of stream) {
+        heard.push(items);
+        // Stopping reading ends the subscription, as the UI does.
+        if (items.length === 2) break;
+      }
+    })();
+
+    await vi.waitFor(() => expect(heard).toEqual([[]]));
+    await api.tasks.workItems.addWorkItem({taskId: task.id, title: 'Schema'});
+    await vi.waitFor(() => expect(heard).toHaveLength(2));
+    await api.tasks.workItems.addWorkItem({taskId: task.id, title: 'Service'});
+    await reading;
+
+    expect(heard.map(items => items.map(i => i.title))).toEqual([
+      [],
+      ['Schema'],
+      ['Schema', 'Service'],
+    ]);
+    expect(heard.at(-1)?.map(i => i.sessions)).toEqual([[], []]);
   });
 
   it('saves a board as a new workflow, which a later task can pick', async () => {
@@ -960,9 +1003,8 @@ describe('workflows', () => {
       canEdit: true,
       onEnter: [
         {
-          type: 'create_worktree',
-          name: '{task.type}/ivan-{counter}-{task.slug}',
-          from: '{project.base}',
+          type: 'send_prompt',
+          text: 'Name the branch {task.type}/ivan-{counter}-{task.slug}.',
         },
       ],
     });
@@ -972,25 +1014,16 @@ describe('workflows', () => {
       toColumnId: fix.id,
       before: [
         {type: 'run_check', command: null},
-        {type: 'no_uncommitted_changes'},
-        {type: 'has_branch'},
-        {type: 'has_worktree'},
+        {type: 'run_check', command: 'vp test'},
         {type: 'test_cases_passed'},
         {type: 'questions_answered'},
       ],
-      after: [
-        {type: 'send_prompt', text: 'Go.'},
-        {type: 'merge', into: '{project.base}'},
-        {type: 'remove_worktree'},
-        {type: 'remove_branch', name: '{item.branch}'},
-        {type: 'approve'},
-        {type: 'create_branch', name: 'next', from: 'dev'},
-      ],
+      after: [{type: 'send_prompt', text: 'Go.'}, {type: 'approve'}],
     });
 
     await api.workflows.columns.updateColumn({
       id: fix.id,
-      freshSession: true,
+      session: 'each_time',
       x: 300,
     });
     await api.workflows.transitions.updateTransition({
@@ -1011,17 +1044,17 @@ describe('workflows', () => {
         kind: 'agent',
         prompt: 'Fix it.',
         canEdit: true,
-        freshSession: true,
+        session: 'each_time',
         x: 300,
         onEnter: [
           {
-            type: 'create_worktree',
-            name: '{task.type}/ivan-{counter}-{task.slug}',
-            from: '{project.base}',
+            type: 'send_prompt',
+            text: 'Name the branch {task.type}/ivan-{counter}-{task.slug}.',
           },
         ],
       },
     ]);
+    expect(saved.columns[0]?.session).toBe('item');
     expect(saved.transitions).toMatchObject([
       {
         name: 'Fix',
@@ -1029,20 +1062,11 @@ describe('workflows', () => {
         formLabel: 'Why',
         before: [
           {type: 'run_check', command: null},
-          {type: 'no_uncommitted_changes'},
-          {type: 'has_branch'},
-          {type: 'has_worktree'},
+          {type: 'run_check', command: 'vp test'},
           {type: 'test_cases_passed'},
           {type: 'questions_answered'},
         ],
-        after: [
-          {type: 'send_prompt', text: 'Go.'},
-          {type: 'merge', into: '{project.base}'},
-          {type: 'remove_worktree'},
-          {type: 'remove_branch', name: '{item.branch}'},
-          {type: 'approve'},
-          {type: 'create_branch', name: 'next', from: 'dev'},
-        ],
+        after: [{type: 'send_prompt', text: 'Go.'}, {type: 'approve'}],
       },
     ]);
 
@@ -1066,26 +1090,39 @@ describe('workflows', () => {
       });
 
     const unknown = await refusal(addWith({type: 'deploy'}));
-    // A merge says where it goes; a worktree its name and where from.
-    const bare = await refusal(addWith({type: 'merge'}));
-    const unnamed = await refusal(
-      addWith({type: 'create_worktree', from: 'dev'}),
+    // A prompt says what; a check what to run, or null for nothing.
+    const bare = await refusal(addWith({type: 'send_prompt'}));
+    const unrun = await refusal(addWith({type: 'run_check'}));
+    // Git is the agents' business now.
+    const gone = await Promise.all(
+      [
+        {type: 'merge', into: 'main'},
+        {type: 'create_worktree', name: 'x', from: 'dev'},
+        {type: 'no_uncommitted_changes'},
+        {type: 'has_branch'},
+      ].map(async action => (await refusal(addWith(action))).code),
     );
-    const gone = await refusal(addWith({type: 'commit'}));
-    const merging = await api.workflows.columns.addColumn({
+    const prompting = await api.workflows.columns.addColumn({
       workflowId: flow.id,
       name: 'Ship',
-      onEnter: [{type: 'merge', into: 'main'}],
+      onEnter: [{type: 'send_prompt', text: 'Ship it.'}],
     });
 
-    expect([unknown.code, bare.code, unnamed.code, gone.code]).toEqual([
-      'BAD_REQUEST',
-      'BAD_REQUEST',
-      'BAD_REQUEST',
-      'BAD_REQUEST',
+    expect([unknown.code, bare.code, unrun.code, ...gone]).toEqual(
+      Array.from({length: 7}, () => 'BAD_REQUEST'),
+    );
+    expect(prompting.onEnter).toEqual([
+      {type: 'send_prompt', text: 'Ship it.'},
     ]);
-    expect(merging.onEnter).toEqual([{type: 'merge', into: 'main'}]);
-    await api.workflows.columns.removeColumn({id: merging.id});
+    const badSession = await refusal(
+      api.workflows.columns.addColumn({
+        workflowId: flow.id,
+        name: 'Fresh',
+        session: 'fresh' as never,
+      }),
+    );
+    expect(badSession.code).toBe('BAD_REQUEST');
+    await api.workflows.columns.removeColumn({id: prompting.id});
     expect((await api.workflows.getWorkflow({id: flow.id})).columns).toEqual(
       [],
     );
@@ -1193,7 +1230,7 @@ describe('sessions', () => {
     return {heard, reading};
   };
 
-  it('gives a project one session, idle, and keeps what the agent does in it', async () => {
+  it('gives a project its latest chat, idle, and keeps what the agent does in it', async () => {
     const {projectId, session} = await sessionOf(repo('linkhq'));
 
     expect(session).toMatchObject({projectId, status: 'idle', queued: []});
@@ -1207,6 +1244,29 @@ describe('sessions', () => {
       ['message', {text: 'You said: hello', messageId: null}],
       ['stop', {stopReason: 'end_turn'}],
     ]);
+  });
+
+  it('makes new chats for a project, and lists them oldest first', async () => {
+    const {projectId, session} = await sessionOf(repo('linkhq'));
+
+    const second = await api.sessions.createProjectSession({projectId});
+
+    expect(second).toMatchObject({projectId, workItemId: null, status: 'idle'});
+    expect(
+      (await api.sessions.listProjectSessions({projectId})).map(s => s.id),
+    ).toEqual([session.id, second.id]);
+    expect((await api.sessions.getProjectSession({projectId})).id).toBe(
+      second.id,
+    );
+    for (const call of [
+      api.sessions.listProjectSessions({projectId: 'nope'}),
+      api.sessions.createProjectSession({projectId: 'nope'}),
+    ]) {
+      expect(await refusal(call)).toStrictEqual({
+        code: 'NOT_FOUND',
+        cause: new ProjectNotFoundError('nope'),
+      });
+    }
   });
 
   it("runs the agent in the scope of the session's project", async () => {
@@ -1237,6 +1297,7 @@ describe('sessions', () => {
       'get_task',
       'create_task',
       'update_task',
+      'task_merged',
       'ask_question',
       'remove_question',
       'add_milestone',

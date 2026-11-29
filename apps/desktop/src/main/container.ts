@@ -1,6 +1,7 @@
 import {
   ActionService,
   AgentHost,
+  BoardEvents,
   BoardService,
   FactService,
   GoalService,
@@ -60,6 +61,7 @@ export interface Cradle extends ApiContext {
   git: Git;
   shell: Shell;
   locks: Locks;
+  boardEvents: BoardEvents;
   worktreeRoot: string;
   projectRepository: ProjectRepository;
   counterRepository: CounterRepository;
@@ -85,7 +87,7 @@ export interface Cradle extends ApiContext {
 
 export interface AppContainerOptions {
   databasePath: string;
-  /** Where work items' worktrees go, outside every repo. */
+  /** Where tasks' worktrees go, outside every repo. */
   worktreeRoot: string;
   /** The platform's own, like Electron's dialog. */
   folderPicker: FolderPicker;
@@ -95,8 +97,9 @@ export interface AppContainerOptions {
 }
 
 /**
- * Opens the database file, wires the app's parts, and saves the Default
- * workflow if none is saved. `container.dispose()` closes the database.
+ * Opens the database file, wires the app's parts, saves the Default workflow
+ * if none is saved, and moves the work items that were waiting to move when
+ * the app last stopped. `container.dispose()` closes the database.
  */
 export async function createAppContainer({
   databasePath,
@@ -118,6 +121,7 @@ export async function createAppContainer({
     git: asClass(Git).singleton(),
     shell: asClass(Shell).singleton(),
     locks: asClass(Locks).singleton(),
+    boardEvents: asClass(BoardEvents).singleton(),
     worktreeRoot: asValue(worktreeRoot),
     logger: asValue(logger),
 
@@ -203,5 +207,6 @@ export async function createAppContainer({
     folderPicker: asValue(folderPicker),
   });
   await container.cradle.workflowService.seedDefaultWorkflow();
+  await container.cradle.boardService.resumePendingMoves();
   return container;
 }

@@ -25,6 +25,7 @@ import {
 } from './api';
 import {
   BACK,
+  COLUMN_SESSIONS,
   FILL_INS,
   actionOf,
   actionText,
@@ -37,6 +38,7 @@ import {
   type ActionField,
   type ActionType,
   type ColumnNode,
+  type ColumnSession,
   type TransitionEdge,
 } from './workflow';
 
@@ -367,19 +369,24 @@ export function WorkflowCanvas({api}: {api: Api}) {
                 The agent can change the code
               </label>
               <label>
-                <input
-                  type="checkbox"
-                  checked={column.freshSession}
+                Session
+                <select
+                  value={column.session}
                   onChange={e =>
                     void save(() =>
                       columns.updateColumn.mutate({
                         id: column.id,
-                        freshSession: e.target.checked,
+                        session: e.target.value as ColumnSession,
                       }),
                     )
                   }
-                />
-                A fresh agent each time
+                >
+                  {COLUMN_SESSIONS.map(s => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
               </label>
             </>
           )}
@@ -533,9 +540,6 @@ export function WorkflowCanvas({api}: {api: Api}) {
 
 /** What each action field asks for, with an example. */
 const FIELDS: Record<ActionField, {label: string; placeholder: string}> = {
-  name: {label: 'branch', placeholder: 'tukod/{task.key}-W{item.number}'},
-  from: {label: 'from', placeholder: '{project.base}'},
-  into: {label: 'into', placeholder: '{project.base}'},
   text: {label: 'what to say', placeholder: 'What to tell the agent'},
   command: {label: 'command', placeholder: 'None runs nothing'},
 };

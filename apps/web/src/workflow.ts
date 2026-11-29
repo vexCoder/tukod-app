@@ -79,21 +79,9 @@ export const ACTION_TYPES: Array<{
   label: string;
   gate: boolean;
 }> = [
-  {type: 'create_branch', label: 'Make a branch', gate: false},
-  {type: 'create_worktree', label: 'Make a branch in a worktree', gate: false},
-  {type: 'merge', label: 'Merge', gate: false},
-  {type: 'remove_worktree', label: 'Remove the worktree', gate: false},
-  {type: 'remove_branch', label: 'Delete a branch', gate: false},
   {type: 'approve', label: 'Approve', gate: false},
   {type: 'send_prompt', label: 'Tell the agent', gate: false},
   {type: 'run_check', label: 'Gate: run a check', gate: true},
-  {
-    type: 'no_uncommitted_changes',
-    label: 'Gate: nothing uncommitted',
-    gate: true,
-  },
-  {type: 'has_branch', label: 'Gate: has a branch', gate: true},
-  {type: 'has_worktree', label: 'Gate: has a worktree', gate: true},
   {type: 'test_cases_passed', label: 'Gate: test cases passed', gate: true},
   {type: 'questions_answered', label: 'Gate: questions answered', gate: true},
 ];
@@ -104,18 +92,11 @@ export function actionTypesFor(gates: boolean): typeof ACTION_TYPES {
 }
 
 /** What an action takes besides its type. */
-export type ActionField = 'name' | 'from' | 'into' | 'text' | 'command';
+export type ActionField = 'text' | 'command';
 
 /** The fields an action of this type takes, in order. */
 export function fieldsOf(type: ActionType): ActionField[] {
   switch (type) {
-    case 'create_branch':
-    case 'create_worktree':
-      return ['name', 'from'];
-    case 'merge':
-      return ['into'];
-    case 'remove_branch':
-      return ['name'];
     case 'send_prompt':
       return ['text'];
     case 'run_check':
@@ -136,7 +117,6 @@ export const FILL_INS = [
   '{item.number}',
   '{item.title}',
   '{item.slug}',
-  '{item.branch}',
   '{counter}',
 ];
 
@@ -152,13 +132,6 @@ export function actionOf(
   const missing = fieldsOf(type).some(f => f !== 'command' && !typed(f));
   if (missing) return null;
   switch (type) {
-    case 'create_branch':
-    case 'create_worktree':
-      return {type, name: typed('name'), from: typed('from')};
-    case 'merge':
-      return {type, into: typed('into')};
-    case 'remove_branch':
-      return {type, name: typed('name')};
     case 'send_prompt':
       return {type, text: typed('text')};
     case 'run_check':
@@ -171,14 +144,6 @@ export function actionOf(
 /** An action on one line, as the person reads it. */
 export function actionText(action: WorkflowAction): string {
   switch (action.type) {
-    case 'create_branch':
-      return `Make ${action.name} from ${action.from}`;
-    case 'create_worktree':
-      return `Make ${action.name} from ${action.from}, in a worktree`;
-    case 'merge':
-      return `Merge into ${action.into}`;
-    case 'remove_branch':
-      return `Delete ${action.name}`;
     case 'send_prompt':
       return `Tell the agent: ${action.text}`;
     case 'run_check':
@@ -189,3 +154,12 @@ export function actionText(action: WorkflowAction): string {
       return ACTION_TYPES.find(a => a.type === action.type)?.label ?? '';
   }
 }
+
+export type ColumnSession = Column['session'];
+
+/** Which session a column's agent works in, as the person picks it. */
+export const COLUMN_SESSIONS: Array<{value: ColumnSession; label: string}> = [
+  {value: 'item', label: "The work item's own"},
+  {value: 'column', label: 'One this column keeps for the work item'},
+  {value: 'each_time', label: 'A new one each time it comes in'},
+];

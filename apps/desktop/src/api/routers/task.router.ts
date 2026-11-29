@@ -1,5 +1,6 @@
-import {TASK_TYPES} from '@tukod/core';
+import {type BoardWorkItem, TASK_TYPES} from '@tukod/core';
 import {z} from 'zod';
+import {listen} from '../trpc/listen';
 import {procedure, router} from '../trpc/procedure';
 
 const byId = z.object({id: z.string()});
@@ -262,6 +263,25 @@ export const taskRouter = router({
     getBoard: procedure
       .input(byTask)
       .query(({ctx, input}) => ctx.workflowService.getBoard(input.taskId)),
+    /** The task's work items by number, each with the sessions its agents work in. */
+    listWorkItems: procedure
+      .input(byTask)
+      .query(({ctx, input}) => ctx.boardService.listWorkItems(input.taskId)),
+    /**
+     * The task's work items with their sessions now, and again each time
+     * one is added, edited, moved or removed, or one of its agents starts or
+     * stops.
+     */
+    watchBoard: procedure.input(byTask).subscription(async function* ({
+      ctx,
+      input,
+      signal,
+    }) {
+      yield* listen<BoardWorkItem[]>(
+        listener => ctx.boardService.watchBoard(input.taskId, listener),
+        signal ?? new AbortController().signal,
+      );
+    }),
     /** Along a manual transition out of the work item's column. */
     moveWorkItem: procedure
       .input(

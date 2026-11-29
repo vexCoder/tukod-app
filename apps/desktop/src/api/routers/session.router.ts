@@ -7,11 +7,23 @@ const bySession = z.object({sessionId: z.string()});
 
 /** What the UI can ask of sessions with an agent. Each one hands off to SessionService. */
 export const sessionRouter = router({
-  /** The project's own session, made the first time it is asked for, with what it is doing now. */
+  /** The project's latest chat, made the first time one is asked for, with what it is doing now. */
   getProjectSession: procedure
     .input(z.object({projectId: z.string()}))
     .query(({ctx, input}) =>
       ctx.sessionService.getProjectSession(input.projectId),
+    ),
+  /** The project's chats, oldest first, with what each is doing now. */
+  listProjectSessions: procedure
+    .input(z.object({projectId: z.string()}))
+    .query(({ctx, input}) =>
+      ctx.sessionService.listProjectSessions(input.projectId),
+    ),
+  /** A new chat with the project's agent. */
+  createProjectSession: procedure
+    .input(z.object({projectId: z.string()}))
+    .mutation(({ctx, input}) =>
+      ctx.sessionService.createProjectSession(input.projectId),
     ),
   /**
    * Resolves when the prompt's turn ends. While the agent is on a turn,

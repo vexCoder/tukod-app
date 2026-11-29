@@ -1,9 +1,10 @@
-// A temporary session panel: enough to talk to the project's agent and see
-// what it does. The real UI replaces it.
+// A temporary session panel: enough to talk to the project's agent in its
+// chats and see what it does. The real UI replaces it.
 import {useEffect, useState, type FormEvent} from 'react';
 import {
   messageOf,
   type Api,
+  type Chat,
   type SessionEvent,
   type SessionStatus,
   type SessionUpdate,
@@ -53,6 +54,7 @@ function openQuestions(events: SessionEvent[]): SessionEvent[] {
 }
 
 export function SessionPanel({api, projectId}: {api: Api; projectId: string}) {
+  const [chats, setChats] = useState<Chat[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [events, setEvents] = useState<SessionEvent[]>([]);
   const [draft, setDraft] = useState<{who: string; text: string} | null>(null);
@@ -61,10 +63,14 @@ export function SessionPanel({api, projectId}: {api: Api; projectId: string}) {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
 
+  // The latest chat, made if the project has none yet, among all of them.
   useEffect(() => {
     api.sessions.getProjectSession
       .query({projectId})
-      .then(session => setSessionId(session.id))
+      .then(async latest => {
+        setChats(await api.sessions.listProjectSessions.query({projectId}));
+        setSessionId(latest.id);
+      })
       .catch((e: unknown) => setError(messageOf(e)));
   }, [api, projectId]);
 
@@ -103,6 +109,23 @@ export function SessionPanel({api, projectId}: {api: Api; projectId: string}) {
     work().catch((e: unknown) => setError(messageOf(e)));
   }
 
+  /** Shows another chat: its stream starts afresh. */
+  function open(id: string): void {
+    setEvents([]);
+    setDraft(null);
+    setStatus('idle');
+    setQueued([]);
+    setSessionId(id);
+  }
+
+  function newChat(): void {
+    run(async () => {
+      const chat = await api.sessions.createProjectSession.mutate({projectId});
+      setChats(all => [...all, chat]);
+      open(chat.id);
+    });
+  }
+
   function send(whenBusy: 'queue' | 'interrupt'): void {
     if (text.trim() === '' || sessionId === null) return;
     setText('');
@@ -122,6 +145,23 @@ export function SessionPanel({api, projectId}: {api: Api; projectId: string}) {
   return (
     <section aria-label="Session">
       <h2>Session</h2>
+      <div className="row-form" role="group" aria-label="Chats">
+        <label>
+          Chat
+          <select value={sessionId ?? ''} onChange={e => open(e.target.value)}>
+            {chats.map((chat, at) => (
+              <option key={chat.id} value={chat.id}>
+                Chat {at + 1}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="actions">
+          <button type="button" onClick={newChat}>
+            New chat
+          </button>
+        </div>
+      </div>
       <p className="path">
         {status === 'idle'
           ? 'Idle'
