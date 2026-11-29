@@ -116,6 +116,12 @@ test('adds an existing repo with another folder, and still has them after a rest
     .getByRole('listitem');
   await expect(folders).toHaveCount(2);
   await expect(folders.nth(1)).toContainText(docs);
+
+  // Back to the list of projects.
+  await page.getByRole('button', {name: '← Projects'}).click();
+  await expect(
+    page.getByRole('list', {name: 'Projects'}).getByRole('listitem'),
+  ).toHaveText([`linkhq${folder}from dev`]);
 });
 
 test('creates a new project as a git repo', async () => {

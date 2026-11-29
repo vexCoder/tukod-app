@@ -6,3 +6,6 @@ dist/
 .env.*
 test-results/
 playwright-report/
+storybook-static/
+# Screenshots Vitest takes when a browser test fails.
+.vitest/

@@ -19,7 +19,7 @@
     },
     "@tukod/desktop#dev": {
       "dependsOn": ["^build"],
-      "with": ["@tukod/web#dev"],
+      "with": ["@tukod/web#dev", "@tukod/ui#dev"],
       "cache": false,
       "persistent": true
     }

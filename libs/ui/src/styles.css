@@ -1,0 +1,8 @@
+/*
+ * The components' styles. The app imports this once, after Tailwind, so
+ * Tailwind finds the classes the components use and the theme below.
+ */
+@source "./";
+
+@theme {
+}

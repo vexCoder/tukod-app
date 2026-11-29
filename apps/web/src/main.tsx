@@ -1,5 +1,6 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
+import {createApi, hasDesktopHost} from './api';
 import {App} from './App';
 import './app.css';
 
@@ -8,6 +9,10 @@ if (!root) throw new Error('Missing #root element');
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    {hasDesktopHost() ? (
+      <App api={createApi()} />
+    ) : (
+      <h1>tukod (no desktop host)</h1>
+    )}
   </StrictMode>,
 );

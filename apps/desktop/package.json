@@ -12,8 +12,8 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@trpc/client": "^11.31.6",
-    "@trpc/server": "^11.31.6",
+    "@trpc/client": "^11.32.2",
+    "@trpc/server": "^11.32.2",
     "@tukod/core": "workspace:*",
     "@tukod/infra-agent": "workspace:*",
     "@tukod/infra-db": "workspace:*",

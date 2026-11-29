@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "jsx": "react-jsx",
+    "types": ["vite-plus/client", "vite-plus/test/browser-playwright"],
+    // What copied-in components (React Bits, through shadcn) import from.
+    "paths": {"@/*": ["./src/*"]}
+  },
+  "include": ["src"]
+}

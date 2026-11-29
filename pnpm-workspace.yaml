@@ -2,8 +2,14 @@ packages:
   - apps/*
   - libs/*
 
+# Versions published less than a day ago aren't installed: most malicious
+# releases, like TanStack's in May 2026, are found and pulled within hours.
+minimumReleaseAge: 1440
+
 allowBuilds:
   electron: true
+  # Its script only checks its binary, which comes as its own package.
+  esbuild: false
 
 # Keep plugins and tests on the copies Vite+ bundles (vp toolchain vite-plus-core / vitest).
 overrides:

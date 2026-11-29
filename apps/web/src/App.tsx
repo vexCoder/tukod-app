@@ -1,22 +1,19 @@
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {RouterProvider} from '@tanstack/react-router';
 import {useState} from 'react';
-import {createApi, hasDesktopHost} from './api';
-import {ProjectScreen} from './ProjectScreen';
-import {ProjectsScreen} from './ProjectsScreen';
+import type {Api} from './api';
+import {TRPCProvider} from './query';
+import {createAppRouter} from './router';
 
-const api = hasDesktopHost() ? createApi() : null;
-
-export function App() {
-  const [openProjectId, setOpenProjectId] = useState<string | null>(null);
-
-  if (!api) return <h1>tukod (no desktop host)</h1>;
-  if (openProjectId !== null) {
-    return (
-      <ProjectScreen
-        api={api}
-        projectId={openProjectId}
-        onBack={() => setOpenProjectId(null)}
-      />
-    );
-  }
-  return <ProjectsScreen api={api} onOpen={setOpenProjectId} />;
+/** The app, over the API: the query cache, the API's hooks, and the routes. */
+export function App({api}: {api: Api}) {
+  const [queryClient] = useState(() => new QueryClient());
+  const [router] = useState(() => createAppRouter({api, queryClient}));
+  return (
+    <QueryClientProvider client={queryClient}>
+      <TRPCProvider trpcClient={api} queryClient={queryClient}>
+        <RouterProvider router={router} />
+      </TRPCProvider>
+    </QueryClientProvider>
+  );
 }

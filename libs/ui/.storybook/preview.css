@@ -1,0 +1,3 @@
+/* The components' styles, the way the app gets them. */
+@import 'tailwindcss';
+@import '../src/styles.css';

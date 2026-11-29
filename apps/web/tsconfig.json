@@ -3,7 +3,7 @@
   "compilerOptions": {
     "lib": ["es2023", "dom", "dom.iterable"],
     "jsx": "react-jsx",
-    "types": ["vite-plus/client"],
+    "types": ["vite-plus/client", "vite-plus/test/browser-playwright"],
     "paths": {
       "@tukod/desktop/api": ["../desktop/src/api/routers/api.router.ts"]
     }
