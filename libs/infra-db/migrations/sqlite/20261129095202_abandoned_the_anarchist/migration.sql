@@ -9,7 +9,7 @@ CREATE TABLE `workflow_columns` (
 	`category` text NOT NULL,
 	`prompt` text NOT NULL,
 	`can_edit` integer NOT NULL,
-	`fresh_session` integer NOT NULL,
+	`session` text NOT NULL,
 	`on_enter` text NOT NULL,
 	`on_leave` text NOT NULL,
 	`created_at` integer NOT NULL,
@@ -106,12 +106,14 @@ CREATE TABLE `sessions` (
 	`id` text PRIMARY KEY,
 	`project_id` text NOT NULL,
 	`work_item_id` text,
+	`column_id` text,
 	`agent` text NOT NULL,
 	`agent_session_id` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_sessions_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE,
-	CONSTRAINT `fk_sessions_work_item_id_work_items_id_fk` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE CASCADE
+	CONSTRAINT `fk_sessions_work_item_id_work_items_id_fk` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_sessions_column_id_workflow_columns_id_fk` FOREIGN KEY (`column_id`) REFERENCES `workflow_columns`(`id`) ON DELETE SET NULL
 );
 --> statement-breakpoint
 CREATE TABLE `tags` (
@@ -132,6 +134,7 @@ CREATE TABLE `tasks` (
 	`scope` text NOT NULL,
 	`type` text NOT NULL,
 	`cancelled_at` integer,
+	`worktree_path` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_tasks_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
@@ -204,14 +207,14 @@ CREATE TABLE `work_items` (
 	`column_id` text,
 	`milestone_id` text,
 	`approved_at` integer,
-	`branch` text,
-	`worktree_path` text,
 	`outcome` text,
+	`pending_transition_id` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_work_items_task_id_tasks_id_fk` FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON DELETE CASCADE,
 	CONSTRAINT `fk_work_items_column_id_workflow_columns_id_fk` FOREIGN KEY (`column_id`) REFERENCES `workflow_columns`(`id`),
-	CONSTRAINT `fk_work_items_milestone_id_milestones_id_fk` FOREIGN KEY (`milestone_id`) REFERENCES `milestones`(`id`) ON DELETE SET NULL
+	CONSTRAINT `fk_work_items_milestone_id_milestones_id_fk` FOREIGN KEY (`milestone_id`) REFERENCES `milestones`(`id`) ON DELETE SET NULL,
+	CONSTRAINT `fk_work_items_pending_transition_id_workflow_transitions_id_fk` FOREIGN KEY (`pending_transition_id`) REFERENCES `workflow_transitions`(`id`) ON DELETE SET NULL
 );
 --> statement-breakpoint
 CREATE TABLE `workflows` (

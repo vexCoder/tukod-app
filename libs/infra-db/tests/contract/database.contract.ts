@@ -54,7 +54,7 @@ export function describeDatabaseContract(
       category: 'unstarted',
       prompt: '',
       canEdit: false,
-      freshSession: false,
+      session: 'item',
       onEnter: [],
       onLeave: [],
       ...changes,
@@ -617,15 +617,9 @@ export function describeDatabaseContract(
             category: 'started',
             prompt: 'Build it.',
             canEdit: true,
-            freshSession: true,
-            onEnter: [
-              {
-                type: 'create_worktree',
-                name: 'tukod/{task.key}',
-                from: '{project.base}',
-              },
-            ],
-            onLeave: [{type: 'no_uncommitted_changes'}],
+            session: 'column',
+            onEnter: [{type: 'send_prompt', text: 'Start with {task.key}.'}],
+            onLeave: [{type: 'test_cases_passed'}],
           }),
         );
 
@@ -640,15 +634,9 @@ export function describeDatabaseContract(
           category: 'started',
           prompt: 'Build it.',
           canEdit: true,
-          freshSession: true,
-          onEnter: [
-            {
-              type: 'create_worktree',
-              name: 'tukod/{task.key}',
-              from: '{project.base}',
-            },
-          ],
-          onLeave: [{type: 'no_uncommitted_changes'}],
+          session: 'column',
+          onEnter: [{type: 'send_prompt', text: 'Start with {task.key}.'}],
+          onLeave: [{type: 'test_cases_passed'}],
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -722,7 +710,7 @@ export function describeDatabaseContract(
             prompt: 'Wrap it up.',
             formLabel: 'Anything else?',
             before: [{type: 'run_check', command: null}],
-            after: [{type: 'merge', into: '{project.base}'}, {type: 'approve'}],
+            after: [{type: 'questions_answered'}, {type: 'approve'}],
           }),
         );
         clockAt(1);
@@ -740,7 +728,7 @@ export function describeDatabaseContract(
           prompt: 'Wrap it up.',
           formLabel: 'Anything else?',
           before: [{type: 'run_check', command: null}],
-          after: [{type: 'merge', into: '{project.base}'}, {type: 'approve'}],
+          after: [{type: 'questions_answered'}, {type: 'approve'}],
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -813,13 +801,13 @@ export function describeDatabaseContract(
           await db.transitions.updateTransition(way.id, {
             name: 'Ship',
             trigger: 'auto',
-            after: [{type: 'remove_branch', name: '{item.branch}'}],
+            after: [{type: 'test_cases_passed'}],
           }),
         ).toBe(true);
         expect(await db.transitions.getTransition(way.id)).toMatchObject({
           name: 'Ship',
           trigger: 'auto',
-          after: [{type: 'remove_branch', name: '{item.branch}'}],
+          after: [{type: 'test_cases_passed'}],
           updatedAt: t(4),
         });
         expect(await db.transitions.deleteTransition(way.id)).toBe(true);
@@ -845,9 +833,7 @@ export function describeDatabaseContract(
         await db.transitions.createTransition(
           transition(saved.id, todo.id, doing.id, {
             name: 'Start',
-            after: [
-              {type: 'create_branch', name: 'feat/{task.slug}', from: 'dev'},
-            ],
+            after: [{type: 'send_prompt', text: 'Go.'}],
           }),
         );
         await db.tasks.deleteTask(task.id);
@@ -879,9 +865,7 @@ export function describeDatabaseContract(
           name: 'Start',
           fromColumnId: columns[0]?.id,
           toColumnId: columns[1]?.id,
-          after: [
-            {type: 'create_branch', name: 'feat/{task.slug}', from: 'dev'},
-          ],
+          after: [{type: 'send_prompt', text: 'Go.'}],
         });
         expect(await db.columns.listColumnsByWorkflow(saved.id)).toHaveLength(
           2,
@@ -895,7 +879,7 @@ export function describeDatabaseContract(
           kind: 'manual' as const,
           prompt: '',
           canEdit: false,
-          freshSession: false,
+          session: 'item' as const,
           onEnter: [],
           onLeave: [],
         };
@@ -942,6 +926,62 @@ export function describeDatabaseContract(
             w.toColumnId,
           ]),
         ).toEqual([[columns[0]?.id, columns[1]?.id]]);
+      });
+    });
+
+    describe('pending moves', () => {
+      it('keeps the transition a work item waits to move along, and forgets it when the transition goes', async () => {
+        const {columns, task, board} = await newTask();
+        const [todo, done] = columns.map(c => c.id) as [string, string];
+        const way = await db.transitions.createTransition(
+          transition(board.id, todo, done),
+        );
+        const item = await db.workItems.createWorkItem({
+          taskId: task.id,
+          title: 'Schema',
+          description: '',
+          columnId: todo,
+          milestoneId: null,
+          goalIds: [],
+          questionIds: [],
+          tagIds: [],
+        });
+
+        clockAt(1);
+        const waiting = await db.workItems.createWorkItem({
+          taskId: task.id,
+          title: 'API',
+          description: '',
+          columnId: todo,
+          milestoneId: null,
+          goalIds: [],
+          questionIds: [],
+          tagIds: [],
+        });
+        expect(await db.workItems.listWorkItemsWithPendingMoves()).toEqual([]);
+
+        await db.workItems.updateWorkItem(waiting.id, {
+          pendingTransitionId: way.id,
+        });
+        await db.workItems.updateWorkItem(item.id, {
+          pendingTransitionId: way.id,
+        });
+        expect(
+          (await db.workItems.getWorkItem(item.id))?.pendingTransitionId,
+        ).toBe(way.id);
+        expect(
+          (await db.workItems.listWorkItemsWithPendingMoves()).map(i => i.id),
+        ).toEqual([item.id, waiting.id]);
+        await db.workItems.updateWorkItem(waiting.id, {
+          pendingTransitionId: null,
+        });
+        expect(
+          (await db.workItems.listWorkItemsWithPendingMoves()).map(i => i.id),
+        ).toEqual([item.id]);
+        await db.transitions.deleteTransition(way.id);
+        expect(
+          (await db.workItems.getWorkItem(item.id))?.pendingTransitionId,
+        ).toBeNull();
       });
     });
 
@@ -1047,6 +1087,7 @@ export function describeDatabaseContract(
           scope: 'No UI',
           type: 'feat',
           cancelledAt: null,
+          worktreePath: null,
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -1126,6 +1167,18 @@ export function describeDatabaseContract(
         await db.tasks.updateTask(task.id, {cancelledAt: null});
         expect((await db.tasks.getTask(task.id))?.cancelledAt).toBeNull();
         expect(await db.tasks.updateTask('nope', {title: 'x'})).toBe(false);
+      });
+
+      it('keeps its worktree until it is cleared', async () => {
+        const {task} = await newTask();
+
+        expect(task.worktreePath).toBeNull();
+        await db.tasks.updateTask(task.id, {worktreePath: '/wt/TUK-1'});
+        expect((await db.tasks.getTask(task.id))?.worktreePath).toBe(
+          '/wt/TUK-1',
+        );
+        await db.tasks.updateTask(task.id, {worktreePath: null});
+        expect((await db.tasks.getTask(task.id))?.worktreePath).toBeNull();
       });
 
       it('takes its questions, milestones, goals and work items with it when deleted', async () => {
@@ -1479,9 +1532,8 @@ export function describeDatabaseContract(
           questionIds: [question.id],
           tagIds: [tags[1]?.id, tags[0]?.id],
           approvedAt: null,
-          branch: null,
-          worktreePath: null,
           outcome: null,
+          pendingTransitionId: null,
           createdAt: t(0),
           updatedAt: t(0),
         };
@@ -1621,16 +1673,59 @@ export function describeDatabaseContract(
           id: session.id,
           projectId: app.id,
           workItemId: null,
+          columnId: null,
           agent: 'claude-code',
           agentSessionId: null,
           createdAt: t(0),
           updatedAt: t(0),
         });
+        clockAt(1);
+        const second = await db.sessions.createSession({
+          projectId: app.id,
+          workItemId: null,
+          agent: 'claude-code',
+        });
         expect(await db.sessions.getSession(session.id)).toEqual(session);
-        expect(await db.sessions.getSessionByProject(app.id)).toEqual(session);
+        expect(await db.sessions.listSessionsByProject(app.id)).toEqual([
+          session,
+          second,
+        ]);
         expect(await db.sessions.getSession('nope')).toBeNull();
         expect(
-          await db.sessions.getSessionByProject((await newProject('other')).id),
+          await db.sessions.listSessionsByProject(
+            (await newProject('other')).id,
+          ),
+        ).toEqual([]);
+      });
+
+      it("keeps the column a work item's session belongs to, and forgets it when the column goes", async () => {
+        const {project, columns, task} = await newTask();
+        const [todo, done] = columns.map(c => c.id) as [string, string];
+        const item = await db.workItems.createWorkItem({
+          taskId: task.id,
+          title: 'Schema',
+          description: '',
+          columnId: todo,
+          milestoneId: null,
+          goalIds: [],
+          questionIds: [],
+          tagIds: [],
+        });
+
+        const reviewer = await db.sessions.createSession({
+          projectId: project.id,
+          workItemId: item.id,
+          columnId: done,
+          agent: 'claude-code',
+        });
+
+        expect(reviewer.columnId).toBe(done);
+        expect((await db.sessions.getSession(reviewer.id))?.columnId).toBe(
+          done,
+        );
+        await db.columns.deleteColumn(done);
+        expect(
+          (await db.sessions.getSession(reviewer.id))?.columnId,
         ).toBeNull();
       });
 
@@ -1667,7 +1762,9 @@ export function describeDatabaseContract(
           builder,
           reviewer,
         ]);
-        expect(await db.sessions.getSessionByProject(project.id)).toEqual(own);
+        expect(await db.sessions.listSessionsByProject(project.id)).toEqual([
+          own,
+        ]);
         await db.workItems.deleteWorkItem(item.id);
         expect(await db.sessions.getSession(builder.id)).toBeNull();
       });

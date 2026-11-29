@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {and, asc, eq, inArray, max} from 'drizzle-orm';
+import {and, asc, eq, inArray, isNotNull, max, sql} from 'drizzle-orm';
 import type {Db} from '../adapters/sqlite/connection';
 import type {
   NewWorkItem,
@@ -32,8 +32,7 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
         ...fields,
         number: (last?.number ?? 0) + 1,
         approvedAt: null,
-        branch: null,
-        worktreePath: null,
+        pendingTransitionId: null,
         outcome: null,
         createdAt: now,
         updatedAt: now,
@@ -76,6 +75,16 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
       .from(workItems)
       .where(eq(workItems.taskId, taskId))
       .orderBy(asc(workItems.number));
+    return this.withLinks(this.ctx.db, rows);
+  }
+
+  async listWorkItemsWithPendingMoves(): Promise<WorkItemRecord[]> {
+    const {workItems} = this.ctx.tables;
+    const rows = await this.ctx.db
+      .select()
+      .from(workItems)
+      .where(isNotNull(workItems.pendingTransitionId))
+      .orderBy(asc(workItems.createdAt), sql`rowid`);
     return this.withLinks(this.ctx.db, rows);
   }
 

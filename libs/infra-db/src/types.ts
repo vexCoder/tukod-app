@@ -120,39 +120,29 @@ export interface TagRepository {
 
 /**
  * A ready-made step tukod runs at a point of a workflow, for the work item
- * moving. An action does its one job, the way git or the app does it, and
- * fails with the reason when it can't; setting a workflow up so they make
- * sense is the workflow's job. Text in an action can use fill-ins, like
- * `tukod/{task.key}-W{item.number}`.
+ * moving. An action does its one job and fails with the reason when it
+ * can't; setting a workflow up so they make sense is the workflow's job.
+ * Git is the agents' business, not tukod's. Text in an action can use
+ * fill-ins, like `{task.key}`.
  */
 export type WorkflowAction =
-  /** Makes a branch from `from`, and switches the work item's folder onto it. */
-  | {type: 'create_branch'; name: string; from: string}
-  /** Makes a branch from `from` in a new worktree, and moves the work item there. */
-  | {type: 'create_worktree'; name: string; from: string}
-  /** Merges the work item's branch into `into`, where that is checked out. */
-  | {type: 'merge'; into: string}
-  /** Removes the work item's worktree. Its branch stays. */
-  | {type: 'remove_worktree'}
-  /** Deletes the branch, if git lets it: merged, and checked out nowhere. */
-  | {type: 'remove_branch'; name: string}
   /** Approves the work item. */
   | {type: 'approve'}
   /** Gives the work item's agent this prompt. */
   | {type: 'send_prompt'; text: string}
   // Gates: each says yes or no, and a no is the failure.
-  /** Runs the command in the work item's folder; exit code 0 passes. `null` runs nothing, and passes. */
+  /** Runs the command in the task's worktree; exit code 0 passes. `null` runs nothing, and passes. */
   | {type: 'run_check'; command: string | null}
-  /** Passes when the work item's folder has nothing uncommitted. */
-  | {type: 'no_uncommitted_changes'}
-  /** Passes when the work item has a branch. */
-  | {type: 'has_branch'}
-  /** Passes when the work item has a worktree. */
-  | {type: 'has_worktree'}
   /** Passes when every one of the work item's test cases is marked passed. */
   | {type: 'test_cases_passed'}
   /** Passes when every question the work item depends on is answered. */
   | {type: 'questions_answered'};
+
+/**
+ * Which session a column's agent works in: the work item's own, one the
+ * column keeps for the work item, or a new one each time it comes in.
+ */
+export type ColumnSession = 'item' | 'column' | 'each_time';
 
 /** Who works a column: an agent, with its prompt, or the person. */
 export type ColumnKind = 'agent' | 'manual';
@@ -197,8 +187,8 @@ export interface ColumnRecord extends Timestamps {
   prompt: string;
   /** Whether its agent may edit code and run commands, or only read. */
   canEdit: boolean;
-  /** Whether its agent starts afresh, or carries on in the item's last session. */
-  freshSession: boolean;
+  /** Which session its agent works in. */
+  session: ColumnSession;
   /** Run when a work item arrives. */
   onEnter: WorkflowAction[];
   /** Run when a work item leaves. */
@@ -316,6 +306,11 @@ export interface TaskRecord extends Timestamps {
   type: TaskType;
   /** When it was dropped. `null` while it isn't. */
   cancelledAt: Date | null;
+  /**
+   * Its worktree, where its work items' agents work: a copy of the repo made
+   * when the task was, until it is merged. `null` once it is gone.
+   */
+  worktreePath: string | null;
 }
 
 export type NewTask = Pick<
@@ -324,7 +319,10 @@ export type NewTask = Pick<
 >;
 
 export type TaskChanges = Partial<
-  Pick<TaskRecord, 'title' | 'goal' | 'scope' | 'type' | 'cancelledAt'>
+  Pick<
+    TaskRecord,
+    'title' | 'goal' | 'scope' | 'type' | 'cancelledAt' | 'worktreePath'
+  >
 >;
 
 export interface TaskRepository {
@@ -469,12 +467,14 @@ export interface WorkItemRecord extends Timestamps {
   tagIds: string[];
   /** When it was approved. `null` until it is. */
   approvedAt: Date | null;
-  /** Its own branch, once it has one. */
-  branch: string | null;
-  /** Where its work is checked out, once it is. */
-  worktreePath: string | null;
   /** What its agent said it did, for the work items after it. */
   outcome: string | null;
+  /**
+   * The transition it is to move along once its agent's turn ends, after it
+   * said it was done and its checks passed. Kept, so a restart still moves
+   * it.
+   */
+  pendingTransitionId: string | null;
 }
 
 export type NewWorkItem = Pick<
@@ -491,7 +491,7 @@ export type NewWorkItem = Pick<
 
 export type WorkItemChanges = Partial<
   Omit<NewWorkItem, 'taskId'> &
-    Pick<WorkItemRecord, 'approvedAt' | 'branch' | 'worktreePath' | 'outcome'>
+    Pick<WorkItemRecord, 'approvedAt' | 'outcome' | 'pendingTransitionId'>
 >;
 
 /** Whether a test case passed when last checked. */
@@ -543,6 +543,8 @@ export interface WorkItemRepository {
   ): Promise<WorkItemRecord | null>;
   /** By number. */
   listWorkItemsByTask(taskId: string): Promise<WorkItemRecord[]>;
+  /** Every work item waiting to move along a transition, in the order they were made. */
+  listWorkItemsWithPendingMoves(): Promise<WorkItemRecord[]>;
   /** Links given are replaced whole. `false` if there is no such work item. */
   updateWorkItem(id: string, changes: WorkItemChanges): Promise<boolean>;
   deleteWorkItem(id: string): Promise<boolean>;
@@ -552,8 +554,13 @@ export interface WorkItemRepository {
 export interface SessionRecord extends Timestamps {
   id: string;
   projectId: string;
-  /** The work item it works on. `null` for the project's own session. */
+  /** The work item it works on. `null` for one of the project's chats. */
   workItemId: string | null;
+  /**
+   * The column it belongs to, for a work item's session a column keeps or
+   * starts. `null` for the work item's own session.
+   */
+  columnId: string | null;
   /** The agent profile, like `claude-code`. */
   agent: string;
   /** The agent's own id for it, to resume it. `null` until it first starts. */
@@ -563,15 +570,16 @@ export interface SessionRecord extends Timestamps {
 export type NewSession = Pick<
   SessionRecord,
   'projectId' | 'workItemId' | 'agent'
->;
+> &
+  Partial<Pick<SessionRecord, 'columnId'>>;
 
 export type SessionChanges = Pick<SessionRecord, 'agentSessionId'>;
 
 export interface SessionRepository {
   createSession(session: NewSession): Promise<SessionRecord>;
   getSession(id: string): Promise<SessionRecord | null>;
-  /** The project's own session, not a work item's. `null` if it has none yet. */
-  getSessionByProject(projectId: string): Promise<SessionRecord | null>;
+  /** The project's chats, not its work items' sessions, in the order they were made. */
+  listSessionsByProject(projectId: string): Promise<SessionRecord[]>;
   /** The work item's sessions, in the order they were made. */
   listSessionsByWorkItem(workItemId: string): Promise<SessionRecord[]>;
   /** `false` if there is no such session. */

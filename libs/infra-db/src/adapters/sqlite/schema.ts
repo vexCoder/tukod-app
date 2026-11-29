@@ -11,6 +11,7 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import type {
   ColumnCategory,
+  ColumnSession,
   ColumnKind,
   QuestionOption,
   TaskType,
@@ -140,7 +141,7 @@ export const columns = sqliteTable(
     category: text('category').$type<ColumnCategory>().notNull(),
     prompt: text('prompt').notNull(),
     canEdit: integer('can_edit', {mode: 'boolean'}).notNull(),
-    freshSession: integer('fresh_session', {mode: 'boolean'}).notNull(),
+    session: text('session').$type<ColumnSession>().notNull(),
     onEnter: actions('on_enter'),
     onLeave: actions('on_leave'),
     ...stamps(),
@@ -189,6 +190,7 @@ export const tasks = sqliteTable(
     scope: text('scope').notNull(),
     type: text('type').$type<TaskType>().notNull(),
     cancelledAt: time('cancelled_at'),
+    worktreePath: text('worktree_path'),
     ...stamps(),
   },
   t => [
@@ -273,9 +275,11 @@ export const workItems = sqliteTable(
       onDelete: 'set null',
     }),
     approvedAt: time('approved_at'),
-    branch: text('branch'),
-    worktreePath: text('worktree_path'),
     outcome: text('outcome'),
+    pendingTransitionId: text('pending_transition_id').references(
+      () => transitions.id,
+      {onDelete: 'set null'},
+    ),
     ...stamps(),
   },
   t => [uniqueIndex('work_items_task_number').on(t.taskId, t.number)],
@@ -354,6 +358,9 @@ export const sessions = sqliteTable(
       .references(() => projects.id, {onDelete: 'cascade'}),
     workItemId: text('work_item_id').references(() => workItems.id, {
       onDelete: 'cascade',
+    }),
+    columnId: text('column_id').references(() => columns.id, {
+      onDelete: 'set null',
     }),
     agent: text('agent').notNull(),
     agentSessionId: text('agent_session_id'),

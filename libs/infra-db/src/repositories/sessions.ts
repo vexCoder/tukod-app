@@ -17,6 +17,7 @@ export class DrizzleSessionRepository implements SessionRepository {
     const record: SessionRecord = {
       id: randomUUID(),
       ...session,
+      columnId: session.columnId ?? null,
       agentSessionId: null,
       createdAt: now,
       updatedAt: now,
@@ -35,17 +36,15 @@ export class DrizzleSessionRepository implements SessionRepository {
     return row ?? null;
   }
 
-  async getSessionByProject(projectId: string): Promise<SessionRecord | null> {
+  listSessionsByProject(projectId: string): Promise<SessionRecord[]> {
     const {sessions} = this.ctx.tables;
-    const [row] = await this.ctx.db
+    return this.ctx.db
       .select()
       .from(sessions)
       .where(
         and(eq(sessions.projectId, projectId), isNull(sessions.workItemId)),
       )
-      .orderBy(asc(sessions.createdAt), sql`rowid`)
-      .limit(1);
-    return row ?? null;
+      .orderBy(asc(sessions.createdAt), sql`rowid`);
   }
 
   listSessionsByWorkItem(workItemId: string): Promise<SessionRecord[]> {

@@ -101,7 +101,7 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
           category: column.category,
           prompt: column.prompt,
           canEdit: column.canEdit,
-          freshSession: column.freshSession,
+          session: column.session,
           onEnter: column.onEnter,
           onLeave: column.onLeave,
         })),

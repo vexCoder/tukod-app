@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "e7267bcf-69c7-4ff7-b53c-45339935f7ba",
+  "id": "aede2773-d8f2-4fc1-ba7f-226cbdec8db9",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
@@ -182,8 +182,8 @@
     },
     {
       "table": "workflow_columns",
-      "name": "fresh_session",
-      "type": "integer",
+      "name": "session",
+      "type": "text",
       "notNull": true,
       "autoincrement": false,
       "default": null,
@@ -782,6 +782,16 @@
     },
     {
       "table": "sessions",
+      "name": "column_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "sessions",
       "name": "agent",
       "type": "text",
       "notNull": true,
@@ -944,6 +954,16 @@
       "table": "tasks",
       "name": "cancelled_at",
       "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "tasks",
+      "name": "worktree_path",
+      "type": "text",
       "notNull": false,
       "autoincrement": false,
       "default": null,
@@ -1352,27 +1372,17 @@
     },
     {
       "table": "work_items",
-      "name": "branch",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "work_items",
-      "name": "worktree_path",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "work_items",
       "name": "outcome",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "work_items",
+      "name": "pending_transition_id",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -1884,6 +1894,17 @@
       "entityType": "fks"
     },
     {
+      "table": "sessions",
+      "name": "fk_sessions_column_id_workflow_columns_id_fk",
+      "columns": ["column_id"],
+      "tableTo": "workflow_columns",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
       "table": "tags",
       "name": "fk_tags_project_id_projects_id_fk",
       "columns": ["project_id"],
@@ -2042,6 +2063,17 @@
       "name": "fk_work_items_milestone_id_milestones_id_fk",
       "columns": ["milestone_id"],
       "tableTo": "milestones",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "work_items",
+      "name": "fk_work_items_pending_transition_id_workflow_transitions_id_fk",
+      "columns": ["pending_transition_id"],
+      "tableTo": "workflow_transitions",
       "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
