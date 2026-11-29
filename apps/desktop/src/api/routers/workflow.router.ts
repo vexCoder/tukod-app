@@ -1,3 +1,4 @@
+import {COLUMN_COLORS} from '@tukod/core';
 import {z} from 'zod';
 import {procedure, router} from '../trpc/procedure';
 
@@ -24,6 +25,8 @@ const columnFields = {
   y: z.number().finite(),
   kind: z.enum(['agent', 'manual']),
   category: z.enum(['unstarted', 'started', 'done']),
+  /** How it shows, by name from the palette. */
+  color: z.enum(COLUMN_COLORS),
   prompt: z.string(),
   canEdit: z.boolean(),
   /**

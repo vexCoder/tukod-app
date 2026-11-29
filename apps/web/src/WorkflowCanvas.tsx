@@ -25,6 +25,7 @@ import {
 } from './api';
 import {
   BACK,
+  COLUMN_COLORS,
   COLUMN_SESSIONS,
   FILL_INS,
   actionOf,
@@ -35,8 +36,10 @@ import {
   nodesFrom,
   actionTypesFor,
   fieldsOf,
+  hexOf,
   type ActionField,
   type ActionType,
+  type ColumnColor,
   type ColumnNode,
   type ColumnSession,
   type TransitionEdge,
@@ -46,6 +49,7 @@ function ColumnView({data: {column}, selected}: NodeProps<ColumnNode>) {
   return (
     <div
       className={`workflow-column ${column.kind}${selected ? ' selected' : ''}`}
+      style={{borderTop: `4px solid ${hexOf(column.color)}`}}
     >
       <Handle type="target" position={Position.Left} />
       <Handle
@@ -330,6 +334,26 @@ export function WorkflowCanvas({api}: {api: Api}) {
               }
             >
               {categories.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Colour
+            <select
+              value={column.color}
+              onChange={e =>
+                void save(() =>
+                  columns.updateColumn.mutate({
+                    id: column.id,
+                    color: e.target.value as ColumnColor,
+                  }),
+                )
+              }
+            >
+              {COLUMN_COLORS.map(({value, label}) => (
                 <option key={value} value={value}>
                   {label}
                 </option>

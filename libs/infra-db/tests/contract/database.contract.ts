@@ -52,6 +52,7 @@ export function describeDatabaseContract(
       y: 0,
       kind: 'manual',
       category: 'unstarted',
+      color: 'gray',
       prompt: '',
       canEdit: false,
       session: 'item',
@@ -614,6 +615,7 @@ export function describeDatabaseContract(
             y: 16,
             kind: 'agent',
             category: 'started',
+            color: 'amber',
             prompt: 'Build it.',
             canEdit: true,
             session: 'column',
@@ -631,6 +633,7 @@ export function describeDatabaseContract(
           y: 16,
           kind: 'agent',
           category: 'started',
+          color: 'amber',
           prompt: 'Build it.',
           canEdit: true,
           session: 'column',
@@ -663,12 +666,14 @@ export function describeDatabaseContract(
           await db.columns.updateColumn(todo.id, {
             name: 'Backlog',
             x: 10,
+            color: 'teal',
             onEnter: [{type: 'send_prompt', text: 'Hi'}],
           }),
         ).toBe(true);
         expect(await db.columns.getColumn(todo.id)).toMatchObject({
           name: 'Backlog',
           x: 10,
+          color: 'teal',
           onEnter: [{type: 'send_prompt', text: 'Hi'}],
           updatedAt: t(3),
         });
@@ -826,7 +831,11 @@ export function describeDatabaseContract(
           column(saved.id, 'Todo', {x: 5}),
         );
         const doing = await db.columns.createColumn(
-          column(saved.id, 'Doing', {kind: 'agent', prompt: 'Do it.'}),
+          column(saved.id, 'Doing', {
+            kind: 'agent',
+            prompt: 'Do it.',
+            color: 'indigo',
+          }),
         );
         await db.transitions.createTransition(
           transition(saved.id, todo.id, doing.id, {
@@ -850,10 +859,17 @@ export function describeDatabaseContract(
         const ways = await db.transitions.listTransitionsByWorkflow(copy.id);
         expect(copy).toMatchObject({name: 'Board', taskId: other.id});
         expect(
-          columns.map(c => [c.name, c.position, c.x, c.kind, c.prompt]),
+          columns.map(c => [
+            c.name,
+            c.position,
+            c.x,
+            c.kind,
+            c.prompt,
+            c.color,
+          ]),
         ).toEqual([
-          ['Todo', 1, 5, 'manual', ''],
-          ['Doing', 2, 0, 'agent', 'Do it.'],
+          ['Todo', 1, 5, 'manual', '', 'gray'],
+          ['Doing', 2, 0, 'agent', 'Do it.', 'indigo'],
         ]);
         expect(
           columns.every(c => c.createdAt.getTime() === t(6).getTime()),
@@ -877,6 +893,7 @@ export function describeDatabaseContract(
           kind: 'manual' as const,
           prompt: '',
           canEdit: false,
+          color: 'gray' as const,
           session: 'item' as const,
           onEnter: [],
           onLeave: [],

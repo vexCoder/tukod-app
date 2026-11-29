@@ -163,3 +163,28 @@ export const COLUMN_SESSIONS: Array<{value: ColumnSession; label: string}> = [
   {value: 'column', label: 'One this column keeps for the work item'},
   {value: 'each_time', label: 'A new one each time it comes in'},
 ];
+
+export type ColumnColor = Column['color'];
+
+/** The colours a column can be, as the person picks them, and how each shows. */
+export const COLUMN_COLORS: Array<{
+  value: ColumnColor;
+  label: string;
+  hex: string;
+}> = [
+  {value: 'gray', label: 'Gray', hex: '#6b7280'},
+  {value: 'red', label: 'Red', hex: '#ef4444'},
+  {value: 'orange', label: 'Orange', hex: '#f97316'},
+  {value: 'amber', label: 'Amber', hex: '#f59e0b'},
+  {value: 'green', label: 'Green', hex: '#22c55e'},
+  {value: 'teal', label: 'Teal', hex: '#14b8a6'},
+  {value: 'blue', label: 'Blue', hex: '#3b82f6'},
+  {value: 'indigo', label: 'Indigo', hex: '#6366f1'},
+  {value: 'purple', label: 'Purple', hex: '#a855f7'},
+  {value: 'pink', label: 'Pink', hex: '#ec4899'},
+];
+
+/** How a column's colour shows. */
+export function hexOf(color: ColumnColor): string {
+  return COLUMN_COLORS.find(c => c.value === color)?.hex ?? '#6b7280';
+}

@@ -6,11 +6,13 @@ import {
   actionOf,
   actionText,
   actionTypesFor,
+  COLUMN_COLORS,
   COLUMN_SESSIONS,
   canConnect,
   edgesFrom,
   nextSpot,
   fieldsOf,
+  hexOf,
   nodesFrom,
 } from './workflow';
 
@@ -25,6 +27,7 @@ const column = (id: string, x: number, y = 0): Column => ({
   y,
   kind: 'manual',
   category: 'started',
+  color: 'gray',
   prompt: '',
   canEdit: false,
   session: 'item',
@@ -218,6 +221,29 @@ describe('actions', () => {
       'Gate: test cases passed',
       'Gate: questions answered',
     ]);
+  });
+});
+
+describe('column colours', () => {
+  it('offers the palette by name, gray first, each its own colour', () => {
+    expect(COLUMN_COLORS.map(c => c.value)).toEqual([
+      'gray',
+      'red',
+      'orange',
+      'amber',
+      'green',
+      'teal',
+      'blue',
+      'indigo',
+      'purple',
+      'pink',
+    ]);
+    expect(new Set(COLUMN_COLORS.map(c => c.hex)).size).toBe(10);
+  });
+
+  it('shows a column in its own colour', () => {
+    expect(hexOf('teal')).toBe('#14b8a6');
+    expect(hexOf('pink')).toBe('#ec4899');
   });
 });
 

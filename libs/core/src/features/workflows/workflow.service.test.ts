@@ -47,6 +47,7 @@ const column = (
   y: 0,
   kind: 'manual',
   category: 'started',
+  color: 'gray',
   prompt: '',
   canEdit: false,
   session: 'item',
@@ -344,7 +345,7 @@ describe('boards', () => {
 });
 
 describe('columns', () => {
-  it('adds a manual, started column that runs nothing, unless told otherwise', async () => {
+  it('adds a manual, started, gray column that runs nothing, unless told otherwise', async () => {
     const {service, columnRepository} = setup();
 
     await service.addColumn('wf1', {name: ' Review '});
@@ -352,6 +353,7 @@ describe('columns', () => {
       name: 'Build',
       kind: 'agent',
       category: 'unstarted',
+      color: 'teal',
       canEdit: true,
       onLeave: [{type: 'test_cases_passed'}],
     });
@@ -365,6 +367,7 @@ describe('columns', () => {
           y: 0,
           kind: 'manual',
           category: 'started',
+          color: 'gray',
           prompt: '',
           canEdit: false,
           session: 'item',
@@ -380,6 +383,7 @@ describe('columns', () => {
           y: 0,
           kind: 'agent',
           category: 'unstarted',
+          color: 'teal',
           prompt: '',
           canEdit: true,
           session: 'item',
@@ -407,6 +411,7 @@ describe('columns', () => {
 
     await service.updateColumn('a', {name: ' Todo ', x: 40});
     await service.updateColumn('a', {prompt: 'Go.'});
+    await service.updateColumn('a', {color: 'pink'});
     await expect(service.updateColumn('a', {name: ''})).rejects.toStrictEqual(
       new BlankColumnNameError(),
     );
@@ -414,9 +419,10 @@ describe('columns', () => {
       new ColumnNotFoundError('nope'),
     );
 
-    expect(columnRepository.updateColumn.mock.calls.slice(0, 2)).toEqual([
+    expect(columnRepository.updateColumn.mock.calls.slice(0, 3)).toEqual([
       ['a', {name: 'Todo', x: 40}],
       ['a', {prompt: 'Go.'}],
+      ['a', {color: 'pink'}],
     ]);
   });
 

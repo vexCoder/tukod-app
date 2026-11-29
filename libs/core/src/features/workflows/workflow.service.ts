@@ -1,5 +1,6 @@
 import type {
   ColumnChanges,
+  ColumnColor,
   ColumnRecord,
   ColumnRepository,
   NewColumn,
@@ -39,7 +40,7 @@ export interface Workflow {
 }
 
 /**
- * A new column. What isn't given is a manual, started column that runs
+ * A new column. What isn't given is a manual, started, gray column that runs
  * nothing, whose agent would work in the work item's own session.
  */
 export type ColumnInput = Pick<NewColumn, 'name'> &
@@ -60,6 +61,20 @@ export type TransitionInput = Pick<
 
 export type TransitionEdit = TransitionChanges;
 
+/** The colours a column can be, by name. */
+export const COLUMN_COLORS = [
+  'gray',
+  'red',
+  'orange',
+  'amber',
+  'green',
+  'teal',
+  'blue',
+  'indigo',
+  'purple',
+  'pink',
+] as const satisfies readonly ColumnColor[];
+
 /**
  * The workflow tukod starts with: work items are started by the person, built
  * by an agent in the task's worktree, checked, reviewed by another agent that
@@ -75,6 +90,7 @@ export const DEFAULT_WORKFLOW: WorkflowShape = {
       y: 0,
       kind: 'manual',
       category: 'unstarted',
+      color: 'gray',
       prompt: '',
       canEdit: false,
       session: 'item',
@@ -88,6 +104,7 @@ export const DEFAULT_WORKFLOW: WorkflowShape = {
       y: 0,
       kind: 'agent',
       category: 'started',
+      color: 'amber',
       prompt:
         'Do this work item: make the change in your folder, write and run its tests, and mark each of its test cases with set_test_result. When it is done, call finish_work_item with what you did.',
       canEdit: true,
@@ -102,6 +119,7 @@ export const DEFAULT_WORKFLOW: WorkflowShape = {
       y: 0,
       kind: 'agent',
       category: 'started',
+      color: 'indigo',
       prompt:
         "Review this work item's change in your folder against its description and test cases. Don't change anything. When you are done, call finish_work_item with what you found.",
       canEdit: false,
@@ -116,6 +134,7 @@ export const DEFAULT_WORKFLOW: WorkflowShape = {
       y: 0,
       kind: 'manual',
       category: 'done',
+      color: 'green',
       prompt: '',
       canEdit: false,
       session: 'item',
@@ -295,6 +314,7 @@ export class WorkflowService {
       y: 0,
       kind: 'manual',
       category: 'started',
+      color: 'gray',
       prompt: '',
       canEdit: false,
       session: 'item',

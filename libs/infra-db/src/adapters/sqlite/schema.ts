@@ -11,6 +11,7 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import type {
   ColumnCategory,
+  ColumnColor,
   ColumnSession,
   ColumnKind,
   QuestionOption,
@@ -139,6 +140,7 @@ export const columns = sqliteTable(
     y: real('y').notNull(),
     kind: text('kind').$type<ColumnKind>().notNull(),
     category: text('category').$type<ColumnCategory>().notNull(),
+    color: text('color').$type<ColumnColor>().notNull(),
     prompt: text('prompt').notNull(),
     canEdit: integer('can_edit', {mode: 'boolean'}).notNull(),
     session: text('session').$type<ColumnSession>().notNull(),

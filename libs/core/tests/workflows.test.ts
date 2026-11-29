@@ -62,16 +62,17 @@ describe('the Default workflow', () => {
         c.name,
         c.kind,
         c.category,
+        c.color,
         c.canEdit,
         c.session,
         c.onEnter,
         c.onLeave,
       ]),
     ).toEqual([
-      ['Todo', 'manual', 'unstarted', false, 'item', [], []],
-      ['In progress', 'agent', 'started', true, 'item', [], []],
-      ['Review', 'agent', 'started', false, 'column', [], []],
-      ['Done', 'manual', 'done', false, 'item', [], []],
+      ['Todo', 'manual', 'unstarted', 'gray', false, 'item', [], []],
+      ['In progress', 'agent', 'started', 'amber', true, 'item', [], []],
+      ['Review', 'agent', 'started', 'indigo', false, 'column', [], []],
+      ['Done', 'manual', 'done', 'green', false, 'item', [], []],
     ]);
     expect(columns.map(c => c.prompt)).toEqual([
       '',
@@ -149,19 +150,34 @@ describe("a task's board", () => {
 
     await workflowService.updateColumn(board?.columns[0]?.id as string, {
       name: 'Backlog',
+      color: 'red',
     });
     await workflowService.addColumn(template.workflow.id, {name: 'Shipped'});
 
     expect(board?.workflow).toMatchObject({name: 'Default', taskId: task.id});
     expect(board?.workflow.id).not.toBe(template.workflow.id);
     expect(
-      (await workflowService.getBoard(task.id))?.columns.map(c => c.name),
-    ).toEqual(['Backlog', 'In progress', 'Review', 'Done']);
+      (await workflowService.getBoard(task.id))?.columns.map(c => [
+        c.name,
+        c.color,
+      ]),
+    ).toEqual([
+      ['Backlog', 'red'],
+      ['In progress', 'amber'],
+      ['Review', 'indigo'],
+      ['Done', 'green'],
+    ]);
     expect(
       (await workflowService.getWorkflow(template.workflow.id)).columns.map(
-        c => c.name,
+        c => [c.name, c.color],
       ),
-    ).toEqual(['Todo', 'In progress', 'Review', 'Done', 'Shipped']);
+    ).toEqual([
+      ['Todo', 'gray'],
+      ['In progress', 'amber'],
+      ['Review', 'indigo'],
+      ['Done', 'green'],
+      ['Shipped', 'gray'],
+    ]);
     expect(await workflowService.listWorkflows()).toEqual([template.workflow]);
   });
 
@@ -227,7 +243,7 @@ describe("a task's board", () => {
 });
 
 describe('editing a workflow', () => {
-  it('adds columns at the right end, manual and started unless said', async () => {
+  it('adds columns at the right end, manual, started and gray unless said', async () => {
     const {workflowService} = services;
     const workflow = await workflowService.createWorkflow(' Bug fix ');
 
@@ -237,6 +253,7 @@ describe('editing a workflow', () => {
     const fix = await workflowService.addColumn(workflow.id, {
       name: 'Fix',
       kind: 'agent',
+      color: 'teal',
       canEdit: true,
       x: 300,
       session: 'each_time',
@@ -249,6 +266,7 @@ describe('editing a workflow', () => {
       position: 1,
       kind: 'manual',
       category: 'started',
+      color: 'gray',
       prompt: '',
       canEdit: false,
       session: 'item',
@@ -258,6 +276,7 @@ describe('editing a workflow', () => {
     expect(fix).toMatchObject({
       position: 2,
       kind: 'agent',
+      color: 'teal',
       canEdit: true,
       x: 300,
       session: 'each_time',

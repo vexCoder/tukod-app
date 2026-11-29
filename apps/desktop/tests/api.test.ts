@@ -1052,6 +1052,7 @@ describe('workflows', () => {
     await api.workflows.columns.updateColumn({
       id: fix.id,
       session: 'each_time',
+      color: 'pink',
       x: 300,
     });
     await api.workflows.transitions.updateTransition({
@@ -1066,10 +1067,11 @@ describe('workflows', () => {
     ]);
     const saved = await api.workflows.getWorkflow({id: flow.id});
     expect(saved.columns).toMatchObject([
-      {name: 'Triage', category: 'unstarted', x: 10, y: 20},
+      {name: 'Triage', category: 'unstarted', color: 'gray', x: 10, y: 20},
       {
         name: 'Fix',
         kind: 'agent',
+        color: 'pink',
         prompt: 'Fix it.',
         canEdit: true,
         session: 'each_time',
@@ -1150,6 +1152,14 @@ describe('workflows', () => {
       }),
     );
     expect(badSession.code).toBe('BAD_REQUEST');
+    const badColor = await refusal(
+      api.workflows.columns.addColumn({
+        workflowId: flow.id,
+        name: 'Loud',
+        color: 'neon' as never,
+      }),
+    );
+    expect(badColor.code).toBe('BAD_REQUEST');
     await api.workflows.columns.removeColumn({id: prompting.id});
     expect((await api.workflows.getWorkflow({id: flow.id})).columns).toEqual(
       [],

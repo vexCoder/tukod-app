@@ -99,6 +99,7 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
           y: column.y,
           kind: column.kind,
           category: column.category,
+          color: column.color,
           prompt: column.prompt,
           canEdit: column.canEdit,
           session: column.session,

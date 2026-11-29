@@ -52,6 +52,7 @@ const column = (
   y: 0,
   kind: 'manual',
   category,
+  color: 'gray',
   prompt: '',
   canEdit: false,
   session: 'item',

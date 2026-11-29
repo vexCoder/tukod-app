@@ -75,6 +75,7 @@ const column = (
   y: 0,
   kind: 'agent',
   category: 'started',
+  color: 'gray',
   prompt: '',
   canEdit: false,
   session: 'item',

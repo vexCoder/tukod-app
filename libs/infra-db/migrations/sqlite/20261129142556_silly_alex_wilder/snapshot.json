@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "bfa0cc96-01df-4b89-b53c-df06ea69acc1",
+  "id": "68644734-54eb-4d14-aa0d-f7344486eb85",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
@@ -149,6 +149,16 @@
     {
       "table": "workflow_columns",
       "name": "category",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workflow_columns",
+      "name": "color",
       "type": "text",
       "notNull": true,
       "autoincrement": false,

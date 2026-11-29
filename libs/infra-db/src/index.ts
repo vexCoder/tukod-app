@@ -15,6 +15,7 @@ export function openDatabase(config: DatabaseConfig): Promise<Database> {
 export type {
   ColumnCategory,
   ColumnChanges,
+  ColumnColor,
   ColumnKind,
   ColumnRecord,
   ColumnRepository,

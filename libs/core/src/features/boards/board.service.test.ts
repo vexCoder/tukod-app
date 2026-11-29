@@ -47,6 +47,7 @@ const column = (
   y: 0,
   kind: 'manual',
   category: 'started',
+  color: 'gray',
   prompt: '',
   canEdit: false,
   session: 'item',

@@ -150,6 +150,19 @@ export type ColumnKind = 'agent' | 'manual';
 /** What a column means for its work items: not started, started, or done. */
 export type ColumnCategory = 'unstarted' | 'started' | 'done';
 
+/** A column's colour, by name, from a palette that works in light and dark. */
+export type ColumnColor =
+  | 'gray'
+  | 'red'
+  | 'orange'
+  | 'amber'
+  | 'green'
+  | 'teal'
+  | 'blue'
+  | 'indigo'
+  | 'purple'
+  | 'pink';
+
 /**
  * What moves a work item along a transition: the person, its agent saying
  * it's done, or tukod, as soon as the work item arrives in the column.
@@ -183,6 +196,8 @@ export interface ColumnRecord extends Timestamps {
   y: number;
   kind: ColumnKind;
   category: ColumnCategory;
+  /** How it shows: on the board, in the workflow editor, and on its work items. */
+  color: ColumnColor;
   /** The job its agent does while a work item is in it. */
   prompt: string;
   /** Whether its agent may edit code and run commands, or only read. */

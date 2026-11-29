@@ -7,6 +7,7 @@ CREATE TABLE `workflow_columns` (
 	`y` real NOT NULL,
 	`kind` text NOT NULL,
 	`category` text NOT NULL,
+	`color` text NOT NULL,
 	`prompt` text NOT NULL,
 	`can_edit` integer NOT NULL,
 	`session` text NOT NULL,

@@ -12,6 +12,7 @@ export {
 export {
   type ColumnEdit,
   type ColumnInput,
+  COLUMN_COLORS,
   DEFAULT_WORKFLOW,
   type TransitionEdit,
   type TransitionInput,
