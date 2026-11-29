@@ -1,1 +1,1 @@
-export {Git, MergeConflictError} from './git';
+export {Git} from './git';
