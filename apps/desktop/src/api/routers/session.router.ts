@@ -27,7 +27,9 @@ export const sessionRouter = router({
     ),
   /**
    * Resolves when the prompt's turn ends. While the agent is on a turn,
-   * `queue` waits for it and `interrupt` stops it and goes next.
+   * `queue` waits for it and `interrupt` stops it and goes next. `view` is
+   * where the person is in the app as they send it, like "TUK-3's board":
+   * the agent is told before the text when it changed.
    */
   sendMessage: procedure
     .input(
@@ -35,6 +37,7 @@ export const sessionRouter = router({
         sessionId: z.string(),
         text: z.string(),
         whenBusy: z.enum(['queue', 'interrupt']).optional(),
+        view: z.string().optional(),
       }),
     )
     .mutation(({ctx, input: {sessionId, text, ...options}}) =>

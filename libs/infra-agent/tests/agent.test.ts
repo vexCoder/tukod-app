@@ -62,6 +62,8 @@ interface Seen {
   modes: string[];
   configs: string[];
   cancelled: string[];
+  /** Each prompt as the agent got it, its parts in order. */
+  prompts: unknown[];
   permissionOutcome?: string;
 }
 
@@ -125,8 +127,10 @@ function fakeAgent(seen: Seen): AgentApp {
     })
     .onRequest('session/prompt', async ({params, client}) => {
       const sessionId = params.sessionId;
-      const text =
-        params.prompt[0]?.type === 'text' ? params.prompt[0].text : '';
+      seen.prompts.push(params.prompt);
+      // The person's text is the last part; parts before it are context.
+      const last = params.prompt.at(-1);
+      const text = last?.type === 'text' ? last.text : '';
       if (text === 'login')
         throw new RequestError(-32000, 'Authentication required');
 
@@ -241,7 +245,13 @@ function fakeAgent(seen: Seen): AgentApp {
 
 async function setup(options: {mode?: string} = {}) {
   const pipes = streamPair();
-  const seen: Seen = {opened: [], modes: [], configs: [], cancelled: []};
+  const seen: Seen = {
+    opened: [],
+    modes: [],
+    configs: [],
+    cancelled: [],
+    prompts: [],
+  };
   fakeAgent(seen).connect(pipes.agent);
   const agent = await connectAgent(
     pipes.client,
@@ -551,6 +561,31 @@ describe('infra-agent', () => {
       ['thought', {text: 'Hmm, the file is new.', messageId: null}],
       ['message', {text: 'Creating it.', messageId: null}],
       ['stop', {stopReason: 'end_turn'}],
+    ]);
+    await agent.close();
+  });
+
+  it('sends a context before the text, as a part of its own, and logs it apart', async () => {
+    const {agent, seen} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
+
+    await session.send('think', {
+      context: "The person is looking at TUK-3's board.",
+    });
+    await session.send('think');
+
+    expect(seen.prompts).toEqual([
+      [
+        {type: 'text', text: "The person is looking at TUK-3's board."},
+        {type: 'text', text: 'think'},
+      ],
+      [{type: 'text', text: 'think'}],
+    ]);
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'think', context: "The person is looking at TUK-3's board."},
+      {text: 'think'},
     ]);
     await agent.close();
   });

@@ -11,6 +11,7 @@ export type {
   PermissionDecision,
   PermissionRequest,
   PlanEntry,
+  PromptOptions,
   RawUpdate,
   SessionEvent,
   SessionEventType,

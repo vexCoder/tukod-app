@@ -1,5 +1,6 @@
 // A temporary session panel: enough to talk to the project's agent in its
 // chats and see what it does. The real UI replaces it.
+import {useRouterState} from '@tanstack/react-router';
 import {useEffect, useState, type FormEvent} from 'react';
 import {
   messageOf,
@@ -9,11 +10,23 @@ import {
   type SessionStatus,
   type SessionUpdate,
 } from './api';
+import {viewOf} from './view';
 
 /** A field of an event's data, as text. */
 function field(event: SessionEvent, name: string): string {
   const value = (event.data as Record<string, unknown>)[name];
   return typeof value === 'string' ? value : '';
+}
+
+/** The lines for an event: none for events not worth a line. */
+function linesOf(event: SessionEvent): Array<{who: string; text: string}> {
+  const line = lineOf(event);
+  // What the agent was told with a prompt, like where the person was.
+  const context = event.type === 'prompt' ? field(event, 'context') : '';
+  return [
+    ...(context ? [{who: 'Told', text: context}] : []),
+    ...(line ? [line] : []),
+  ];
 }
 
 /** One line for an event, or `null` for events not worth a line. */
@@ -62,6 +75,8 @@ export function SessionPanel({api, projectId}: {api: Api; projectId: string}) {
   const [queued, setQueued] = useState<string[]>([]);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // The route the person is on, to tell the agent where they are.
+  const routeId = useRouterState({select: s => s.matches.at(-1)?.routeId});
 
   // The latest chat, made if the project has none yet, among all of them.
   useEffect(() => {
@@ -129,7 +144,10 @@ export function SessionPanel({api, projectId}: {api: Api; projectId: string}) {
   function send(whenBusy: 'queue' | 'interrupt'): void {
     if (text.trim() === '' || sessionId === null) return;
     setText('');
-    run(() => api.sessions.sendMessage.mutate({sessionId, text, whenBusy}));
+    const view = viewOf(routeId);
+    run(() =>
+      api.sessions.sendMessage.mutate({sessionId, text, whenBusy, view}),
+    );
   }
 
   function submit(event: FormEvent): void {
@@ -138,8 +156,10 @@ export function SessionPanel({api, projectId}: {api: Api; projectId: string}) {
   }
 
   const lines = events.flatMap(event => {
-    const line = lineOf(event);
-    return line ? [{id: event.id, ...line}] : [];
+    return linesOf(event).map((line, at) => ({
+      id: `${event.id}-${at}`,
+      ...line,
+    }));
   });
 
   return (

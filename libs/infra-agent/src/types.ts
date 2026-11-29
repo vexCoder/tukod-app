@@ -116,7 +116,7 @@ interface Logged<Type extends string, Data> {
  * chunks are merged; every other agent update is kept exactly as it was sent.
  */
 export type SessionEvent =
-  | Logged<'prompt', {text: string}>
+  | Logged<'prompt', {text: string; context?: string}>
   | Logged<'message' | 'thought', {text: string; messageId: string | null}>
   | Logged<
       | 'tool_call'
@@ -143,12 +143,22 @@ export type SessionEvent =
 
 export type SessionEventType = SessionEvent['type'];
 
+/** How a prompt is sent. */
+export interface PromptOptions {
+  /**
+   * Said to the agent before the text, as a part of its own: what the agent
+   * should know with it, like where the person is in the app. The log keeps
+   * it apart from the text.
+   */
+  context?: string;
+}
+
 export interface Session {
   readonly id: string;
   /** The agent's current settings. */
   readonly settings: Setting[];
   /** Gives the agent a task and resolves when its turn ends. */
-  send(text: string): Promise<StopReason>;
+  send(text: string, options?: PromptOptions): Promise<StopReason>;
   /** Cancels the current turn. A permission request still waiting is answered as cancelled. */
   stop(): Promise<void>;
   set(settingId: string, value: string | boolean): Promise<void>;

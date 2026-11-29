@@ -1246,6 +1246,33 @@ describe('sessions', () => {
     ]);
   });
 
+  it('tells the agent where the person is before their text, when they have moved', async () => {
+    const {session} = await sessionOf(repo('linkhq'));
+    const say = (text: string, view: string) =>
+      api.sessions.sendMessage({sessionId: session.id, text, view});
+
+    await say('one', "the project's details");
+    await say('two', "the project's details");
+    await say('three', "TUK-3's board");
+
+    expect(
+      (await logOf(session.id)).filter(([type]) => type === 'prompt'),
+    ).toEqual([
+      [
+        'prompt',
+        {
+          text: 'one',
+          context: "The person is looking at the project's details.",
+        },
+      ],
+      ['prompt', {text: 'two'}],
+      [
+        'prompt',
+        {text: 'three', context: "The person is looking at TUK-3's board."},
+      ],
+    ]);
+  });
+
   it('makes new chats for a project, and lists them oldest first', async () => {
     const {projectId, session} = await sessionOf(repo('linkhq'));
 

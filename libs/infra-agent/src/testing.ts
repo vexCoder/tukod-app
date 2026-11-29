@@ -4,6 +4,7 @@ import {
   type Agent,
   type PermissionDecision,
   type PermissionRequest,
+  type PromptOptions,
   type Session,
   type SessionEvent,
   type SessionOptions,
@@ -108,8 +109,12 @@ export class FakeSession implements Session {
     return session;
   }
 
-  async send(text: string): Promise<StopReason> {
-    this.emit({type: 'prompt', at: new Date(), data: {text}});
+  async send(text: string, {context}: PromptOptions = {}): Promise<StopReason> {
+    this.emit({
+      type: 'prompt',
+      at: new Date(),
+      data: context === undefined ? {text} : {text, context},
+    });
     if (text === 'fail') throw new Error('The agent hit an error.');
     if (text === 'login') {
       throw new AgentLoginRequiredError('Log in to the agent first.');

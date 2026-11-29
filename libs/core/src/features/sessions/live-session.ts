@@ -59,6 +59,12 @@ export interface SendOptions {
    * stops it and goes next. Defaults to `queue`.
    */
   whenBusy?: 'queue' | 'interrupt';
+  /**
+   * Where the person is in the app as they send it, like "TUK-3's board".
+   * The agent is told before the text, unless the last prompt that said
+   * where they were said the same.
+   */
+  view?: string;
 }
 
 /** Why a turn failed: what a `failed` event in the log says. */
@@ -74,6 +80,7 @@ const DRAFT_ENDS = new Set(['message', 'thought', 'stop', 'failed']);
 
 interface Queued {
   text: string;
+  view: string | undefined;
   resolve: (stopReason: StopReason) => void;
   reject: (error: unknown) => void;
 }
@@ -106,6 +113,11 @@ export class LiveSession {
   private readonly turnEnds: Array<() => void> = [];
   /** The message or thought streaming in now, as far as watchers have heard. */
   private draft: TextChunk | null = null;
+  /**
+   * What the last prompt that said where the person was told the agent.
+   * `null` if none did, and `undefined` until the log is read.
+   */
+  private lastContext: string | null | undefined;
   /** The status watchers heard last. */
   private heard: StatusUpdate = {status: 'idle', queued: []};
   /**
@@ -144,13 +156,13 @@ export class LiveSession {
    */
   send(
     text: string,
-    {whenBusy = 'queue'}: SendOptions = {},
+    {whenBusy = 'queue', view}: SendOptions = {},
   ): Promise<StopReason> {
     // It joins the queue at once, so prompts and stops keep the order they
     // were called in.
     let item!: Queued;
     const done = new Promise<StopReason>((resolve, reject) => {
-      item = {text, resolve, reject};
+      item = {text, view, resolve, reject};
     });
     if (whenBusy === 'interrupt' && this.turnRunning) {
       this.queue.unshift(item);
@@ -242,7 +254,7 @@ export class LiveSession {
     for (let next = this.queue.shift(); next; next = this.queue.shift()) {
       this.publishStatus();
       try {
-        next.resolve(await this.runTurn(next.text));
+        next.resolve(await this.runTurn(next.text, next.view));
       } catch (error) {
         next.reject(error);
       }
@@ -252,7 +264,10 @@ export class LiveSession {
     this.publishStatus();
   }
 
-  private async runTurn(text: string): Promise<StopReason> {
+  private async runTurn(
+    text: string,
+    view: string | undefined,
+  ): Promise<StopReason> {
     const current =
       this.conversation && !this.conversation.run.hasExited
         ? this.conversation
@@ -264,7 +279,8 @@ export class LiveSession {
     const turn = (async () => {
       const session =
         current?.session ?? (await this.open(record as SessionRecord, run));
-      return session.send(text);
+      const context = await this.contextFor(view);
+      return session.send(text, context === undefined ? {} : {context});
     })();
     // If the program exits first, the turn is over; whatever it does after
     // that is too late to matter.
@@ -331,6 +347,21 @@ export class LiveSession {
     session.onChunk(chunk => this.publishText(chunk));
     if (!run.hasExited && !this.closing) this.conversation = {session, run};
     return session;
+  }
+
+  /**
+   * What the agent is told before a prompt sent from `view`: where the
+   * person is, unless the last prompt that said so said the same.
+   */
+  private async contextFor(
+    view: string | undefined,
+  ): Promise<string | undefined> {
+    if (view === undefined) return undefined;
+    this.lastContext ??= contextIn(
+      await this.sessionEventRepository.listEventsBySession(this.sessionId),
+    );
+    const context = `The person is looking at ${view}.`;
+    return context === this.lastContext ? undefined : context;
   }
 
   /** Puts the agent's question to the person, and waits for their answer. */
@@ -407,6 +438,8 @@ export class LiveSession {
           // The streamed text is done once it is saved whole, or its turn
           // is over.
           if (DRAFT_ENDS.has(record.type)) this.draft = null;
+          // The agent has been told it, now that it is saved as sent.
+          this.lastContext = contextIn([record]) ?? this.lastContext;
           this.tell({type: 'event', event: record});
           resolve(record);
         } catch (error) {
@@ -424,6 +457,16 @@ export class LiveSession {
   private tell(update: SessionUpdate): void {
     for (const watcher of this.watchers) watcher(update);
   }
+}
+
+/** The context the latest prompt among `events` carried. `null` if none did. */
+function contextIn(events: SessionEventRecord[]): string | null {
+  for (const event of events.toReversed()) {
+    if (event.type !== 'prompt') continue;
+    const {context} = (event.data ?? {}) as {context?: unknown};
+    if (typeof context === 'string') return context;
+  }
+  return null;
 }
 
 function failureOf(error: unknown, run: AgentRun): TurnFailure {

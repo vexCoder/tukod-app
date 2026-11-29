@@ -267,6 +267,71 @@ describe('send', () => {
   });
 });
 
+describe('where the person is', () => {
+  const board = "The person is looking at TUK-3's board.";
+
+  /** What each prompt in the log said, and the context it carried. */
+  const prompts = (events: SessionEventRecord[]) =>
+    events.filter(e => e.type === 'prompt').map(e => e.data);
+
+  it('tells the agent before the text, only when they have moved since it was last told', async () => {
+    const {live, events} = setup();
+
+    await live.send('one', {view: "TUK-3's board"});
+    await live.send('two', {view: "TUK-3's board"});
+    await live.send('three');
+    await live.send('four', {view: "TUK-3's board"});
+    await live.send('five', {view: 'W2 of TUK-3'});
+
+    expect(prompts(events)).toEqual([
+      {text: 'one', context: board},
+      {text: 'two'},
+      {text: 'three'},
+      {text: 'four'},
+      {text: 'five', context: 'The person is looking at W2 of TUK-3.'},
+    ]);
+  });
+
+  it('remembers what it told the agent from the log, after a restart', async () => {
+    const {live, events} = setup();
+    events.push({
+      id: 'e0',
+      sessionId: 's1',
+      seq: 1,
+      createdAt: new Date(0),
+      type: 'prompt',
+      data: {text: 'before', context: board},
+    });
+
+    await live.send('again', {view: "TUK-3's board"});
+    await live.send('moved', {view: "the project's details"});
+
+    expect(prompts(events).slice(1)).toEqual([
+      {text: 'again'},
+      {
+        text: 'moved',
+        context: "The person is looking at the project's details.",
+      },
+    ]);
+  });
+
+  it('tells the agent again when the turn that would have told it failed first', async () => {
+    const agent = new FakeAgent();
+    const start = vi
+      .fn<() => Promise<Agent>>()
+      .mockRejectedValueOnce(new Error('spawn claude ENOENT'))
+      .mockResolvedValue(agent);
+    const {live, events} = setup([session()], {agent, start});
+
+    await expect(
+      live.send('one', {view: "TUK-3's board"}),
+    ).rejects.toStrictEqual(new Error('spawn claude ENOENT'));
+    await live.send('two', {view: "TUK-3's board"});
+
+    expect(prompts(events)).toEqual([{text: 'two', context: board}]);
+  });
+});
+
 describe('queueing and interrupting', () => {
   it('queues a prompt sent while the agent works, and runs it after', async () => {
     const {live, agent, events} = setup();

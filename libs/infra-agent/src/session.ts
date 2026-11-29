@@ -13,6 +13,7 @@ import {
   type PermissionDecision,
   type PermissionRequest,
   type PlanEntry,
+  type PromptOptions,
   type RawUpdate,
   type Session,
   type SessionEvent,
@@ -122,13 +123,22 @@ export function createSession(
       return settings;
     },
 
-    async send(text) {
-      log({type: 'prompt', at: new Date(), data: {text}});
+    async send(text, {context}: PromptOptions = {}) {
+      log({
+        type: 'prompt',
+        at: new Date(),
+        data: context === undefined ? {text} : {text, context},
+      });
       let stopReason;
       try {
         ({stopReason} = await peer.request('session/prompt', {
           sessionId,
-          prompt: [{type: 'text', text}],
+          prompt: [
+            ...(context === undefined
+              ? []
+              : [{type: 'text' as const, text: context}]),
+            {type: 'text', text},
+          ],
         }));
       } catch (error) {
         flushChunk();
