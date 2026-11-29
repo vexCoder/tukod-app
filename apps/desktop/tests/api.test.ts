@@ -42,6 +42,7 @@ import {
   InvalidProjectKeyError,
   OneOptionOnlyError,
   ProjectKeyTakenError,
+  ProjectNotFoundError,
   NotAGitRepoError,
   ProjectAlreadyAddedError,
   PermissionRequestNotFoundError,
@@ -279,12 +280,51 @@ describe('projects', () => {
       name: 'linkhq',
       key: 'LIN',
       path: folder,
+      folders: [],
       baseBranch: 'dev',
       createdAt: now,
       updatedAt: now,
     });
     expect(await api.projects.listProjects()).toEqual([project]);
     expect(await api.projects.getProject({id: project.id})).toEqual(project);
+  });
+
+  it('takes the other folders its agents may work in when added or made, and changes them and the name later', async () => {
+    const folder = repo('linkhq');
+    const docs = join(dir, 'docs');
+    const art = join(dir, 'art');
+
+    const {id} = await api.projects.addProject({
+      folder,
+      baseBranch: 'dev',
+      folders: [docs, folder],
+    });
+    const made = await api.projects.createProject({
+      folder: join(dir, 'pixel'),
+      baseBranch: 'dev',
+      folders: [art],
+    });
+
+    expect((await api.projects.getProject({id}))?.folders).toEqual([docs]);
+    expect(made.folders).toEqual([art]);
+    const session = await api.sessions.getProjectSession({projectId: id});
+    await api.sessions.sendMessage({sessionId: session.id, text: 'hello'});
+    expect(agent.started[0]?.options.additionalDirectories).toEqual([docs]);
+
+    await api.projects.updateProject({id, name: ' LinkHQ ', folders: [art]});
+    expect(await api.projects.getProject({id})).toMatchObject({
+      name: 'LinkHQ',
+      folders: [art],
+    });
+    expect(
+      await refusal(api.projects.updateProject({id: 'nope', folders: []})),
+    ).toStrictEqual({
+      code: 'NOT_FOUND',
+      cause: new ProjectNotFoundError('nope'),
+    });
+    expect(
+      await refusal(api.projects.updateProject({id, name: ' '})),
+    ).toStrictEqual({code: 'BAD_REQUEST', cause: new BlankProjectNameError()});
   });
 
   it('creates a new project as a git repo', async () => {

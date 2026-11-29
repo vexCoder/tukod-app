@@ -7,6 +7,8 @@ const projectInput = z.object({
   name: z.string().optional(),
   /** Short and unique, like TUK. Made from the name when left out. */
   key: z.string().optional(),
+  /** Other folders its agents may work in, in order. */
+  folders: z.array(z.string()).optional(),
 });
 
 /**
@@ -27,6 +29,19 @@ export const projectRouter = router({
   getProject: procedure
     .input(z.object({id: z.string()}))
     .query(({ctx, input}) => ctx.projectService.getProject(input.id)),
+  /** Changes what is given: its name, its other folders, or both. */
+  updateProject: procedure
+    .input(
+      z.object({
+        id: z.string(),
+        name: z.string().optional(),
+        /** Other folders its agents may work in, in order, replacing the old. */
+        folders: z.array(z.string()).optional(),
+      }),
+    )
+    .mutation(({ctx, input: {id, ...edit}}) =>
+      ctx.projectService.updateProject(id, edit),
+    ),
 
   facts: router({
     listFacts: procedure

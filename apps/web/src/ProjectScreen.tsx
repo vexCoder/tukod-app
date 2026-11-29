@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import {messageOf, type Api, type Fact, type Project, type Tag} from './api';
 import {FactsPanel} from './FactsPanel';
+import {FoldersPanel} from './FoldersPanel';
 import {SessionPanel} from './SessionPanel';
 import {TagsPanel} from './TagsPanel';
 import {WorkflowCanvas} from './WorkflowCanvas';
@@ -82,6 +83,16 @@ export function ProjectScreen({
 
       {error && <p role="alert">{error}</p>}
 
+      <FoldersPanel
+        path={project.path}
+        folders={project.folders}
+        onChange={folders =>
+          change(() =>
+            api.projects.updateProject.mutate({id: projectId, folders}),
+          )
+        }
+        onPick={() => api.dialogs.pickFolder.mutate()}
+      />
       <FactsPanel
         facts={facts}
         tags={tags}

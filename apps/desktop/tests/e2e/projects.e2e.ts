@@ -82,8 +82,9 @@ test.afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-test('adds an existing repo, and still has it after a restart', async () => {
+test('adds an existing repo with another folder, and still has them after a restart', async () => {
   const folder = repo('linkhq');
+  const docs = join(dir, 'docs');
   let page = await launch();
   await expect(page.getByText('No projects yet.')).toBeVisible();
 
@@ -92,7 +93,12 @@ test('adds an existing repo, and still has it after a restart', async () => {
   const form = page.getByRole('form', {name: 'Add project'});
   await expect(form.getByLabel('Name')).toHaveValue('linkhq');
   await expect(form.getByLabel('Base branch')).toHaveValue('dev');
-  await form.getByRole('button', {name: 'Add'}).click();
+  await pickFolder(docs);
+  await form.getByRole('button', {name: 'Add folder'}).click();
+  await expect(
+    form.getByRole('list', {name: 'Other folders'}).getByRole('listitem'),
+  ).toContainText([docs]);
+  await form.getByRole('button', {name: 'Add', exact: true}).click();
 
   const projects = page.getByRole('list', {name: 'Projects'});
   await expect(projects.getByRole('listitem')).toHaveText([
@@ -104,6 +110,12 @@ test('adds an existing repo, and still has it after a restart', async () => {
   await expect(
     page.getByRole('list', {name: 'Projects'}).getByRole('listitem'),
   ).toHaveText([`linkhq${folder}from dev`]);
+  await page.getByRole('button', {name: 'linkhq'}).click();
+  const folders = page
+    .getByRole('region', {name: 'Folders'})
+    .getByRole('listitem');
+  await expect(folders).toHaveCount(2);
+  await expect(folders.nth(1)).toContainText(docs);
 });
 
 test('creates a new project as a git repo', async () => {
@@ -141,7 +153,7 @@ async function addAndOpen(page: Page, folder: string): Promise<void> {
   await page.getByRole('button', {name: 'Add existing repo'}).click();
   await page
     .getByRole('form', {name: 'Add project'})
-    .getByRole('button', {name: 'Add'})
+    .getByRole('button', {name: 'Add', exact: true})
     .click();
   await page.getByRole('button', {name: 'linkhq'}).click();
 }

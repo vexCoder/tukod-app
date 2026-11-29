@@ -1,5 +1,6 @@
 import {useEffect, useState, type FormEvent} from 'react';
 import {messageOf, type Api, type Project} from './api';
+import {withFolder, withoutFolder} from './FoldersPanel';
 
 /** A project being added or created, once its folder is picked. */
 type Draft =
@@ -56,10 +57,14 @@ export function ProjectsScreen({
     }
   }
 
-  async function save(name: string, baseBranch: string): Promise<void> {
+  async function save(
+    name: string,
+    baseBranch: string,
+    folders: string[],
+  ): Promise<void> {
     if (!draft) return;
     setError(null);
-    const input = {folder: draft.folder, name, baseBranch};
+    const input = {folder: draft.folder, name, baseBranch, folders};
     try {
       if (draft.kind === 'add') await api.projects.addProject.mutate(input);
       else await api.projects.createProject.mutate(input);
@@ -90,7 +95,10 @@ export function ProjectsScreen({
         <ProjectForm
           key={`${draft.kind}:${draft.folder}`}
           draft={draft}
-          onSave={(name, baseBranch) => void save(name, baseBranch)}
+          onSave={(name, baseBranch, folders) =>
+            void save(name, baseBranch, folders)
+          }
+          onPick={() => api.dialogs.pickFolder.mutate()}
           onCancel={() => {
             setDraft(null);
             setError(null);
@@ -126,21 +134,25 @@ export function ProjectsScreen({
 function ProjectForm({
   draft,
   onSave,
+  onPick,
   onCancel,
 }: {
   draft: Draft;
-  onSave: (name: string, baseBranch: string) => void;
+  onSave: (name: string, baseBranch: string, folders: string[]) => void;
+  /** Asks the person for a folder. `null` if they cancel. */
+  onPick: () => Promise<string | null>;
   onCancel: () => void;
 }) {
   const adding = draft.kind === 'add';
   const [name, setName] = useState(folderName(draft.folder));
+  const [folders, setFolders] = useState<string[]>([]);
   const [baseBranch, setBaseBranch] = useState(
     adding ? defaultBaseBranch(draft.branches) : 'main',
   );
 
   function submit(event: FormEvent): void {
     event.preventDefault();
-    onSave(name, baseBranch);
+    onSave(name, baseBranch, folders);
   }
 
   return (
@@ -175,6 +187,32 @@ function ProjectForm({
       {adding && draft.branches.length === 0 && (
         <p>This repo has no branches yet. Commit something first.</p>
       )}
+      <fieldset>
+        <legend>Other folders its agents may work in</legend>
+        <ol aria-label="Other folders">
+          {folders.map(folder => (
+            <li key={folder}>
+              {folder}
+              <button
+                type="button"
+                className="link"
+                onClick={() => setFolders(all => withoutFolder(all, folder))}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ol>
+        <button
+          type="button"
+          onClick={async () => {
+            const picked = await onPick();
+            if (picked !== null) setFolders(all => withFolder(all, picked));
+          }}
+        >
+          Add folder
+        </button>
+      </fieldset>
       <div className="actions">
         <button type="submit" disabled={baseBranch === ''}>
           {adding ? 'Add' : 'Create'}
