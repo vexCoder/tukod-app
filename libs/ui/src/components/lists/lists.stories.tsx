@@ -1,0 +1,211 @@
+import type {Meta, StoryObj} from '@storybook/react-vite';
+import {
+  Brain,
+  CircleCheck,
+  CircleHelp,
+  CircleX,
+  Folder,
+  ListChecks,
+  Pencil,
+  ScrollText,
+  Tag as TagIcon,
+  Terminal,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
+import {useState} from 'react';
+import {Icon} from '../base/Icon';
+import {TextField} from '../forms/TextField';
+import {Status} from '../marks/Status';
+import {EventLine} from './EventLine';
+import {ListEditor} from './ListEditor';
+import {ListGroup} from './ListGroup';
+import {ListRow, RowMeta} from './ListRow';
+
+const meta = {
+  title: 'Lists/List',
+  component: ListRow,
+  args: {title: 'Google auth'},
+  decorators: Story => (
+    <div className="w-760">
+      <Story />
+    </div>
+  ),
+} satisfies Meta<typeof ListRow>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Tasks: Story = {
+  render: () => (
+    <>
+      <ListGroup
+        icon={<Status status="in_progress" iconOnly />}
+        title="In progress"
+        count={2}
+      >
+        <ListRow
+          icon={<Status status="in_progress" iconOnly />}
+          id="TUK-12"
+          title="Google auth"
+          onOpen={() => {}}
+          line={
+            <EventLine tone="failed" icon={CircleX} of="W1">
+              Check failed · pnpm lint, exit 1
+            </EventLine>
+          }
+          meta={
+            <>
+              <RowMeta icon={ListChecks} label="work items">
+                1/6
+              </RowMeta>
+              <RowMeta mono>feat</RowMeta>
+              <RowMeta>12m</RowMeta>
+            </>
+          }
+        />
+        <ListRow
+          icon={<Status status="approved" iconOnly />}
+          id="TUK-5"
+          title="A worktree for each task"
+          onOpen={() => {}}
+          meta={
+            <>
+              <RowMeta icon={ListChecks} done label="work items">
+                4/4
+              </RowMeta>
+              <RowMeta mono>feat</RowMeta>
+              <RowMeta>3d</RowMeta>
+            </>
+          }
+        />
+      </ListGroup>
+      <ListGroup
+        icon={<Status status="cancelled" iconOnly />}
+        title="Cancelled"
+        count={1}
+        defaultOpen={false}
+      >
+        <ListRow id="TUK-3" title="An old idea" onOpen={() => {}} />
+      </ListGroup>
+    </>
+  ),
+};
+
+export const Tags: Story = {
+  render: () => (
+    <ListRow
+      icon={<Icon icon={TagIcon} className="text-muted" />}
+      title="api"
+      onOpen={() => {}}
+      line={
+        <EventLine tone="quiet">Never call Xero · src/api/routers</EventLine>
+      }
+      meta={
+        <>
+          <RowMeta icon={ScrollText} label="facts">
+            2
+          </RowMeta>
+          <RowMeta icon={ListChecks} label="work items">
+            3
+          </RowMeta>
+        </>
+      }
+      actions={
+        <>
+          <button type="button" aria-label="Rename api">
+            <Icon icon={Pencil} size={12} />
+          </button>
+          <button type="button" aria-label="Remove api">
+            <Icon icon={X} />
+          </button>
+        </>
+      }
+    />
+  ),
+};
+
+export const Chats: Story = {
+  render: () => (
+    <ListRow
+      icon={<Status status="working" iconOnly />}
+      id="Chat 3"
+      title="How does the board pick a column’s session?"
+      open
+      onOpen={() => {}}
+      line={
+        <EventLine tone="working" icon={Brain}>
+          Thinking · The board service writes each move…
+        </EventLine>
+      }
+      meta={<RowMeta>1m</RowMeta>}
+    />
+  ),
+};
+
+export const Folders: Story = {
+  render: () => (
+    <ListGroup
+      icon={<Icon icon={Folder} className="text-muted" />}
+      title="Other folders"
+      count={1}
+      note="in this order"
+    >
+      <ListRow
+        icon={<Icon icon={Folder} className="text-muted" />}
+        title="W:\Projects\devplans\tukod"
+        mono
+      />
+    </ListGroup>
+  ),
+};
+
+export const EventLines: Story = {
+  render: () => (
+    <div className="flex flex-col gap-12">
+      <EventLine tone="failed" icon={CircleX} of="W1">
+        Check failed · pnpm lint, exit 1
+      </EventLine>
+      <EventLine
+        tone="needs-you"
+        icon={TriangleAlert}
+        of="W2"
+        code="pnpm db:migrate"
+      >
+        Asks to run
+      </EventLine>
+      <EventLine tone="needs-you" icon={CircleHelp} of="Q2">
+        Which scopes do we ask for?
+      </EventLine>
+      <EventLine tone="needs-you" icon={CircleCheck}>
+        3 work items wait for your OK
+      </EventLine>
+      <EventLine tone="working" icon={Terminal} of="W3">
+        Ran pnpm test · fixing the refresh body…
+      </EventLine>
+      <EventLine tone="quiet">Wrote down 9 facts and 4 tags.</EventLine>
+    </div>
+  ),
+};
+
+export const EditingInPlace: Story = {
+  render: function Render() {
+    const [name, setName] = useState('google-oauth');
+    return (
+      <ListEditor
+        icon={TagIcon}
+        hint="Its 1 work item keeps it, under the new name"
+        confirmLabel="Rename"
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      >
+        <TextField
+          label="Name"
+          value={name}
+          onValueChange={setName}
+          autoFocus
+        />
+      </ListEditor>
+    );
+  },
+};

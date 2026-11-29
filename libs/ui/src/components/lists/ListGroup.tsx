@@ -1,0 +1,60 @@
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from '@ui-sdk/react/collapsible';
+import {ChevronRight} from 'lucide-react';
+import type {ReactNode} from 'react';
+import {Icon} from '../base/Icon';
+
+export interface ListGroupProps {
+  /** Before its title, like a status's icon. */
+  icon?: ReactNode;
+  title: string;
+  /** How many rows it holds. */
+  count?: number;
+  /** After the count, like `in this order`. */
+  note?: string;
+  /** Its rows. */
+  children: ReactNode;
+  /** Whether it starts open. It opens and closes from its band. */
+  defaultOpen?: boolean;
+  className?: string;
+}
+
+/** A faint band over a list's rows, opening and closing them. */
+export function ListGroup({
+  icon,
+  title,
+  count,
+  note,
+  children,
+  defaultOpen = true,
+  className,
+}: ListGroupProps) {
+  return (
+    <Collapsible defaultOpen={defaultOpen} className={className}>
+      <CollapsibleTrigger
+        aria-label={[title, count, note]
+          .filter(p => p !== undefined)
+          .join(', ')}
+        className="group flex h-band w-full cursor-default items-center gap-8 bg-band px-20 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent"
+      >
+        <Icon
+          icon={ChevronRight}
+          size={12}
+          className="text-faint transition-transform duration-120 group-data-open:rotate-90"
+        />
+        {icon}
+        <span className="text-body font-semibold text-fg-soft">{title}</span>
+        {count !== undefined && (
+          <span className="text-small text-faint">{count}</span>
+        )}
+        {note && <span className="text-small text-faint">· {note}</span>}
+      </CollapsibleTrigger>
+      <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
+        {children}
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}

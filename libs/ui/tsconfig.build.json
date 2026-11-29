@@ -1,0 +1,11 @@
+{
+  // What the package publishes: its source, without stories or tests.
+  "extends": "./tsconfig.json",
+  "exclude": [
+    "src/**/*.stories.tsx",
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/test-setup.ts",
+    "src/test-utils.ts"
+  ]
+}

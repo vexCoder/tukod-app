@@ -1,8 +1,224 @@
 /*
  * The components' styles. The app imports this once, after Tailwind, so
  * Tailwind finds the classes the components use and the theme below.
+ *
+ * The theme is the design system in design/tukod.figcraft: Tailwind's own
+ * palette, type, radius and shadow scales are cleared, so only these exist.
+ * A light theme would set the same role names to other values.
  */
 @source "./";
 
 @theme {
+  /* Colours, raw: a near-black neutral ramp and the ten hues columns are
+     named by. Components use the roles below, not these. */
+  --color-*: initial;
+  --color-black: #000000;
+  --color-white: #ffffff;
+  --color-gray-0: #000000;
+  --color-gray-1: #050505;
+  --color-gray-2: #070708;
+  --color-gray-3: #0a0a0b;
+  --color-gray-4: #0d0d0f;
+  --color-gray-5: #141517;
+  --color-gray-6: #17181b;
+  --color-gray-7: #1a1b1e;
+  --color-gray-8: #1e1f23;
+  --color-gray-9: #232428;
+  --color-gray-10: #2a2b30;
+  --color-gray-11: #3a3b40;
+  --color-gray-12: #4a4b52;
+  --color-gray-13: #5a5b61;
+  --color-gray-14: #8a8b91;
+  --color-gray-15: #c6c7cc;
+  --color-gray-16: #e6e6e8;
+  --color-hue-gray: #8a8b91;
+  --color-hue-red: #e5534b;
+  --color-hue-orange: #e5734f;
+  --color-hue-amber: #e4b64b;
+  --color-hue-green: #4cb782;
+  --color-hue-teal: #2ba8a8;
+  --color-hue-blue: #4c8df6;
+  --color-hue-indigo: #6b76db;
+  --color-hue-purple: #a784e0;
+  --color-hue-pink: #d9579b;
+
+  /* Colours, by role. Backgrounds: */
+  --color-app: var(--color-gray-1); /* the app behind everything */
+  --color-sheet: var(
+    --color-gray-0
+  ); /* behind a full page, like a work item's */
+  --color-code: var(--color-gray-0); /* code blocks and diffs */
+  --color-sunken: var(--color-gray-2); /* a dialog's footer */
+  --color-band: var(--color-gray-3); /* a list group's band */
+  --color-raised: var(--color-gray-4); /* cards, dialogs, open questions */
+  --color-you: var(--color-gray-6); /* your messages */
+  --color-control: var(--color-gray-7); /* buttons, avatars */
+  --color-chip: var(--color-gray-8); /* tag chips */
+  --color-hover: #ffffff0f; /* hovered, open and active rows */
+  --color-scrim: #000000b3; /* behind a dialog */
+  /* Lines: */
+  --color-line: var(--color-gray-5); /* dividers between areas */
+  --color-edge: var(--color-gray-8); /* cards, dialogs, field underlines */
+  --color-guide: var(--color-gray-9); /* event rails, tree guides */
+  --color-strong: var(--color-gray-10); /* outlined buttons, scrollbars */
+  --color-dash: var(
+    --color-gray-11
+  ); /* dashed lines: filter chips, drop slots */
+  --color-control-line: var(--color-gray-12); /* checkboxes and options */
+  /* Text: */
+  --color-fg: var(--color-gray-16); /* titles and values */
+  --color-fg-soft: var(--color-gray-15); /* body text */
+  --color-muted: var(--color-gray-14); /* icons, quieter text */
+  --color-faint: var(--color-gray-13); /* hints, labels, meta */
+  --color-on-accent: var(--color-white);
+  /* Accent and status: */
+  --color-accent: var(--color-hue-indigo); /* primary actions, focus */
+  --color-working: var(--color-hue-amber); /* an agent is working */
+  --color-needs-you: var(--color-hue-orange); /* waiting on you */
+  --color-failed: var(--color-hue-red); /* failed or refused */
+  --color-done: var(--color-hue-green); /* done, passed */
+  --color-approved: var(--color-hue-indigo);
+
+  /* Type: Inter for the interface, Iosevka for code, ids and keys. */
+  --font-*: initial;
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Iosevka Nerd Font Mono', 'Iosevka', ui-monospace, monospace;
+  --font-weight-*: initial;
+  --font-weight-normal: 400;
+  --font-weight-semibold: 600;
+  --text-*: initial;
+  --text-caption: 11px; /* field labels, counts, times, ids */
+  --text-caption--line-height: 1.4;
+  --text-small: 12px; /* hints, notes, event lines, code */
+  --text-small--line-height: 1.4;
+  --text-body: 13px; /* messages, list titles, values */
+  --text-body--line-height: 1.55;
+  --text-message: 14px; /* what you and the agents say in a chat */
+  --text-message--line-height: 1.57;
+  --text-heading: 14px; /* dialog and empty-state titles */
+  --text-heading--line-height: 1.4;
+  --text-title: 16px;
+  --text-title--line-height: 1.3;
+  --text-display: 22px; /* page titles */
+  --text-display--line-height: 1.25;
+
+  /* Space: one unit is a pixel, so `gap-6` is 6px and `px-20` is 20px. Use
+     the design's steps: 1 2 4 6 8 10 12 14 16 20 24 28 32 40 48 56 64. */
+  --spacing: 1px;
+  /* The frame's fixed sizes, as `w-rail`, `h-bar`, `h-row`… */
+  --spacing-rail: 60px;
+  --spacing-sidebar: 228px;
+  --spacing-dock: 360px;
+  --spacing-bar: 36px;
+  --spacing-chat-header: 46px;
+  --spacing-band: 34px;
+  --spacing-row: 38px;
+  --spacing-control: 28px;
+  --spacing-control-sm: 24px;
+  --spacing-avatar: 26px;
+  --spacing-rail-slot: 36px;
+  --spacing-sidebar-item: 28px;
+  --spacing-window-cell: 46px;
+  --spacing-dialog: 540px;
+
+  /* Shape: corners are square; only avatars, badges and dots are round.
+     Only dialogs cast a shadow. */
+  --radius-*: initial;
+  --radius-full: 9999px;
+  --shadow-*: initial;
+  --shadow-dialog: 0 24px 48px #000000cc;
+
+  /* Motion (Design system › Theming and motion). Durations are Tailwind's
+     numbers: duration-80 instant (a press, a check popping in), -120 fast
+     (hover fills, focus lines), -180 base (opening, editors, popovers),
+     -260 slow (dialogs, the dock, cards moving). Exits are a step quicker.
+     Input lands at once; the motion follows it. */
+  --ease-*: initial;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1); /* entering, settling */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1); /* leaving */
+  --default-transition-duration: 120ms;
+  --default-transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --animate-*: initial;
+  /* What works keeps moving softly: 2s, ambient. */
+  --animate-breathe: breathe 2000ms ease-in-out infinite;
+  --animate-spin: spin 1000ms linear infinite;
+  --animate-spin-slow: spin 2000ms linear infinite;
+  /* A working card's glow runs round its border. */
+  --animate-glow-spin: glow-spin 3s linear infinite;
+  /* What needs you moves once, then stays still. */
+  --animate-pulse-once: pulse-once 260ms cubic-bezier(0.2, 0.8, 0.2, 1) 1;
+  /* A refused field shakes its line 2px, once. */
+  --animate-shake: shake 180ms cubic-bezier(0.2, 0.8, 0.2, 1) 1;
+  /* Fades in after a short beat, so a fast load never flashes it. */
+  --animate-beat-in: fade-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) 200ms both;
+  /* Things that arrive in a set, like a question's options, rise in one after another. */
+  --animate-rise-in: rise-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  /* A value that changed flashes once, fading from the accent. */
+  --animate-flash: flash 260ms cubic-bezier(0.2, 0.8, 0.2, 1) 1;
+
+  @keyframes spin {
+    to {
+      rotate: 360deg;
+    }
+  }
+  @keyframes glow-spin {
+    to {
+      --glow-angle: 360deg;
+    }
+  }
+  @keyframes breathe {
+    50% {
+      opacity: 0.45;
+    }
+  }
+  @keyframes pulse-once {
+    50% {
+      scale: 1.35;
+    }
+  }
+  @keyframes shake {
+    25% {
+      translate: -2px 0;
+    }
+    75% {
+      translate: 2px 0;
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes rise-in {
+    from {
+      opacity: 0;
+      translate: 0 4px;
+    }
+  }
+  @keyframes flash {
+    from {
+      color: var(--color-accent);
+    }
+  }
+}
+
+/* prefers-reduced-motion keeps the fades and drops movement and loops:
+   components move with motion-safe: classes; loops stop here. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-breathe,
+  .animate-spin,
+  .animate-spin-slow,
+  .animate-glow-spin,
+  .animate-pulse-once,
+  .animate-shake {
+    animation: none;
+  }
+}
+
+/* An angle that can be animated, for the glow round a working card. */
+@property --glow-angle {
+  syntax: '<angle>';
+  inherits: true;
+  initial-value: 0deg;
 }

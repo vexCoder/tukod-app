@@ -21,6 +21,8 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'components',
+          // Its own browser server port: turbo runs libs/ui's beside it.
+          api: {port: 23317, strictPort: true},
           include: ['src/**/*.test.tsx'],
           browser: {
             enabled: true,

@@ -1,0 +1,9 @@
+/* The components' styles, the way the app gets them, for tests. */
+@layer ui-sdk;
+@import 'tailwindcss';
+@import './styles.css';
+
+/* The page fills the frame, so the pointer can rest in its far corner. */
+html {
+  min-height: 100vh;
+}

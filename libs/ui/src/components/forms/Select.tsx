@@ -1,0 +1,85 @@
+import {Field, FieldDescription, FieldLabel} from '@ui-sdk/react/field';
+import {
+  Select as Base,
+  SelectContent,
+  SelectItem,
+  SelectItemIndicator,
+  SelectTrigger,
+} from '@ui-sdk/react/select';
+import {Check, ChevronDown} from 'lucide-react';
+import type {ReactNode} from 'react';
+import {cn} from '../../utils/cn';
+import {Icon} from '../base/Icon';
+
+export interface SelectOption {
+  value: string;
+  label: string;
+  /** Before its label, like a workflow's column marks. */
+  before?: ReactNode;
+}
+
+export interface SelectProps {
+  label: string;
+  options: readonly SelectOption[];
+  value: string | null;
+  onValueChange: (value: string) => void;
+  /** Faint under the field, like what picking it does. */
+  hint?: string;
+  placeholder?: string;
+  name?: string;
+  className?: string;
+}
+
+/** A field that opens a list to pick one from. */
+export function Select({
+  label,
+  options,
+  value,
+  onValueChange,
+  hint,
+  placeholder = 'Pick one',
+  name,
+  className,
+}: SelectProps) {
+  const picked = options.find(o => o.value === value);
+  return (
+    <Field name={name} className={cn('flex flex-col gap-4', className)}>
+      <FieldLabel className="text-caption text-faint">{label}</FieldLabel>
+      <Base
+        value={value}
+        onValueChange={next => {
+          if (typeof next === 'string') onValueChange(next);
+        }}
+        items={options.map(o => ({value: o.value, label: o.label}))}
+      >
+        <SelectTrigger className="flex w-full cursor-default items-center gap-8 border-b border-edge pt-4 pb-6 text-left text-body text-fg outline-none focus-visible:border-accent data-open:border-accent">
+          {picked?.before}
+          <span className={cn('flex-1', !picked && 'text-faint')}>
+            {picked?.label ?? placeholder}
+          </span>
+          <Icon icon={ChevronDown} size={12} className="text-faint" />
+        </SelectTrigger>
+        <SelectContent className="min-w-(--anchor-width) border border-edge bg-raised p-4 shadow-dialog outline-none origin-(--transform-origin) transition-[opacity,scale] duration-180 ease-out data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-120 data-ending-style:ease-in">
+          {options.map(option => (
+            <SelectItem
+              key={option.value}
+              value={option.value}
+              className="flex h-28 cursor-default items-center gap-8 px-8 text-body text-fg-soft outline-none data-highlighted:bg-hover data-selected:text-fg"
+            >
+              {option.before}
+              <span className="flex-1">{option.label}</span>
+              <SelectItemIndicator className="inline-flex text-accent">
+                <Icon icon={Check} size={12} />
+              </SelectItemIndicator>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Base>
+      {hint && (
+        <FieldDescription className="text-small text-faint">
+          {hint}
+        </FieldDescription>
+      )}
+    </Field>
+  );
+}

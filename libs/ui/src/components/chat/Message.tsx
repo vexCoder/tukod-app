@@ -1,0 +1,75 @@
+import type {ReactNode} from 'react';
+import {cn} from '../../utils/cn';
+import {Avatar, type AvatarKind} from '../marks/Avatar';
+
+export interface MessageProps {
+  /** you: yours, boxed. agent: this chat's agent. board: the board, like a column's instructions. other: another agent, like a work item's. */
+  kind: AvatarKind;
+  /** Who said it, like `You`, `Claude Code` or `Claude Code on W1`. */
+  author: string;
+  /** Faint after the name, like `step instructions` or a work item's title. */
+  about?: ReactNode;
+  /** Where you were when you said it: a WhereTag. */
+  where?: ReactNode;
+  /** When, like `14:02`. */
+  time?: string;
+  /** Its agent is still thinking: its avatar breathes. */
+  thinking?: boolean;
+  /** What was said. */
+  children: ReactNode;
+  className?: string;
+}
+
+/**
+ * Something said in a chat or a work item's comments. Only yours is boxed;
+ * the agent's, the board's and other agents' are open text with an avatar.
+ */
+export function Message({
+  kind,
+  author,
+  about,
+  where,
+  time,
+  thinking,
+  children,
+  className,
+}: MessageProps) {
+  const yours = kind === 'you';
+  const head = (
+    <div className="flex min-w-0 items-center gap-6">
+      <span
+        className={cn(
+          'shrink-0 text-body font-semibold',
+          kind === 'other' ? 'text-hue-purple' : 'text-fg',
+        )}
+      >
+        {author}
+      </span>
+      {about && <span className="truncate text-small text-faint">{about}</span>}
+      {where}
+      <span className="flex-1" />
+      {time && <time className="shrink-0 text-caption text-faint">{time}</time>}
+    </div>
+  );
+  return (
+    <article
+      aria-label={`${author}${time ? ` at ${time}` : ''}`}
+      className={cn(
+        'flex gap-10 py-8 transition duration-180 starting:opacity-0 motion-safe:starting:translate-y-2',
+        yours && 'flex-row-reverse',
+        className,
+      )}
+    >
+      <Avatar kind={kind} label={author} thinking={thinking} />
+      <div
+        className={cn(
+          'flex min-w-0 flex-col gap-6',
+          yours ? 'max-w-[82%] bg-you px-12 pt-10 pb-12' : 'flex-1 pt-4',
+        )}
+      >
+        {head}
+        <div className="text-message break-words text-fg">{children}</div>
+      </div>
+    </article>
+  );
+}

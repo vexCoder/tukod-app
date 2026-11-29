@@ -1,3 +1,5 @@
+/* UI SDK's styles sit in their own layer, so ours win. */
+@layer ui-sdk;
 @import 'tailwindcss';
 @import '@tukod/ui/styles.css';
 

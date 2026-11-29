@@ -13,4 +13,20 @@ describe('cn', () => {
     expect(cn('p-2 text-sm', 'p-4')).toBe('text-sm p-4');
     expect(cn('bg-red-500', undefined, 'bg-blue-500')).toBe('bg-blue-500');
   });
+
+  it("knows our type scale: a size and a colour are kept, two sizes aren't", () => {
+    for (const size of [
+      'caption',
+      'small',
+      'body',
+      'message',
+      'heading',
+      'title',
+      'display',
+    ]) {
+      expect(cn(`text-${size}`, 'text-muted')).toBe(`text-${size} text-muted`);
+    }
+    expect(cn('text-small text-fg', 'text-body')).toBe('text-fg text-body');
+    expect(cn('text-faint', 'text-accent')).toBe('text-accent');
+  });
 });

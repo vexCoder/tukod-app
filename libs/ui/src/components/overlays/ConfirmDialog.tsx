@@ -1,0 +1,91 @@
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from '@ui-sdk/react/alert-dialog';
+import type {ReactNode} from 'react';
+import {cn} from '../../utils/cn';
+import {
+  Button,
+  buttonClass,
+  type ButtonKind,
+  keyClass,
+} from '../actions/Button';
+import {Key} from '../marks/Key';
+import {DIVIDER, FOOTER, PANEL, SCRIM} from './Dialog';
+
+export interface ConfirmDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The question, like `Remove TUK-9?`. */
+  title: string;
+  /** What happens, and what can't be undone. */
+  children: ReactNode;
+  /** At the start of the footer, like another way out: `Cancel it instead`. */
+  aside?: ReactNode;
+  /** The answer that keeps things as they are, like `Keep it`. Esc. */
+  cancelLabel: string;
+  /** The answer that goes ahead, like `Remove task`. Enter. */
+  confirmLabel: string;
+  confirmKind?: Extract<ButtonKind, 'primary' | 'danger'>;
+  /** Runs on the agreeing answer. The dialog stays open while its Promise runs. */
+  onConfirm: () => unknown;
+  className?: string;
+}
+
+/** A question that needs an answer before going on, like removing a task. */
+export function ConfirmDialog({
+  open,
+  onOpenChange,
+  title,
+  children,
+  aside,
+  cancelLabel,
+  confirmLabel,
+  confirmKind = 'danger',
+  onConfirm,
+  className,
+}: ConfirmDialogProps) {
+  return (
+    <AlertDialog open={open} onOpenChange={next => onOpenChange(next)}>
+      <AlertDialogBackdrop className={SCRIM} />
+      <AlertDialogContent
+        // The agreeing answer, so Enter gives it, as its hint says.
+        initialFocus="[data-confirm] button"
+        className={cn(PANEL, 'w-460', className)}
+      >
+        <div className="flex items-center px-24 py-14">
+          <AlertDialogTitle className="text-heading font-semibold text-fg">
+            {title}
+          </AlertDialogTitle>
+        </div>
+        <div className={DIVIDER} />
+        <AlertDialogDescription className="px-24 pt-20 pb-24 text-body text-muted">
+          {children}
+        </AlertDialogDescription>
+        <div className={DIVIDER} />
+        <div className={FOOTER}>
+          {aside}
+          <span className="flex-1" />
+          <AlertDialogClose
+            aria-keyshortcuts="Escape"
+            className={buttonClass('plain')}
+          >
+            {cancelLabel}
+            <Key aria-hidden className={keyClass('plain')}>
+              Esc
+            </Key>
+          </AlertDialogClose>
+          <span data-confirm className="contents">
+            <Button kind={confirmKind} keyHint="Enter" onClick={onConfirm}>
+              {confirmLabel}
+            </Button>
+          </span>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

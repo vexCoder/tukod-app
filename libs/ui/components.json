@@ -13,8 +13,8 @@
   "aliases": {
     "components": "@/bits",
     "ui": "@/bits",
-    "utils": "@/cn",
-    "lib": "@/lib",
+    "utils": "@/utils/cn",
+    "lib": "@/utils",
     "hooks": "@/hooks"
   },
   "registries": {
