@@ -25,4 +25,5 @@ export {
   SessionService,
   type SessionServiceDeps,
   type SessionState,
+  type StatusListener,
 } from './session.service';

@@ -1,4 +1,3 @@
-import {tmpdir} from 'node:os';
 import type {AgentTool} from '@tukod/infra-agent';
 import {FakeAgent} from '@tukod/infra-agent/testing';
 import {openDatabase, type Database} from '@tukod/infra-db';
@@ -10,9 +9,12 @@ import {
   NoMoveThereError,
   TaskNotFoundError,
 } from '../src/index';
+import {makeRepo, type TestRepo} from './repo';
 import {servicesFor} from './services';
 
 let db: Database;
+let repo: TestRepo;
+let other: TestRepo | null = null;
 let agent: FakeAgent;
 let services: ReturnType<typeof servicesFor>;
 let projectId: string;
@@ -78,14 +80,14 @@ async function taskOnSimpleBoard(
 }
 
 beforeEach(async () => {
+  repo = makeRepo('tukod-board-tools-');
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
   agent = new FakeAgent();
-  services = servicesFor(db, {agent});
+  services = servicesFor(db, {agent, worktreeRoot: repo.worktreeRoot});
   ({id: projectId} = await db.projects.createProject({
     name: 'tukod',
     key: 'TUK',
-    // A folder that is there, for checks to run in.
-    path: tmpdir(),
+    path: repo.repo,
     baseBranch: 'dev',
   }));
   tools = boardTools(services, projectId);
@@ -100,6 +102,9 @@ afterEach(async () => {
   });
   await services.agentHost.close();
   await db.close();
+  repo.remove();
+  other?.remove();
+  other = null;
 });
 
 describe("a project's board tools", () => {
@@ -128,20 +133,18 @@ describe("a project's board tools", () => {
         '',
         '## Columns',
         '- Todo (worked by the person; not started): W1, W2',
-        '- In progress (worked by an agent that can change the code; started): empty',
+        "- In progress (worked by an agent that can change the code, in the work item's own session; started): empty",
         `  Prompt: ${prompt('In progress')}`,
-        '- Review (worked by a fresh agent each time that only reads; started): empty',
+        '- Review (worked by an agent that only reads, in a session this column keeps for the work item; started): empty',
         `  Prompt: ${prompt('Review')}`,
         '- Done (worked by the person; done): empty',
         '',
         '## Transitions',
         '- Start: "Todo" to "In progress", moved by the person',
-        '  After: make the branch tukod/{task.key}-W{item.number} from {project.base}, in a worktree of its own',
         '- Finish: "In progress" to "Review", moved when the agent finishes',
-        '  Checks: run no check; nothing is left uncommitted',
+        '  Checks: run no check',
         '- Approve: "Review" to "Done", moved by the person',
-        '  Checks: merge into {project.base}',
-        '  After: approve; remove the worktree',
+        '  After: approve',
         '- Changes requested: "Review" to "In progress", moved by the person, needs "What to fix"',
         '  Prompt: Fix what the review found.',
       ].join('\n'),
@@ -186,16 +189,14 @@ describe("a project's board tools", () => {
     );
   });
 
-  it('say when a check keeps a work item where it is', async () => {
-    await taskOnSimpleBoard([
-      {type: 'run_check', command: 'node -e "process.exit(4)"'},
-    ]);
+  it("say when a check, run in the task's worktree, keeps a work item where it is", async () => {
+    // Exits 4 in the worktree, and 5 anywhere else.
+    const command = `node -e "process.exit(require('path').basename(process.cwd()) === 'TUK-1' ? 4 : 5)"`;
+    await taskOnSimpleBoard([{type: 'run_check', command}]);
 
     expect(
       await call('move_work_item', {task: 'TUK-1', item: 2, to: 'Doing'}),
-    ).toBe(
-      'W2 stayed in "Todo": `node -e "process.exit(4)"` failed, with exit code 4.',
-    );
+    ).toBe(`W2 stayed in "Todo": \`${command}\` failed, with exit code 4.`);
   });
 
   it("add the person's comment for the agent on the work item", async () => {
@@ -222,13 +223,14 @@ describe("a project's board tools", () => {
   });
 
   it("only ever touch their own project's tasks", async () => {
-    const other = await db.projects.createProject({
+    other = makeRepo('tukod-other-');
+    const project = await db.projects.createProject({
       name: 'other',
       key: 'OTH',
-      path: 'W:\\work\\other',
+      path: other.repo,
       baseBranch: 'dev',
     });
-    const theirs = await services.taskService.createTask(other.id, {
+    const theirs = await services.taskService.createTask(project.id, {
       type: 'feat',
       title: 'Theirs',
     });

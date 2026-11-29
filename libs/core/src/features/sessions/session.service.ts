@@ -39,14 +39,17 @@ export interface SessionServiceDeps {
 /** A session as it is saved, and what it is doing now. */
 export type SessionState = SessionRecord & StatusUpdate;
 
+/** Hears a session's new status: what it is doing now. */
+export type StatusListener = (sessionId: string, status: StatusUpdate) => void;
+
 const IDLE: StatusUpdate = {status: 'idle', queued: []};
 
 /**
  * Conversations with an agent, kept across restarts. It holds nothing
  * itself: what is saved is in the repositories, and what a session is doing
  * now is its LiveSession, kept by the agent host. A session belongs to its
- * project, and maybe to one of its work items, and runs with the options its
- * scope gives it.
+ * project: it is one of the project's chats, or one a work item's agent works
+ * in, maybe tied to a column. It runs with the options its scope gives it.
  */
 export class SessionService {
   private readonly projectRepository: ProjectRepository;
@@ -54,6 +57,7 @@ export class SessionService {
   private readonly sessionRepository: SessionRepository;
   private readonly sessionEventRepository: SessionEventRepository;
   private readonly agentHost: AgentHost<LiveSession>;
+  private readonly statusListeners = new Set<StatusListener>();
 
   constructor({
     projectRepository,
@@ -69,10 +73,23 @@ export class SessionService {
     this.agentHost = agentHost;
   }
 
-  /** The project's own session, made the first time it is asked for. */
+  /** The project's latest chat, made the first time one is asked for. */
   async getProjectSession(projectId: string): Promise<SessionState> {
-    const found = await this.sessionRepository.getSessionByProject(projectId);
-    if (found !== null) return this.stateOf(found);
+    const chats = await this.listProjectSessions(projectId);
+    return chats.at(-1) ?? this.createProjectSession(projectId);
+  }
+
+  /** The project's chats, oldest first. Its work items' sessions aren't among them. */
+  async listProjectSessions(projectId: string): Promise<SessionState[]> {
+    if ((await this.projectRepository.getProject(projectId)) === null) {
+      throw new ProjectNotFoundError(projectId);
+    }
+    const chats = await this.sessionRepository.listSessionsByProject(projectId);
+    return chats.map(session => this.stateOf(session));
+  }
+
+  /** A new chat with the project's agent. */
+  async createProjectSession(projectId: string): Promise<SessionState> {
     if ((await this.projectRepository.getProject(projectId)) === null) {
       throw new ProjectNotFoundError(projectId);
     }
@@ -85,15 +102,20 @@ export class SessionService {
     );
   }
 
-  /** A new session for one of the project's work items. */
+  /**
+   * A new session for one of the project's work items: its own, or, given a
+   * column, one that column keeps or starts for it.
+   */
   async createWorkItemSession(
     projectId: string,
     workItemId: string,
+    columnId: string | null = null,
   ): Promise<SessionState> {
     return this.stateOf(
       await this.sessionRepository.createSession({
         projectId,
         workItemId,
+        columnId,
         agent: this.agentHost.agentId,
       }),
     );
@@ -175,6 +197,14 @@ export class SessionService {
     return this.live(sessionId).watch(watcher, afterSeq);
   }
 
+  /** Calls `listener` each time any session's status changes, until it is stopped. */
+  onStatus(listener: StatusListener): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+
   private live(sessionId: string): LiveSession {
     return this.agentHost.liveSession(
       sessionId,
@@ -184,6 +214,11 @@ export class SessionService {
           sessionScopes: this.sessionScopes,
           sessionRepository: this.sessionRepository,
           sessionEventRepository: this.sessionEventRepository,
+          onStatus: status => {
+            for (const listener of this.statusListeners) {
+              listener(sessionId, status);
+            }
+          },
         }),
     );
   }

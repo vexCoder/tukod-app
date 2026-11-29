@@ -10,6 +10,7 @@ export {
   type RunnableAction,
   slug,
 } from './action.service';
+export {BoardEvents} from './board-events';
 export {
   BlankCommentError,
   FormRequiredError,
@@ -19,11 +20,13 @@ export {
   NotManualTransitionError,
   NoWorkItemSessionError,
   OwnWorkItemError,
+  UnknownColumnError,
 } from './board.errors';
 export {
   type ActionFailure,
   BoardService,
   type BoardServiceDeps,
+  type BoardWorkItem,
   type FinishResult,
   type MoveResult,
   type Mover,
@@ -37,7 +40,9 @@ export {
 } from './board.tools';
 export {Locks} from './locks';
 export {
+  type EventRange,
   sessionScopes,
+  WAIT_MINUTES,
   WorkItemSessionService,
   type WorkItemSessionServiceDeps,
   type WorkItemScope,

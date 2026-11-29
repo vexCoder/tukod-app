@@ -92,3 +92,18 @@ export class OwnWorkItemError extends Error {
     super(`W${number} is your own work item.`);
   }
 }
+
+/** The board has no column by that name. */
+export class UnknownColumnError extends Error {
+  override readonly name = 'UnknownColumnError';
+
+  constructor(
+    readonly column: string,
+    /** The board's columns, by name. */
+    readonly columns: string[],
+  ) {
+    super(
+      `The board has no column "${column}". Its columns are: ${columns.join(', ')}.`,
+    );
+  }
+}

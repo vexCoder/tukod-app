@@ -82,14 +82,19 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
   const tagService = {
     listTags: vi.fn<TagService['listTags']>().mockResolvedValue(tags),
   };
+  // No project has tasks until a test says so.
+  const taskService = {
+    listTasks: vi.fn<TaskService['listTasks']>().mockResolvedValue([]),
+    removeTask: vi.fn<TaskService['removeTask']>().mockResolvedValue(),
+  };
   // ProjectService only uses these methods, so only those are mocked.
   const service = new ProjectService({
     git: git as unknown as Git,
     projectRepository: projectRepository as unknown as ProjectRepository,
     factService: factService as unknown as FactService,
     tagService: tagService as unknown as TagService,
+    taskService: taskService as unknown as TaskService,
     // Only the session's task tools use these, and nothing here runs them.
-    taskService: {} as TaskService,
     questionService: {} as QuestionService,
     milestoneService: {} as MilestoneService,
     goalService: {} as GoalService,
@@ -105,7 +110,7 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     git.listBranches.mockResolvedValue(branches);
   };
 
-  return {git, projectRepository, factService, service, repoAt};
+  return {git, projectRepository, factService, taskService, service, repoAt};
 }
 
 const linkhq: ProjectRecord = {
@@ -463,21 +468,50 @@ describe('updateProject', () => {
 });
 
 describe('remove', () => {
-  it('removes the project from the repository', async () => {
-    const {projectRepository, service} = setup();
+  const task = (id: string) =>
+    ({id, projectId: 'p1', key: id}) as Awaited<
+      ReturnType<TaskService['listTasks']>
+    >[number];
 
-    await service.removeProject('p0');
+  it('removes each of its tasks, then the project', async () => {
+    const {projectRepository, taskService, service} = setup();
+    projectRepository.getProject.mockResolvedValue(tukod);
+    taskService.listTasks.mockResolvedValue([task('t1'), task('t2')]);
 
-    expect(projectRepository.deleteProject).toHaveBeenCalledWith('p0');
+    await service.removeProject('p1');
+
+    expect(taskService.listTasks).toHaveBeenCalledWith('p1');
+    expect(taskService.removeTask.mock.calls).toEqual([['t1'], ['t2']]);
+    expect(projectRepository.deleteProject).toHaveBeenCalledWith('p1');
+    expect(
+      taskService.removeTask.mock.invocationCallOrder.every(
+        at =>
+          at <
+          (projectRepository.deleteProject.mock.invocationCallOrder[0] ?? 0),
+      ),
+    ).toBe(true);
   });
 
-  it('refuses a project that does not exist', async () => {
-    const {projectRepository, service} = setup();
-    projectRepository.deleteProject.mockResolvedValue(false);
+  it("stays when one of its tasks can't be removed, and says why", async () => {
+    const {projectRepository, taskService, service} = setup();
+    projectRepository.getProject.mockResolvedValue(tukod);
+    taskService.listTasks.mockResolvedValue([task('t1'), task('t2')]);
+    const refused = new Error('error: failed to delete: Permission denied');
+    taskService.removeTask.mockRejectedValueOnce(refused);
+
+    await expect(service.removeProject('p1')).rejects.toBe(refused);
+    expect(taskService.removeTask.mock.calls).toEqual([['t1']]);
+    expect(projectRepository.deleteProject).not.toHaveBeenCalled();
+  });
+
+  it('refuses a project that does not exist, touching nothing', async () => {
+    const {projectRepository, taskService, service} = setup();
 
     await expect(service.removeProject('nope')).rejects.toStrictEqual(
       new ProjectNotFoundError('nope'),
     );
+    expect(taskService.listTasks).not.toHaveBeenCalled();
+    expect(projectRepository.deleteProject).not.toHaveBeenCalled();
   });
 });
 
@@ -610,7 +644,15 @@ describe('sessionOptions', () => {
     expect(
       text.startsWith('You are the project assistant in tukod for "tukod".'),
     ).toBe(true);
-    expect(text).toContain("you can't change it");
+    expect(text).toContain(
+      "you can't change it: edits are refused, and so are commands other than git.",
+    );
+    expect(text).toContain(
+      'You can run git commands, one at a time: a single git command, with no chaining, pipes, redirects or substitutions.',
+    );
+    expect(text).toContain(
+      "Once a task's work is merged, call task_merged to remove it.",
+    );
     expect(text.endsWith(await service.describeProject('p1'))).toBe(true);
   });
 
@@ -645,6 +687,7 @@ describe('sessionOptions', () => {
       'get_task',
       'create_task',
       'update_task',
+      'task_merged',
       'ask_question',
       'remove_question',
       'add_milestone',
@@ -662,12 +705,12 @@ describe('sessionOptions', () => {
     ]);
   });
 
-  it('lets the agent read, and refuses anything that changes things', async () => {
+  it('lets the agent read, and refuses anything else that changes things', async () => {
     const {service, projectRepository} = setup();
     projectRepository.getProject.mockResolvedValue(tukod);
     const {canUseTool} = await service.sessionOptions('p1');
     const ask = (kind: string) =>
-      canUseTool?.({toolCall: {kind} as unknown as ToolCall});
+      canUseTool?.({toolCall: {kind, command: null} as unknown as ToolCall});
 
     for (const kind of ['read', 'search', 'think', 'fetch']) {
       expect(ask(kind)).toBe('allow');
@@ -681,6 +724,42 @@ describe('sessionOptions', () => {
       'other',
     ]) {
       expect(ask(kind)).toBe('reject');
+    }
+  });
+
+  it('lets the agent run one git command at a time, and nothing else', async () => {
+    const {service, projectRepository} = setup();
+    projectRepository.getProject.mockResolvedValue(tukod);
+    const {canUseTool} = await service.sessionOptions('p1');
+    const run = (command: string) =>
+      canUseTool?.({
+        toolCall: {kind: 'execute', command} as unknown as ToolCall,
+      });
+
+    for (const command of [
+      'git status',
+      '  git merge --no-ff feat/0001-google-auth  ',
+      'git log --oneline -5 ^dev',
+      'git',
+    ]) {
+      expect(run(command)).toBe('allow');
+    }
+    for (const command of [
+      'npm test',
+      'gitk',
+      'cd app && git status',
+      'git status; rm -rf .',
+      'git status & del a.txt',
+      'git log | head',
+      'git status || exit',
+      'git diff > a.patch',
+      'git apply < a.patch',
+      'git commit -m `whoami`',
+      'git commit -m $(whoami)',
+      'git status\nrm -rf .',
+      'git status\r\ndel a.txt',
+    ]) {
+      expect(run(command)).toBe('reject');
     }
   });
 

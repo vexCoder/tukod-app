@@ -10,25 +10,29 @@ import {
   TransitionExistsError,
   WorkflowNotFoundError,
 } from '../src/index';
+import {makeRepo, type TestRepo} from './repo';
 import {servicesFor} from './services';
 
 let db: Database;
 let services: ReturnType<typeof servicesFor>;
 let projectId: string;
+let repo: TestRepo;
 
 beforeEach(async () => {
+  repo = makeRepo('tukod-workflows-');
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
-  services = servicesFor(db);
+  services = servicesFor(db, {worktreeRoot: repo.worktreeRoot});
   ({id: projectId} = await db.projects.createProject({
     name: 'tukod',
     key: 'TUK',
-    path: '/work/tukod',
+    path: repo.repo,
     baseBranch: 'dev',
   }));
 });
 
 afterEach(async () => {
   await db.close();
+  repo.remove();
 });
 
 describe('the Default workflow', () => {
@@ -45,7 +49,7 @@ describe('the Default workflow', () => {
     ]);
   });
 
-  it('is started by the person, built in its own worktree, checked, reviewed by a fresh read-only agent, and merged before it is approved', async () => {
+  it("is started by the person, built in the work item's own session, checked, reviewed by a read-only agent in a session of the Review column's, and approved, with no git of its own", async () => {
     const {workflowService} = services;
     const seeded = await workflowService.seedDefaultWorkflow();
 
@@ -59,14 +63,21 @@ describe('the Default workflow', () => {
         c.kind,
         c.category,
         c.canEdit,
-        c.freshSession,
-        c.prompt !== '',
+        c.session,
+        c.onEnter,
+        c.onLeave,
       ]),
     ).toEqual([
-      ['Todo', 'manual', 'unstarted', false, false, false],
-      ['In progress', 'agent', 'started', true, false, true],
-      ['Review', 'agent', 'started', false, true, true],
-      ['Done', 'manual', 'done', false, false, false],
+      ['Todo', 'manual', 'unstarted', false, 'item', [], []],
+      ['In progress', 'agent', 'started', true, 'item', [], []],
+      ['Review', 'agent', 'started', false, 'column', [], []],
+      ['Done', 'manual', 'done', false, 'item', [], []],
+    ]);
+    expect(columns.map(c => c.prompt)).toEqual([
+      '',
+      'Do this work item: make the change in your folder, write and run its tests, and mark each of its test cases with set_test_result. When it is done, call finish_work_item with what you did.',
+      "Review this work item's change in your folder against its description and test cases. Don't change anything. When you are done, call finish_work_item with what you found.",
+      '',
     ]);
     const name = (id: string) => columns.find(c => c.id === id)?.name;
     expect(
@@ -89,13 +100,7 @@ describe('the Default workflow', () => {
         prompt: '',
         formLabel: null,
         before: [],
-        after: [
-          {
-            type: 'create_worktree',
-            name: 'tukod/{task.key}-W{item.number}',
-            from: '{project.base}',
-          },
-        ],
+        after: [],
       },
       {
         name: 'Finish',
@@ -104,10 +109,7 @@ describe('the Default workflow', () => {
         trigger: 'agent_finished',
         prompt: '',
         formLabel: null,
-        before: [
-          {type: 'run_check', command: null},
-          {type: 'no_uncommitted_changes'},
-        ],
+        before: [{type: 'run_check', command: null}],
         after: [],
       },
       {
@@ -117,8 +119,8 @@ describe('the Default workflow', () => {
         trigger: 'manual',
         prompt: '',
         formLabel: null,
-        before: [{type: 'merge', into: '{project.base}'}],
-        after: [{type: 'approve'}, {type: 'remove_worktree'}],
+        before: [],
+        after: [{type: 'approve'}],
       },
       {
         name: 'Changes requested',
@@ -237,13 +239,8 @@ describe('editing a workflow', () => {
       kind: 'agent',
       canEdit: true,
       x: 300,
-      onEnter: [
-        {
-          type: 'create_worktree',
-          name: 'tukod/{task.key}',
-          from: '{project.base}',
-        },
-      ],
+      session: 'each_time',
+      onEnter: [{type: 'send_prompt', text: 'Fix {task.key}.'}],
     });
 
     expect(workflow.name).toBe('Bug fix');
@@ -254,7 +251,7 @@ describe('editing a workflow', () => {
       category: 'started',
       prompt: '',
       canEdit: false,
-      freshSession: false,
+      session: 'item',
       onEnter: [],
       onLeave: [],
     });
@@ -263,13 +260,8 @@ describe('editing a workflow', () => {
       kind: 'agent',
       canEdit: true,
       x: 300,
-      onEnter: [
-        {
-          type: 'create_worktree',
-          name: 'tukod/{task.key}',
-          from: '{project.base}',
-        },
-      ],
+      session: 'each_time',
+      onEnter: [{type: 'send_prompt', text: 'Fix {task.key}.'}],
     });
     await expect(
       workflowService.addColumn(workflow.id, {name: ' '}),
@@ -350,7 +342,7 @@ describe('editing a workflow', () => {
     await workflowService.updateTransition(way.id, {
       name: ' Go ',
       formLabel: '  ',
-      after: [{type: 'remove_worktree'}],
+      after: [{type: 'questions_answered'}],
     });
 
     const [changed] = (await workflowService.getWorkflow(workflow.id))
@@ -358,7 +350,7 @@ describe('editing a workflow', () => {
     expect(changed).toMatchObject({
       name: 'Go',
       formLabel: null,
-      after: [{type: 'remove_worktree'}],
+      after: [{type: 'questions_answered'}],
     });
     await workflowService.removeTransition(way.id);
     expect(

@@ -1,3 +1,4 @@
+import {join} from 'node:path';
 import type {
   ColumnCategory,
   ColumnRecord,
@@ -9,15 +10,24 @@ import type {
   WorkItemRecord,
   WorkItemRepository,
 } from '@tukod/infra-db';
+import type {Git} from '@tukod/infra-git';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
+import type {Locks} from '../boards/locks';
 import {ProjectNotFoundError} from '../projects/project.errors';
+import type {SessionService, SessionState} from '../sessions/session.service';
 import {WorkflowNotFoundError} from '../workflows/workflow.errors';
 import type {WorkflowService} from '../workflows/workflow.service';
-import {BlankTaskTitleError, TaskNotFoundError} from './task.errors';
+import {
+  BlankTaskTitleError,
+  NoBaseBranchError,
+  NoWorktreeError,
+  TaskNotFoundError,
+} from './task.errors';
 import {TaskService} from './task.service';
 
 const now = new Date(Date.UTC(2026, 10, 28, 12, 0));
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
+const root = join('/data', 'worktrees');
 
 const project: ProjectRecord = {
   id: 'p1',
@@ -44,7 +54,7 @@ const column = (
   category,
   prompt: '',
   canEdit: false,
-  freshSession: false,
+  session: 'item',
   onEnter: [],
   onLeave: [],
   ...stamped,
@@ -76,6 +86,7 @@ const task = (id: string, changes: Partial<TaskRecord> = {}): TaskRecord => ({
   scope: '',
   type: 'feat',
   cancelledAt: null,
+  worktreePath: null,
   ...stamped,
   ...changes,
 });
@@ -97,22 +108,39 @@ const item = (
   questionIds: [],
   tagIds: [],
   approvedAt,
-  branch: null,
-  worktreePath: null,
   outcome: null,
+  pendingTransitionId: null,
+  ...stamped,
+});
+
+const session = (id: string, workItemId: string): SessionState => ({
+  id,
+  projectId: 'p1',
+  workItemId,
+  columnId: null,
+  agent: 'fake',
+  agentSessionId: null,
+  status: 'working',
+  queued: [],
   ...stamped,
 });
 
 /**
  * Mocks that answer the way the real ones do: `p1` is the only project, every
  * task's board has `board` for columns, `saved` are the saved workflows, and
- * `stored` and `items` are what is saved.
+ * `stored` and `items` are what is saved, the work items with `sessions`.
+ * The repo has `branches`; git makes and removes worktrees without a word.
+ * The locks run work as it comes.
  */
 function setup(
   stored: TaskRecord[] = [],
   items: WorkItemRecord[] = [],
   board: ColumnRecord[] = columns,
   saved: WorkflowRecord[] = [workflow('wf1'), workflow('wf2')],
+  {
+    branches = ['dev', 'main'],
+    sessions = [],
+  }: {branches?: string[]; sessions?: SessionState[]} = {},
 ) {
   let tasks = [...stored];
   const projectRepository = {
@@ -195,14 +223,44 @@ function setup(
         }),
       ),
   };
+  const sessionService = {
+    listWorkItemSessions: vi
+      .fn<SessionService['listWorkItemSessions']>()
+      .mockImplementation(id =>
+        Promise.resolve(sessions.filter(s => s.workItemId === id)),
+      ),
+    stop: vi.fn<SessionService['stop']>().mockResolvedValue(),
+  };
+  const git = {
+    listBranches: vi.fn<Git['listBranches']>().mockResolvedValue(branches),
+    addWorktree: vi.fn<Git['addWorktree']>().mockResolvedValue(),
+    removeWorktree: vi.fn<Git['removeWorktree']>().mockResolvedValue(),
+  };
+  const locks = {
+    run: vi
+      .fn<(key: string, work: () => Promise<unknown>) => Promise<unknown>>()
+      .mockImplementation((_, work) => work()),
+  };
   // TaskService only uses these methods, so only those are mocked.
   const service = new TaskService({
     projectRepository: projectRepository as unknown as ProjectRepository,
     taskRepository: taskRepository as unknown as TaskRepository,
     workItemRepository: workItemRepository as unknown as WorkItemRepository,
     workflowService: workflowService as unknown as WorkflowService,
+    sessionService: sessionService as unknown as SessionService,
+    git: git as unknown as Git,
+    locks: locks as unknown as Locks,
+    worktreeRoot: root,
   });
-  return {service, taskRepository, workflowService, tasks: () => tasks};
+  return {
+    service,
+    taskRepository,
+    workflowService,
+    sessionService,
+    git,
+    locks,
+    tasks: () => tasks,
+  };
 }
 
 beforeEach(() => {
@@ -238,12 +296,56 @@ describe('createTask', () => {
         goal: 'Talk to the agent',
         scope: 'No UI',
         type: 'chore',
+        worktreePath: join(root, 'TUK', 'TUK-9'),
         createdAt: now,
         updatedAt: now,
       }),
       key: 'TUK-9',
       status: 'planning',
     });
+  });
+
+  it("makes its worktree from the project's base branch, in a folder named after its key inside the project's, and saves where", async () => {
+    const {service, git, taskRepository, tasks} = setup();
+
+    const created = await service.createTask('p1', {
+      type: 'feat',
+      title: 'Sessions',
+    });
+
+    const path = join(root, 'TUK', 'TUK-9');
+    expect(git.listBranches).toHaveBeenCalledWith('/work/tukod');
+    expect(git.addWorktree.mock.calls).toEqual([['/work/tukod', path, 'dev']]);
+    expect(taskRepository.updateTask).toHaveBeenCalledWith(created.id, {
+      worktreePath: path,
+    });
+    expect(tasks()[0]?.worktreePath).toBe(path);
+  });
+
+  it("refuses a project whose base branch isn't there, making nothing", async () => {
+    const {service, git, taskRepository} = setup([], [], columns, undefined, {
+      branches: ['main'],
+    });
+
+    await expect(
+      service.createTask('p1', {type: 'feat', title: 'Sessions'}),
+    ).rejects.toStrictEqual(new NoBaseBranchError('dev'));
+    expect(taskRepository.createTask).not.toHaveBeenCalled();
+    expect(git.addWorktree).not.toHaveBeenCalled();
+  });
+
+  it("doesn't keep the task when its worktree can't be made, and says why", async () => {
+    const {service, git, workflowService, tasks} = setup();
+    const refused = new Error(
+      "fatal: '/data/worktrees/TUK/TUK-9' already exists",
+    );
+    git.addWorktree.mockRejectedValue(refused);
+
+    await expect(
+      service.createTask('p1', {type: 'feat', title: 'Sessions'}),
+    ).rejects.toBe(refused);
+    expect(tasks()).toEqual([]);
+    expect(workflowService.makeBoard).not.toHaveBeenCalled();
   });
 
   it('leaves a goal and scope not given empty', async () => {
@@ -478,6 +580,33 @@ describe('cancel, restore and remove', () => {
     expect(taskRepository.updateTask).toHaveBeenCalledOnce();
   });
 
+  it("stops the turns of its work items' agents when cancelled, keeping its worktree", async () => {
+    const {service, sessionService, git, tasks} = setup(
+      [task('t1', {worktreePath: '/wt/TUK-1'})],
+      [item(1, 'doing'), item(2, 'review')],
+      columns,
+      undefined,
+      {
+        sessions: [
+          session('s1', 'w1'),
+          session('s2', 'w2'),
+          session('s3', 'w1'),
+          session('other', 'w9'),
+        ],
+      },
+    );
+
+    await service.cancelTask('t1');
+
+    expect(sessionService.stop.mock.calls.map(([id]) => id).sort()).toEqual([
+      's1',
+      's2',
+      's3',
+    ]);
+    expect(git.removeWorktree).not.toHaveBeenCalled();
+    expect(tasks()[0]?.worktreePath).toBe('/wt/TUK-1');
+  });
+
   it('restores a cancelled task', async () => {
     const {service, tasks} = setup([task('t1', {cancelledAt: now})]);
 
@@ -486,12 +615,50 @@ describe('cancel, restore and remove', () => {
     expect(tasks()[0]?.cancelledAt).toBeNull();
   });
 
-  it('removes a task', async () => {
-    const {service, tasks} = setup([task('t1'), task('t2')]);
+  it('removes a task, stopping its agents and removing its worktree first', async () => {
+    const {service, tasks, git, sessionService, taskRepository, locks} = setup(
+      [task('t1', {worktreePath: '/wt/TUK-1'}), task('t2')],
+      [item(1, 'doing')],
+      columns,
+      undefined,
+      {sessions: [session('s1', 'w1')]},
+    );
 
     await service.removeTask('t1');
 
     expect(tasks().map(t => t.id)).toEqual(['t2']);
+    expect(sessionService.stop).toHaveBeenCalledWith('s1');
+    expect(git.removeWorktree.mock.calls).toEqual([
+      ['/work/tukod', '/wt/TUK-1'],
+    ]);
+    const removed = git.removeWorktree.mock.invocationCallOrder[0] ?? 0;
+    expect(sessionService.stop.mock.invocationCallOrder[0]).toBeLessThan(
+      removed,
+    );
+    expect(removed).toBeLessThan(
+      taskRepository.deleteTask.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(locks.run).toHaveBeenCalledWith('worktree:t1', expect.any(Function));
+  });
+
+  it('removes a task whose worktree is gone already without git', async () => {
+    const {service, tasks, git} = setup([task('t1')]);
+
+    await service.removeTask('t1');
+
+    expect(tasks()).toEqual([]);
+    expect(git.removeWorktree).not.toHaveBeenCalled();
+  });
+
+  it("keeps a task whose worktree git won't remove, and says why", async () => {
+    const {service, tasks, git} = setup([
+      task('t1', {worktreePath: '/wt/TUK-1'}),
+    ]);
+    const refused = new Error('error: failed to delete: Permission denied');
+    git.removeWorktree.mockRejectedValue(refused);
+
+    await expect(service.removeTask('t1')).rejects.toBe(refused);
+    expect(tasks().map(t => t.id)).toEqual(['t1']);
   });
 
   it('refuses a task that does not exist', async () => {
@@ -501,8 +668,44 @@ describe('cancel, restore and remove', () => {
       service.cancelTask('nope'),
       service.restoreTask('nope'),
       service.removeTask('nope'),
+      service.removeWorktree('nope'),
     ]) {
       await expect(call).rejects.toStrictEqual(new TaskNotFoundError('nope'));
     }
+  });
+});
+
+describe('removeWorktree', () => {
+  it('removes the worktree, forgets it, and says where it was', async () => {
+    const {service, tasks, git, locks} = setup([
+      task('t1', {worktreePath: '/wt/TUK-1'}),
+    ]);
+
+    expect(await service.removeWorktree('t1')).toBe('/wt/TUK-1');
+
+    expect(git.removeWorktree.mock.calls).toEqual([
+      ['/work/tukod', '/wt/TUK-1'],
+    ]);
+    expect(tasks()[0]?.worktreePath).toBeNull();
+    expect(locks.run).toHaveBeenCalledWith('worktree:t1', expect.any(Function));
+  });
+
+  it('refuses a task whose worktree is gone already', async () => {
+    const {service, git} = setup([task('t1')]);
+
+    await expect(service.removeWorktree('t1')).rejects.toStrictEqual(
+      new NoWorktreeError('TUK-1'),
+    );
+    expect(git.removeWorktree).not.toHaveBeenCalled();
+  });
+
+  it("keeps the worktree when git won't remove it", async () => {
+    const {service, tasks, git} = setup([
+      task('t1', {worktreePath: '/wt/TUK-1'}),
+    ]);
+    git.removeWorktree.mockRejectedValue(new Error('locked'));
+
+    await expect(service.removeWorktree('t1')).rejects.toThrowError('locked');
+    expect(tasks()[0]?.worktreePath).toBe('/wt/TUK-1');
   });
 });

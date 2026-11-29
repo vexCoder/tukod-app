@@ -112,6 +112,66 @@ describe("a project's session", () => {
   });
 });
 
+describe("a project's chats", () => {
+  it('are many, each its own conversation with the agent; the latest is the one found', async () => {
+    const sessions = service();
+    const first = await sessions.getProjectSession(projectId);
+    await sessions.send(first.id, 'one');
+
+    const second = await sessions.createProjectSession(projectId);
+    await sessions.send(second.id, 'two');
+
+    expect(
+      (await sessions.listProjectSessions(projectId)).map(s => s.id),
+    ).toEqual([first.id, second.id]);
+    expect((await sessions.getProjectSession(projectId)).id).toBe(second.id);
+    // Each has its own conversation with the agent.
+    expect(agent.started.map(s => [s.how, s.id])).toEqual([
+      ['new', 'acp-1'],
+      ['new', 'acp-2'],
+    ]);
+    expect(await log(second.id)).toEqual([
+      ['prompt', {text: 'two'}],
+      ['message', {text: 'You said: two', messageId: null}],
+      ['stop', {stopReason: 'end_turn'}],
+    ]);
+  });
+
+  it("leave out the project's work items' sessions, and another project's chats", async () => {
+    const sessions = service();
+    const chat = await sessions.createProjectSession(projectId);
+    const task = await db.tasks.createTask({
+      projectId,
+      title: 'Sessions',
+      goal: '',
+      scope: '',
+      type: 'feat',
+    });
+    const item = await db.workItems.createWorkItem({
+      taskId: task.id,
+      title: 'Schema',
+      description: '',
+      columnId: null,
+      milestoneId: null,
+      goalIds: [],
+      questionIds: [],
+      tagIds: [],
+    });
+    await sessions.createWorkItemSession(projectId, item.id);
+    const other = await db.projects.createProject({
+      name: 'other',
+      key: 'OTH',
+      path: 'W:\\work\\other',
+      baseBranch: 'dev',
+    });
+    await sessions.createProjectSession(other.id);
+
+    expect(
+      (await sessions.listProjectSessions(projectId)).map(s => s.id),
+    ).toEqual([chat.id]);
+  });
+});
+
 describe('send', () => {
   it("starts the agent with the project's options, and saves everything it does, in order", async () => {
     const sessions = service();

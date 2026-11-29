@@ -1,13 +1,11 @@
-import {execFileSync} from 'node:child_process';
-import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {existsSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {AgentTool, SessionOptions, ToolCall} from '@tukod/infra-agent';
 import {FakeAgent} from '@tukod/infra-agent/testing';
 import {openDatabase, type Database} from '@tukod/infra-db';
-import {MergeConflictError} from '@tukod/infra-git';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
+  type BoardWorkItem,
   DEFAULT_WORKFLOW,
   FormRequiredError,
   NotInColumnError,
@@ -16,6 +14,7 @@ import {
   OwnWorkItemError,
   WorkItemNotFoundError,
 } from '../src/index';
+import {git, makeRepo, type TestRepo} from './repo';
 import {servicesFor} from './services';
 
 /** The project's tests: they pass once the work item's change has made ok.txt. */
@@ -25,44 +24,24 @@ const CHECK =
 const promptOf = (column: string) =>
   DEFAULT_WORKFLOW.columns.find(c => c.name === column)?.prompt ?? '';
 
-const edit = {toolCall: {kind: 'edit'} as ToolCall};
-const read = {toolCall: {kind: 'read'} as ToolCall};
+const edit = {toolCall: {kind: 'edit', command: null} as ToolCall};
+const read = {toolCall: {kind: 'read', command: null} as ToolCall};
 
-let dir: string;
-let repo: string;
-let worktreeRoot: string;
+let repo: TestRepo;
 let db: Database;
 let agent: FakeAgent;
 let services: ReturnType<typeof servicesFor>;
 let projectId: string;
 
-/** Runs git in `folder`, and gives what it printed. */
-function git(folder: string, ...args: string[]): string {
-  return execFileSync('git', ['-C', folder, ...args], {
-    encoding: 'utf8',
-    stdio: 'pipe',
-  }).trim();
-}
-
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'tukod-boards-'));
-  repo = join(dir, 'app');
-  worktreeRoot = join(dir, 'worktrees');
-  execFileSync('git', ['init', '--quiet', '--initial-branch', 'dev', repo]);
-  git(repo, 'config', 'user.name', 'Test');
-  git(repo, 'config', 'user.email', 'test@example.com');
-  git(repo, 'config', 'commit.gpgsign', 'false');
-  writeFileSync(join(repo, 'README.md'), '# app\n');
-  git(repo, 'add', '--all');
-  git(repo, 'commit', '--quiet', '-m', 'start');
-
+  repo = makeRepo('tukod-boards-');
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
   agent = new FakeAgent();
-  services = servicesFor(db, {agent, worktreeRoot});
+  services = servicesFor(db, {agent, worktreeRoot: repo.worktreeRoot});
   ({id: projectId} = await db.projects.createProject({
     name: 'app',
     key: 'TUK',
-    path: repo,
+    path: repo.repo,
     baseBranch: 'dev',
   }));
   await services.workflowService.seedDefaultWorkflow();
@@ -78,14 +57,8 @@ afterEach(async () => {
   });
   await services.agentHost.close();
   await db.close();
-  rmSync(dir, {recursive: true, force: true, maxRetries: 5});
+  repo.remove();
 });
-
-/** Commits everything in `folder`, as the work item's agent would. */
-function commitAll(folder: string, message: string): void {
-  git(folder, 'add', '--all');
-  git(folder, 'commit', '--quiet', '-m', message);
-}
 
 /**
  * A task with these work items, on a board copied from Default, its Finish
@@ -99,10 +72,7 @@ async function taskWith(...titles: string[]) {
   const board = await services.workflowService.getBoard(task.id);
   const finish = board?.transitions.find(t => t.name === 'Finish');
   await services.workflowService.updateTransition(finish?.id as string, {
-    before: [
-      {type: 'run_check', command: CHECK},
-      {type: 'no_uncommitted_changes'},
-    ],
+    before: [{type: 'run_check', command: CHECK}],
   });
   for (const title of titles) {
     await services.workItemService.addWorkItem(task.id, {title});
@@ -115,6 +85,14 @@ async function itemOf(taskId: string, number: number) {
   const item = items.find(i => i.number === number);
   if (!item) throw new Error(`No W${number}`);
   return item;
+}
+
+/** The board's column with this name. */
+async function columnNamed(taskId: string, name: string) {
+  const board = await services.workflowService.getBoard(taskId);
+  const found = board?.columns.find(c => c.name === name);
+  if (!found) throw new Error(`No column ${name}`);
+  return found;
 }
 
 /** The name of the column the work item is in. */
@@ -137,6 +115,13 @@ async function sessionsOf(taskId: string, number: number) {
   return services.sessionService.listWorkItemSessions(item.id);
 }
 
+/** The work item's own session, where its builder works and its story is. */
+async function ownSessionOf(taskId: string, number: number) {
+  const own = (await sessionsOf(taskId, number)).find(s => s.columnId === null);
+  if (!own) throw new Error(`W${number} has no session of its own`);
+  return own.id;
+}
+
 /** The session's log, as its event types. */
 async function types(sessionId: string) {
   return (await db.sessionEvents.listEventsBySession(sessionId)).map(
@@ -152,11 +137,14 @@ async function prompts(sessionId: string) {
 }
 
 /** The options the agent opened the session with, once it has. */
-async function optionsOf(sessionId: string): Promise<SessionOptions> {
+async function optionsOf(
+  sessionId: string,
+  by: FakeAgent = agent,
+): Promise<SessionOptions> {
   let options: SessionOptions | undefined;
   await vi.waitFor(async () => {
     const record = await db.sessions.getSession(sessionId);
-    options = agent.started.find(s => s.id === record?.agentSessionId)?.options;
+    options = by.started.find(s => s.id === record?.agentSessionId)?.options;
     expect(options).toBeDefined();
   });
   return options as SessionOptions;
@@ -174,16 +162,23 @@ function call(
 }
 
 /**
- * Resolves once the work item's reviewer has its prompt: the move to Review
- * is over, its actions and all.
+ * Resolves with the session the Review column keeps for the work item, once
+ * it has `count` prompts: the move to Review is over, its actions and all.
  */
-async function reviewing(taskId: string, number: number): Promise<string> {
+async function reviewing(
+  taskId: string,
+  number: number,
+  count = 1,
+): Promise<string> {
+  const review = await columnNamed(taskId, 'Review');
   let reviewer = '';
   await vi.waitFor(async () => {
-    const [, second] = await sessionsOf(taskId, number);
-    expect(second).toBeDefined();
-    reviewer = second?.id as string;
-    expect(await prompts(reviewer)).toHaveLength(1);
+    const kept = (await sessionsOf(taskId, number)).find(
+      s => s.columnId === review.id,
+    );
+    expect(kept).toBeDefined();
+    reviewer = kept?.id as string;
+    expect(await prompts(reviewer)).toHaveLength(count);
   });
   return reviewer;
 }
@@ -195,60 +190,55 @@ async function buildAndFinish(
   files: Record<string, string> = {},
 ) {
   await services.boardService.startWorkItems(taskId, [number]);
-  const [builder] = await sessionsOf(taskId, number);
-  const options = await optionsOf(builder?.id as string);
-  const item = await itemOf(taskId, number);
+  const builder = await ownSessionOf(taskId, number);
+  const options = await optionsOf(builder);
+  const task = await services.taskService.getTask(taskId);
   for (const [name, text] of Object.entries({'ok.txt': 'done\n', ...files})) {
-    writeFileSync(join(item.worktreePath as string, name), text);
+    writeFileSync(join(task?.worktreePath as string, name), text);
   }
-  commitAll(item.worktreePath as string, 'Add the tables');
   await call(options, 'finish_work_item', {outcome: 'Added the tables'});
   const reviewer = await reviewing(taskId, number);
-  return {builder: builder?.id as string, reviewer, options};
+  return {builder, reviewer, options};
 }
 
 describe('a work item on the Default board', () => {
-  it('is built and committed in its own worktree, checked, reviewed by a fresh agent that only reads, then merged into dev and approved', async () => {
-    const {boardService, sessionService, testCaseService, taskService} =
-      services;
+  it("is built in the task's worktree in its own session, checked, reviewed by an agent that only reads in a session Review keeps, and approved, with no git of tukod's", async () => {
+    const {boardService, testCaseService, taskService} = services;
     const task = await taskWith('Schema');
     await testCaseService.addTestCase(task.id, 1, {
       text: 'Saving a fact',
       expected: 'It is kept',
     });
-    const docs = join(dir, 'docs');
+    const docs = join(repo.dir, 'docs');
     await services.projectService.updateProject(projectId, {folders: [docs]});
+    const folder = join(repo.worktreeRoot, 'TUK', 'TUK-1');
+    expect(task.worktreePath).toBe(folder);
 
     expect(await boardService.startWorkItems(task.id, [1])).toEqual([
       {number: 1, started: true, reason: null},
     ]);
-
-    // Started: on its own branch, in its own worktree, outside the repo.
-    const folder = join(worktreeRoot, 'TUK', 'tukod-TUK-1-W1');
-    expect(await itemOf(task.id, 1)).toMatchObject({
-      branch: 'tukod/TUK-1-W1',
-      worktreePath: folder,
-    });
     expect(await columnOf(task.id, 1)).toBe('In progress');
-    expect(git(folder, 'branch', '--show-current')).toBe('tukod/TUK-1-W1');
-    expect(existsSync(join(folder, 'README.md'))).toBe(true);
     expect((await taskService.getTask(task.id))?.status).toBe('in_progress');
 
-    // Its agent works in that worktree, told the column's prompt.
-    const [builder] = await sessionsOf(task.id, 1);
-    const options = await optionsOf(builder?.id as string);
+    // Its agent works in the task's worktree, in the work item's own
+    // session, reaching the project's folders, told the column's prompt.
+    const builder = await ownSessionOf(task.id, 1);
+    const options = await optionsOf(builder);
     expect(options.cwd).toBe(folder);
-    // The project's other folders come along.
-    expect(options.additionalDirectories).toEqual([docs]);
-    expect(await prompts(builder?.id as string)).toEqual([
+    expect(options.additionalDirectories).toEqual([repo.repo, docs]);
+    expect(await prompts(builder)).toEqual([
       `W1 has come into "In progress".\n\n${promptOf('In progress')}`,
     ]);
     const told = options.systemPrompt?.text ?? '';
     for (const part of [
       'working on W1 of the task TUK-1, "Sessions", in the project "app"',
-      `You work in ${folder}, on the branch tukod/TUK-1-W1.`,
+      `You work in ${folder}: the task's worktree`,
+      `You can also reach the project's own folder, ${repo.repo}, and ${docs}.`,
+      "The agents of the task's other work items work in the same worktree",
+      'tukod makes no branches or commits, and merges nothing',
       '# Project: app',
       '# Task TUK-1: Sessions',
+      `Worktree: ${folder}`,
       '# Your work item: W1 of TUK-1',
       'Column: In progress (you can change the code)',
       '- T1: Saving a fact Expected: It is kept [untested]',
@@ -257,9 +247,8 @@ describe('a work item on the Default board', () => {
     }
     expect(await options.canUseTool?.(edit)).toBe('allow');
 
-    // It makes the change, commits it, and says it is done: the checks pass.
+    // It makes the change and says it is done: the checks pass.
     writeFileSync(join(folder, 'ok.txt'), 'done\n');
-    commitAll(folder, 'Add the tables');
     const said = String(
       await call(options, 'finish_work_item', {outcome: ' Added the tables '}),
     );
@@ -277,21 +266,18 @@ describe('a work item on the Default board', () => {
       note: 'Kept',
     });
 
-    // Once its turn is over, it goes to Review, with its own commit.
+    // Once its turn is over, it goes to Review.
     const reviewer = await reviewing(task.id, 1);
     expect(await columnOf(task.id, 1)).toBe('Review');
-    expect(git(repo, 'log', '-1', '--format=%s', 'tukod/TUK-1-W1')).toBe(
-      'Add the tables',
-    );
-    expect(git(repo, 'show', 'tukod/TUK-1-W1:ok.txt')).toBe('done');
     expect(await itemOf(task.id, 1)).toMatchObject({
       outcome: 'Added the tables',
+      pendingTransitionId: null,
     });
     expect(await testCaseService.listTestCases(task.id, 1)).toMatchObject([
       {number: 1, status: 'passed', note: 'Kept'},
     ]);
 
-    // A fresh agent reviews it, in the same worktree, and can only read.
+    // Another agent reviews it, in the same worktree, and can only read.
     expect(await sessionsOf(task.id, 1)).toHaveLength(2);
     const review = await optionsOf(reviewer);
     expect(review.cwd).toBe(folder);
@@ -302,7 +288,7 @@ describe('a work item on the Default board', () => {
     expect(await review.canUseTool?.(read)).toBe('allow');
     // What the builder may do follows the column too.
     expect(await options.canUseTool?.(edit)).toBe('reject');
-    expect(await types(builder?.id as string)).toEqual([
+    expect(await types(builder)).toEqual([
       'moved',
       'prompt',
       'message',
@@ -312,36 +298,30 @@ describe('a work item on the Default board', () => {
       'moved',
     ]);
 
-    // The person approves: it is merged into dev, in the project's folder
-    // where dev is checked out, approved, and its worktree goes.
+    // The person approves it.
     const approved = await boardService.moveWorkItem(
       task.id,
       1,
       await way(task.id, 'Approve'),
     );
 
-    const done = (await services.workflowService.getBoard(task.id))?.columns.at(
-      -1,
-    );
-    expect(approved).toEqual({moved: true, columnId: done?.id, failure: null});
-    const item = await itemOf(task.id, 1);
-    expect(item).toMatchObject({branch: 'tukod/TUK-1-W1', worktreePath: null});
-    expect(item.approvedAt).not.toBeNull();
-    expect(existsSync(folder)).toBe(false);
+    const done = await columnNamed(task.id, 'Done');
+    expect(approved).toEqual({moved: true, columnId: done.id, failure: null});
+    expect((await itemOf(task.id, 1)).approvedAt).not.toBeNull();
     expect((await taskService.getTask(task.id))?.status).toBe('approved');
-    expect(git(repo, 'log', '-1', '--format=%s', 'dev')).toBe(
-      "Merge branch 'tukod/TUK-1-W1' into dev",
+    // tukod made no branch and no commit, and left the worktree be.
+    expect(git(repo.repo, 'branch', '--format=%(refname:short)')).toBe('dev');
+    expect(git(folder, 'rev-parse', 'HEAD')).toBe(
+      git(repo.repo, 'rev-parse', 'dev'),
     );
-    expect(git(repo, 'branch', '--show-current')).toBe('dev');
-    expect(existsSync(join(repo, 'ok.txt'))).toBe(true);
-    expect(await sessionService.listWorkItemSessions(item.id)).toHaveLength(2);
+    expect(git(folder, 'status', '--porcelain')).toBe('?? ok.txt');
   });
 
-  it('stays where it is while its check fails or its work is uncommitted, and the agent hears why', async () => {
+  it('stays where it is while its check fails, and the agent hears why', async () => {
     const task = await taskWith('Schema');
     await services.boardService.startWorkItems(task.id, [1]);
-    const [builder] = await sessionsOf(task.id, 1);
-    const options = await optionsOf(builder?.id as string);
+    const builder = await ownSessionOf(task.id, 1);
+    const options = await optionsOf(builder);
 
     const said = String(
       await call(options, 'finish_work_item', {outcome: 'Tried'}),
@@ -356,7 +336,8 @@ describe('a work item on the Default board', () => {
       ),
     );
     expect(await columnOf(task.id, 1)).toBe('In progress');
-    expect(await types(builder?.id as string)).toEqual([
+    expect((await itemOf(task.id, 1)).pendingTransitionId).toBeNull();
+    expect(await types(builder)).toEqual([
       'moved',
       'prompt',
       'message',
@@ -366,27 +347,16 @@ describe('a work item on the Default board', () => {
       'move_refused',
     ]);
 
-    const item = await itemOf(task.id, 1);
-    const folder = item.worktreePath as string;
-    writeFileSync(join(folder, 'ok.txt'), 'done\n');
-    const uncommitted = String(
-      await call(options, 'finish_work_item', {outcome: 'Fixed'}),
-    );
-    expect(uncommitted).toMatch(
-      /It can't move on: W1 has uncommitted changes:\n\?\? ok\.txt Fix it, then call finish_work_item again\.$/,
-    );
-    expect(await columnOf(task.id, 1)).toBe('In progress');
-
-    commitAll(folder, 'Add ok.txt');
+    writeFileSync(join(task.worktreePath as string, 'ok.txt'), 'done\n');
     await call(options, 'finish_work_item', {outcome: 'Fixed'});
     await reviewing(task.id, 1);
     expect(await columnOf(task.id, 1)).toBe('Review');
   });
 
-  it('goes back to the agent that built it with what to fix, and takes only the moves the person can', async () => {
+  it('goes back to the agent that built it with what to fix, and back to the same reviewer after', async () => {
     const {boardService} = services;
     const task = await taskWith('Schema');
-    const {builder} = await buildAndFinish(task.id);
+    const {builder, reviewer, options} = await buildAndFinish(task.id);
     const back = await way(task.id, 'Changes requested');
 
     await expect(
@@ -421,12 +391,16 @@ describe('a work item on the Default board', () => {
         ].join('\n\n'),
       ),
     );
+
+    // Done again, it goes back to the session Review keeps for it.
+    await call(options, 'finish_work_item', {outcome: 'Added the index'});
+    expect(await reviewing(task.id, 1, 2)).toBe(reviewer);
     expect(await sessionsOf(task.id, 1)).toHaveLength(2);
   });
 
   it("takes the person's comment to the agent working on it now", async () => {
     const task = await taskWith('Schema');
-    const {reviewer} = await buildAndFinish(task.id);
+    const {builder, reviewer} = await buildAndFinish(task.id);
 
     const session = await services.boardService.commentOnWorkItem(
       task.id,
@@ -438,78 +412,115 @@ describe('a work item on the Default board', () => {
     await vi.waitFor(async () =>
       expect((await prompts(reviewer)).at(-1)).toBe('Look at the index too'),
     );
-  });
-
-  it('stays in Review, not approved, while its merge conflicts, and says why', async () => {
-    const {boardService} = services;
-    const task = await taskWith('Schema', 'Service');
-    // Both make ok.txt the same way, and change README each its own way.
-    for (const number of [1, 2]) {
-      await buildAndFinish(task.id, number, {
-        'README.md': `# app, by W${number}\n`,
-      });
-    }
-    const approve = await way(task.id, 'Approve');
-    await boardService.moveWorkItem(task.id, 1, approve);
-
-    const second = await boardService.moveWorkItem(task.id, 2, approve);
-
-    const review = (
-      await services.workflowService.getBoard(task.id)
-    )?.columns.find(c => c.name === 'Review');
-    expect(second).toEqual({
-      moved: false,
-      columnId: review?.id,
-      failure: {
-        action: 'merge',
-        message: new MergeConflictError('tukod/TUK-1-W2', 'dev').message,
-      },
-    });
-    expect(await columnOf(task.id, 2)).toBe('Review');
-    const item = await itemOf(task.id, 2);
-    expect(item.approvedAt).toBeNull();
-    expect(existsSync(item.worktreePath as string)).toBe(true);
-    const [story] = await sessionsOf(task.id, 2);
-    expect((await types(story?.id as string)).at(-1)).toBe('move_refused');
-    // The merge was undone, and W1's stays.
-    expect(git(repo, 'status', '--porcelain')).toBe('');
-    expect(git(repo, 'show', 'dev:README.md')).toBe('# app, by W1');
+    expect(await prompts(builder)).not.toContain('Look at the index too');
   });
 });
 
-describe('approving into the base branch', () => {
-  it("is refused while the base branch isn't checked out anywhere, and merges once it is", async () => {
-    const {boardService} = services;
+describe('a finish', () => {
+  it("isn't lost when the app stops before the agent's turn ends: the work item moves once it starts again", async () => {
     const task = await taskWith('Schema');
-    await buildAndFinish(task.id);
-    const approve = await way(task.id, 'Approve');
-    const review = (
-      await services.workflowService.getBoard(task.id)
-    )?.columns.find(c => c.name === 'Review');
-
-    // The project's folder is on another branch, so dev is checked out nowhere.
-    git(repo, 'checkout', '--quiet', '-b', 'mine');
-    expect(await boardService.moveWorkItem(task.id, 1, approve)).toEqual({
-      moved: false,
-      columnId: review?.id,
-      failure: {
-        action: 'merge',
-        message:
-          "dev isn't checked out anywhere, so there is nowhere to merge into it.",
-      },
-    });
-    expect(existsSync(join(repo, 'ok.txt'))).toBe(false);
-
-    git(repo, 'checkout', '--quiet', 'dev');
-    expect((await boardService.moveWorkItem(task.id, 1, approve)).moved).toBe(
-      true,
+    await services.boardService.startWorkItems(task.id, [1]);
+    const builder = await ownSessionOf(task.id, 1);
+    const options = await optionsOf(builder);
+    writeFileSync(join(task.worktreePath as string, 'ok.txt'), 'done\n');
+    // A turn that stays open, like an agent still talking.
+    void services.sessionService.send(builder, 'wait');
+    await vi.waitFor(() => expect(agent.sessions[0]?.id).toBeDefined());
+    await vi.waitFor(async () =>
+      expect(await prompts(builder)).toContain('wait'),
     );
-    expect(git(repo, 'show', 'dev:ok.txt')).toBe('done');
+
+    await call(options, 'finish_work_item', {outcome: 'Added the tables'});
+
+    const finish = await way(task.id, 'Finish');
+    expect(await itemOf(task.id, 1)).toMatchObject({
+      pendingTransitionId: finish,
+    });
+    expect(await columnOf(task.id, 1)).toBe('In progress');
+
+    // The app stops and starts again, with a new agent program.
+    const before = services;
+    const again = new FakeAgent();
+    services = servicesFor(db, {agent: again, worktreeRoot: repo.worktreeRoot});
+    await services.boardService.resumePendingMoves();
+
+    expect(await columnOf(task.id, 1)).toBe('Review');
+    expect((await itemOf(task.id, 1)).pendingTransitionId).toBeNull();
+    const reviewer = await reviewing(task.id, 1);
+    expect((await optionsOf(reviewer, again)).cwd).toBe(task.worktreePath);
+    // It wasn't checked again: the checks passed when the agent finished.
+    expect(
+      (await types(builder)).filter(type => type === 'check_ran'),
+    ).toHaveLength(1);
+
+    // The old turn ending later moves nothing more.
+    agent.sessions[0]?.finish();
+    await vi.waitFor(() =>
+      expect(
+        before.agentHost.liveSessions().every(l => l.status.status === 'idle'),
+      ).toBe(true),
+    );
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(await columnOf(task.id, 1)).toBe('Review');
+    expect(await types(builder)).not.toContain('move_failed');
+    await before.agentHost.close();
+  });
+});
+
+describe('a task', () => {
+  it("stops its work items' agents when it is cancelled", async () => {
+    const task = await taskWith('Schema');
+    await services.boardService.startWorkItems(task.id, [1]);
+    const builder = await ownSessionOf(task.id, 1);
+    const turn = services.sessionService.send(builder, 'wait');
+    await vi.waitFor(async () =>
+      expect((await services.sessionService.getSession(builder)).status).toBe(
+        'working',
+      ),
+    );
+    await vi.waitFor(async () =>
+      expect(await prompts(builder)).toContain('wait'),
+    );
+
+    await services.taskService.cancelTask(task.id);
+
+    expect(await turn).toBe('cancelled');
+    expect((await services.sessionService.getSession(builder)).status).toBe(
+      'idle',
+    );
+    expect(existsSync(task.worktreePath as string)).toBe(true);
+  });
+
+  it('is merged by its agents, who say so, and its worktree goes once the turn ends', async () => {
+    const task = await taskWith('Schema');
+    const {builder, options} = await buildAndFinish(task.id);
+    const folder = task.worktreePath as string;
+    // The agent does the git, the way the project's rules say.
+    git(folder, 'checkout', '--quiet', '-b', 'feat/0001-sessions');
+    git(folder, 'add', '--all');
+    git(folder, 'commit', '--quiet', '-m', 'feat: add the tables');
+    git(repo.repo, 'merge', '--quiet', '--ff-only', 'feat/0001-sessions');
+
+    expect(await call(options, 'task_merged', {})).toBe(
+      `The worktree at ${folder} is removed once your turn ends.`,
+    );
+
+    await vi.waitFor(() => expect(existsSync(folder)).toBe(false));
+    await vi.waitFor(async () =>
+      expect(await types(builder)).toContain('worktree_removed'),
+    );
+    expect(
+      (await services.taskService.getTask(task.id))?.worktreePath,
+    ).toBeNull();
+    expect(git(repo.repo, 'show', 'dev:ok.txt')).toBe('done');
+    expect(git(repo.repo, 'branch', '--list', 'feat/0001-sessions')).toContain(
+      'feat/0001-sessions',
+    );
   });
 });
 
 describe('work items at once', () => {
-  it('each run in their own worktree, and their agents read and tell each other', async () => {
+  it("share the task's worktree, and their agents see, read, wait for and tell each other", async () => {
     const task = await taskWith('Schema', 'Service', 'UI');
 
     expect(await services.boardService.startWorkItems(task.id, [1, 2])).toEqual(
@@ -519,15 +530,11 @@ describe('work items at once', () => {
       ],
     );
 
-    const [one, two] = [await itemOf(task.id, 1), await itemOf(task.id, 2)];
-    expect(one.worktreePath).toBe(join(worktreeRoot, 'TUK', 'tukod-TUK-1-W1'));
-    expect(two.worktreePath).toBe(join(worktreeRoot, 'TUK', 'tukod-TUK-1-W2'));
-    expect(git(two.worktreePath as string, 'branch', '--show-current')).toBe(
-      'tukod/TUK-1-W2',
-    );
-    const [first] = await sessionsOf(task.id, 1);
-    const [second] = await sessionsOf(task.id, 2);
-    const options = await optionsOf(first?.id as string);
+    const first = await ownSessionOf(task.id, 1);
+    const second = await ownSessionOf(task.id, 2);
+    const options = await optionsOf(first);
+    expect(options.cwd).toBe(task.worktreePath);
+    expect((await optionsOf(second)).cwd).toBe(task.worktreePath);
 
     expect(
       await call(options, 'send_to_work_item', {
@@ -535,30 +542,46 @@ describe('work items at once', () => {
         text: ' I renamed the table to facts. ',
       }),
     ).toBe("Sent: W2's agent hears it once its current turn ends.");
-    await vi.waitFor(async () =>
-      expect(await types(second?.id as string)).toHaveLength(7),
-    );
-
-    expect(await prompts(second?.id as string)).toEqual([
+    await vi.waitFor(async () => expect(await types(second)).toHaveLength(7));
+    expect(await prompts(second)).toEqual([
       `W2 has come into "In progress".\n\n${promptOf('In progress')}`,
       'A message from the agent working on W1:\n\nI renamed the table to facts.',
     ]);
+
+    expect(await call(options, 'wait_for_work_item', {number: 2})).toBe(
+      'W2\'s agent is idle now, in "In progress".',
+    );
+    expect(await call(options, 'get_work_item', {number: 2})).toMatch(
+      /^# W2 of TUK-1\nTitle: Service\nDescription: None\.\nColumn: In progress \(its agent can change the code\)\nAgent: idle\n/,
+    );
+
     const story = String(
-      await call(options, 'read_work_item_events', {number: 2}),
+      await call(options, 'get_work_item_events', {number: 2}),
     ).split('\n');
-    expect(story).toHaveLength(5);
-    expect(story[0]).toBe('moved from "Todo" to "In progress"');
-    expect(story[1]).toMatch(/^told: W2 has come into "In progress"\. Do this/);
+    expect(story[0]).toBe('Events 1–7 of 7 of W2:');
+    expect(story[1]).toMatch(
+      /^1\. \d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ \[own session\] moved from "Todo" to "In progress" along "Start", by person$/,
+    );
+    expect(story[2]).toMatch(
+      /^2\. .+ \[own session\] told: W2 has come into "In progress"\./,
+    );
     expect(
-      await call(options, 'read_work_item_events', {number: 2, last: 2}),
+      String(
+        await call(options, 'get_work_item_events', {
+          number: 2,
+          from: 5,
+          to: 6,
+        }),
+      ).replace(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ/g, 'T'),
     ).toBe(
       [
-        'told: A message from the agent working on W1: I renamed the table to facts.',
-        'agent: You said: A message from the agent working on W1: I renamed the table to facts.',
+        'Events 5–6 of 7 of W2:',
+        '5. T [own session] told: A message from the agent working on W1:\n\nI renamed the table to facts.',
+        '6. T [own session] agent: You said: A message from the agent working on W1:\n\nI renamed the table to facts.',
       ].join('\n'),
     );
-    expect(await call(options, 'read_work_item_events', {number: 3})).toBe(
-      'Nothing yet.',
+    expect(await call(options, 'get_work_item_events', {number: 3})).toBe(
+      'W3 has no events yet.',
     );
     await expect(
       call(options, 'send_to_work_item', {number: 1, text: 'x'}),
@@ -569,6 +592,71 @@ describe('work items at once', () => {
     await expect(
       call(options, 'send_to_work_item', {number: 9, text: 'x'}),
     ).rejects.toStrictEqual(new WorkItemNotFoundError(9));
+  });
+
+  it('wait for another to reach a column', async () => {
+    const task = await taskWith('Schema', 'Service');
+    await services.boardService.startWorkItems(task.id, [1, 2]);
+    const options = await optionsOf(await ownSessionOf(task.id, 1));
+    const two = await optionsOf(await ownSessionOf(task.id, 2));
+
+    const waiting = call(options, 'wait_for_work_item', {
+      number: 2,
+      column: 'review',
+    });
+    writeFileSync(join(task.worktreePath as string, 'ok.txt'), 'done\n');
+    await call(two, 'finish_work_item', {outcome: 'Done'});
+
+    expect(await waiting).toBe('W2 is in "Review" now.');
+    await reviewing(task.id, 2);
+  });
+});
+
+describe('a board', () => {
+  it('is watched with its work items and their sessions, as they move and their agents work', async () => {
+    const task = await taskWith('Schema');
+    const doing = await columnNamed(task.id, 'In progress');
+    const heard: BoardWorkItem[][] = [];
+    const stop = services.boardService.watchBoard(task.id, items =>
+      heard.push(items),
+    );
+    await vi.waitFor(() => expect(heard).toHaveLength(1));
+    expect(heard[0]?.map(i => [i.number, i.sessions])).toEqual([[1, []]]);
+
+    await services.boardService.startWorkItems(task.id, [1]);
+    const builder = await ownSessionOf(task.id, 1);
+    void services.sessionService.send(builder, 'wait');
+
+    await vi.waitFor(() =>
+      expect(
+        heard.at(-1)?.map(i => [i.columnId, i.sessions.map(s => s.status)]),
+      ).toEqual([[doing.id, ['working']]]),
+    );
+    await vi.waitFor(async () =>
+      expect(await prompts(builder)).toContain('wait'),
+    );
+    agent.sessions[0]?.finish();
+    await vi.waitFor(() =>
+      expect(heard.at(-1)?.[0]?.sessions.map(s => s.status)).toEqual(['idle']),
+    );
+
+    const count = heard.length;
+    stop();
+    await services.workItemService.addWorkItem(task.id, {title: 'Later'});
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(heard).toHaveLength(count);
+  });
+
+  it('gives its work items with their sessions', async () => {
+    const task = await taskWith('Schema', 'Service');
+    const {builder, reviewer} = await buildAndFinish(task.id);
+
+    const items = await services.boardService.listWorkItems(task.id);
+
+    expect(items.map(i => [i.number, i.sessions.map(s => s.id)])).toEqual([
+      [1, [builder, reviewer]],
+      [2, []],
+    ]);
   });
 });
 
@@ -619,16 +707,14 @@ describe('a board of its own', () => {
     ]);
 
     expect(await columnOf(task.id, 1)).toBe('Doing');
-    const [session] = await sessionsOf(task.id, 1);
+    const session = await ownSessionOf(task.id, 1);
     await vi.waitFor(async () =>
-      expect(await prompts(session?.id as string)).toEqual([
+      expect(await prompts(session)).toEqual([
         'Read the README for TUK-1 first.',
         'W1 has come into "Doing".\n\nBuild it.',
       ]),
     );
-    const events = await db.sessionEvents.listEventsBySession(
-      session?.id as string,
-    );
+    const events = await db.sessionEvents.listEventsBySession(session);
     expect(events.filter(e => e.type === 'moved').map(e => e.data)).toEqual([
       {transition: 'Start', from: 'Todo', to: 'Triage', by: 'person'},
       {transition: 'Doing', from: 'Triage', to: 'Doing', by: 'auto'},
@@ -639,26 +725,33 @@ describe('a board of its own', () => {
       message: '`node -e "process.exit(3)"` failed, with exit code 3.',
     });
   });
-});
 
-describe('branches and gates of its own', () => {
-  /** A workflow of Todo, Doing and Done, with these moves between them. */
-  async function flowWith(
-    start: Parameters<
-      typeof services.workflowService.addTransition
-    >[1]['after'],
-    ship: Pick<
-      Parameters<typeof services.workflowService.addTransition>[1],
-      'before' | 'after'
-    >,
-  ) {
-    const {workflowService} = services;
+  it("tells each work item's agent a name from the project's counter, and holds it at its gates", async () => {
+    const {
+      workflowService,
+      taskService,
+      workItemService,
+      testCaseService,
+      questionService,
+      boardService,
+    } = services;
     const flow = await workflowService.createWorkflow('Mine');
     const todo = await workflowService.addColumn(flow.id, {
       name: 'Todo',
       category: 'unstarted',
     });
-    const doing = await workflowService.addColumn(flow.id, {name: 'Doing'});
+    const doing = await workflowService.addColumn(flow.id, {
+      name: 'Doing',
+      kind: 'agent',
+      prompt: 'Build it.',
+      canEdit: true,
+      onEnter: [
+        {
+          type: 'send_prompt',
+          text: 'Name your branch {task.type}/ivan-{counter}-{item.slug}.',
+        },
+      ],
+    });
     const done = await workflowService.addColumn(flow.id, {
       name: 'Done',
       category: 'done',
@@ -667,42 +760,14 @@ describe('branches and gates of its own', () => {
       fromColumnId: todo.id,
       toColumnId: doing.id,
       name: 'Start',
-      after: start,
     });
     await workflowService.addTransition(flow.id, {
       fromColumnId: doing.id,
       toColumnId: done.id,
       name: 'Ship',
-      ...ship,
+      before: [{type: 'test_cases_passed'}, {type: 'questions_answered'}],
+      after: [{type: 'approve'}],
     });
-    return flow;
-  }
-
-  it('names branches by the task and the project counter, holds a work item at its gates, and cleans up after', async () => {
-    const {taskService, workItemService, testCaseService, questionService} =
-      services;
-    const {boardService} = services;
-    const flow = await flowWith(
-      [
-        {
-          type: 'create_worktree',
-          name: '{task.type}/ivan-{counter}-{item.slug}',
-          from: '{project.base}',
-        },
-      ],
-      {
-        before: [
-          {type: 'has_worktree'},
-          {type: 'test_cases_passed'},
-          {type: 'questions_answered'},
-          {type: 'merge', into: '{project.base}'},
-        ],
-        after: [
-          {type: 'remove_worktree'},
-          {type: 'remove_branch', name: '{item.branch}'},
-        ],
-      },
-    );
     const task = await taskService.createTask(projectId, {
       type: 'fix',
       title: 'Login',
@@ -723,13 +788,17 @@ describe('branches and gates of its own', () => {
 
     await boardService.startWorkItems(task.id, [1, 2]);
 
-    const [one, two] = [await itemOf(task.id, 1), await itemOf(task.id, 2)];
-    expect(one.branch).toBe('fix/ivan-0001-google-auth');
-    expect(two.branch).toBe('fix/ivan-0002-sign-out');
-    const folder = join(worktreeRoot, 'TUK', 'fix-ivan-0001-google-auth');
-    expect(one.worktreePath).toBe(folder);
-    writeFileSync(join(folder, 'auth.txt'), 'google\n');
-    commitAll(folder, 'Add Google auth');
+    await vi.waitFor(async () =>
+      expect(await prompts(await ownSessionOf(task.id, 1))).toEqual([
+        'Name your branch fix/ivan-0001-google-auth.',
+        'W1 has come into "Doing".\n\nBuild it.',
+      ]),
+    );
+    await vi.waitFor(async () =>
+      expect((await prompts(await ownSessionOf(task.id, 2)))[0]).toBe(
+        'Name your branch fix/ivan-0002-sign-out.',
+      ),
+    );
     const ship = await way(task.id, 'Ship');
     const refusal = async () =>
       (await boardService.moveWorkItem(task.id, 1, ship)).failure?.message;
@@ -742,45 +811,6 @@ describe('branches and gates of its own', () => {
       moved: true,
       failure: null,
     });
-
-    expect(git(repo, 'show', 'dev:auth.txt')).toBe('google');
-    expect(existsSync(folder)).toBe(false);
-    expect(git(repo, 'branch', '--list', 'fix/ivan-0001-google-auth')).toBe('');
-    expect(await itemOf(task.id, 1)).toMatchObject({
-      branch: null,
-      worktreePath: null,
-    });
-  });
-
-  it("makes a branch in the project's folder for a work item with no worktree, and its gates say which it has", async () => {
-    const {taskService, workItemService, boardService} = services;
-    const flow = await flowWith(
-      [
-        {
-          type: 'create_branch',
-          name: '{task.type}/{item.slug}',
-          from: '{project.base}',
-        },
-      ],
-      {before: [{type: 'has_branch'}, {type: 'has_worktree'}]},
-    );
-    const task = await taskService.createTask(projectId, {
-      type: 'chore',
-      title: 'Tidy',
-      workflowId: flow.id,
-    });
-    await workItemService.addWorkItem(task.id, {title: 'Read me'});
-
-    await boardService.startWorkItems(task.id, [1]);
-
-    expect(git(repo, 'branch', '--show-current')).toBe('chore/read-me');
-    expect(await itemOf(task.id, 1)).toMatchObject({
-      branch: 'chore/read-me',
-      worktreePath: null,
-    });
-    expect(
-      (await boardService.moveWorkItem(task.id, 1, await way(task.id, 'Ship')))
-        .failure?.message,
-    ).toBe('W1 has no worktree.');
+    expect((await itemOf(task.id, 1)).approvedAt).not.toBeNull();
   });
 });

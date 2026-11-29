@@ -32,10 +32,12 @@ const project: ProjectRecord = {
 const session = (
   id = 's1',
   workItemId: string | null = null,
+  columnId: string | null = null,
 ): SessionRecord => ({
   id,
   projectId: 'p1',
   workItemId,
+  columnId,
   agent: 'fake',
   agentSessionId: null,
   createdAt: new Date(0),
@@ -91,6 +93,7 @@ function setup(stored: SessionRecord[] = [session()]) {
         const created = {
           id: `s-new-${sessions.length + 1}`,
           ...record,
+          columnId: record.columnId ?? null,
           agentSessionId: null,
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -103,14 +106,14 @@ function setup(stored: SessionRecord[] = [session()]) {
       .mockImplementation(id =>
         Promise.resolve(sessions.find(s => s.id === id) ?? null),
       ),
-    // Like the real one, a work item's sessions aren't the project's own.
-    getSessionByProject: vi
-      .fn<SessionRepository['getSessionByProject']>()
+    // Like the real one, a work item's sessions aren't the project's chats.
+    listSessionsByProject: vi
+      .fn<SessionRepository['listSessionsByProject']>()
       .mockImplementation(projectId =>
         Promise.resolve(
-          sessions.find(
+          sessions.filter(
             s => s.projectId === projectId && s.workItemId === null,
-          ) ?? null,
+          ),
         ),
       ),
     listSessionsByWorkItem: vi
@@ -129,6 +132,10 @@ function setup(stored: SessionRecord[] = [session()]) {
   type Live = ReturnType<typeof liveMock>;
   const agentHost = {
     agentId: 'fake',
+    // No agent runs in these tests: a turn fails as it starts.
+    run: vi.fn<() => never>(() => {
+      throw new Error('No agent runs in these tests.');
+    }),
     // Like the real host, it makes one the first time; a mock in place of
     // what `create` would make.
     liveSession: vi.fn<(id: string, create: () => LiveSession) => Live>(id => {
@@ -163,11 +170,11 @@ afterEach(() => {
 });
 
 describe('getProjectSession', () => {
-  it('gives back the session the project has, idle when nothing runs it', async () => {
-    const {service, sessionRepository} = setup();
+  it("gives back the project's latest chat, idle when nothing runs it", async () => {
+    const {service, sessionRepository} = setup([session('s1'), session('s2')]);
 
     expect(await service.getProjectSession('p1')).toEqual({
-      ...session(),
+      ...session('s2'),
       status: 'idle',
       queued: [],
     });
@@ -208,20 +215,75 @@ describe('getProjectSession', () => {
   });
 });
 
+describe("the project's chats", () => {
+  it("lists them oldest first, with what each is doing, leaving out work items' sessions", async () => {
+    const {service, lives} = setup([
+      session('s1'),
+      session('s2', 'w1'),
+      session('s3'),
+    ]);
+    lives.set('s3', liveMock({status: 'working', queued: []}));
+
+    expect(
+      (await service.listProjectSessions('p1')).map(s => [s.id, s.status]),
+    ).toEqual([
+      ['s1', 'idle'],
+      ['s3', 'working'],
+    ]);
+  });
+
+  it('makes a new chat each time, with the agent the host runs', async () => {
+    const {service, sessionRepository} = setup();
+
+    const made = await service.createProjectSession('p1');
+
+    expect(made).toMatchObject({
+      id: 's-new-2',
+      workItemId: null,
+      columnId: null,
+      status: 'idle',
+    });
+    expect((await service.listProjectSessions('p1')).map(s => s.id)).toEqual([
+      's1',
+      's-new-2',
+    ]);
+    expect(sessionRepository.createSession).toHaveBeenCalledWith({
+      projectId: 'p1',
+      workItemId: null,
+      agent: 'fake',
+    });
+  });
+
+  it('refuses a project that does not exist, and makes nothing', async () => {
+    const {service, sessionRepository} = setup();
+
+    await expect(service.listProjectSessions('nope')).rejects.toStrictEqual(
+      new ProjectNotFoundError('nope'),
+    );
+    await expect(service.createProjectSession('nope')).rejects.toStrictEqual(
+      new ProjectNotFoundError('nope'),
+    );
+    expect(sessionRepository.createSession).not.toHaveBeenCalled();
+  });
+});
+
 describe("work items' sessions", () => {
-  it('makes a new one each time, with the agent the host runs', async () => {
+  it("makes a new one each time, with the agent the host runs: the work item's own, or a column's", async () => {
     const {service, sessionRepository} = setup([]);
 
     const first = await service.createWorkItemSession('p1', 'w1');
-    const second = await service.createWorkItemSession('p1', 'w1');
+    const second = await service.createWorkItemSession('p1', 'w1', 'review');
 
-    expect(first).toMatchObject({id: 's-new-1', workItemId: 'w1'});
-    expect(second.id).toBe('s-new-2');
-    expect(sessionRepository.createSession).toHaveBeenCalledWith({
-      projectId: 'p1',
+    expect(first).toMatchObject({
+      id: 's-new-1',
       workItemId: 'w1',
-      agent: 'fake',
+      columnId: null,
     });
+    expect(second).toMatchObject({id: 's-new-2', columnId: 'review'});
+    expect(sessionRepository.createSession.mock.calls).toEqual([
+      [{projectId: 'p1', workItemId: 'w1', columnId: null, agent: 'fake'}],
+      [{projectId: 'p1', workItemId: 'w1', columnId: 'review', agent: 'fake'}],
+    ]);
   });
 
   it("lists a work item's sessions, oldest first, with what each is doing", async () => {
@@ -345,6 +407,36 @@ describe('send', () => {
     const made = create?.();
     expect(made).toBeInstanceOf(LiveSession);
     expect(made?.sessionId).toBe('s1');
+  });
+});
+
+describe('onStatus', () => {
+  it("tells each listener every session's new status, with its id, until it is stopped", async () => {
+    vi.useRealTimers();
+    const {service, agentHost} = setup([session('s1'), session('s2')]);
+    void service.send('s1', 'hello');
+    void service.send('s2', 'hello');
+    const [one, two] = agentHost.liveSession.mock.calls.map(([, create]) =>
+      create(),
+    );
+    const heard: Array<[string, string]> = [];
+    const later: string[] = [];
+    const stop = service.onStatus((id, {status}) => heard.push([id, status]));
+    service.onStatus(id => later.push(id));
+
+    // Each turn starts, and fails at once: there is no agent.
+    await one?.send('Hi').catch(() => {});
+    await vi.waitFor(() =>
+      expect(heard).toEqual([
+        ['s1', 'working'],
+        ['s1', 'idle'],
+      ]),
+    );
+    stop();
+    await two?.send('Hi').catch(() => {});
+
+    await vi.waitFor(() => expect(later).toEqual(['s1', 's1', 's2', 's2']));
+    expect(heard).toHaveLength(2);
   });
 });
 

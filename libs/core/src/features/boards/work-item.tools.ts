@@ -2,7 +2,10 @@ import {defineTool, type AgentTool} from '@tukod/infra-agent';
 import {z} from 'zod';
 import {describeTask, type TaskTextServices} from '../tasks/task.tools';
 import type {BoardService} from './board.service';
-import type {WorkItemSessionService} from './work-item-session.service';
+import {
+  WAIT_MINUTES,
+  type WorkItemSessionService,
+} from './work-item-session.service';
 
 /** What a work item's tools work through. */
 export interface WorkItemToolServices {
@@ -34,9 +37,14 @@ export function workItemTools(
     defineTool({
       name: 'get_work_item',
       description:
-        'Your work item as it is now: the column it is in, its outcome so far, and its test cases with their marks.',
-      input: z.object({}),
-      run: () => workItemSessionService.describeWorkItem(workItemId),
+        "One of the task's work items as it is now, your own unless you give a number: the column it is in, what its agent is doing, its outcome so far, and its test cases with their marks.",
+      input: z.object({
+        number: number
+          .optional()
+          .describe('The work item, by number. Defaults to yours.'),
+      }),
+      run: ({number: n}) =>
+        workItemSessionService.describeWorkItem(workItemId, n),
     }),
     defineTool({
       name: 'finish_work_item',
@@ -130,19 +138,34 @@ export function workItemTools(
       },
     }),
     defineTool({
-      name: 'read_work_item_events',
+      name: 'get_work_item_events',
       description:
-        "What another of the task's work items has been through, shortly and in order: what its agents were told and said, the tools they used, its checks and its moves.",
+        "What one of the task's work items has been through, whole and in order across all its sessions: what its agents were told and said, the tools they used, its checks and its moves. Events are numbered from 1; give from and to for a part, both included. With neither you get the last 50, and with one, 50 from it.",
+      input: z.object({
+        number: number.describe('The work item, by number. Yours works too.'),
+        from: number.optional().describe('The first event, by number.'),
+        to: number.optional().describe('The last event, by number.'),
+      }),
+      run: async ({number: n, from, to}) => {
+        const {task} = await scope();
+        return workItemSessionService.getWorkItemEvents(task.id, n, {
+          from,
+          to,
+        });
+      },
+    }),
+    defineTool({
+      name: 'wait_for_work_item',
+      description: `Waits until another of the task's work items has its agent idle, with no move waiting; or, given a column, until it is in that column. It gives up after ${WAIT_MINUTES} minutes, and says where the work item is.`,
       input: z.object({
         number: number.describe('The work item, by number.'),
-        last: number
+        column: z
+          .string()
           .optional()
-          .describe('How many of the latest lines. Defaults to 30.'),
+          .describe("A column's name, to wait until the work item is in it."),
       }),
-      run: async ({number: n, last}) => {
-        const {task} = await scope();
-        return workItemSessionService.readWorkItemEvents(task.id, n, last);
-      },
+      run: ({number: n, column}) =>
+        workItemSessionService.waitForWorkItem(workItemId, n, column),
     }),
     defineTool({
       name: 'send_to_work_item',
@@ -155,6 +178,19 @@ export function workItemTools(
       run: async ({number: n, text}) => {
         await workItemSessionService.sendToWorkItem(workItemId, n, text);
         return `Sent: W${n}'s agent hears it once its current turn ends.`;
+      },
+    }),
+    defineTool({
+      name: 'task_merged',
+      description:
+        "Says the task's work is merged. Its worktree is removed once your turn ends, with any changes left in it; its branches stay, with their commits.",
+      input: z.object({}),
+      run: async () => {
+        const path = await workItemSessionService.taskMerged(
+          sessionId,
+          workItemId,
+        );
+        return `The worktree at ${path} is removed once your turn ends.`;
       },
     }),
   ];

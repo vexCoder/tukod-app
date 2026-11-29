@@ -9,6 +9,7 @@ import type {
   WorkItemRecord,
   WorkItemRepository,
 } from '@tukod/infra-db';
+import type {BoardEvents} from '../boards/board-events';
 import {TagNotFoundError} from '../projects/tag.errors';
 import type {WorkflowService} from '../workflows/workflow.service';
 import {GoalNotFoundError} from './goal.errors';
@@ -28,6 +29,7 @@ export interface WorkItemServiceDeps {
   goalRepository: GoalRepository;
   questionRepository: QuestionRepository;
   tagRepository: TagRepository;
+  boardEvents: BoardEvents;
 }
 
 export interface WorkItemInput {
@@ -50,7 +52,8 @@ export type WorkItemEdit = Partial<WorkItemInput>;
  * A task's work items, numbered W1, W2, … in the order they are done. Each one
  * is on its task's board, where it starts in the first column that isn't
  * started; BoardService moves it along the board's transitions. Questions it
- * waits on are links only; they don't hold it back.
+ * waits on are links only; they don't hold it back. Whoever watches the
+ * board hears of each change.
  */
 export class WorkItemService {
   private readonly taskRepository: TaskRepository;
@@ -60,6 +63,7 @@ export class WorkItemService {
   private readonly goalRepository: GoalRepository;
   private readonly questionRepository: QuestionRepository;
   private readonly tagRepository: TagRepository;
+  private readonly boardEvents: BoardEvents;
 
   constructor({
     taskRepository,
@@ -69,6 +73,7 @@ export class WorkItemService {
     goalRepository,
     questionRepository,
     tagRepository,
+    boardEvents,
   }: WorkItemServiceDeps) {
     this.taskRepository = taskRepository;
     this.workItemRepository = workItemRepository;
@@ -77,6 +82,7 @@ export class WorkItemService {
     this.goalRepository = goalRepository;
     this.questionRepository = questionRepository;
     this.tagRepository = tagRepository;
+    this.boardEvents = boardEvents;
   }
 
   /** By number. */
@@ -99,7 +105,7 @@ export class WorkItemService {
     const first =
       columns.find(column => column.category === 'unstarted') ?? columns[0];
     const links = await this.links(task, input);
-    return this.workItemRepository.createWorkItem({
+    const item = await this.workItemRepository.createWorkItem({
       taskId,
       title,
       description: input.description?.trim() ?? '',
@@ -109,6 +115,8 @@ export class WorkItemService {
       questionIds: links.questionIds ?? [],
       tagIds: links.tagIds ?? [],
     });
+    this.boardEvents.changed(taskId);
+    return item;
   }
 
   async updateWorkItem(
@@ -126,6 +134,7 @@ export class WorkItemService {
       ...(await this.links(task, edit)),
     };
     await this.workItemRepository.updateWorkItem(item.id, changes);
+    this.boardEvents.changed(taskId);
   }
 
   /** Approving it again keeps when it was first approved. */
@@ -135,16 +144,19 @@ export class WorkItemService {
     await this.workItemRepository.updateWorkItem(item.id, {
       approvedAt: new Date(),
     });
+    this.boardEvents.changed(taskId);
   }
 
   async unapproveWorkItem(taskId: string, number: number): Promise<void> {
     const item = await this.item(taskId, number);
     await this.workItemRepository.updateWorkItem(item.id, {approvedAt: null});
+    this.boardEvents.changed(taskId);
   }
 
   async removeWorkItem(taskId: string, number: number): Promise<void> {
     const item = await this.item(taskId, number);
     await this.workItemRepository.deleteWorkItem(item.id);
+    this.boardEvents.changed(taskId);
   }
 
   private async task(taskId: string): Promise<TaskRecord> {

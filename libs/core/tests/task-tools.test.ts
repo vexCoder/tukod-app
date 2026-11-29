@@ -1,8 +1,11 @@
+import {existsSync} from 'node:fs';
+import {join} from 'node:path';
 import type {AgentTool} from '@tukod/infra-agent';
 import {openDatabase, type Database} from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
 import {
   MilestoneNotFoundError,
+  NoWorktreeError,
   QuestionNotFoundError,
   TagNotFoundError,
   TaskNotFoundError,
@@ -11,12 +14,15 @@ import {
   WorkflowNotFoundError,
   WorkItemNotFoundError,
 } from '../src/index';
+import {git, makeRepo, type TestRepo} from './repo';
 import {servicesFor} from './services';
 
 let db: Database;
 let services: ReturnType<typeof servicesFor>;
 let projectId: string;
 let tools: AgentTool[];
+let repo: TestRepo;
+let other: TestRepo | null = null;
 
 /** Runs a task tool the way the agent would, input checked first. */
 function call(name: string, input: Record<string, unknown>): Promise<unknown> {
@@ -33,12 +39,13 @@ async function taskOf(key: string) {
 }
 
 beforeEach(async () => {
+  repo = makeRepo('tukod-task-tools-');
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
-  services = servicesFor(db);
+  services = servicesFor(db, {worktreeRoot: repo.worktreeRoot});
   ({id: projectId} = await db.projects.createProject({
     name: 'tukod',
     key: 'TUK',
-    path: 'W:\\work\\tukod',
+    path: repo.repo,
     baseBranch: 'dev',
   }));
   tools = taskTools(services, projectId);
@@ -46,6 +53,9 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await db.close();
+  repo.remove();
+  other?.remove();
+  other = null;
 });
 
 describe("a project's task tools", () => {
@@ -55,6 +65,7 @@ describe("a project's task tools", () => {
       'get_task',
       'create_task',
       'update_task',
+      'task_merged',
       'ask_question',
       'remove_question',
       'add_milestone',
@@ -155,6 +166,7 @@ describe("a project's task tools", () => {
         '# Task TUK-1: Sessions',
         'Type: feat',
         'Status: planning',
+        `Worktree: ${join(repo.worktreeRoot, 'TUK', 'TUK-1')}`,
         'Goal: Talk to the agent',
         'Scope: No UI',
         '',
@@ -194,6 +206,7 @@ describe("a project's task tools", () => {
         '# Task TUK-1: Empty',
         'Type: feat',
         'Status: planning',
+        `Worktree: ${join(repo.worktreeRoot, 'TUK', 'TUK-1')}`,
         'Goal: Not set.',
         'Scope: Not set.',
         '',
@@ -380,14 +393,36 @@ describe("a project's task tools", () => {
     ).toEqual([]);
   });
 
+  it('say a task is merged, removing its worktree and keeping its branches', async () => {
+    await call('create_task', {type: 'feat', title: 'Sessions'});
+    const path = join(repo.worktreeRoot, 'TUK', 'TUK-1');
+    git(path, 'checkout', '--quiet', '-b', 'feat/0001-sessions');
+
+    expect(await call('task_merged', {task: 'TUK-1'})).toBe(
+      `Removed TUK-1's worktree at ${path}.`,
+    );
+
+    expect(existsSync(path)).toBe(false);
+    expect(git(repo.repo, 'branch', '--list', 'feat/0001-sessions')).toContain(
+      'feat/0001-sessions',
+    );
+    expect(await call('get_task', {task: 'TUK-1'})).toContain(
+      'Worktree: none: it was removed once the task was merged.',
+    );
+    await expect(call('task_merged', {task: 'TUK-1'})).rejects.toStrictEqual(
+      new NoWorktreeError('TUK-1'),
+    );
+  });
+
   it("only ever touch their own project's tasks", async () => {
-    const other = await db.projects.createProject({
+    other = makeRepo('tukod-other-');
+    const project = await db.projects.createProject({
       name: 'other',
       key: 'OTH',
-      path: 'W:\\work\\other',
+      path: other.repo,
       baseBranch: 'dev',
     });
-    const theirs = await services.taskService.createTask(other.id, {
+    const theirs = await services.taskService.createTask(project.id, {
       type: 'feat',
       title: 'Theirs',
     });
@@ -396,6 +431,7 @@ describe("a project's task tools", () => {
       for (const [name, input] of [
         ['get_task', {}],
         ['update_task', {title: 'Mine now'}],
+        ['task_merged', {}],
         ['ask_question', {text: 'x'}],
         ['add_milestone', {title: 'x'}],
         ['add_goal', {text: 'x'}],
@@ -409,9 +445,10 @@ describe("a project's task tools", () => {
       }
     }
     expect(await call('list_tasks', {})).toBe('None yet.');
-    expect((await services.taskService.getTask(theirs.id))?.title).toBe(
-      'Theirs',
-    );
+    expect(await services.taskService.getTask(theirs.id)).toMatchObject({
+      title: 'Theirs',
+      worktreePath: join(repo.worktreeRoot, 'OTH', 'OTH-1'),
+    });
     expect(await services.questionService.listQuestions(theirs.id)).toEqual([]);
   });
 });

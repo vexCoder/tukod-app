@@ -13,7 +13,11 @@ import type {
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {ProjectNotFoundError} from '../projects/project.errors';
 import type {AgentHost, AgentRun} from './agent-host';
-import {LiveSession, type SessionUpdate} from './live-session';
+import {
+  LiveSession,
+  type SessionUpdate,
+  type StatusUpdate,
+} from './live-session';
 import {
   AgentExitedError,
   PermissionRequestNotFoundError,
@@ -39,6 +43,7 @@ const session = (
   id,
   projectId: 'p1',
   workItemId: null,
+  columnId: null,
   agent: 'fake',
   agentSessionId,
   createdAt: new Date(0),
@@ -136,16 +141,27 @@ function setup(
       ),
   };
   const {host, run} = hostFor(agent, start);
+  const statuses: StatusUpdate[] = [];
   // LiveSession only uses these methods, so only those are mocked.
   const live = new LiveSession('s1', {
     agentHost: host,
     sessionScopes,
     sessionRepository: sessionRepository as unknown as SessionRepository,
     sessionEventRepository,
+    onStatus: status => statuses.push(status),
   });
   /** The types of the saved events, in order. */
   const log = () => events.map(e => e.type);
-  return {live, run, sessionRepository, sessionScopes, events, agent, log};
+  return {
+    live,
+    run,
+    sessionRepository,
+    sessionScopes,
+    events,
+    agent,
+    log,
+    statuses,
+  };
 }
 
 /** Everything a watcher hears, short enough to compare. */
@@ -581,6 +597,31 @@ describe('watch', () => {
         'status working [two]',
         'status working []',
         'status idle []',
+      ]),
+    );
+  });
+
+  it('tells onStatus each new status once', async () => {
+    const {live, agent, statuses} = setup([session()], {
+      sessionOptions: askThePerson,
+    });
+    const {heard} = hear(live);
+    const first = live.send('ask edit');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    const second = live.send('two');
+    await vi.waitFor(() => expect(heard).toContain('status waiting [two]'));
+
+    live.answerPermission('call-1', 'allow');
+    await Promise.all([first, second]);
+
+    await vi.waitFor(() =>
+      expect(statuses).toEqual([
+        {status: 'working', queued: []},
+        {status: 'waiting', queued: []},
+        {status: 'waiting', queued: ['two']},
+        {status: 'working', queued: ['two']},
+        {status: 'working', queued: []},
+        {status: 'idle', queued: []},
       ]),
     );
   });

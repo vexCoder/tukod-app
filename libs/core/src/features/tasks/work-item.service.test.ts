@@ -15,6 +15,7 @@ import type {
   WorkItemRepository,
 } from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
+import type {BoardEvents} from '../boards/board-events';
 import {TagNotFoundError} from '../projects/tag.errors';
 import type {WorkflowService} from '../workflows/workflow.service';
 import {GoalNotFoundError} from './goal.errors';
@@ -39,6 +40,7 @@ const task: TaskRecord = {
   scope: '',
   type: 'feat',
   cancelledAt: null,
+  worktreePath: '/wt/TUK-1',
   ...stamped,
 };
 
@@ -57,7 +59,7 @@ const column = (
   category,
   prompt: '',
   canEdit: false,
-  freshSession: false,
+  session: 'item',
   onEnter: [],
   onLeave: [],
   ...stamped,
@@ -105,7 +107,8 @@ const tags: TagRecord[] = [
 
 /**
  * Mocks that answer the way the real ones do: `t1` is the only task, on a
- * board of `board`, with M1, G1, G2, Q1 (unanswered) and Q2.
+ * board of `board`, with M1, G1, G2, Q1 (unanswered) and Q2. Board events
+ * are only noted.
  */
 function setup(board: ColumnRecord[] = columns) {
   let items: WorkItemRecord[] = [];
@@ -129,9 +132,8 @@ function setup(board: ColumnRecord[] = columns) {
           ...input,
           number: items.length + 1,
           approvedAt: null,
-          branch: null,
-          worktreePath: null,
           outcome: null,
+          pendingTransitionId: null,
           ...stamped,
         };
         items.push(created);
@@ -192,6 +194,7 @@ function setup(board: ColumnRecord[] = columns) {
         Promise.resolve(tags.find(t => t.id === id) ?? null),
       ),
   };
+  const boardEvents = {changed: vi.fn<BoardEvents['changed']>()};
   // WorkItemService only uses these methods, so only those are mocked.
   const service = new WorkItemService({
     taskRepository: taskRepository as unknown as TaskRepository,
@@ -201,8 +204,15 @@ function setup(board: ColumnRecord[] = columns) {
     goalRepository: goalRepository as unknown as GoalRepository,
     questionRepository: questionRepository as unknown as QuestionRepository,
     tagRepository: tagRepository as unknown as TagRepository,
+    boardEvents: boardEvents as unknown as BoardEvents,
   });
-  return {service, workItemRepository, workflowService, items: () => items};
+  return {
+    service,
+    workItemRepository,
+    workflowService,
+    boardEvents,
+    items: () => items,
+  };
 }
 
 beforeEach(() => {
@@ -305,6 +315,54 @@ describe('addWorkItem', () => {
       new TagNotFoundError('theirs'),
     );
     expect(workItemRepository.createWorkItem).not.toHaveBeenCalled();
+  });
+});
+
+describe("the task's board", () => {
+  it('hears of each work item added, changed, approved, unapproved or removed, after it is saved', async () => {
+    const {service, boardEvents, workItemRepository} = setup();
+    const told = () => boardEvents.changed.mock.calls.length;
+
+    await service.addWorkItem('t1', {title: 'Schema'});
+    expect(boardEvents.changed.mock.calls).toEqual([['t1']]);
+    expect(
+      (workItemRepository.createWorkItem.mock.invocationCallOrder[0] ?? 0) <
+        (boardEvents.changed.mock.invocationCallOrder[0] ?? 0),
+    ).toBe(true);
+    await service.updateWorkItem('t1', 1, {title: 'Tables'});
+    expect(told()).toBe(2);
+    await service.approveWorkItem('t1', 1);
+    expect(told()).toBe(3);
+    await service.unapproveWorkItem('t1', 1);
+    expect(told()).toBe(4);
+    await service.removeWorkItem('t1', 1);
+    expect(boardEvents.changed.mock.calls).toEqual([
+      ['t1'],
+      ['t1'],
+      ['t1'],
+      ['t1'],
+      ['t1'],
+    ]);
+  });
+
+  it('hears nothing of what is refused, or of an approval kept', async () => {
+    const {service, boardEvents} = setup();
+    await service.addWorkItem('t1', {title: 'Schema'});
+    await service.approveWorkItem('t1', 1);
+    boardEvents.changed.mockClear();
+
+    await service.approveWorkItem('t1', 1);
+    await expect(service.addWorkItem('t1', {title: ' '})).rejects.toStrictEqual(
+      new BlankWorkItemTitleError(),
+    );
+    await expect(
+      service.updateWorkItem('t1', 9, {title: 'x'}),
+    ).rejects.toStrictEqual(new WorkItemNotFoundError(9));
+    await expect(service.removeWorkItem('t1', 9)).rejects.toStrictEqual(
+      new WorkItemNotFoundError(9),
+    );
+
+    expect(boardEvents.changed).not.toHaveBeenCalled();
   });
 });
 

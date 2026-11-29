@@ -8,7 +8,12 @@ import type {
   WorkItemRepository,
 } from '@tukod/infra-db';
 import {describe, expect, it, vi} from 'vite-plus/test';
-import type {SessionService, SessionState} from '../sessions/session.service';
+import type {
+  SessionService,
+  SessionState,
+  StatusListener,
+} from '../sessions/session.service';
+import {TaskNotFoundError} from '../tasks/task.errors';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
 import {
   NoBoardError,
@@ -16,6 +21,7 @@ import {
 } from '../workflows/workflow.errors';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import type {ActionResult, ActionService, CheckRun} from './action.service';
+import type {BoardEvents} from './board-events';
 import {
   BlankCommentError,
   FormRequiredError,
@@ -24,7 +30,7 @@ import {
   NotInColumnError,
   NotManualTransitionError,
 } from './board.errors';
-import {BoardService} from './board.service';
+import {BoardService, type BoardWorkItem} from './board.service';
 import type {Locks} from './locks';
 
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
@@ -43,7 +49,7 @@ const column = (
   category: 'started',
   prompt: '',
   canEdit: false,
-  freshSession: false,
+  session: 'item',
   onEnter: [],
   onLeave: [],
   ...stamped,
@@ -70,12 +76,15 @@ const way = (
   ...changes,
 });
 
-/** Todo, Doing (an agent's), Review (a fresh agent's) and Done. */
+/**
+ * Todo, Doing (an agent's, in the work item's own session), Review (an
+ * agent's, in a session the column keeps) and Done.
+ */
 const defaultBoard = (): Pick<Workflow, 'columns' | 'transitions'> => ({
   columns: [
     column('todo', {category: 'unstarted'}),
     column('doing', {kind: 'agent', prompt: 'Build it.', canEdit: true}),
-    column('review', {kind: 'agent', prompt: 'Review it.', freshSession: true}),
+    column('review', {kind: 'agent', prompt: 'Review it.', session: 'column'}),
     column('done', {category: 'done'}),
   ],
   transitions: [
@@ -83,7 +92,7 @@ const defaultBoard = (): Pick<Workflow, 'columns' | 'transitions'> => ({
     way('finish', 'doing', 'review', {
       trigger: 'agent_finished',
       before: [{type: 'run_check', command: null}],
-      after: [{type: 'remove_worktree'}],
+      after: [{type: 'approve'}],
     }),
     way('approve', 'review', 'done'),
     way('back', 'review', 'doing', {
@@ -102,10 +111,15 @@ const task: TaskRecord = {
   scope: '',
   type: 'feat',
   cancelledAt: null,
+  worktreePath: '/wt/TUK-12',
   ...stamped,
 };
 
-const item = (number: number, columnId: string | null): WorkItemRecord => ({
+const item = (
+  number: number,
+  columnId: string | null,
+  changes: Partial<WorkItemRecord> = {},
+): WorkItemRecord => ({
   id: `w${number}`,
   taskId: 't1',
   number,
@@ -117,35 +131,43 @@ const item = (number: number, columnId: string | null): WorkItemRecord => ({
   questionIds: [],
   tagIds: [],
   approvedAt: null,
-  branch: null,
-  worktreePath: null,
   outcome: null,
+  pendingTransitionId: null,
   ...stamped,
+  ...changes,
 });
 
 const check = (exitCode: number): CheckRun => ({
   command: 'vp test',
-  folder: '/wt/W1',
+  folder: '/wt/TUK-12',
   exitCode,
   timedOut: false,
   output: exitCode === 0 ? 'all passed' : '1 failed',
 });
 
-const session = (id: string, workItemId: string | null): SessionState => ({
+const session = (
+  id: string,
+  workItemId: string | null,
+  columnId: string | null = null,
+  changes: Partial<SessionState> = {},
+): SessionState => ({
   id,
   projectId: 'p1',
   workItemId,
+  columnId,
   agent: 'fake',
   agentSessionId: null,
   status: 'idle',
   queued: [],
   ...stamped,
+  ...changes,
 });
 
 /**
  * Mocks that answer the way the real ones do: task t1 has `items` on `board`,
  * `results` says how each kind of action goes (well, unless it says), and the
- * work items have `sessions`. The locks run work as it comes.
+ * work items have `sessions`. The locks run work as it comes. Board events
+ * and status changes reach whoever watches, the way the real ones do.
  */
 function setup({
   board = defaultBoard(),
@@ -180,6 +202,16 @@ function setup({
           saved.find(i => i.taskId === taskId && i.number === number) ?? null,
         ),
       ),
+    listWorkItemsByTask: vi
+      .fn<WorkItemRepository['listWorkItemsByTask']>()
+      .mockImplementation(taskId =>
+        Promise.resolve(saved.filter(i => i.taskId === taskId)),
+      ),
+    listWorkItemsWithPendingMoves: vi
+      .fn<WorkItemRepository['listWorkItemsWithPendingMoves']>()
+      .mockImplementation(() =>
+        Promise.resolve(saved.filter(i => i.pendingTransitionId !== null)),
+      ),
     updateWorkItem: vi
       .fn<WorkItemRepository['updateWorkItem']>()
       .mockImplementation((id, changes) => {
@@ -198,6 +230,11 @@ function setup({
           : null,
       ),
     ),
+    listBoardColumns: vi
+      .fn<WorkflowService['listBoardColumns']>()
+      .mockImplementation(taskId =>
+        Promise.resolve(taskId === 't1' && board ? board.columns : []),
+      ),
   };
   const actionService = {
     run: vi
@@ -215,6 +252,7 @@ function setup({
       ),
   };
   let endTurn!: () => void;
+  const statusListeners = new Set<StatusListener>();
   const sessionService = {
     getSession: vi.fn<SessionService['getSession']>().mockImplementation(id => {
       const found = made.find(s => s.id === id);
@@ -227,8 +265,8 @@ function setup({
       ),
     createWorkItemSession: vi
       .fn<SessionService['createWorkItemSession']>()
-      .mockImplementation((_, workItemId) => {
-        const created = session(`s${made.length + 1}`, workItemId);
+      .mockImplementation((_, workItemId, columnId = null) => {
+        const created = session(`s${made.length + 1}`, workItemId, columnId);
         made.push(created);
         return Promise.resolve(created);
       }),
@@ -258,6 +296,24 @@ function setup({
           endTurn = resolve;
         }),
     ),
+    onStatus: vi
+      .fn<SessionService['onStatus']>()
+      .mockImplementation(listener => {
+        statusListeners.add(listener);
+        return () => statusListeners.delete(listener);
+      }),
+  };
+  const boardWatchers = new Map<string, Set<() => void>>();
+  const boardEvents = {
+    changed: vi.fn<BoardEvents['changed']>().mockImplementation(taskId => {
+      for (const watcher of boardWatchers.get(taskId) ?? []) watcher();
+    }),
+    watch: vi.fn<BoardEvents['watch']>().mockImplementation((taskId, w) => {
+      const watchers = boardWatchers.get(taskId) ?? new Set();
+      watchers.add(w);
+      boardWatchers.set(taskId, watchers);
+      return () => watchers.delete(w);
+    }),
   };
   const locks = {
     run: vi
@@ -272,18 +328,29 @@ function setup({
     actionService: actionService as unknown as ActionService,
     sessionService: sessionService as unknown as SessionService,
     locks: locks as unknown as Locks,
+    boardEvents: boardEvents as unknown as BoardEvents,
   });
   return {
     service,
     actionService,
     sessionService,
     workItemRepository,
+    boardEvents,
     locks,
     log,
     sent,
+    saved: (number: number) => saved.find(i => i.number === number),
     columnOf: (number: number) =>
       saved.find(i => i.number === number)?.columnId,
     endTurn: () => endTurn(),
+    /** A session's status changes, the way a live session tells it. */
+    statusChanged: (sessionId: string) => {
+      for (const listener of statusListeners) {
+        listener(sessionId, {status: 'working', queued: []});
+      }
+    },
+    statusListeners,
+    boardWatchers,
   };
 }
 
@@ -294,23 +361,30 @@ const ran = (actionService: ReturnType<typeof setup>['actionService']) =>
 describe('moveWorkItem', () => {
   it("runs the checks and the column's leaving actions, moves, then runs the transition's and the new column's", async () => {
     const board = defaultBoard();
-    board.columns[0] = column('todo', {onLeave: [{type: 'remove_worktree'}]});
+    board.columns[0] = column('todo', {
+      onLeave: [{type: 'test_cases_passed'}],
+    });
     board.columns[1] = column('doing', {onEnter: [{type: 'approve'}]});
     board.transitions[0] = way('start', 'todo', 'doing', {
       before: [{type: 'run_check', command: 'a'}],
-      after: [{type: 'create_worktree', name: 'b', from: 'dev'}],
+      after: [{type: 'questions_answered'}],
     });
-    const {service, actionService, workItemRepository, log, locks} = setup({
-      board,
-    });
+    const {
+      service,
+      actionService,
+      workItemRepository,
+      boardEvents,
+      log,
+      locks,
+    } = setup({board});
 
     const result = await service.moveWorkItem('t1', 1, 'start');
 
     expect(result).toEqual({moved: true, columnId: 'doing', failure: null});
     expect(ran(actionService)).toEqual([
       'run_check',
-      'remove_worktree',
-      'create_worktree',
+      'test_cases_passed',
+      'questions_answered',
       'approve',
     ]);
     const order = (n: number) =>
@@ -319,9 +393,10 @@ describe('moveWorkItem', () => {
     expect(order(1) < (moved ?? 0) && (moved ?? 0) < order(2)).toBe(true);
     expect(workItemRepository.updateWorkItem).toHaveBeenCalledWith('w1', {
       columnId: 'doing',
+      pendingTransitionId: null,
     });
     expect(actionService.run).toHaveBeenCalledWith(
-      {type: 'remove_worktree'},
+      {type: 'test_cases_passed'},
       'w1',
     );
     expect(log).toEqual([
@@ -331,26 +406,22 @@ describe('moveWorkItem', () => {
         {transition: 'Start', from: 'Todo', to: 'Doing', by: 'person'},
       ],
     ]);
+    expect(boardEvents.changed).toHaveBeenCalledWith('t1');
     expect(locks.run).toHaveBeenCalledWith('w1', expect.any(Function));
   });
 
   it('stays when a check fails, says why, and runs nothing after it', async () => {
     const board = defaultBoard();
     board.transitions[0] = way('start', 'todo', 'doing', {
-      before: [
-        {type: 'run_check', command: 'a'},
-        {type: 'create_worktree', name: 'b', from: 'dev'},
-      ],
+      before: [{type: 'run_check', command: 'a'}, {type: 'approve'}],
     });
     const failed: ActionResult = {
       ok: false,
       message: '`a` failed, with exit code 1.',
       check: check(1),
     };
-    const {service, actionService, workItemRepository, log, sent} = setup({
-      board,
-      results: {run_check: failed},
-    });
+    const {service, actionService, workItemRepository, boardEvents, log, sent} =
+      setup({board, results: {run_check: failed}});
 
     const result = await service.moveWorkItem('t1', 1, 'start');
 
@@ -365,6 +436,7 @@ describe('moveWorkItem', () => {
     });
     expect(ran(actionService)).toEqual(['run_check']);
     expect(workItemRepository.updateWorkItem).not.toHaveBeenCalled();
+    expect(boardEvents.changed).not.toHaveBeenCalled();
     expect(log).toEqual([
       ['s1', 'check_ran', check(1)],
       [
@@ -388,11 +460,11 @@ describe('moveWorkItem', () => {
       onEnter: [{type: 'approve'}],
     });
     board.transitions[0] = way('start', 'todo', 'doing', {
-      after: [{type: 'create_worktree', name: 'b', from: 'dev'}],
+      after: [{type: 'questions_answered'}],
     });
     const {service, actionService, log, sent, columnOf} = setup({
       board,
-      results: {create_worktree: {ok: false, message: 'No repo.'}},
+      results: {questions_answered: {ok: false, message: 'Not answered.'}},
     });
 
     const result = await service.moveWorkItem('t1', 1, 'start');
@@ -400,19 +472,23 @@ describe('moveWorkItem', () => {
     expect(result).toEqual({
       moved: true,
       columnId: 'doing',
-      failure: {action: 'create_worktree', message: 'No repo.'},
+      failure: {action: 'questions_answered', message: 'Not answered.'},
     });
     expect(columnOf(1)).toBe('doing');
-    expect(ran(actionService)).toEqual(['create_worktree']);
+    expect(ran(actionService)).toEqual(['questions_answered']);
     expect(log.at(-1)).toEqual([
       's1',
       'action_failed',
-      {transition: 'Start', action: 'create_worktree', message: 'No repo.'},
+      {
+        transition: 'Start',
+        action: 'questions_answered',
+        message: 'Not answered.',
+      },
     ]);
     expect(sent).toEqual([]);
   });
 
-  it("prompts an agent column's agent in the work item's first session, after the prompts sent on the way in", async () => {
+  it("prompts the agent of a column that works in the work item's own session there, after the prompts sent on the way in", async () => {
     const board = defaultBoard();
     board.columns[1] = column('doing', {
       kind: 'agent',
@@ -421,43 +497,91 @@ describe('moveWorkItem', () => {
     });
     const {service, sessionService, sent} = setup({
       board,
-      sessions: [session('s1', 'w1'), session('s2', 'w1')],
+      sessions: [session('s1', 'w1', 'review'), session('s2', 'w1')],
     });
 
     await service.moveWorkItem('t1', 1, 'start');
 
     expect(sent).toEqual([
-      ['s1', 'Read the README for TUK-12.', {whenBusy: 'queue'}],
-      ['s1', 'W1 has come into "Doing".\n\nBuild it.', {whenBusy: 'queue'}],
+      ['s2', 'Read the README for TUK-12.', {whenBusy: 'queue'}],
+      ['s2', 'W1 has come into "Doing".\n\nBuild it.', {whenBusy: 'queue'}],
     ]);
     expect(sessionService.createWorkItemSession).not.toHaveBeenCalled();
   });
 
-  it('gives a column that wants one a fresh session, and makes the first one when there is none', async () => {
+  it('keeps a session for a column that says so, made the first time the work item comes in, and the work item its own', async () => {
     const {service, sessionService, sent, log} = setup({
       items: [item(1, 'review')],
       board: {
         ...defaultBoard(),
         transitions: [
           way('again', 'review', 'doing'),
-          way('fresh', 'doing', 'review'),
+          way('back', 'doing', 'review'),
         ],
       },
     });
 
-    await service.moveWorkItem('t1', 1, 'again');
-    await service.moveWorkItem('t1', 1, 'fresh');
+    for (const move of ['again', 'back', 'again', 'back']) {
+      await service.moveWorkItem('t1', 1, move);
+    }
 
     expect(sessionService.createWorkItemSession.mock.calls).toEqual([
-      ['p1', 'w1'],
-      ['p1', 'w1'],
+      ['p1', 'w1', null],
+      ['p1', 'w1', 'review'],
     ]);
     expect(sent.map(([id, text]) => [id, text])).toEqual([
       ['s1', 'W1 has come into "Doing".\n\nBuild it.'],
       ['s2', 'W1 has come into "Review".\n\nReview it.'],
+      ['s1', 'W1 has come into "Doing".\n\nBuild it.'],
+      ['s2', 'W1 has come into "Review".\n\nReview it.'],
     ]);
-    // The story stays in the first session.
-    expect(log.map(([id]) => id)).toEqual(['s1', 's1']);
+    // The story stays in the work item's own session.
+    expect(log.map(([id]) => id)).toEqual(['s1', 's1', 's1', 's1']);
+  });
+
+  it('gives a column that says so a new session each time the work item comes in', async () => {
+    const board = defaultBoard();
+    board.columns[2] = column('review', {
+      kind: 'agent',
+      prompt: 'Review it.',
+      session: 'each_time',
+    });
+    board.transitions = [
+      way('again', 'review', 'doing'),
+      way('back', 'doing', 'review'),
+    ];
+    const {service, sessionService, sent} = setup({
+      items: [item(1, 'doing')],
+      board,
+      sessions: [session('s1', 'w1')],
+    });
+
+    for (const move of ['back', 'again', 'back']) {
+      await service.moveWorkItem('t1', 1, move);
+    }
+
+    expect(sessionService.createWorkItemSession.mock.calls).toEqual([
+      ['p1', 'w1', 'review'],
+      ['p1', 'w1', 'review'],
+    ]);
+    expect(sent.map(([id]) => id)).toEqual(['s2', 's1', 's3']);
+  });
+
+  it("sends a prompt on the way into a column the person works to the work item's own session", async () => {
+    const board = defaultBoard();
+    board.columns[3] = column('done', {
+      category: 'done',
+      onEnter: [{type: 'send_prompt', text: 'Approved.'}],
+    });
+    const {service, sent} = setup({
+      board,
+      items: [item(1, 'review')],
+      sessions: [session('s1', 'w1'), session('s2', 'w1', 'review')],
+    });
+
+    await service.moveWorkItem('t1', 1, 'approve');
+
+    expect(sent).toEqual([['s1', 'Approved.', {whenBusy: 'queue'}]]);
   });
 
   it("fails when a prompt's fill-in can't be filled, and sends nothing", async () => {
@@ -717,31 +841,34 @@ describe('startWorkItems', () => {
 
 describe('finishWorkItem', () => {
   it('saves the outcome and logs it; with no agent_finished way out, it stays', async () => {
-    const {service, workItemRepository, log, sessionService} = setup({
-      items: [item(1, 'review')],
-      sessions: [session('s1', 'w1'), session('s2', 'w1')],
-    });
+    const {service, workItemRepository, boardEvents, log, sessionService} =
+      setup({
+        items: [item(1, 'review')],
+        sessions: [session('s1', 'w1'), session('s2', 'w1', 'review')],
+      });
 
     expect(await service.finishWorkItem('s2', ' Looks right ')).toEqual({
       next: null,
       failure: null,
       checks: [],
     });
-    expect(workItemRepository.updateWorkItem).toHaveBeenCalledWith('w1', {
-      outcome: 'Looks right',
-    });
+    expect(workItemRepository.updateWorkItem.mock.calls).toEqual([
+      ['w1', {outcome: 'Looks right'}],
+    ]);
     expect(log).toEqual([['s2', 'finished', {outcome: 'Looks right'}]]);
+    expect(boardEvents.changed).toHaveBeenCalledWith('t1');
     expect(sessionService.afterTurn).not.toHaveBeenCalled();
   });
 
-  it('runs the checks now, and moves once the turn is over, without checking again', async () => {
+  it('runs the checks now, saves that it waits to move, and moves once the turn is over, without checking again', async () => {
     const passed: ActionResult = {ok: true, note: null, check: check(0)};
-    const {service, actionService, sessionService, columnOf, endTurn, log} =
-      setup({
+    const {service, actionService, sessionService, saved, endTurn, log} = setup(
+      {
         items: [item(1, 'doing')],
         sessions: [session('s1', 'w1')],
         results: {run_check: passed},
-      });
+      },
+    );
 
     expect(await service.finishWorkItem('s1', 'Done')).toEqual({
       next: 'Review',
@@ -749,13 +876,19 @@ describe('finishWorkItem', () => {
       checks: [check(0)],
     });
     expect(sessionService.afterTurn).toHaveBeenCalledWith('s1');
-    expect(columnOf(1)).toBe('doing');
+    expect(saved(1)).toMatchObject({
+      columnId: 'doing',
+      pendingTransitionId: 'finish',
+    });
     endTurn();
 
-    await vi.waitFor(() => expect(columnOf(1)).toBe('review'));
     await vi.waitFor(() =>
-      expect(ran(actionService)).toEqual(['run_check', 'remove_worktree']),
+      expect(saved(1)).toMatchObject({
+        columnId: 'review',
+        pendingTransitionId: null,
+      }),
     );
+    expect(ran(actionService)).toEqual(['run_check', 'approve']);
     expect(log.map(([, type]) => type)).toEqual([
       'finished',
       'check_ran',
@@ -769,14 +902,33 @@ describe('finishWorkItem', () => {
     });
   });
 
-  it("gives a failing check as the result, and doesn't move", async () => {
+  it('moves once however often the agent finishes in one turn', async () => {
+    const {service, sessionService, log, columnOf, endTurn} = setup({
+      items: [item(1, 'doing')],
+      sessions: [session('s1', 'w1')],
+    });
+
+    await service.finishWorkItem('s1', 'Done');
+    expect(await service.finishWorkItem('s1', 'Done, really')).toEqual({
+      next: 'Review',
+      failure: null,
+      checks: [],
+    });
+    expect(sessionService.afterTurn).toHaveBeenCalledTimes(1);
+    endTurn();
+
+    await vi.waitFor(() => expect(columnOf(1)).toBe('review'));
+    expect(log.filter(([, type]) => type === 'moved')).toHaveLength(1);
+  });
+
+  it("gives a failing check as the result, doesn't move, and drops a move it was waiting to make", async () => {
     const failed: ActionResult = {
       ok: false,
       message: 'It failed.',
       check: check(1),
     };
-    const {service, sessionService, columnOf} = setup({
-      items: [item(1, 'doing')],
+    const {service, sessionService, saved} = setup({
+      items: [item(1, 'doing', {pendingTransitionId: 'finish'})],
       sessions: [session('s1', 'w1')],
       results: {run_check: failed},
     });
@@ -787,7 +939,60 @@ describe('finishWorkItem', () => {
       checks: [check(1)],
     });
     expect(sessionService.afterTurn).not.toHaveBeenCalled();
-    expect(columnOf(1)).toBe('doing');
+    expect(saved(1)).toMatchObject({
+      columnId: 'doing',
+      pendingTransitionId: null,
+    });
+  });
+
+  it("doesn't move it once the turn is over if the person moved it in the meantime", async () => {
+    const board = defaultBoard();
+    board.transitions.push(way('hold', 'doing', 'todo'));
+    const {service, log, saved, endTurn, locks} = setup({
+      board,
+      items: [item(1, 'doing')],
+      sessions: [session('s1', 'w1')],
+    });
+
+    await service.finishWorkItem('s1', 'Done');
+    await service.moveWorkItem('t1', 1, 'hold');
+    expect(saved(1)?.pendingTransitionId).toBeNull();
+    endTurn();
+    // Finishing, the person's move, then the move that waited.
+    await vi.waitFor(() => expect(locks.run).toHaveBeenCalledTimes(3));
+    await locks.run.mock.results[2]?.value;
+
+    expect(saved(1)?.columnId).toBe('todo');
+    expect(log.map(([, type]) => type)).toEqual(['finished', 'moved']);
+  });
+
+  it('stays, and waits no more, when its column refuses to let it go once the turn is over', async () => {
+    const board = defaultBoard();
+    board.columns[1] = column('doing', {
+      kind: 'agent',
+      onLeave: [{type: 'questions_answered'}],
+    });
+    const {service, saved, log, endTurn} = setup({
+      board,
+      items: [item(1, 'doing')],
+      sessions: [session('s1', 'w1')],
+      results: {questions_answered: {ok: false, message: 'Q1 is open.'}},
+    });
+
+    await service.finishWorkItem('s1', 'Done');
+    endTurn();
+
+    await vi.waitFor(() => expect(saved(1)?.pendingTransitionId).toBeNull());
+    expect(saved(1)?.columnId).toBe('doing');
+    expect(log.at(-1)).toEqual([
+      's1',
+      'move_refused',
+      {
+        transition: 'Finish',
+        action: 'questions_answered',
+        message: 'Q1 is open.',
+      },
+    ]);
   });
 
   it("refuses a session that isn't a work item's", async () => {
@@ -799,14 +1004,89 @@ describe('finishWorkItem', () => {
   });
 });
 
-describe('commentOnWorkItem', () => {
-  it('sends it to the latest session, stopping the turn it is on', async () => {
-    const {service, sent} = setup({
-      sessions: [session('s1', 'w1'), session('s2', 'w1')],
+describe('resumePendingMoves', () => {
+  it('moves each work item that was waiting to, without checking again, and leaves the rest', async () => {
+    const {service, actionService, saved, workItemRepository} = setup({
+      items: [
+        item(1, 'doing', {pendingTransitionId: 'finish'}),
+        item(2, 'doing'),
+        item(3, 'doing', {pendingTransitionId: 'finish'}),
+      ],
+      sessions: [session('s1', 'w1'), session('s3', 'w3')],
     });
 
-    expect((await service.commentOnWorkItem('t1', 1, 'Hold on')).id).toBe('s2');
-    expect(sent).toEqual([['s2', 'Hold on', {whenBusy: 'interrupt'}]]);
+    await service.resumePendingMoves();
+
+    expect(workItemRepository.listWorkItemsWithPendingMoves).toHaveBeenCalled();
+    for (const number of [1, 3]) {
+      expect(saved(number)).toMatchObject({
+        columnId: 'review',
+        pendingTransitionId: null,
+      });
+    }
+    expect(saved(2)?.columnId).toBe('doing');
+    expect(ran(actionService)).toEqual(['approve', 'approve']);
+  });
+
+  it('logs a move that went wrong in the story, and waits no more', async () => {
+    const {service, saved, log} = setup({
+      // Moved since it said it was done, so "Finish" no longer leads out.
+      items: [item(1, 'review', {pendingTransitionId: 'finish'})],
+      sessions: [session('s1', 'w1')],
+    });
+
+    await service.resumePendingMoves();
+
+    expect(saved(1)).toMatchObject({
+      columnId: 'review',
+      pendingTransitionId: null,
+    });
+    expect(log).toEqual([
+      [
+        's1',
+        'move_failed',
+        {
+          transition: 'Finish',
+          message: new NotInColumnError(1, 'Finish').message,
+        },
+      ],
+    ]);
+  });
+});
+
+describe('commentOnWorkItem', () => {
+  it('sends it to the session its agent works in now, stopping the turn it is on', async () => {
+    const sessions = [session('s1', 'w1'), session('s2', 'w1', 'review')];
+    const inReview = setup({items: [item(1, 'review')], sessions});
+    const inDoing = setup({items: [item(1, 'doing')], sessions});
+
+    expect(
+      (await inReview.service.commentOnWorkItem('t1', 1, 'Hold on')).id,
+    ).toBe('s2');
+    expect(
+      (await inDoing.service.commentOnWorkItem('t1', 1, 'Hold on')).id,
+    ).toBe('s1');
+    expect(inReview.sent).toEqual([['s2', 'Hold on', {whenBusy: 'interrupt'}]]);
+    expect(inDoing.sent).toEqual([['s1', 'Hold on', {whenBusy: 'interrupt'}]]);
+  });
+
+  it("sends it to the work item's own session in a column the person works, whatever session the column names", async () => {
+    const board = defaultBoard();
+    board.columns[3] = column('done', {category: 'done', session: 'column'});
+    const {service, sent, sessionService} = setup({
+      board,
+      items: [item(1, 'done')],
+      sessions: [
+        session('s1', 'w1', 'review'),
+        session('s2', 'w1'),
+        session('s3', 'w1', 'done'),
+      ],
+    });
+
+    await service.commentOnWorkItem('t1', 1, 'Nice');
+
+    expect(sent).toEqual([['s2', 'Nice', {whenBusy: 'interrupt'}]]);
+    expect(sessionService.createWorkItemSession).not.toHaveBeenCalled();
   });
 
   it('sends it trimmed, and refuses a blank one', async () => {
@@ -820,15 +1100,112 @@ describe('commentOnWorkItem', () => {
     expect(sent).toEqual([['s1', 'Hold on', {whenBusy: 'interrupt'}]]);
   });
 
-  it('makes the first session when there is none', async () => {
-    const {service, sent, sessionService} = setup();
-
-    await service.commentOnWorkItem('t1', 1, 'Hello');
-
-    expect(sessionService.createWorkItemSession).toHaveBeenCalledWith(
+  it("makes the session the column's agent works in when there is none", async () => {
+    const own = setup();
+    await own.service.commentOnWorkItem('t1', 1, 'Hello');
+    expect(own.sessionService.createWorkItemSession).toHaveBeenCalledWith(
       'p1',
       'w1',
+      null,
     );
-    expect(sent).toEqual([['s1', 'Hello', {whenBusy: 'interrupt'}]]);
+    expect(own.sent).toEqual([['s1', 'Hello', {whenBusy: 'interrupt'}]]);
+
+    const kept = setup({items: [item(1, 'review')]});
+    await kept.service.commentOnWorkItem('t1', 1, 'Hello');
+    expect(kept.sessionService.createWorkItemSession).toHaveBeenCalledWith(
+      'p1',
+      'w1',
+      'review',
+    );
+  });
+});
+
+describe('listWorkItems', () => {
+  it("gives the task's work items, each with its sessions", async () => {
+    const sessions = [
+      session('s1', 'w1'),
+      session('s2', 'w2'),
+      session('s3', 'w1', 'review'),
+    ];
+    const {service} = setup({
+      items: [item(1, 'review'), item(2, 'doing')],
+      sessions,
+    });
+
+    expect(await service.listWorkItems('t1')).toEqual([
+      {...item(1, 'review'), sessions: [sessions[0], sessions[2]]},
+      {...item(2, 'doing'), sessions: [sessions[1]]},
+    ]);
+  });
+
+  it('refuses a task that is not there', async () => {
+    const {service} = setup();
+
+    await expect(service.listWorkItems('nope')).rejects.toStrictEqual(
+      new TaskNotFoundError('nope'),
+    );
+  });
+});
+
+describe('watchBoard', () => {
+  it("gives the work items now, and again when the board changes or one of the task's agents does", async () => {
+    const {service, boardEvents, statusChanged} = setup({
+      items: [item(1, 'todo')],
+      sessions: [
+        session('s1', 'w1'),
+        session('chat', null),
+        session('other', 'w9'),
+      ],
+    });
+    const heard: BoardWorkItem[][] = [];
+
+    const stop = service.watchBoard('t1', items => heard.push(items));
+    await vi.waitFor(() => expect(heard).toHaveLength(1));
+    expect(heard[0]?.map(i => i.number)).toEqual([1]);
+
+    boardEvents.changed('t1');
+    await vi.waitFor(() => expect(heard).toHaveLength(2));
+    statusChanged('s1');
+    await vi.waitFor(() => expect(heard).toHaveLength(3));
+
+    // Another task's board, a project's chat, and a session of a work item
+    // that is gone tell it nothing.
+    boardEvents.changed('t2');
+    statusChanged('chat');
+    statusChanged('other');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(heard).toHaveLength(3);
+    stop();
+    boardEvents.changed('t1');
+    statusChanged('s1');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(heard).toHaveLength(3);
+  });
+
+  it('reads changes close together once', async () => {
+    const {service, boardEvents, workItemRepository} = setup();
+    const heard: BoardWorkItem[][] = [];
+
+    service.watchBoard('t1', items => heard.push(items));
+    boardEvents.changed('t1');
+    boardEvents.changed('t1');
+    boardEvents.changed('t1');
+    await vi.waitFor(() => expect(heard.length).toBeGreaterThan(0));
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    expect(heard).toHaveLength(1);
+    expect(workItemRepository.listWorkItemsByTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops listening once stopped', async () => {
+    const {service, statusListeners, boardWatchers} = setup();
+
+    const stop = service.watchBoard('t1', () => {});
+    expect(statusListeners.size).toBe(1);
+    expect(boardWatchers.get('t1')?.size).toBe(1);
+    stop();
+
+    expect(statusListeners.size).toBe(0);
+    expect(boardWatchers.get('t1')?.size).toBe(0);
   });
 });

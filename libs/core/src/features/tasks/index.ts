@@ -20,7 +20,12 @@ export {
   QuestionService,
   type QuestionServiceDeps,
 } from './question.service';
-export {BlankTaskTitleError, TaskNotFoundError} from './task.errors';
+export {
+  BlankTaskTitleError,
+  NoBaseBranchError,
+  NoWorktreeError,
+  TaskNotFoundError,
+} from './task.errors';
 export {
   type NewTaskInput,
   TASK_TYPES,

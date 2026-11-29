@@ -1,4 +1,3 @@
-import {join} from 'node:path';
 import type {
   CounterRepository,
   ProjectRecord,
@@ -12,15 +11,12 @@ import type {
   WorkItemRecord,
   WorkItemRepository,
 } from '@tukod/infra-db';
-import {type Git, MergeConflictError} from '@tukod/infra-git';
 import type {CommandResult, Shell} from '@tukod/infra-shell';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {ActionService, fillTemplate, slug} from './action.service';
-import type {Locks} from './locks';
 
 const now = new Date(Date.UTC(2026, 10, 29, 9, 0));
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
-const root = join('/data', 'worktrees');
 
 const project: ProjectRecord = {
   id: 'p1',
@@ -41,6 +37,7 @@ const baseTask: TaskRecord = {
   scope: '',
   type: 'feat',
   cancelledAt: null,
+  worktreePath: '/wt/TUK-12',
   ...stamped,
 };
 
@@ -56,9 +53,8 @@ const baseItem: WorkItemRecord = {
   questionIds: [],
   tagIds: [],
   approvedAt: null,
-  branch: null,
-  worktreePath: null,
   outcome: null,
+  pendingTransitionId: null,
   ...stamped,
 };
 
@@ -90,18 +86,19 @@ const question = (number: number, answered: boolean): QuestionRecord => ({
 });
 
 /**
- * Mocks that answer the way the real ones do: TUK-12 has W3, saved as given,
- * with `testCases` and `questions`, and the project counts from `counted`.
- * Git and the shell do nothing but say how they went; the locks run work as
- * it comes, noting the key.
+ * Mocks that answer the way the real ones do: TUK-12, as changed by `task`,
+ * has W3, saved as given, with `testCases` and `questions`, and the project
+ * counts from `counted`. The shell does nothing but say how it went.
  */
 function setup({
+  task: taskChanges = {},
   item: itemChanges = {},
   testCases = [],
   questions = [],
   counted = 0,
   ran = {exitCode: 0, output: 'ok', timedOut: false},
 }: {
+  task?: Partial<TaskRecord>;
   item?: Partial<WorkItemRecord>;
   testCases?: TestCaseRecord[];
   questions?: QuestionRecord[];
@@ -119,7 +116,7 @@ function setup({
     getTask: vi
       .fn<TaskRepository['getTask']>()
       .mockImplementation(id =>
-        Promise.resolve(id === 't1' ? {...baseTask} : null),
+        Promise.resolve(id === 't1' ? {...baseTask, ...taskChanges} : null),
       ),
   };
   const workItemRepository = {
@@ -154,24 +151,7 @@ function setup({
       .fn<CounterRepository['nextCounter']>()
       .mockImplementation(() => Promise.resolve((counter += 1))),
   };
-  const git = {
-    checkoutNewBranch: vi.fn<Git['checkoutNewBranch']>().mockResolvedValue(),
-    addWorktree: vi.fn<Git['addWorktree']>().mockResolvedValue(),
-    removeWorktree: vi.fn<Git['removeWorktree']>().mockResolvedValue(),
-    deleteBranch: vi.fn<Git['deleteBranch']>().mockResolvedValue(),
-    uncommittedChanges: vi
-      .fn<Git['uncommittedChanges']>()
-      .mockResolvedValue([]),
-    merge: vi.fn<Git['merge']>().mockResolvedValue(),
-    // Nothing is checked out until a test says so.
-    findCheckout: vi.fn<Git['findCheckout']>().mockResolvedValue(null),
-  };
   const shell = {run: vi.fn<Shell['run']>().mockResolvedValue(ran)};
-  const locks = {
-    run: vi
-      .fn<(key: string, work: () => Promise<unknown>) => Promise<unknown>>()
-      .mockImplementation((_, work) => work()),
-  };
   // ActionService only uses these methods, so only those are mocked.
   const service = new ActionService({
     projectRepository: projectRepository as unknown as ProjectRepository,
@@ -180,12 +160,9 @@ function setup({
     testCaseRepository: testCaseRepository as unknown as TestCaseRepository,
     questionRepository: questionRepository as unknown as QuestionRepository,
     counterRepository: counterRepository as unknown as CounterRepository,
-    git: git as unknown as Git,
     shell: shell as unknown as Shell,
-    locks: locks as unknown as Locks,
-    worktreeRoot: root,
   });
-  return {service, git, shell, locks, counterRepository, item: () => item};
+  return {service, shell, counterRepository, item: () => item};
 }
 
 beforeEach(() => {
@@ -199,15 +176,15 @@ afterEach(() => {
 
 describe('fill-ins', () => {
   it('fills each one from the project, the task and the work item', async () => {
-    const {service} = setup({item: {branch: 'feat/x'}});
+    const {service} = setup();
 
     expect(
       await service.fillIn(
-        '{project.key} {project.base} {task.key} {task.type} {task.title} {task.slug} {item.number} {item.title} {item.slug} {item.branch}',
+        '{project.key} {project.base} {task.key} {task.type} {task.title} {task.slug} {item.number} {item.title} {item.slug}',
         'w3',
       ),
     ).toBe(
-      'TUK dev TUK-12 feat Google auth google-auth 3 Sign-in page sign-in-page feat/x',
+      'TUK dev TUK-12 feat Google auth google-auth 3 Sign-in page sign-in-page',
     );
   });
 
@@ -222,20 +199,20 @@ describe('fill-ins', () => {
     expect(counterRepository.nextCounter.mock.calls).toEqual([['p1'], ['p1']]);
   });
 
-  it("refuses one it doesn't know, or one the work item hasn't got", async () => {
+  it("refuses one it doesn't know, the work item's branch among them", async () => {
     const {service} = setup();
 
     await expect(service.fillIn('{task.colour}', 'w3')).rejects.toThrowError(
       "{task.colour} isn't a fill-in.",
     );
     await expect(service.fillIn('{item.branch}', 'w3')).rejects.toThrowError(
-      'W3 has no branch.',
+      "{item.branch} isn't a fill-in.",
     );
   });
 
   it('fills a template from the values given', () => {
-    expect(fillTemplate('a {x} {y}', {x: '1', y: '2'}, 1)).toBe('a 1 2');
-    expect(() => fillTemplate('{toString}', {}, 1)).toThrowError(
+    expect(fillTemplate('a {x} {y} {x}', {x: '1', y: '2'})).toBe('a 1 2 1');
+    expect(() => fillTemplate('{toString}', {})).toThrowError(
       "{toString} isn't a fill-in.",
     );
   });
@@ -248,197 +225,9 @@ describe('fill-ins', () => {
   });
 });
 
-describe('create_branch', () => {
-  it("makes the branch and switches the work item's folder onto it: its worktree, or the project's", async () => {
-    const inWorktree = setup({item: {worktreePath: '/wt/W3'}});
-    expect(
-      await inWorktree.service.run(
-        {
-          type: 'create_branch',
-          name: '{task.type}/{item.slug}',
-          from: '{project.base}',
-        },
-        'w3',
-      ),
-    ).toEqual({
-      ok: true,
-      note: 'Made feat/sign-in-page from dev in /wt/W3.',
-    });
-    expect(inWorktree.git.checkoutNewBranch).toHaveBeenCalledWith(
-      '/wt/W3',
-      'feat/sign-in-page',
-      'dev',
-    );
-    expect(inWorktree.item().branch).toBe('feat/sign-in-page');
-
-    const inProject = setup();
-    await inProject.service.run(
-      {type: 'create_branch', name: 'x', from: 'main'},
-      'w3',
-    );
-    expect(inProject.git.checkoutNewBranch).toHaveBeenCalledWith(
-      '/work/tukod',
-      'x',
-      'main',
-    );
-    expect(inProject.item()).toMatchObject({branch: 'x', worktreePath: null});
-  });
-
-  it('fails with what git says, saving nothing', async () => {
-    const {service, git, item} = setup();
-    git.checkoutNewBranch.mockRejectedValue(
-      new Error("fatal: a branch named 'x' already exists"),
-    );
-
-    expect(
-      await service.run({type: 'create_branch', name: 'x', from: 'dev'}, 'w3'),
-    ).toEqual({ok: false, message: "fatal: a branch named 'x' already exists"});
-    expect(item().branch).toBeNull();
-  });
-});
-
-describe('create_worktree', () => {
-  it('makes the branch in a new worktree named after it, and moves the work item there', async () => {
-    const {service, git, item, locks} = setup();
-
-    const result = await service.run(
-      {
-        type: 'create_worktree',
-        name: 'tukod/{task.key}-W{item.number}',
-        from: '{project.base}',
-      },
-      'w3',
-    );
-
-    const folder = join(root, 'TUK', 'tukod-TUK-12-W3');
-    expect(result).toEqual({
-      ok: true,
-      note: `Made tukod/TUK-12-W3 from dev at ${folder}.`,
-    });
-    expect(git.addWorktree).toHaveBeenCalledWith(
-      '/work/tukod',
-      folder,
-      'tukod/TUK-12-W3',
-      'dev',
-    );
-    expect(item()).toMatchObject({
-      branch: 'tukod/TUK-12-W3',
-      worktreePath: folder,
-    });
-    expect(locks.run).toHaveBeenCalledWith('git:p1', expect.any(Function));
-  });
-
-  it('fails with what git says, saving nothing', async () => {
-    const {service, git, item} = setup();
-    git.addWorktree.mockRejectedValue(new Error('fatal: invalid reference'));
-
-    expect(
-      await service.run({type: 'create_worktree', name: 'x', from: 'y'}, 'w3'),
-    ).toEqual({ok: false, message: 'fatal: invalid reference'});
-    expect(item()).toMatchObject({branch: null, worktreePath: null});
-  });
-});
-
-describe('merge', () => {
-  it("merges the work item's branch into the one named, where that is checked out", async () => {
-    const {service, git} = setup({item: {branch: 'tukod/TUK-12-W3'}});
-    git.findCheckout.mockResolvedValue('/work/tukod');
-
-    expect(
-      await service.run({type: 'merge', into: '{project.base}'}, 'w3'),
-    ).toEqual({ok: true, note: 'Merged tukod/TUK-12-W3 into dev.'});
-    expect(git.findCheckout).toHaveBeenCalledWith('/work/tukod', 'dev');
-    expect(git.merge).toHaveBeenCalledWith('/work/tukod', 'tukod/TUK-12-W3');
-  });
-
-  it("fails when the work item has no branch, or the one named isn't checked out", async () => {
-    const noBranch = setup();
-    expect(
-      await noBranch.service.run({type: 'merge', into: 'dev'}, 'w3'),
-    ).toEqual({ok: false, message: 'W3 has no branch.'});
-
-    const nowhere = setup({item: {branch: 'b'}});
-    expect(
-      await nowhere.service.run({type: 'merge', into: 'dev'}, 'w3'),
-    ).toEqual({
-      ok: false,
-      message:
-        "dev isn't checked out anywhere, so there is nowhere to merge into it.",
-    });
-
-    for (const {git} of [noBranch, nowhere]) {
-      expect(git.merge).not.toHaveBeenCalled();
-    }
-  });
-
-  it('says why git refused', async () => {
-    const {service, git} = setup({item: {branch: 'b'}});
-    git.findCheckout.mockResolvedValue('/work/tukod');
-    const conflict = new MergeConflictError('b', 'dev');
-    git.merge.mockRejectedValue(conflict);
-
-    expect(await service.run({type: 'merge', into: 'dev'}, 'w3')).toEqual({
-      ok: false,
-      message: conflict.message,
-    });
-  });
-});
-
-describe('remove_worktree and remove_branch', () => {
-  it("removes the work item's worktree and forgets it, keeping its branch", async () => {
-    const {service, git, item} = setup({
-      item: {branch: 'b', worktreePath: '/wt/W3'},
-    });
-
-    expect(await service.run({type: 'remove_worktree'}, 'w3')).toEqual({
-      ok: true,
-      note: 'Removed /wt/W3.',
-    });
-    expect(git.removeWorktree).toHaveBeenCalledWith('/work/tukod', '/wt/W3');
-    expect(item()).toMatchObject({branch: 'b', worktreePath: null});
-  });
-
-  it('fails for a work item with no worktree', async () => {
-    const {service, git} = setup();
-
-    expect(await service.run({type: 'remove_worktree'}, 'w3')).toEqual({
-      ok: false,
-      message: 'W3 has no worktree.',
-    });
-    expect(git.removeWorktree).not.toHaveBeenCalled();
-  });
-
-  it("deletes the branch named, and forgets it if it was the work item's", async () => {
-    const own = setup({item: {branch: 'feat/b'}});
-    expect(
-      await own.service.run(
-        {type: 'remove_branch', name: '{item.branch}'},
-        'w3',
-      ),
-    ).toEqual({ok: true, note: 'Deleted feat/b.'});
-    expect(own.git.deleteBranch).toHaveBeenCalledWith('/work/tukod', 'feat/b');
-    expect(own.item().branch).toBeNull();
-
-    const other = setup({item: {branch: 'feat/b'}});
-    await other.service.run({type: 'remove_branch', name: 'old'}, 'w3');
-    expect(other.item().branch).toBe('feat/b');
-  });
-
-  it("fails with what git says about a branch it won't delete", async () => {
-    const {service, git} = setup();
-    git.deleteBranch.mockRejectedValue(
-      new Error("error: the branch 'x' is not fully merged"),
-    );
-
-    expect(await service.run({type: 'remove_branch', name: 'x'}, 'w3')).toEqual(
-      {ok: false, message: "error: the branch 'x' is not fully merged"},
-    );
-  });
-});
-
 describe('run_check', () => {
-  it("runs the command, filled in, in the work item's folder; only exit code 0 passes", async () => {
-    const {service, shell, locks} = setup({item: {worktreePath: '/wt/W3'}});
+  it("runs the command, filled in, in the task's worktree; only exit code 0 passes", async () => {
+    const {service, shell} = setup();
 
     expect(
       await service.run(
@@ -450,29 +239,33 @@ describe('run_check', () => {
       note: null,
       check: {
         command: 'vp test sign-in-page',
-        folder: '/wt/W3',
+        folder: '/wt/TUK-12',
         exitCode: 0,
         output: 'ok',
         timedOut: false,
       },
     });
     expect(shell.run).toHaveBeenCalledWith('vp test sign-in-page', {
-      cwd: '/wt/W3',
+      cwd: '/wt/TUK-12',
     });
-    // Checks run beside each other; only git waits its turn.
-    expect(locks.run).not.toHaveBeenCalled();
   });
 
-  it("runs in the project's folder for a work item with no worktree", async () => {
-    const {service, shell} = setup();
+  it('fails for a task whose worktree was removed, running nothing', async () => {
+    const {service, shell} = setup({task: {worktreePath: null}});
 
-    await service.run({type: 'run_check', command: 'vp test'}, 'w3');
-
-    expect(shell.run).toHaveBeenCalledWith('vp test', {cwd: '/work/tukod'});
+    expect(
+      await service.run({type: 'run_check', command: 'vp test'}, 'w3'),
+    ).toEqual({
+      ok: false,
+      message:
+        'TUK-12 has no worktree to run `vp test` in: it was removed once the task was merged.',
+    });
+    expect(shell.run).not.toHaveBeenCalled();
   });
 
-  it('runs nothing with no command, and passes', async () => {
+  it('runs nothing with no command, and passes, worktree or not', async () => {
     const {service, shell} = setup();
+    const gone = setup({task: {worktreePath: null}});
 
     for (const command of [null, '  ']) {
       expect(await service.run({type: 'run_check', command}, 'w3')).toEqual({
@@ -480,7 +273,11 @@ describe('run_check', () => {
         note: 'No command, so none ran.',
       });
     }
+    expect(
+      await gone.service.run({type: 'run_check', command: null}, 'w3'),
+    ).toEqual({ok: true, note: 'No command, so none ran.'});
     expect(shell.run).not.toHaveBeenCalled();
+    expect(gone.shell.run).not.toHaveBeenCalled();
   });
 
   it('fails on another exit code, or when it took too long, with the check', async () => {
@@ -494,7 +291,7 @@ describe('run_check', () => {
       message: '`vp test` failed, with exit code 2.',
       check: {
         command: 'vp test',
-        folder: '/work/tukod',
+        folder: '/wt/TUK-12',
         exitCode: 2,
         output: '1 failed',
         timedOut: false,
@@ -512,62 +309,6 @@ describe('run_check', () => {
 });
 
 describe('gates', () => {
-  it("passes when nothing is uncommitted in the work item's folder, and lists what is", async () => {
-    const {service, git} = setup({item: {worktreePath: '/wt/W3'}});
-
-    expect(await service.run({type: 'no_uncommitted_changes'}, 'w3')).toEqual({
-      ok: true,
-      note: null,
-    });
-    expect(git.uncommittedChanges).toHaveBeenCalledWith('/wt/W3');
-
-    git.uncommittedChanges.mockResolvedValue([' M a.ts', '?? b.ts']);
-    expect(await service.run({type: 'no_uncommitted_changes'}, 'w3')).toEqual({
-      ok: false,
-      message: 'W3 has uncommitted changes:\n M a.ts\n?? b.ts',
-    });
-  });
-
-  it('lists twenty uncommitted files at most', async () => {
-    const {service, git} = setup();
-    git.uncommittedChanges.mockResolvedValue(
-      Array.from({length: 23}, (_, n) => `?? f${n}.ts`),
-    );
-
-    const result = await service.run({type: 'no_uncommitted_changes'}, 'w3');
-
-    const lines = result.ok ? [] : result.message.split('\n');
-    expect(lines).toHaveLength(22);
-    expect(lines.at(-2)).toBe('?? f19.ts');
-    expect(lines.at(-1)).toBe('and 3 more');
-  });
-
-  it('passes when the work item has a branch', async () => {
-    expect(
-      await setup({item: {branch: 'feat/b'}}).service.run(
-        {type: 'has_branch'},
-        'w3',
-      ),
-    ).toEqual({ok: true, note: null});
-    expect(await setup().service.run({type: 'has_branch'}, 'w3')).toEqual({
-      ok: false,
-      message: 'W3 has no branch.',
-    });
-  });
-
-  it('passes when the work item has a worktree', async () => {
-    expect(
-      await setup({item: {worktreePath: '/wt/W3'}}).service.run(
-        {type: 'has_worktree'},
-        'w3',
-      ),
-    ).toEqual({ok: true, note: null});
-    expect(await setup().service.run({type: 'has_worktree'}, 'w3')).toEqual({
-      ok: false,
-      message: 'W3 has no worktree.',
-    });
-  });
-
   it('passes when every test case is marked passed, and names the ones that are not', async () => {
     const passing = setup({testCases: [testCase(1, 'passed')]});
     expect(
@@ -634,40 +375,7 @@ describe('what goes wrong', () => {
       message: 'The work item is gone.',
     });
     expect(
-      await service.run(
-        {type: 'create_worktree', name: '{nope}', from: 'dev'},
-        'w3',
-      ),
+      await service.run({type: 'run_check', command: 'vp {nope}'}, 'w3'),
     ).toEqual({ok: false, message: "{nope} isn't a fill-in."});
-  });
-
-  it('reads the work item again once git is its turn, so it sees what the git before it saved', async () => {
-    const {service, git, locks} = setup();
-    git.findCheckout.mockResolvedValue('/work/tukod');
-    let made!: () => void;
-    // Each git action holds the lock until `made` is called.
-    const waiting: Array<() => Promise<unknown>> = [];
-    locks.run.mockImplementation((_, work) => {
-      waiting.push(work);
-      return new Promise((resolve, reject) => {
-        made = () => void work().then(resolve, reject);
-      });
-    });
-
-    const first = service.run(
-      {type: 'create_worktree', name: 'feat/b', from: 'dev'},
-      'w3',
-    );
-    await vi.waitFor(() => expect(waiting).toHaveLength(1));
-    const firstMade = made;
-    const second = service.run({type: 'merge', into: 'dev'}, 'w3');
-    await vi.waitFor(() => expect(waiting).toHaveLength(2));
-    const secondMade = made;
-    firstMade();
-    await first;
-    secondMade();
-
-    // The merge saw the branch the first action saved.
-    expect(await second).toEqual({ok: true, note: 'Merged feat/b into dev.'});
   });
 });

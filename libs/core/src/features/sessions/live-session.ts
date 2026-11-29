@@ -25,6 +25,8 @@ export interface LiveSessionDeps {
   sessionScopes: SessionScopes;
   sessionRepository: SessionRepository;
   sessionEventRepository: SessionEventRepository;
+  /** Hears each new status, once. */
+  onStatus: (status: StatusUpdate) => void;
 }
 
 /**
@@ -87,6 +89,7 @@ export class LiveSession {
   private readonly sessionScopes: SessionScopes;
   private readonly sessionRepository: SessionRepository;
   private readonly sessionEventRepository: SessionEventRepository;
+  private readonly onStatus: (status: StatusUpdate) => void;
 
   /** Its conversation with the agent, and the program run it is in. */
   private conversation: {session: Session; run: AgentRun} | null = null;
@@ -118,12 +121,14 @@ export class LiveSession {
       sessionScopes,
       sessionRepository,
       sessionEventRepository,
+      onStatus,
     }: LiveSessionDeps,
   ) {
     this.agentHost = agentHost;
     this.sessionScopes = sessionScopes;
     this.sessionRepository = sessionRepository;
     this.sessionEventRepository = sessionEventRepository;
+    this.onStatus = onStatus;
   }
 
   get status(): StatusUpdate {
@@ -367,6 +372,7 @@ export class LiveSession {
       }
       this.heard = now;
       this.tell({type: 'status', ...now});
+      this.onStatus(now);
     });
   }
 

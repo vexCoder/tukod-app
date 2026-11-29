@@ -23,6 +23,7 @@ const task: TaskRecord = {
   scope: '',
   type: 'feat',
   cancelledAt: null,
+  worktreePath: '/wt/TUK-1',
   ...stamped,
 };
 

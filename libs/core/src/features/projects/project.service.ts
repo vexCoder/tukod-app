@@ -194,11 +194,21 @@ export class ProjectService {
     });
   }
 
-  /** Forgets the project. Its folder and repo are left as they are. */
+  /**
+   * Forgets the project, once each of its tasks is removed the way removing
+   * a task does it: its agents stopped, and its worktree removed. Its folder,
+   * repo and branches are left as they are. If a task can't be removed, the
+   * project stays, with the tasks not removed yet.
+   */
   async removeProject(id: string): Promise<void> {
-    if (!(await this.projectRepository.deleteProject(id))) {
+    if ((await this.projectRepository.getProject(id)) === null) {
       throw new ProjectNotFoundError(id);
     }
+    const {taskService} = this.taskToolServices;
+    for (const task of await taskService.listTasks(id)) {
+      await taskService.removeTask(task.id);
+    }
+    await this.projectRepository.deleteProject(id);
   }
 
   /**
@@ -216,8 +226,9 @@ export class ProjectService {
   }
 
   /**
-   * How the project's session starts: in the project's folder, told its
-   * details, reading only, and keeping the details and tasks with its tools.
+   * How the project's chats start: in the project's folder, told its
+   * details, reading and running single git commands only, and keeping the
+   * details and tasks with its tools.
    */
   async sessionOptions(projectId: string): Promise<SessionOptions> {
     const project = await this.projectRepository.getProject(projectId);
@@ -229,11 +240,13 @@ export class ProjectService {
         mode: 'append',
         text: [
           `You are the project assistant in tukod for "${project.name}".`,
-          "You can read the project's code, but you can't change it: edits and commands are refused.",
+          "You can read the project's code, but you can't change it: edits are refused, and so are commands other than git.",
+          'You can run git commands, one at a time: a single git command, with no chaining, pipes, redirects or substitutions. When the person asks, make branches and merge them the way they say.',
           "Keep the project's details current with your tukod tools: its facts (summary, language, commands, folders, rules and so on) and its tags.",
           "Plan the project's work as tasks with your tukod tools. A task is a dev plan: its goal and scope, questions for the person to answer, milestones, goals, and work items done in order, each with its test cases.",
           'Each task has a board its work items move along; get_board shows it. When the person says to start work items, start them with start_work_items: each gets its own agent, and they work at the same time.',
           'When the person asks, move work items along the board with move_work_item, and add their comments to work items with comment_on_work_item.',
+          "Each task has its own worktree, a copy of the repo its work items' agents work in; get_task shows where. Once a task's work is merged, call task_merged to remove it.",
           'Below are the details as they were when this session started. Call get_project_details to see them as they are now.',
           '',
           await this.describeProject(projectId),
@@ -251,7 +264,7 @@ export class ProjectService {
         ...taskTools(this.taskToolServices, projectId),
         ...boardTools(this.taskToolServices, projectId),
       ],
-      canUseTool: readOnly,
+      canUseTool: readOnlyOrGit,
     };
   }
 
@@ -330,6 +343,27 @@ const READING: ReadonlySet<ToolKind> = new Set([
  */
 export function readOnly({toolCall}: PermissionRequest): PermissionDecision {
   return READING.has(toolCall.kind) ? 'allow' : 'reject';
+}
+
+/**
+ * What chains, pipes or redirects commands, or runs one inside another: on
+ * Windows' shell and on POSIX ones.
+ */
+const NOT_ONE_COMMAND = /[;&|<>`\r\n]|\$\(/;
+
+/**
+ * Lets the agent read, and run one git command at a time: nothing chained,
+ * piped, redirected or substituted. Everything else is refused.
+ */
+export function readOnlyOrGit(request: PermissionRequest): PermissionDecision {
+  const {kind, command} = request.toolCall;
+  if (kind === 'execute' && command !== null) {
+    const line = command.trim();
+    return /^git(\s|$)/.test(line) && !NOT_ONE_COMMAND.test(line)
+      ? 'allow'
+      : 'reject';
+  }
+  return readOnly(request);
 }
 
 /** Which section a fact is in: its key, up to the first dot. */

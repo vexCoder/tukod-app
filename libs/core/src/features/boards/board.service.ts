@@ -15,6 +15,7 @@ import {
 } from '../workflows/workflow.errors';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import type {ActionService, CheckRun} from './action.service';
+import type {BoardEvents} from './board-events';
 import {
   BlankCommentError,
   FormRequiredError,
@@ -32,6 +33,7 @@ export interface BoardServiceDeps {
   actionService: ActionService;
   sessionService: SessionService;
   locks: Locks;
+  boardEvents: BoardEvents;
 }
 
 /** Who moved a work item: the person, its agent finishing, or the board itself. */
@@ -73,6 +75,9 @@ export interface FinishResult {
   checks: CheckRun[];
 }
 
+/** A work item on its board, with the sessions its agents work in, oldest first. */
+export type BoardWorkItem = WorkItemRecord & {sessions: SessionState[]};
+
 /** How many `auto` transitions one move can follow, one after another. */
 const MOST_AUTO_MOVES = 10;
 
@@ -82,10 +87,11 @@ const MOST_AUTO_MOVES = 10;
  * next; if any fails, the work item stays. Then it moves, and the
  * transition's `after` actions and the new column's `onEnter` actions run,
  * the first failure stopping the rest. A work item entering an agent column
- * gets that column's prompt, in the column's session. From there, an `auto`
- * transition is followed at once.
+ * gets that column's prompt, in the session the column says: the work
+ * item's own, one the column keeps for it, or a new one each time. From
+ * there, an `auto` transition is followed at once.
  *
- * What happens is logged in the work item's first session, so it reads as one
+ * What happens is logged in the work item's own session, so it reads as one
  * story with what its agents did.
  */
 export class BoardService {
@@ -95,6 +101,7 @@ export class BoardService {
   private readonly actionService: ActionService;
   private readonly sessionService: SessionService;
   private readonly locks: Locks;
+  private readonly boardEvents: BoardEvents;
 
   constructor({
     taskRepository,
@@ -103,6 +110,7 @@ export class BoardService {
     actionService,
     sessionService,
     locks,
+    boardEvents,
   }: BoardServiceDeps) {
     this.taskRepository = taskRepository;
     this.workItemRepository = workItemRepository;
@@ -110,6 +118,63 @@ export class BoardService {
     this.actionService = actionService;
     this.sessionService = sessionService;
     this.locks = locks;
+    this.boardEvents = boardEvents;
+  }
+
+  /** The task's work items by number, each with its sessions. */
+  async listWorkItems(taskId: string): Promise<BoardWorkItem[]> {
+    if ((await this.taskRepository.getTask(taskId)) === null) {
+      throw new TaskNotFoundError(taskId);
+    }
+    const items = await this.workItemRepository.listWorkItemsByTask(taskId);
+    return Promise.all(
+      items.map(async item => ({
+        ...item,
+        sessions: await this.sessionService.listWorkItemSessions(item.id),
+      })),
+    );
+  }
+
+  /**
+   * Calls `watcher` with the task's work items now, and again each time one
+   * changes: it is added, edited, moved or removed, or one of its agents
+   * starts or stops. Changes close together are read once.
+   */
+  watchBoard(
+    taskId: string,
+    watcher: (items: BoardWorkItem[]) => void,
+  ): () => void {
+    let watching = true;
+    let queued = false;
+    let reading: Promise<void> = Promise.resolve();
+    const reread = () => {
+      if (queued) return;
+      queued = true;
+      reading = reading
+        .then(async () => {
+          queued = false;
+          if (!watching) return;
+          const items = await this.listWorkItems(taskId);
+          if (watching) watcher(items);
+        })
+        // A task deleted while it is watched has nothing more to tell.
+        .catch(() => {});
+    };
+    const stopBoard = this.boardEvents.watch(taskId, reread);
+    const stopStatus = this.sessionService.onStatus(sessionId => {
+      this.taskOfSession(sessionId).then(
+        id => {
+          if (id === taskId) reread();
+        },
+        () => {},
+      );
+    });
+    reread();
+    return () => {
+      watching = false;
+      stopBoard();
+      stopStatus();
+    };
   }
 
   /**
@@ -195,8 +260,9 @@ export class BoardService {
   /**
    * The work item's agent says it is done, with a note of what it did. The
    * checks of the `agent_finished` transition out of its column run now, so
-   * the agent hears how they went; if they pass, the work item moves along it
-   * once the agent's turn ends.
+   * the agent hears how they went. If they pass, the work item waits to move
+   * along it once the agent's turn ends; the wait is saved, so a restart
+   * still moves it. If they fail, a move waiting from before is dropped.
    */
   async finishWorkItem(
     sessionId: string,
@@ -210,39 +276,45 @@ export class BoardService {
       const note = outcome.trim();
       await this.workItemRepository.updateWorkItem(item.id, {outcome: note});
       await this.sessionService.log(sessionId, 'finished', {outcome: note});
+      this.boardEvents.changed(item.taskId);
       const board = await this.workflowService.getBoard(item.taskId);
       const transition = board?.transitions.find(
         t => t.fromColumnId === item.columnId && t.trigger === 'agent_finished',
       );
       if (!board || !transition) return {next: null, failure: null, checks: []};
 
-      const story = await this.storySession(item);
+      const story = (await this.ownSession(item)).id;
       const checks: CheckRun[] = [];
       const failure = await this.runActions(transition.before, item, {
         story,
         checks,
       });
       if (failure) {
+        if (item.pendingTransitionId !== null) {
+          await this.setPending(item, null);
+        }
         await this.refused(story, transition, failure);
         return {next: null, failure, checks};
       }
-      void this.sessionService
-        .afterTurn(sessionId)
-        .then(() =>
-          this.locks.run(item.id, () =>
-            this.follow(item.id, transition.id, 'agent', {checked: true}),
-          ),
-        )
-        .catch((error: unknown) =>
-          this.sessionService.log(story, 'move_failed', {
-            transition: transition.name,
-            message: error instanceof Error ? error.message : String(error),
-          }),
-        )
-        .catch(() => {});
+      // Finishing again in the same turn doesn't move it twice.
+      if (item.pendingTransitionId !== transition.id) {
+        await this.setPending(item, transition.id);
+        void this.sessionService
+          .afterTurn(sessionId)
+          .then(() => this.movePending(item.id));
+      }
       const to = board.columns.find(c => c.id === transition.toColumnId);
       return {next: to?.name ?? null, failure: null, checks};
     });
+  }
+
+  /**
+   * Moves the work items that were waiting to move when the app last
+   * stopped. Their agents' turns are over, and their checks passed.
+   */
+  async resumePendingMoves(): Promise<void> {
+    const items = await this.workItemRepository.listWorkItemsWithPendingMoves();
+    for (const item of items) await this.movePending(item.id);
   }
 
   /**
@@ -257,10 +329,27 @@ export class BoardService {
     const said = text.trim();
     if (said === '') throw new BlankCommentError();
     const item = await this.item(taskId, number);
-    const sessions = await this.sessionService.listWorkItemSessions(item.id);
-    const session = sessions.at(-1) ?? (await this.newSession(item));
+    const session = await this.currentSession(item.id);
     this.prompt(session.id, said, 'interrupt');
     return session;
+  }
+
+  /**
+   * The session the work item's agent works in now: its column's, or, in a
+   * column the person works, the work item's own. Made if it has none yet.
+   */
+  async currentSession(workItemId: string): Promise<SessionState> {
+    const item = await this.itemById(workItemId);
+    const columns = await this.workflowService.listBoardColumns(item.taskId);
+    const column = columns.find(c => c.id === item.columnId);
+    if (column?.kind !== 'agent' || column.session === 'item') {
+      return this.ownSession(item);
+    }
+    const sessions = await this.sessionService.listWorkItemSessions(item.id);
+    return (
+      sessions.filter(s => s.columnId === column.id).at(-1) ??
+      this.newSession(item, column.id)
+    );
   }
 
   private async start(
@@ -298,8 +387,43 @@ export class BoardService {
   }
 
   /**
+   * Moves the work item along the transition it waits to move along, if it
+   * still waits. It waits no more once this is done, whatever happened.
+   * Never throws: what goes wrong is logged in its story.
+   */
+  private async movePending(itemId: string): Promise<void> {
+    await this.locks
+      .run(itemId, async () => {
+        const item = await this.workItemRepository.getWorkItem(itemId);
+        const waitsOn = item?.pendingTransitionId ?? null;
+        if (item === null || waitsOn === null) return;
+        try {
+          await this.follow(item.id, waitsOn, 'agent', {checked: true});
+        } catch (error) {
+          const board = await this.workflowService.getBoard(item.taskId);
+          await this.sessionService.log(
+            (await this.ownSession(item)).id,
+            'move_failed',
+            {
+              transition:
+                board?.transitions.find(t => t.id === waitsOn)?.name ?? null,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          );
+        } finally {
+          const now = await this.workItemRepository.getWorkItem(itemId);
+          if (now !== null && now.pendingTransitionId !== null) {
+            await this.setPending(now, null);
+          }
+        }
+      })
+      .catch(() => {});
+  }
+
+  /**
    * Moves the work item along the transition, as the class says. `checked`
-   * skips the transition's checks, which have just passed.
+   * skips the transition's checks, which have passed already. A move drops
+   * any move the work item was waiting to make.
    */
   private async follow(
     itemId: string,
@@ -317,7 +441,7 @@ export class BoardService {
     }
     const from = this.column(board, transition.fromColumnId);
     const to = this.column(board, transition.toColumnId);
-    const story = await this.storySession(item);
+    const story = (await this.ownSession(item)).id;
 
     const leaving = [...(checked ? [] : transition.before), ...from.onLeave];
     const refusal = await this.runActions(leaving, item, {story});
@@ -326,7 +450,16 @@ export class BoardService {
       return {moved: false, columnId: from.id, failure: refusal};
     }
 
-    await this.workItemRepository.updateWorkItem(item.id, {columnId: to.id});
+    await this.workItemRepository.updateWorkItem(item.id, {
+      columnId: to.id,
+      pendingTransitionId: null,
+    });
+    const moved: WorkItemRecord = {
+      ...item,
+      columnId: to.id,
+      pendingTransitionId: null,
+    };
+    this.boardEvents.changed(item.taskId);
     await this.sessionService.log(story, 'moved', {
       transition: transition.name,
       from: from.name,
@@ -336,10 +469,10 @@ export class BoardService {
     // The new column's session, made now so prompts sent on the way in reach
     // it.
     const agent =
-      to.kind === 'agent' ? await this.columnSession(item, to) : null;
+      to.kind === 'agent' ? await this.columnSession(moved, to) : null;
     const failure = await this.runActions(
       [...transition.after, ...to.onEnter],
-      item,
+      moved,
       {story, agent: agent?.id},
     );
     if (failure) {
@@ -350,7 +483,7 @@ export class BoardService {
       return {moved: true, columnId: to.id, failure};
     }
     if (agent) {
-      this.prompt(agent.id, promptFor(item, to, transition, form));
+      this.prompt(agent.id, promptFor(moved, to, transition, form));
     }
 
     const auto = board.transitions.find(
@@ -371,7 +504,7 @@ export class BoardService {
 
   /**
    * Runs the actions in order, and stops at the first that fails. Prompts go
-   * to `agent`'s session, or else the one the work item's agent is in now.
+   * to `agent`'s session, or else the one the work item's agent works in now.
    */
   private async runActions(
     actions: WorkflowAction[],
@@ -393,10 +526,7 @@ export class BoardService {
             message: error instanceof Error ? error.message : String(error),
           };
         }
-        const sessions = await this.sessionService.listWorkItemSessions(
-          item.id,
-        );
-        this.prompt(agent ?? sessions.at(-1)?.id ?? story, text);
+        this.prompt(agent ?? (await this.currentSession(item.id)).id, text);
         continue;
       }
       const result = await this.actionService.run(action, item.id);
@@ -427,31 +557,67 @@ export class BoardService {
     });
   }
 
+  private async setPending(
+    item: WorkItemRecord,
+    transitionId: string | null,
+  ): Promise<void> {
+    await this.workItemRepository.updateWorkItem(item.id, {
+      pendingTransitionId: transitionId,
+    });
+    this.boardEvents.changed(item.taskId);
+  }
+
   /**
-   * The session a column's agent works in: a new one if the column says so,
-   * or else the work item's first.
+   * The session a column's agent works in, as the column says: the work
+   * item's own; the one the column keeps for it, made the first time; or a
+   * new one each time it comes in.
    */
   private async columnSession(
     item: WorkItemRecord,
     column: ColumnRecord,
   ): Promise<SessionState> {
-    if (!column.freshSession) {
-      const [first] = await this.sessionService.listWorkItemSessions(item.id);
-      if (first) return first;
+    switch (column.session) {
+      case 'item':
+        return this.ownSession(item);
+      case 'column': {
+        const sessions = await this.sessionService.listWorkItemSessions(
+          item.id,
+        );
+        const kept = sessions.filter(s => s.columnId === column.id).at(-1);
+        return kept ?? this.newSession(item, column.id);
+      }
+      case 'each_time':
+        return this.newSession(item, column.id);
     }
-    return this.newSession(item);
   }
 
-  /** The work item's first session, where its story is logged. */
-  private async storySession(item: WorkItemRecord): Promise<string> {
-    const [first] = await this.sessionService.listWorkItemSessions(item.id);
-    return (first ?? (await this.newSession(item))).id;
+  /** The work item's own session, where its story is logged. Made if it has none. */
+  private async ownSession(item: WorkItemRecord): Promise<SessionState> {
+    const sessions = await this.sessionService.listWorkItemSessions(item.id);
+    return (
+      sessions.find(s => s.columnId === null) ?? this.newSession(item, null)
+    );
   }
 
-  private async newSession(item: WorkItemRecord): Promise<SessionState> {
+  private async newSession(
+    item: WorkItemRecord,
+    columnId: string | null,
+  ): Promise<SessionState> {
     const task = await this.taskRepository.getTask(item.taskId);
     if (task === null) throw new TaskNotFoundError(item.taskId);
-    return this.sessionService.createWorkItemSession(task.projectId, item.id);
+    return this.sessionService.createWorkItemSession(
+      task.projectId,
+      item.id,
+      columnId,
+    );
+  }
+
+  /** The task a work item's session works on. `null` for a project's chat. */
+  private async taskOfSession(sessionId: string): Promise<string | null> {
+    const session = await this.sessionService.getSession(sessionId);
+    if (session.workItemId === null) return null;
+    const item = await this.workItemRepository.getWorkItem(session.workItemId);
+    return item?.taskId ?? null;
   }
 
   /** Sends without waiting: how the turn goes is in the session's log. */

@@ -128,16 +128,6 @@ const CATEGORIES: Record<ColumnRecord['category'], string> = {
 /** An action on one line, as an agent reads it. */
 export function actionText(action: WorkflowAction): string {
   switch (action.type) {
-    case 'create_branch':
-      return `make the branch ${action.name} from ${action.from}`;
-    case 'create_worktree':
-      return `make the branch ${action.name} from ${action.from}, in a worktree of its own`;
-    case 'merge':
-      return `merge into ${action.into}`;
-    case 'remove_worktree':
-      return 'remove the worktree';
-    case 'remove_branch':
-      return `delete the branch ${action.name}`;
     case 'approve':
       return 'approve';
     case 'send_prompt':
@@ -146,18 +136,18 @@ export function actionText(action: WorkflowAction): string {
       return action.command
         ? `run the check \`${action.command}\``
         : 'run no check';
-    case 'no_uncommitted_changes':
-      return 'nothing is left uncommitted';
-    case 'has_branch':
-      return 'it has a branch';
-    case 'has_worktree':
-      return 'it has a worktree';
     case 'test_cases_passed':
       return 'every test case is marked passed';
     case 'questions_answered':
       return 'every question it depends on is answered';
   }
 }
+
+const SESSIONS: Record<ColumnRecord['session'], string> = {
+  item: "in the work item's own session",
+  column: 'in a session this column keeps for the work item',
+  each_time: 'in a new session each time',
+};
 
 const actionsText = (label: string, actions: WorkflowAction[]) =>
   actions.length > 0
@@ -177,7 +167,7 @@ export function boardText(
     const who =
       column.kind === 'manual'
         ? 'the person'
-        : `${column.freshSession ? 'a fresh agent each time' : 'an agent'} that ${column.canEdit ? 'can change the code' : 'only reads'}`;
+        : `an agent that ${column.canEdit ? 'can change the code' : 'only reads'}, ${SESSIONS[column.session]}`;
     const here = items
       .filter(i => i.columnId === column.id)
       .map(i => `W${i.number}`);

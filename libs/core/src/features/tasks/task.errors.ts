@@ -17,3 +17,26 @@ export class BlankTaskTitleError extends Error {
     super('A task needs a title.');
   }
 }
+
+/**
+ * The project's base branch isn't there to make a task's worktree from. A
+ * new repo has none until its first commit.
+ */
+export class NoBaseBranchError extends Error {
+  override readonly name = 'NoBaseBranchError';
+
+  constructor(readonly branch: string) {
+    super(
+      `There is no branch "${branch}" to make the task's worktree from. A new repo has none until its first commit.`,
+    );
+  }
+}
+
+/** The task's worktree was removed once it was merged. */
+export class NoWorktreeError extends Error {
+  override readonly name = 'NoWorktreeError';
+
+  constructor(readonly key: string) {
+    super(`${key} has no worktree: it was removed once the task was merged.`);
+  }
+}

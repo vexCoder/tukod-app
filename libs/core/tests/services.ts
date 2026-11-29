@@ -9,6 +9,7 @@ import {Shell} from '@tukod/infra-shell';
 import {
   ActionService,
   AgentHost,
+  BoardEvents,
   BoardService,
   FactService,
   GoalService,
@@ -30,7 +31,10 @@ import {
 export interface ServicesOptions {
   /** The agent program sessions run in. Defaults to a fake one. */
   agent?: Agent;
-  /** Where worktrees go. Defaults to one in the system's temp folder. */
+  /**
+   * Where tasks' worktrees go. Defaults to one in the system's temp folder;
+   * a test that makes tasks gives its own.
+   */
   worktreeRoot?: string;
 }
 
@@ -61,16 +65,17 @@ export function servicesFor(
   const git = new Git();
   const shell = new Shell();
   const locks = new Locks();
+  const boardEvents = new BoardEvents();
   const factService = new FactService(repositories);
   const tagService = new TagService(repositories);
   const workflowService = new WorkflowService(repositories);
-  const taskService = new TaskService({...repositories, workflowService});
   const questionService = new QuestionService(repositories);
   const milestoneService = new MilestoneService(repositories);
   const goalService = new GoalService(repositories);
   const workItemService = new WorkItemService({
     ...repositories,
     workflowService,
+    boardEvents,
   });
   const testCaseService = new TestCaseService(repositories);
   const agentHost = new AgentHost<LiveSession>({
@@ -87,19 +92,22 @@ export function servicesFor(
     })),
     agentHost,
   });
-  const actionService = new ActionService({
+  const taskService = new TaskService({
     ...repositories,
+    workflowService,
+    sessionService,
     git,
-    shell,
     locks,
     worktreeRoot,
   });
+  const actionService = new ActionService({...repositories, shell});
   const boardService = new BoardService({
     ...repositories,
     workflowService,
     actionService,
     sessionService,
     locks,
+    boardEvents,
   });
   const textServices = {
     questionService,
@@ -142,5 +150,6 @@ export function servicesFor(
     boardService,
     workItemSessionService,
     agentHost,
+    boardEvents,
   };
 }

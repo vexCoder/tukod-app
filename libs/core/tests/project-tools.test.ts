@@ -161,7 +161,7 @@ describe("a project's tools", () => {
 });
 
 describe("a project's session options", () => {
-  it("run in the project's folder, told its details, reading only", async () => {
+  it("run in the project's folder, told its details, reading and running git only", async () => {
     await call('set_fact', {
       key: 'rule.no-xero',
       label: 'Never call Xero',
@@ -181,11 +181,12 @@ describe("a project's session options", () => {
       ...taskTools(services, projectId).map(t => t.name),
       ...boardTools(services, projectId).map(t => t.name),
     ]);
-    const ask = (kind: string) =>
-      options.canUseTool?.({toolCall: {kind} as unknown as ToolCall});
+    const ask = (kind: string, command: string | null = null) =>
+      options.canUseTool?.({toolCall: {kind, command} as unknown as ToolCall});
     for (const kind of ['read', 'search', 'think', 'fetch']) {
       expect(ask(kind)).toBe('allow');
     }
+    expect(ask('execute', 'git merge feat/0001-google-auth')).toBe('allow');
     for (const kind of [
       'edit',
       'delete',
@@ -196,5 +197,7 @@ describe("a project's session options", () => {
     ]) {
       expect(ask(kind)).toBe('reject');
     }
+    expect(ask('execute', 'git status && npm test')).toBe('reject');
+    expect(ask('execute', 'npm test')).toBe('reject');
   });
 });

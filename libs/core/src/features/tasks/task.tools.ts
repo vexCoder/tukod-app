@@ -194,6 +194,17 @@ export function taskTools(
       },
     }),
     defineTool({
+      name: 'task_merged',
+      description:
+        "Says a task's work is merged. Its worktree is removed now, with any changes left in it; its branches stay, with their commits.",
+      input: z.object({task: taskKey}),
+      run: async ({task}) => {
+        const found = await ownTask(task);
+        const path = await taskService.removeWorktree(found.id);
+        return `Removed ${found.key}'s worktree at ${path}.`;
+      },
+    }),
+    defineTool({
       name: 'ask_question',
       description:
         "Asks the person something about the task that is still to be decided. Give options when there are clear choices, and say if several can be picked; they can still answer in their own words. It doesn't wait: their answer comes later, and get_task shows it.",
@@ -424,6 +435,7 @@ export function taskText({
     `# Task ${task.key}: ${task.title}`,
     `Type: ${task.type}`,
     `Status: ${task.status}`,
+    `Worktree: ${task.worktreePath ?? 'none: it was removed once the task was merged.'}`,
     `Goal: ${task.goal || 'Not set.'}`,
     `Scope: ${task.scope || 'Not set.'}`,
     '',

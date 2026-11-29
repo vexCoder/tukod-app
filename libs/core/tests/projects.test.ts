@@ -19,6 +19,7 @@ const now = new Date(Date.UTC(2026, 10, 28, 10, 0));
 
 let dir: string;
 let db: Database;
+let services: ReturnType<typeof servicesFor>;
 let projects: ProjectService;
 
 /** Runs git in `folder` to set a repo up, the way a person would. */
@@ -53,7 +54,8 @@ beforeEach(async () => {
   vi.setSystemTime(now);
   dir = mkdtempSync(join(tmpdir(), 'tukod-projects-'));
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
-  projects = servicesFor(db).projectService;
+  services = servicesFor(db, {worktreeRoot: join(dir, 'worktrees')});
+  projects = services.projectService;
 });
 
 afterEach(async () => {
@@ -277,6 +279,38 @@ describe('remove', () => {
       root: folder,
       branches: ['main'],
     });
+  });
+
+  it("removes its tasks' worktrees with it, and leaves its branches", async () => {
+    const folder = repo('kit');
+    const {id} = await projects.addProject({folder, baseBranch: 'main'});
+    const task = await services.taskService.createTask(id, {
+      type: 'feat',
+      title: 'Sessions',
+    });
+    const worktree = task.worktreePath as string;
+    execFileSync('git', [
+      '-C',
+      worktree,
+      'checkout',
+      '--quiet',
+      '-b',
+      'feat/x',
+    ]);
+
+    await projects.removeProject(id);
+
+    expect(await projects.listProjects()).toEqual([]);
+    expect(existsSync(worktree)).toBe(false);
+    const listed = execFileSync('git', ['-C', folder, 'worktree', 'list'], {
+      encoding: 'utf8',
+    });
+    expect(listed).not.toContain(task.key);
+    expect(
+      execFileSync('git', ['-C', folder, 'branch', '--list', 'feat/x'], {
+        encoding: 'utf8',
+      }),
+    ).toContain('feat/x');
   });
 
   it('refuses a project that does not exist', async () => {

@@ -1,11 +1,23 @@
+import {execFileSync} from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {join} from 'node:path';
 import {openDatabase, type Database} from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
   answerText,
+  NoBaseBranchError,
+  NoWorktreeError,
   ProjectNotFoundError,
   TagNotFoundError,
   TaskNotFoundError,
 } from '../src/index';
+import {git, makeRepo, type TestRepo} from './repo';
 import {servicesFor} from './services';
 
 const now = new Date(Date.UTC(2026, 10, 28, 12, 0));
@@ -13,16 +25,31 @@ const now = new Date(Date.UTC(2026, 10, 28, 12, 0));
 let db: Database;
 let services: ReturnType<typeof servicesFor>;
 let projectId: string;
+let repo: TestRepo;
+const others: TestRepo[] = [];
+
+/** Another project, on a repo of its own. */
+async function otherProject() {
+  const theirs = makeRepo('tukod-other-');
+  others.push(theirs);
+  return db.projects.createProject({
+    name: 'other',
+    key: 'OTH',
+    path: theirs.repo,
+    baseBranch: 'dev',
+  });
+}
 
 beforeEach(async () => {
   vi.useFakeTimers({toFake: ['Date']});
   vi.setSystemTime(now);
+  repo = makeRepo('tukod-tasks-');
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
-  services = servicesFor(db);
+  services = servicesFor(db, {worktreeRoot: repo.worktreeRoot});
   ({id: projectId} = await db.projects.createProject({
     name: 'tukod',
     key: 'TUK',
-    path: '/work/tukod',
+    path: repo.repo,
     baseBranch: 'dev',
   }));
 });
@@ -30,6 +57,8 @@ beforeEach(async () => {
 afterEach(async () => {
   await db.close();
   vi.useRealTimers();
+  repo.remove();
+  for (const theirs of others.splice(0)) theirs.remove();
 });
 
 /** The status of the task, as the app shows it. */
@@ -161,12 +190,7 @@ describe('a task', () => {
 
   it('numbers tasks per project, and finds one by its key', async () => {
     const {taskService} = services;
-    const other = await db.projects.createProject({
-      name: 'other',
-      key: 'OTH',
-      path: '/work/other',
-      baseBranch: 'dev',
-    });
+    const other = await otherProject();
 
     const first = await taskService.createTask(projectId, {
       type: 'feat',
@@ -194,12 +218,7 @@ describe('a task', () => {
 
   it("only links a work item to its own task's plan and its project's tags", async () => {
     const {taskService, goalService, workItemService, tagService} = services;
-    const other = await db.projects.createProject({
-      name: 'other',
-      key: 'OTH',
-      path: '/work/other',
-      baseBranch: 'dev',
-    });
+    const other = await otherProject();
     const mine = await taskService.createTask(projectId, {
       type: 'feat',
       title: 'Mine',
@@ -267,5 +286,125 @@ describe('a task', () => {
     await expect(
       services.taskService.createTask('nope', {type: 'feat', title: 'x'}),
     ).rejects.toStrictEqual(new ProjectNotFoundError('nope'));
+  });
+});
+
+describe("a task's worktree", () => {
+  it("is made with the task: a copy of the repo at the tip of its base branch, on no branch, in a folder named after the task's key", async () => {
+    const {taskService} = services;
+    git(repo.repo, 'checkout', '--quiet', '-b', 'elsewhere');
+    writeFileSync(join(repo.repo, 'later.txt'), 'not on dev');
+    git(repo.repo, 'add', '--all');
+    git(repo.repo, 'commit', '--quiet', '-m', 'later');
+
+    const task = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Sessions',
+    });
+
+    const path = join(repo.worktreeRoot, 'TUK', 'TUK-1');
+    expect(task.worktreePath).toBe(path);
+    expect((await taskService.getTask(task.id))?.worktreePath).toBe(path);
+    expect(readFileSync(join(path, 'README.md'), 'utf8')).toBe('# app\n');
+    expect(existsSync(join(path, 'later.txt'))).toBe(false);
+    expect(git(path, 'branch', '--show-current')).toBe('');
+    expect(git(path, 'rev-parse', 'HEAD')).toBe(
+      git(repo.repo, 'rev-parse', 'dev'),
+    );
+    // The project's own folder stays where it was.
+    expect(git(repo.repo, 'branch', '--show-current')).toBe('elsewhere');
+  });
+
+  it('goes when the task is merged, and the branches made in it stay with their commits', async () => {
+    const {taskService} = services;
+    const task = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Sessions',
+    });
+    const path = task.worktreePath as string;
+    git(path, 'checkout', '--quiet', '-b', 'feat/0001-sessions');
+    writeFileSync(join(path, 'sessions.ts'), 'export {};\n');
+    git(path, 'add', '--all');
+    git(path, 'commit', '--quiet', '-m', 'feat: add sessions');
+    writeFileSync(join(path, 'left.txt'), 'never committed');
+
+    expect(await taskService.removeWorktree(task.id)).toBe(path);
+
+    expect(existsSync(path)).toBe(false);
+    expect(git(repo.repo, 'worktree', 'list')).not.toContain('TUK-1');
+    expect(git(repo.repo, 'show', 'feat/0001-sessions:sessions.ts')).toBe(
+      'export {};',
+    );
+    expect((await taskService.getTask(task.id))?.worktreePath).toBeNull();
+    await expect(taskService.removeWorktree(task.id)).rejects.toStrictEqual(
+      new NoWorktreeError('TUK-1'),
+    );
+  });
+
+  it('goes with the task when it is removed, its branches staying', async () => {
+    const {taskService} = services;
+    const task = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Sessions',
+    });
+    const path = task.worktreePath as string;
+    git(path, 'checkout', '--quiet', '-b', 'feat/x');
+
+    await taskService.removeTask(task.id);
+
+    expect(existsSync(path)).toBe(false);
+    expect(git(repo.repo, 'worktree', 'list')).not.toContain('TUK-1');
+    expect(git(repo.repo, 'branch', '--list', 'feat/x')).toContain('feat/x');
+  });
+
+  it('is removed with its task even when its folder was deleted by hand', async () => {
+    const {taskService} = services;
+    const task = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Sessions',
+    });
+    // Gone from under git.
+    rmSync(task.worktreePath as string, {recursive: true, force: true});
+
+    await taskService.removeTask(task.id);
+
+    expect(await taskService.listTasks(projectId)).toEqual([]);
+    expect(git(repo.repo, 'worktree', 'list')).not.toContain('TUK-1');
+  });
+
+  it("can't be made from a base branch with no commits yet, so neither is the task", async () => {
+    const empty = makeRepo('tukod-empty-');
+    others.push(empty);
+    execFileSync('git', [
+      'init',
+      '--quiet',
+      '--initial-branch',
+      'main',
+      join(empty.dir, 'new'),
+    ]);
+    const fresh = await db.projects.createProject({
+      name: 'fresh',
+      key: 'NEW',
+      path: join(empty.dir, 'new'),
+      baseBranch: 'main',
+    });
+
+    await expect(
+      services.taskService.createTask(fresh.id, {type: 'feat', title: 'x'}),
+    ).rejects.toStrictEqual(new NoBaseBranchError('main'));
+    expect(await services.taskService.listTasks(fresh.id)).toEqual([]);
+  });
+
+  it("isn't kept, nor its task, when git won't make it", async () => {
+    const {taskService} = services;
+    // Something is in the way, where the worktree would go.
+    const path = join(repo.worktreeRoot, 'TUK', 'TUK-1');
+    mkdirSync(path, {recursive: true});
+    writeFileSync(join(path, 'stray.txt'), 'in the way');
+
+    await expect(
+      taskService.createTask(projectId, {type: 'feat', title: 'x'}),
+    ).rejects.toThrow(/already exists/);
+    expect(await taskService.listTasks(projectId)).toEqual([]);
   });
 });

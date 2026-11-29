@@ -49,7 +49,7 @@ const column = (
   category: 'started',
   prompt: '',
   canEdit: false,
-  freshSession: false,
+  session: 'item',
   onEnter: [],
   onLeave: [],
   ...stamped,
@@ -353,7 +353,7 @@ describe('columns', () => {
       kind: 'agent',
       category: 'unstarted',
       canEdit: true,
-      onLeave: [{type: 'no_uncommitted_changes'}],
+      onLeave: [{type: 'test_cases_passed'}],
     });
 
     expect(columnRepository.createColumn.mock.calls).toEqual([
@@ -367,7 +367,7 @@ describe('columns', () => {
           category: 'started',
           prompt: '',
           canEdit: false,
-          freshSession: false,
+          session: 'item',
           onEnter: [],
           onLeave: [],
         },
@@ -382,9 +382,9 @@ describe('columns', () => {
           category: 'unstarted',
           prompt: '',
           canEdit: true,
-          freshSession: false,
+          session: 'item',
           onEnter: [],
-          onLeave: [{type: 'no_uncommitted_changes'}],
+          onLeave: [{type: 'test_cases_passed'}],
         },
       ],
     ]);
@@ -506,7 +506,7 @@ describe('transitions', () => {
     await service.updateTransition('ab', {name: ' Go ', formLabel: ' '});
     await service.updateTransition('ab', {formLabel: ' Why '});
     await service.updateTransition('ab', {
-      after: [{type: 'merge', into: '{project.base}'}],
+      after: [{type: 'send_prompt', text: 'On {task.key}.'}],
     });
     await expect(
       service.updateTransition('nope', {name: 'x'}),
@@ -520,7 +520,7 @@ describe('transitions', () => {
     ).toEqual([
       ['ab', {name: 'Go', formLabel: null}],
       ['ab', {formLabel: 'Why'}],
-      ['ab', {after: [{type: 'merge', into: '{project.base}'}]}],
+      ['ab', {after: [{type: 'send_prompt', text: 'On {task.key}.'}]}],
     ]);
   });
 });
