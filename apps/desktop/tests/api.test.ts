@@ -80,6 +80,7 @@ const logger: Logger = {
 function contextFor(database: Database): ApiContext {
   const repositories = {
     projectRepository: database.projects,
+    counterRepository: database.counters,
     factRepository: database.facts,
     tagRepository: database.tags,
     workflowRepository: database.workflows,
@@ -128,7 +129,6 @@ function contextFor(database: Database): ApiContext {
     locks,
     actionService: new ActionService({
       ...repositories,
-      questionService: tasks.questionService,
       git,
       shell: new Shell(),
       locks,
@@ -229,6 +229,7 @@ async function taskIn(folder: string) {
     baseBranch: 'dev',
   });
   const task = await api.tasks.createTask({
+    type: 'feat',
     projectId,
     title: ' Sessions ',
     goal: 'Talk to the agent',
@@ -539,6 +540,7 @@ describe('tasks', () => {
       });
     }
     const task = await api.tasks.createTask({
+      type: 'feat',
       projectId,
       title: ' Sessions ',
       goal: 'Talk to the agent',
@@ -656,7 +658,7 @@ describe('tasks', () => {
 
     await api.tasks.board.startWorkItems({taskId: task.id, numbers: [1]});
 
-    const folder = join(dir, 'worktrees', 'LIN', 'LIN-1-W1');
+    const folder = join(dir, 'worktrees', 'LIN', 'tukod-LIN-1-W1');
     expect(
       (await api.tasks.workItems.listWorkItems({taskId: task.id}))[0],
     ).toMatchObject({branch: 'tukod/LIN-1-W1', worktreePath: folder});
@@ -668,7 +670,11 @@ describe('tasks', () => {
   it('saves a board as a new workflow, which a later task can pick', async () => {
     const {projectId, task} = await taskIn(repo('linkhq'));
     await context.workflowService.seedDefaultWorkflow();
-    const later = await api.tasks.createTask({projectId, title: 'Boards'});
+    const later = await api.tasks.createTask({
+      type: 'feat',
+      projectId,
+      title: 'Boards',
+    });
 
     const saved = await api.tasks.board.saveAsWorkflow({
       taskId: later.id,
@@ -717,8 +723,16 @@ describe('tasks', () => {
       key: 'LHQ',
     });
 
-    const first = await api.tasks.createTask({projectId, title: 'One'});
-    const second = await api.tasks.createTask({projectId, title: 'Two'});
+    const first = await api.tasks.createTask({
+      type: 'feat',
+      projectId,
+      title: 'One',
+    });
+    const second = await api.tasks.createTask({
+      type: 'feat',
+      projectId,
+      title: 'Two',
+    });
 
     expect([first.key, second.key]).toEqual(['LHQ-1', 'LHQ-2']);
     expect(
@@ -771,8 +785,20 @@ describe('tasks', () => {
     });
 
     expect(
-      await refusal(api.tasks.createTask({projectId, title: ' '})),
+      await refusal(
+        api.tasks.createTask({type: 'feat', projectId, title: ' '}),
+      ),
     ).toStrictEqual({code: 'BAD_REQUEST', cause: new BlankTaskTitleError()});
+    for (const type of [undefined, 'feature']) {
+      expect(
+        (
+          await refusal(
+            api.tasks.createTask({projectId, title: 'x', type} as never),
+          )
+        ).code,
+      ).toBe('BAD_REQUEST');
+    }
+    expect(await api.tasks.listTasks({projectId})).toHaveLength(1);
     expect(await refusal(api.tasks.removeTask({id: 'nope'}))).toStrictEqual({
       code: 'NOT_FOUND',
       cause: new TaskNotFoundError('nope'),
@@ -810,7 +836,12 @@ describe('tasks', () => {
     ).toStrictEqual({code: 'NOT_FOUND', cause: new TestCaseNotFoundError(1)});
     expect(
       await refusal(
-        api.tasks.createTask({projectId, title: 'x', workflowId: 'nope'}),
+        api.tasks.createTask({
+          type: 'feat',
+          projectId,
+          title: 'x',
+          workflowId: 'nope',
+        }),
       ),
     ).toStrictEqual({
       code: 'NOT_FOUND',
@@ -887,16 +918,33 @@ describe('workflows', () => {
       kind: 'agent',
       prompt: 'Fix it.',
       canEdit: true,
-      onEnter: [{type: 'create_worktree', scope: 'work_item'}],
+      onEnter: [
+        {
+          type: 'create_worktree',
+          name: '{task.type}/ivan-{counter}-{task.slug}',
+          from: '{project.base}',
+        },
+      ],
     });
     const way = await api.workflows.transitions.addTransition({
       workflowId: flow.id,
       fromColumnId: triage.id,
       toColumnId: fix.id,
-      before: [{type: 'run_check', command: null}],
+      before: [
+        {type: 'run_check', command: null},
+        {type: 'no_uncommitted_changes'},
+        {type: 'has_branch'},
+        {type: 'has_worktree'},
+        {type: 'test_cases_passed'},
+        {type: 'questions_answered'},
+      ],
       after: [
         {type: 'send_prompt', text: 'Go.'},
-        {type: 'ask_question', text: 'Why?'},
+        {type: 'merge', into: '{project.base}'},
+        {type: 'remove_worktree'},
+        {type: 'remove_branch', name: '{item.branch}'},
+        {type: 'approve'},
+        {type: 'create_branch', name: 'next', from: 'dev'},
       ],
     });
 
@@ -925,7 +973,13 @@ describe('workflows', () => {
         canEdit: true,
         freshSession: true,
         x: 300,
-        onEnter: [{type: 'create_worktree', scope: 'work_item'}],
+        onEnter: [
+          {
+            type: 'create_worktree',
+            name: '{task.type}/ivan-{counter}-{task.slug}',
+            from: '{project.base}',
+          },
+        ],
       },
     ]);
     expect(saved.transitions).toMatchObject([
@@ -933,10 +987,21 @@ describe('workflows', () => {
         name: 'Fix',
         trigger: 'auto',
         formLabel: 'Why',
-        before: [{type: 'run_check', command: null}],
+        before: [
+          {type: 'run_check', command: null},
+          {type: 'no_uncommitted_changes'},
+          {type: 'has_branch'},
+          {type: 'has_worktree'},
+          {type: 'test_cases_passed'},
+          {type: 'questions_answered'},
+        ],
         after: [
           {type: 'send_prompt', text: 'Go.'},
-          {type: 'ask_question', text: 'Why?'},
+          {type: 'merge', into: '{project.base}'},
+          {type: 'remove_worktree'},
+          {type: 'remove_branch', name: '{item.branch}'},
+          {type: 'approve'},
+          {type: 'create_branch', name: 'next', from: 'dev'},
         ],
       },
     ]);
@@ -953,16 +1018,34 @@ describe('workflows', () => {
 
   it('refuses an action of the wrong shape before the service sees it', async () => {
     const flow = await api.workflows.createWorkflow({name: 'Bugs'});
-
-    const {code} = await refusal(
+    const addWith = (action: unknown) =>
       api.workflows.columns.addColumn({
         workflowId: flow.id,
         name: 'Fix',
-        onEnter: [{type: 'deploy'} as never],
-      }),
-    );
+        onEnter: [action as never],
+      });
 
-    expect(code).toBe('BAD_REQUEST');
+    const unknown = await refusal(addWith({type: 'deploy'}));
+    // A merge says where it goes; a worktree its name and where from.
+    const bare = await refusal(addWith({type: 'merge'}));
+    const unnamed = await refusal(
+      addWith({type: 'create_worktree', from: 'dev'}),
+    );
+    const gone = await refusal(addWith({type: 'commit'}));
+    const merging = await api.workflows.columns.addColumn({
+      workflowId: flow.id,
+      name: 'Ship',
+      onEnter: [{type: 'merge', into: 'main'}],
+    });
+
+    expect([unknown.code, bare.code, unnamed.code, gone.code]).toEqual([
+      'BAD_REQUEST',
+      'BAD_REQUEST',
+      'BAD_REQUEST',
+      'BAD_REQUEST',
+    ]);
+    expect(merging.onEnter).toEqual([{type: 'merge', into: 'main'}]);
+    await api.workflows.columns.removeColumn({id: merging.id});
     expect((await api.workflows.getWorkflow({id: flow.id})).columns).toEqual(
       [],
     );

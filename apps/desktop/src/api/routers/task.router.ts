@@ -1,3 +1,4 @@
+import {TASK_TYPES} from '@tukod/core';
 import {z} from 'zod';
 import {procedure, router} from '../trpc/procedure';
 
@@ -31,6 +32,8 @@ export const taskRouter = router({
       z.object({
         projectId: z.string(),
         title: z.string(),
+        /** What kind of change it is: feat, fix, chore, docs, refactor or test. */
+        type: z.enum(TASK_TYPES),
         goal: z.string().optional(),
         scope: z.string().optional(),
         /** The saved workflow its board is copied from. Defaults to the first. */
@@ -45,6 +48,7 @@ export const taskRouter = router({
       z.object({
         id: z.string(),
         title: z.string().optional(),
+        type: z.enum(TASK_TYPES).optional(),
         goal: z.string().optional(),
         scope: z.string().optional(),
       }),

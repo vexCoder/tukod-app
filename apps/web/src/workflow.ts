@@ -70,44 +70,99 @@ export function canConnect(
 
 export type ActionType = WorkflowAction['type'];
 
-/** Each built-in action, as the person picks it. */
-export const ACTION_TYPES: Array<[ActionType, string]> = [
-  ['create_worktree', 'Create a worktree'],
-  ['commit', 'Commit'],
-  ['merge', 'Merge into the task'],
-  ['remove_worktree', 'Remove the worktree'],
-  ['run_check', 'Run a check'],
-  ['approve', 'Approve'],
-  ['send_prompt', 'Tell the agent'],
-  ['ask_question', 'Ask the person'],
+/**
+ * Each built-in action, as the person picks it. Gates say yes or no before a
+ * move, so they only go where a move can still be refused.
+ */
+export const ACTION_TYPES: Array<{
+  type: ActionType;
+  label: string;
+  gate: boolean;
+}> = [
+  {type: 'create_branch', label: 'Make a branch', gate: false},
+  {type: 'create_worktree', label: 'Make a branch in a worktree', gate: false},
+  {type: 'merge', label: 'Merge', gate: false},
+  {type: 'remove_worktree', label: 'Remove the worktree', gate: false},
+  {type: 'remove_branch', label: 'Delete a branch', gate: false},
+  {type: 'approve', label: 'Approve', gate: false},
+  {type: 'send_prompt', label: 'Tell the agent', gate: false},
+  {type: 'run_check', label: 'Gate: run a check', gate: true},
+  {
+    type: 'no_uncommitted_changes',
+    label: 'Gate: nothing uncommitted',
+    gate: true,
+  },
+  {type: 'has_branch', label: 'Gate: has a branch', gate: true},
+  {type: 'has_worktree', label: 'Gate: has a worktree', gate: true},
+  {type: 'test_cases_passed', label: 'Gate: test cases passed', gate: true},
+  {type: 'questions_answered', label: 'Gate: questions answered', gate: true},
 ];
 
-/** What an action needs besides its type, if anything. */
-export function valueOf(type: ActionType): 'scope' | 'command' | 'text' | null {
-  if (type === 'create_worktree') return 'scope';
-  if (type === 'run_check') return 'command';
-  if (type === 'send_prompt' || type === 'ask_question') return 'text';
-  return null;
+/** The actions that can go in a list: gates too, or only the rest. */
+export function actionTypesFor(gates: boolean): typeof ACTION_TYPES {
+  return ACTION_TYPES.filter(a => gates || !a.gate);
 }
 
+/** What an action takes besides its type. */
+export type ActionField = 'name' | 'from' | 'into' | 'text' | 'command';
+
+/** The fields an action of this type takes, in order. */
+export function fieldsOf(type: ActionType): ActionField[] {
+  switch (type) {
+    case 'create_branch':
+    case 'create_worktree':
+      return ['name', 'from'];
+    case 'merge':
+      return ['into'];
+    case 'remove_branch':
+      return ['name'];
+    case 'send_prompt':
+      return ['text'];
+    case 'run_check':
+      return ['command'];
+    default:
+      return [];
+  }
+}
+
+/** What text in an action can be filled in with. */
+export const FILL_INS = [
+  '{project.key}',
+  '{project.base}',
+  '{task.key}',
+  '{task.type}',
+  '{task.title}',
+  '{task.slug}',
+  '{item.number}',
+  '{item.title}',
+  '{item.slug}',
+  '{item.branch}',
+  '{counter}',
+];
+
 /**
- * The action of this type, from what was typed. A blank command is the
- * project's tests; a prompt or question needs its text, so a blank one is
- * none.
+ * The action of this type, from what was typed. Every field it takes needs
+ * something in it, but a check's command: with none, it runs nothing.
  */
 export function actionOf(
   type: ActionType,
-  value: string,
+  values: Partial<Record<ActionField, string>> = {},
 ): WorkflowAction | null {
-  const typed = value.trim();
+  const typed = (field: ActionField) => values[field]?.trim() ?? '';
+  const missing = fieldsOf(type).some(f => f !== 'command' && !typed(f));
+  if (missing) return null;
   switch (type) {
+    case 'create_branch':
     case 'create_worktree':
-      return {type, scope: typed === 'task' ? 'task' : 'work_item'};
-    case 'run_check':
-      return {type, command: typed || null};
+      return {type, name: typed('name'), from: typed('from')};
+    case 'merge':
+      return {type, into: typed('into')};
+    case 'remove_branch':
+      return {type, name: typed('name')};
     case 'send_prompt':
-    case 'ask_question':
-      return typed ? {type, text: typed} : null;
+      return {type, text: typed('text')};
+    case 'run_check':
+      return {type, command: typed('command') || null};
     default:
       return {type};
   }
@@ -116,19 +171,21 @@ export function actionOf(
 /** An action on one line, as the person reads it. */
 export function actionText(action: WorkflowAction): string {
   switch (action.type) {
+    case 'create_branch':
+      return `Make ${action.name} from ${action.from}`;
     case 'create_worktree':
-      return action.scope === 'task'
-        ? "Create the task's worktree"
-        : "Create the work item's worktree";
-    case 'run_check':
-      return action.command
-        ? `Run the check \`${action.command}\``
-        : "Run the project's tests";
+      return `Make ${action.name} from ${action.from}, in a worktree`;
+    case 'merge':
+      return `Merge into ${action.into}`;
+    case 'remove_branch':
+      return `Delete ${action.name}`;
     case 'send_prompt':
       return `Tell the agent: ${action.text}`;
-    case 'ask_question':
-      return `Ask the person: ${action.text}`;
+    case 'run_check':
+      return action.command
+        ? `Gate: run \`${action.command}\``
+        : 'Gate: run nothing';
     default:
-      return ACTION_TYPES.find(([type]) => type === action.type)?.[1] ?? '';
+      return ACTION_TYPES.find(a => a.type === action.type)?.label ?? '';
   }
 }

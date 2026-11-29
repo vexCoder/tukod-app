@@ -58,6 +58,7 @@ describe('the app container', () => {
 
     const project = await api.projects.addProject({folder, baseBranch: 'dev'});
     const task = await api.tasks.createTask({
+      type: 'feat',
       projectId: project.id,
       title: 'Sessions',
     });

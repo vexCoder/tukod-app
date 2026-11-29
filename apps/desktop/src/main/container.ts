@@ -23,6 +23,7 @@ import {
 import {
   openDatabase,
   type ColumnRepository,
+  type CounterRepository,
   type Database,
   type FactRepository,
   type GoalRepository,
@@ -61,6 +62,7 @@ export interface Cradle extends ApiContext {
   locks: Locks;
   worktreeRoot: string;
   projectRepository: ProjectRepository;
+  counterRepository: CounterRepository;
   factRepository: FactRepository;
   tagRepository: TagRepository;
   workflowRepository: WorkflowRepository;
@@ -122,6 +124,9 @@ export async function createAppContainer({
     // Projects
     projectRepository: asFunction(
       ({database}: Cradle) => database.projects,
+    ).singleton(),
+    counterRepository: asFunction(
+      ({database}: Cradle) => database.counters,
     ).singleton(),
     factRepository: asFunction(
       ({database}: Cradle) => database.facts,

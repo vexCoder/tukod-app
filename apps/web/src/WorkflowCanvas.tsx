@@ -24,15 +24,17 @@ import {
   type WorkflowSummary,
 } from './api';
 import {
-  ACTION_TYPES,
   BACK,
+  FILL_INS,
   actionOf,
   actionText,
   canConnect,
   edgesFrom,
   nextSpot,
   nodesFrom,
-  valueOf,
+  actionTypesFor,
+  fieldsOf,
+  type ActionField,
   type ActionType,
   type ColumnNode,
   type TransitionEdge,
@@ -383,6 +385,7 @@ export function WorkflowCanvas({api}: {api: Api}) {
           )}
           <ActionsField
             label="When a work item comes in"
+            gates={false}
             actions={column.onEnter}
             onChange={onEnter =>
               void save(() =>
@@ -392,6 +395,7 @@ export function WorkflowCanvas({api}: {api: Api}) {
           />
           <ActionsField
             label="When a work item leaves"
+            gates
             actions={column.onLeave}
             onChange={onLeave =>
               void save(() =>
@@ -485,6 +489,7 @@ export function WorkflowCanvas({api}: {api: Api}) {
           </label>
           <ActionsField
             label="Checks, before it moves"
+            gates
             actions={transition.before}
             onChange={before =>
               void save(() =>
@@ -497,6 +502,7 @@ export function WorkflowCanvas({api}: {api: Api}) {
           />
           <ActionsField
             label="After it moves"
+            gates={false}
             actions={transition.after}
             onChange={after =>
               void save(() =>
@@ -525,20 +531,36 @@ export function WorkflowCanvas({api}: {api: Api}) {
   );
 }
 
-/** A list of actions, in the order they run, to add to and take from. */
+/** What each action field asks for, with an example. */
+const FIELDS: Record<ActionField, {label: string; placeholder: string}> = {
+  name: {label: 'branch', placeholder: 'tukod/{task.key}-W{item.number}'},
+  from: {label: 'from', placeholder: '{project.base}'},
+  into: {label: 'into', placeholder: '{project.base}'},
+  text: {label: 'what to say', placeholder: 'What to tell the agent'},
+  command: {label: 'command', placeholder: 'None runs nothing'},
+};
+
+/**
+ * A list of actions, in the order they run, to add to and take from. Gates
+ * are offered only where a move can still be refused.
+ */
 function ActionsField({
   label,
+  gates,
   actions,
   onChange,
 }: {
   label: string;
+  gates: boolean;
   actions: WorkflowAction[];
   onChange: (actions: WorkflowAction[]) => void;
 }) {
-  const [type, setType] = useState<ActionType>('commit');
-  const [value, setValue] = useState('');
-  const needs = valueOf(type);
-  const action = actionOf(type, value);
+  const [type, setType] = useState<ActionType>('approve');
+  const [values, setValues] = useState<Partial<Record<ActionField, string>>>(
+    {},
+  );
+  const fields = fieldsOf(type);
+  const action = actionOf(type, values);
 
   return (
     <fieldset>
@@ -562,46 +584,38 @@ function ActionsField({
         value={type}
         onChange={e => {
           setType(e.target.value as ActionType);
-          setValue('');
+          setValues({});
         }}
       >
-        {ACTION_TYPES.map(([value, text]) => (
-          <option key={value} value={value}>
-            {text}
+        {actionTypesFor(gates).map(a => (
+          <option key={a.type} value={a.type}>
+            {a.label}
           </option>
         ))}
       </select>
-      {needs === 'scope' && (
-        <select
-          aria-label={`${label}: whose worktree`}
-          value={value || 'work_item'}
-          onChange={e => setValue(e.target.value)}
-        >
-          <option value="work_item">The work item's</option>
-          <option value="task">The task's</option>
-        </select>
-      )}
-      {(needs === 'command' || needs === 'text') && (
+      {fields.map(field => (
         <input
-          aria-label={`${label}: ${needs}`}
-          value={value}
-          placeholder={
-            needs === 'command' ? "The project's tests" : 'What to say'
-          }
-          onChange={e => setValue(e.target.value)}
+          key={field}
+          aria-label={`${label}: ${FIELDS[field].label}`}
+          value={values[field] ?? ''}
+          placeholder={FIELDS[field].placeholder}
+          onChange={e => setValues({...values, [field]: e.target.value})}
         />
-      )}
+      ))}
       <button
         type="button"
         disabled={action === null}
         onClick={() => {
           if (!action) return;
           onChange([...actions, action]);
-          setValue('');
+          setValues({});
         }}
       >
         Add
       </button>
+      {fields.length > 0 && (
+        <p className="path">Fill-ins: {FILL_INS.join(' ')}</p>
+      )}
     </fieldset>
   );
 }

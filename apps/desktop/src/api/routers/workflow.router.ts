@@ -3,20 +3,34 @@ import {procedure, router} from '../trpc/procedure';
 
 const byId = z.object({id: z.string()});
 
-/** A built-in action a column or transition runs. */
+/**
+ * A built-in action a column or transition runs. Names, branches, commands
+ * and prompts can use fill-ins, like `tukod/{task.key}-W{item.number}`.
+ */
 const action = z.discriminatedUnion('type', [
   z.object({
-    type: z.literal('create_worktree'),
-    scope: z.enum(['task', 'work_item']),
+    type: z.literal('create_branch'),
+    name: z.string(),
+    from: z.string(),
   }),
-  z.object({type: z.literal('commit')}),
-  z.object({type: z.literal('merge')}),
+  z.object({
+    type: z.literal('create_worktree'),
+    name: z.string(),
+    from: z.string(),
+  }),
+  z.object({type: z.literal('merge'), into: z.string()}),
   z.object({type: z.literal('remove_worktree')}),
-  /** `null` runs the project's test command. */
-  z.object({type: z.literal('run_check'), command: z.string().nullable()}),
+  z.object({type: z.literal('remove_branch'), name: z.string()}),
   z.object({type: z.literal('approve')}),
   z.object({type: z.literal('send_prompt'), text: z.string()}),
-  z.object({type: z.literal('ask_question'), text: z.string()}),
+  // Gates.
+  /** `null` runs nothing, and passes. */
+  z.object({type: z.literal('run_check'), command: z.string().nullable()}),
+  z.object({type: z.literal('no_uncommitted_changes')}),
+  z.object({type: z.literal('has_branch')}),
+  z.object({type: z.literal('has_worktree')}),
+  z.object({type: z.literal('test_cases_passed')}),
+  z.object({type: z.literal('questions_answered')}),
 ]);
 const actions = z.array(action);
 

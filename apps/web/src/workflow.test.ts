@@ -2,13 +2,15 @@ import {MarkerType} from '@xyflow/react';
 import {describe, expect, it} from 'vite-plus/test';
 import type {Column, Transition} from './api';
 import {
+  ACTION_TYPES,
   actionOf,
   actionText,
+  actionTypesFor,
   canConnect,
   edgesFrom,
   nextSpot,
+  fieldsOf,
   nodesFrom,
-  valueOf,
 } from './workflow';
 
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
@@ -140,69 +142,130 @@ describe('canConnect', () => {
 });
 
 describe('actions', () => {
-  it('says what each one needs besides its type', () => {
-    expect(valueOf('create_worktree')).toBe('scope');
-    expect(valueOf('run_check')).toBe('command');
-    expect(valueOf('send_prompt')).toBe('text');
-    expect(valueOf('ask_question')).toBe('text');
-    expect(valueOf('commit')).toBeNull();
-    expect(valueOf('merge')).toBeNull();
+  it('offers gates only where a move can still be refused', () => {
+    const all = actionTypesFor(true).map(a => a.type);
+    const afterwards = actionTypesFor(false).map(a => a.type);
+
+    expect(all).toEqual(ACTION_TYPES.map(a => a.type));
+    expect(afterwards).toEqual([
+      'create_branch',
+      'create_worktree',
+      'merge',
+      'remove_worktree',
+      'remove_branch',
+      'approve',
+      'send_prompt',
+    ]);
+    expect(all.filter(t => !afterwards.includes(t))).toEqual([
+      'run_check',
+      'no_uncommitted_changes',
+      'has_branch',
+      'has_worktree',
+      'test_cases_passed',
+      'questions_answered',
+    ]);
   });
 
-  it('makes each one from what was typed', () => {
-    expect(actionOf('create_worktree', 'task')).toEqual({
+  it('says what each one takes besides its type', () => {
+    expect(fieldsOf('create_branch')).toEqual(['name', 'from']);
+    expect(fieldsOf('create_worktree')).toEqual(['name', 'from']);
+    expect(fieldsOf('merge')).toEqual(['into']);
+    expect(fieldsOf('remove_branch')).toEqual(['name']);
+    expect(fieldsOf('send_prompt')).toEqual(['text']);
+    expect(fieldsOf('run_check')).toEqual(['command']);
+    for (const type of [
+      'remove_worktree',
+      'approve',
+      'no_uncommitted_changes',
+      'has_branch',
+      'has_worktree',
+      'test_cases_passed',
+      'questions_answered',
+    ] as const) {
+      expect(fieldsOf(type)).toEqual([]);
+    }
+  });
+
+  it('makes each one from what was typed, trimmed', () => {
+    expect(
+      actionOf('create_worktree', {
+        name: ' {task.type}/ivan-{counter}-{task.slug} ',
+        from: '{project.base}',
+      }),
+    ).toEqual({
       type: 'create_worktree',
-      scope: 'task',
+      name: '{task.type}/ivan-{counter}-{task.slug}',
+      from: '{project.base}',
     });
-    expect(actionOf('create_worktree', '')).toEqual({
-      type: 'create_worktree',
-      scope: 'work_item',
+    expect(actionOf('create_branch', {name: 'a', from: 'dev'})).toEqual({
+      type: 'create_branch',
+      name: 'a',
+      from: 'dev',
     });
-    expect(actionOf('run_check', ' pnpm lint ')).toEqual({
-      type: 'run_check',
-      command: 'pnpm lint',
+    expect(actionOf('merge', {into: '{project.base}'})).toEqual({
+      type: 'merge',
+      into: '{project.base}',
     });
-    expect(actionOf('run_check', ' ')).toEqual({
-      type: 'run_check',
-      command: null,
+    expect(actionOf('remove_branch', {name: '{item.branch}'})).toEqual({
+      type: 'remove_branch',
+      name: '{item.branch}',
     });
-    expect(actionOf('send_prompt', ' Read it ')).toEqual({
+    expect(actionOf('send_prompt', {text: ' Read it '})).toEqual({
       type: 'send_prompt',
       text: 'Read it',
     });
-    expect(actionOf('commit', 'ignored')).toEqual({type: 'commit'});
+    expect(actionOf('run_check', {command: ' vp test '})).toEqual({
+      type: 'run_check',
+      command: 'vp test',
+    });
+    expect(actionOf('approve', {text: 'ignored'})).toEqual({type: 'approve'});
   });
 
-  it('makes no prompt or question without its text', () => {
-    expect(actionOf('send_prompt', '  ')).toBeNull();
-    expect(actionOf('ask_question', '')).toBeNull();
+  it('makes none while a field it needs is blank, but a check runs nothing without a command', () => {
+    expect(actionOf('create_worktree', {name: 'a', from: ' '})).toBeNull();
+    expect(actionOf('create_branch', {from: 'dev'})).toBeNull();
+    expect(actionOf('merge', {})).toBeNull();
+    expect(actionOf('remove_branch', {name: ''})).toBeNull();
+    expect(actionOf('send_prompt', {text: '  '})).toBeNull();
+    expect(actionOf('run_check', {command: ' '})).toEqual({
+      type: 'run_check',
+      command: null,
+    });
   });
 
   it('reads each one on one line', () => {
     expect(
       [
-        {type: 'create_worktree', scope: 'work_item'},
-        {type: 'create_worktree', scope: 'task'},
-        {type: 'commit'},
-        {type: 'merge'},
+        {type: 'create_branch', name: 'a', from: 'dev'},
+        {type: 'create_worktree', name: 'b', from: 'dev'},
+        {type: 'merge', into: 'dev'},
         {type: 'remove_worktree'},
-        {type: 'run_check', command: null},
-        {type: 'run_check', command: 'pnpm lint'},
+        {type: 'remove_branch', name: 'b'},
         {type: 'approve'},
         {type: 'send_prompt', text: 'Read it'},
-        {type: 'ask_question', text: 'Which table?'},
+        {type: 'run_check', command: null},
+        {type: 'run_check', command: 'vp test'},
+        {type: 'no_uncommitted_changes'},
+        {type: 'has_branch'},
+        {type: 'has_worktree'},
+        {type: 'test_cases_passed'},
+        {type: 'questions_answered'},
       ].map(a => actionText(a as Parameters<typeof actionText>[0])),
     ).toEqual([
-      "Create the work item's worktree",
-      "Create the task's worktree",
-      'Commit',
-      'Merge into the task',
+      'Make a from dev',
+      'Make b from dev, in a worktree',
+      'Merge into dev',
       'Remove the worktree',
-      "Run the project's tests",
-      'Run the check `pnpm lint`',
+      'Delete b',
       'Approve',
       'Tell the agent: Read it',
-      'Ask the person: Which table?',
+      'Gate: run nothing',
+      'Gate: run `vp test`',
+      'Gate: nothing uncommitted',
+      'Gate: has a branch',
+      'Gate: has a worktree',
+      'Gate: test cases passed',
+      'Gate: questions answered',
     ]);
   });
 });
