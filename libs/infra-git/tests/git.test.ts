@@ -102,49 +102,99 @@ function repoWithUser(name: string): string {
   return folder;
 }
 
+/** Commits everything in `folder`, the way a person would. */
+function commit(folder: string, message: string): void {
+  run(folder, 'add', '--all');
+  run(folder, 'commit', '--quiet', '-m', message);
+}
+
 describe('branches and worktrees', () => {
-  it('makes a branch from another, once', async () => {
+  it('makes a branch from another, and switches the folder onto it', async () => {
     const folder = repoWithUser('app');
 
-    await git.createBranch(folder, 'tukod/APP-1', 'dev');
-    await git.createBranch(folder, 'tukod/APP-1', 'main');
+    await git.checkoutNewBranch(folder, 'feat/x', 'dev');
 
-    expect(await git.listBranches(folder)).toEqual([
-      'dev',
-      'main',
-      'tukod/APP-1',
-    ]);
+    expect(out(folder, 'branch', '--show-current')).toBe('feat/x');
+    expect(out(folder, 'rev-parse', 'feat/x')).toBe(
+      out(folder, 'rev-parse', 'dev'),
+    );
+    await expect(
+      git.checkoutNewBranch(folder, 'feat/x', 'dev'),
+    ).rejects.toBeInstanceOf(Error);
+  });
+
+  it('makes a branch in a new worktree outside the repo, and removes the worktree', async () => {
+    const folder = repoWithUser('app');
+    const path = join(dir, 'worktrees', 'APP', 'APP-1');
+
+    await git.addWorktree(folder, path, 'tukod/APP-1', 'dev');
+
+    expect(out(path, 'branch', '--show-current')).toBe('tukod/APP-1');
     expect(out(folder, 'rev-parse', 'tukod/APP-1')).toBe(
       out(folder, 'rev-parse', 'dev'),
     );
-  });
-
-  it('checks a branch out in a worktree outside the repo, and removes it', async () => {
-    const folder = repoWithUser('app');
-    const path = join(dir, 'worktrees', 'APP', 'APP-1');
-    await git.createBranch(folder, 'tukod/APP-1', 'dev');
-
-    await git.addWorktree(folder, path, 'tukod/APP-1');
-
-    expect(out(path, 'branch', '--show-current')).toBe('tukod/APP-1');
     expect(await git.getRepoRoot(path)).toBe(path);
+    // The folder it came from stays where it was.
+    expect(out(folder, 'branch', '--show-current')).toBe('main');
 
     await git.removeWorktree(folder, path);
     expect(out(folder, 'worktree', 'list')).not.toContain('APP-1');
     expect(await git.listBranches(folder)).toContain('tukod/APP-1');
   });
-});
 
-describe('commitAll', () => {
-  it('commits every change, new files too, and says when there was nothing', async () => {
+  it('refuses a branch that already exists, making no worktree', async () => {
     const folder = repoWithUser('app');
-    writeFileSync(join(folder, 'a.txt'), 'one');
+    const path = join(dir, 'worktrees', 'APP', 'APP-1');
 
-    expect(await git.commitAll(folder, 'Add a')).toBe(true);
-    expect(await git.commitAll(folder, 'Nothing')).toBe(false);
+    await expect(
+      git.addWorktree(folder, path, 'dev', 'main'),
+    ).rejects.toBeInstanceOf(Error);
+    expect(out(folder, 'worktree', 'list')).not.toContain('APP-1');
+  });
 
-    expect(out(folder, 'log', '-1', '--format=%s')).toBe('Add a');
-    expect(out(folder, 'status', '--porcelain')).toBe('');
+  it('deletes a merged branch, and refuses one that is not merged', async () => {
+    const folder = repoWithUser('app');
+    run(folder, 'branch', 'done', 'main');
+    const path = join(dir, 'wt');
+    await git.addWorktree(folder, path, 'open', 'main');
+    writeFileSync(join(path, 'a.txt'), 'one');
+    commit(path, 'Add a');
+    await git.removeWorktree(folder, path);
+
+    await git.deleteBranch(folder, 'done');
+
+    expect(await git.listBranches(folder)).not.toContain('done');
+    await expect(git.deleteBranch(folder, 'open')).rejects.toBeInstanceOf(
+      Error,
+    );
+    expect(await git.listBranches(folder)).toContain('open');
+  });
+
+  it('lists what is not committed, new files too', async () => {
+    const folder = repoWithUser('app');
+    writeFileSync(join(folder, 'tracked.txt'), 'one');
+    commit(folder, 'Add tracked');
+    expect(await git.uncommittedChanges(folder)).toEqual([]);
+
+    writeFileSync(join(folder, 'tracked.txt'), 'two');
+    writeFileSync(join(folder, 'new.txt'), 'three');
+
+    expect(await git.uncommittedChanges(folder)).toEqual([
+      ' M tracked.txt',
+      '?? new.txt',
+    ]);
+  });
+
+  it('finds where a branch is checked out: the repo itself, a worktree, or nowhere', async () => {
+    const folder = repoWithUser('app');
+    const path = join(dir, 'worktrees', 'APP', 'APP-1');
+    await git.addWorktree(folder, path, 'tukod/APP-1', 'dev');
+
+    expect(await git.findCheckout(folder, 'main')).toBe(folder);
+    expect(await git.findCheckout(folder, 'tukod/APP-1')).toBe(path);
+    expect(await git.findCheckout(path, 'main')).toBe(folder);
+    expect(await git.findCheckout(folder, 'dev')).toBeNull();
+    expect(await git.findCheckout(folder, 'tukod/APP')).toBeNull();
   });
 });
 
@@ -152,11 +202,10 @@ describe('merge', () => {
   it('merges a branch into the one checked out, with a merge commit', async () => {
     const folder = repoWithUser('app');
     run(folder, 'checkout', '--quiet', 'dev');
-    await git.createBranch(folder, 'item', 'dev');
     const path = join(dir, 'wt-item');
-    await git.addWorktree(folder, path, 'item');
+    await git.addWorktree(folder, path, 'item', 'dev');
     writeFileSync(join(path, 'b.txt'), 'two');
-    await git.commitAll(path, 'Add b');
+    commit(path, 'Add b');
 
     await git.merge(folder, 'item');
 
@@ -168,14 +217,13 @@ describe('merge', () => {
     const folder = repoWithUser('app');
     run(folder, 'checkout', '--quiet', 'dev');
     writeFileSync(join(folder, 'c.txt'), 'base');
-    await git.commitAll(folder, 'Add c');
-    await git.createBranch(folder, 'item', 'dev');
+    commit(folder, 'Add c');
     const path = join(dir, 'wt-item');
-    await git.addWorktree(folder, path, 'item');
+    await git.addWorktree(folder, path, 'item', 'dev');
     writeFileSync(join(path, 'c.txt'), 'theirs');
-    await git.commitAll(path, 'Change c there');
+    commit(path, 'Change c there');
     writeFileSync(join(folder, 'c.txt'), 'ours');
-    await git.commitAll(folder, 'Change c here');
+    commit(folder, 'Change c here');
     const before = out(folder, 'rev-parse', 'HEAD');
 
     await expect(git.merge(folder, 'item')).rejects.toStrictEqual(
