@@ -43,6 +43,7 @@ export function servicesFor(
 ) {
   const repositories = {
     projectRepository: db.projects,
+    counterRepository: db.counters,
     factRepository: db.facts,
     tagRepository: db.tags,
     workflowRepository: db.workflows,
@@ -88,7 +89,6 @@ export function servicesFor(
   });
   const actionService = new ActionService({
     ...repositories,
-    questionService,
     git,
     shell,
     locks,

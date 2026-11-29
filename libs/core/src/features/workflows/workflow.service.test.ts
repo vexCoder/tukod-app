@@ -353,7 +353,7 @@ describe('columns', () => {
       kind: 'agent',
       category: 'unstarted',
       canEdit: true,
-      onLeave: [{type: 'commit'}],
+      onLeave: [{type: 'no_uncommitted_changes'}],
     });
 
     expect(columnRepository.createColumn.mock.calls).toEqual([
@@ -384,7 +384,7 @@ describe('columns', () => {
           canEdit: true,
           freshSession: false,
           onEnter: [],
-          onLeave: [{type: 'commit'}],
+          onLeave: [{type: 'no_uncommitted_changes'}],
         },
       ],
     ]);
@@ -505,7 +505,9 @@ describe('transitions', () => {
 
     await service.updateTransition('ab', {name: ' Go ', formLabel: ' '});
     await service.updateTransition('ab', {formLabel: ' Why '});
-    await service.updateTransition('ab', {after: [{type: 'merge'}]});
+    await service.updateTransition('ab', {
+      after: [{type: 'merge', into: '{project.base}'}],
+    });
     await expect(
       service.updateTransition('nope', {name: 'x'}),
     ).rejects.toStrictEqual(new TransitionNotFoundError('nope'));
@@ -518,7 +520,7 @@ describe('transitions', () => {
     ).toEqual([
       ['ab', {name: 'Go', formLabel: null}],
       ['ab', {formLabel: 'Why'}],
-      ['ab', {after: [{type: 'merge'}]}],
+      ['ab', {after: [{type: 'merge', into: '{project.base}'}]}],
     ]);
   });
 });

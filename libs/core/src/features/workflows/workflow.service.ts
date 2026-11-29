@@ -59,9 +59,9 @@ export type TransitionEdit = TransitionChanges;
 
 /**
  * The workflow tukod starts with: work items are started by the person, built
- * by an agent in their own worktree, checked and committed, reviewed by
- * another agent that can't change anything, and approved and merged by the
- * person, or sent back with what to fix.
+ * and committed by an agent in their own worktree, checked, reviewed by
+ * another agent that can't change anything, then merged into the base branch
+ * and approved by the person, or sent back with what to fix.
  */
 export const DEFAULT_WORKFLOW: WorkflowShape = {
   columns: [
@@ -86,7 +86,7 @@ export const DEFAULT_WORKFLOW: WorkflowShape = {
       kind: 'agent',
       category: 'started',
       prompt:
-        'Do this work item: make the change in your folder, write and run its tests, and mark each of its test cases with set_test_result. When it is done, call finish_work_item with what you did.',
+        "Do this work item: make the change in your folder, write and run its tests, and mark each of its test cases with set_test_result. Commit your work as you go, the way the project's rules say. When it is done, call finish_work_item with what you did.",
       canEdit: true,
       freshSession: false,
       onEnter: [],
@@ -129,7 +129,13 @@ export const DEFAULT_WORKFLOW: WorkflowShape = {
       prompt: '',
       formLabel: null,
       before: [],
-      after: [{type: 'create_worktree', scope: 'work_item'}],
+      after: [
+        {
+          type: 'create_worktree',
+          name: 'tukod/{task.key}-W{item.number}',
+          from: '{project.base}',
+        },
+      ],
     },
     {
       from: 'doing',
@@ -138,8 +144,12 @@ export const DEFAULT_WORKFLOW: WorkflowShape = {
       trigger: 'agent_finished',
       prompt: '',
       formLabel: null,
-      before: [{type: 'run_check', command: null}],
-      after: [{type: 'commit'}],
+      // No command until one is set for the project's tests.
+      before: [
+        {type: 'run_check', command: null},
+        {type: 'no_uncommitted_changes'},
+      ],
+      after: [],
     },
     {
       from: 'review',
@@ -148,8 +158,9 @@ export const DEFAULT_WORKFLOW: WorkflowShape = {
       trigger: 'manual',
       prompt: '',
       formLabel: null,
-      before: [],
-      after: [{type: 'approve'}, {type: 'merge'}, {type: 'remove_worktree'}],
+      // Merged first, so a conflict keeps it in Review.
+      before: [{type: 'merge', into: '{project.base}'}],
+      after: [{type: 'approve'}, {type: 'remove_worktree'}],
     },
     {
       from: 'review',

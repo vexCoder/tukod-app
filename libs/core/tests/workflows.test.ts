@@ -45,7 +45,7 @@ describe('the Default workflow', () => {
     ]);
   });
 
-  it('is started by the person, built in its own worktree, checked, reviewed by a fresh read-only agent, and approved and merged', async () => {
+  it('is started by the person, built in its own worktree, checked, reviewed by a fresh read-only agent, and merged before it is approved', async () => {
     const {workflowService} = services;
     const seeded = await workflowService.seedDefaultWorkflow();
 
@@ -89,7 +89,13 @@ describe('the Default workflow', () => {
         prompt: '',
         formLabel: null,
         before: [],
-        after: [{type: 'create_worktree', scope: 'work_item'}],
+        after: [
+          {
+            type: 'create_worktree',
+            name: 'tukod/{task.key}-W{item.number}',
+            from: '{project.base}',
+          },
+        ],
       },
       {
         name: 'Finish',
@@ -98,8 +104,11 @@ describe('the Default workflow', () => {
         trigger: 'agent_finished',
         prompt: '',
         formLabel: null,
-        before: [{type: 'run_check', command: null}],
-        after: [{type: 'commit'}],
+        before: [
+          {type: 'run_check', command: null},
+          {type: 'no_uncommitted_changes'},
+        ],
+        after: [],
       },
       {
         name: 'Approve',
@@ -108,8 +117,8 @@ describe('the Default workflow', () => {
         trigger: 'manual',
         prompt: '',
         formLabel: null,
-        before: [],
-        after: [{type: 'approve'}, {type: 'merge'}, {type: 'remove_worktree'}],
+        before: [{type: 'merge', into: '{project.base}'}],
+        after: [{type: 'approve'}, {type: 'remove_worktree'}],
       },
       {
         name: 'Changes requested',
@@ -129,7 +138,10 @@ describe("a task's board", () => {
   it('is its own copy of the workflow it picked: changing either leaves the other', async () => {
     const {workflowService, taskService} = services;
     const saved = await workflowService.seedDefaultWorkflow();
-    const task = await taskService.createTask(projectId, {title: 'Sessions'});
+    const task = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Sessions',
+    });
     const board = await workflowService.getBoard(task.id);
     const template = await workflowService.getWorkflow(saved?.id as string);
 
@@ -154,7 +166,10 @@ describe("a task's board", () => {
   it('can be saved as a new workflow, which later tasks can pick', async () => {
     const {workflowService, taskService} = services;
     await workflowService.seedDefaultWorkflow();
-    const first = await taskService.createTask(projectId, {title: 'Sessions'});
+    const first = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Sessions',
+    });
     const board = await workflowService.getBoard(first.id);
     await workflowService.removeColumn(board?.columns[2]?.id as string);
 
@@ -163,6 +178,7 @@ describe("a task's board", () => {
       ' No review ',
     );
     const later = await taskService.createTask(projectId, {
+      type: 'feat',
       title: 'Boards',
       workflowId: saved.id,
     });
@@ -184,9 +200,15 @@ describe("a task's board", () => {
 
   it("can't be saved when the task has none, and goes only with its task", async () => {
     const {workflowService, taskService} = services;
-    const bare = await taskService.createTask(projectId, {title: 'Bare'});
+    const bare = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Bare',
+    });
     await workflowService.seedDefaultWorkflow();
-    const task = await taskService.createTask(projectId, {title: 'Sessions'});
+    const task = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Sessions',
+    });
     const board = await workflowService.getBoard(task.id);
 
     await expect(
@@ -215,7 +237,13 @@ describe('editing a workflow', () => {
       kind: 'agent',
       canEdit: true,
       x: 300,
-      onEnter: [{type: 'create_worktree', scope: 'task'}],
+      onEnter: [
+        {
+          type: 'create_worktree',
+          name: 'tukod/{task.key}',
+          from: '{project.base}',
+        },
+      ],
     });
 
     expect(workflow.name).toBe('Bug fix');
@@ -235,7 +263,13 @@ describe('editing a workflow', () => {
       kind: 'agent',
       canEdit: true,
       x: 300,
-      onEnter: [{type: 'create_worktree', scope: 'task'}],
+      onEnter: [
+        {
+          type: 'create_worktree',
+          name: 'tukod/{task.key}',
+          from: '{project.base}',
+        },
+      ],
     });
     await expect(
       workflowService.addColumn(workflow.id, {name: ' '}),
@@ -316,7 +350,7 @@ describe('editing a workflow', () => {
     await workflowService.updateTransition(way.id, {
       name: ' Go ',
       formLabel: '  ',
-      after: [{type: 'commit'}],
+      after: [{type: 'remove_worktree'}],
     });
 
     const [changed] = (await workflowService.getWorkflow(workflow.id))
@@ -324,7 +358,7 @@ describe('editing a workflow', () => {
     expect(changed).toMatchObject({
       name: 'Go',
       formLabel: null,
-      after: [{type: 'commit'}],
+      after: [{type: 'remove_worktree'}],
     });
     await workflowService.removeTransition(way.id);
     expect(
@@ -335,7 +369,10 @@ describe('editing a workflow', () => {
   it("won't remove a column with work items in it, and takes a column's transitions with it", async () => {
     const {workflowService, taskService, workItemService} = services;
     await workflowService.seedDefaultWorkflow();
-    const task = await taskService.createTask(projectId, {title: 'Sessions'});
+    const task = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Sessions',
+    });
     await workItemService.addWorkItem(task.id, {title: 'Schema'});
     const board = await workflowService.getBoard(task.id);
     const [todo, , review] = board?.columns ?? [];
@@ -357,7 +394,10 @@ describe('editing a workflow', () => {
   it('renames and removes a saved workflow, leaving the boards made from it', async () => {
     const {workflowService, taskService} = services;
     const saved = await workflowService.seedDefaultWorkflow();
-    const task = await taskService.createTask(projectId, {title: 'Sessions'});
+    const task = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Sessions',
+    });
 
     await workflowService.renameWorkflow(saved?.id as string, ' Feature ');
     expect(await workflowService.listWorkflows()).toMatchObject([

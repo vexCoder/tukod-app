@@ -73,9 +73,8 @@ const task = (id: string, changes: Partial<TaskRecord> = {}): TaskRecord => ({
   title: id,
   goal: '',
   scope: '',
+  type: 'feat',
   cancelledAt: null,
-  branch: null,
-  worktreePath: null,
   ...stamped,
   ...changes,
 });
@@ -215,10 +214,11 @@ afterEach(() => {
 });
 
 describe('createTask', () => {
-  it('saves the title, goal and scope trimmed, and starts in planning', async () => {
+  it('saves the title, goal and scope trimmed, and its type, and starts in planning', async () => {
     const {service, taskRepository} = setup();
 
     const created = await service.createTask('p1', {
+      type: 'chore',
       title: ' Sessions ',
       goal: ' Talk to the agent ',
       scope: ' No UI ',
@@ -229,12 +229,14 @@ describe('createTask', () => {
       title: 'Sessions',
       goal: 'Talk to the agent',
       scope: 'No UI',
+      type: 'chore',
     });
     expect(created).toEqual({
       ...task('t-new', {
         title: 'Sessions',
         goal: 'Talk to the agent',
         scope: 'No UI',
+        type: 'chore',
         createdAt: now,
         updatedAt: now,
       }),
@@ -246,24 +248,25 @@ describe('createTask', () => {
   it('leaves a goal and scope not given empty', async () => {
     const {service, taskRepository} = setup();
 
-    await service.createTask('p1', {title: 'Sessions'});
+    await service.createTask('p1', {type: 'feat', title: 'Sessions'});
 
     expect(taskRepository.createTask).toHaveBeenCalledWith({
       projectId: 'p1',
       title: 'Sessions',
       goal: '',
       scope: '',
+      type: 'feat',
     });
   });
 
   it('refuses a blank title, or a project that does not exist, and saves nothing', async () => {
     const {service, taskRepository} = setup();
 
-    await expect(service.createTask('p1', {title: '  '})).rejects.toStrictEqual(
-      new BlankTaskTitleError(),
-    );
     await expect(
-      service.createTask('nope', {title: 'x'}),
+      service.createTask('p1', {type: 'feat', title: '  '}),
+    ).rejects.toStrictEqual(new BlankTaskTitleError());
+    await expect(
+      service.createTask('nope', {type: 'feat', title: 'x'}),
     ).rejects.toStrictEqual(new ProjectNotFoundError('nope'));
     expect(taskRepository.createTask).not.toHaveBeenCalled();
   });
@@ -271,7 +274,10 @@ describe('createTask', () => {
   it('gives the task a board copied from the first saved workflow', async () => {
     const {service, workflowService} = setup();
 
-    const created = await service.createTask('p1', {title: 'Sessions'});
+    const created = await service.createTask('p1', {
+      type: 'feat',
+      title: 'Sessions',
+    });
 
     expect(workflowService.workflowForNewTask).toHaveBeenCalledWith(undefined);
     expect(workflowService.makeBoard).toHaveBeenCalledWith(created.id, 'wf1');
@@ -281,6 +287,7 @@ describe('createTask', () => {
     const {service, workflowService} = setup();
 
     const created = await service.createTask('p1', {
+      type: 'feat',
       title: 'Sessions',
       workflowId: 'wf2',
     });
@@ -291,7 +298,7 @@ describe('createTask', () => {
   it('has no board when no workflow is saved', async () => {
     const {service, workflowService, taskRepository} = setup([], [], [], []);
 
-    await service.createTask('p1', {title: 'Sessions'});
+    await service.createTask('p1', {type: 'feat', title: 'Sessions'});
 
     expect(taskRepository.createTask).toHaveBeenCalledOnce();
     expect(workflowService.makeBoard).not.toHaveBeenCalled();
@@ -301,7 +308,11 @@ describe('createTask', () => {
     const {service, workflowService, taskRepository} = setup();
 
     await expect(
-      service.createTask('p1', {title: 'Sessions', workflowId: 'nope'}),
+      service.createTask('p1', {
+        type: 'feat',
+        title: 'Sessions',
+        workflowId: 'nope',
+      }),
     ).rejects.toStrictEqual(new WorkflowNotFoundError('nope'));
     expect(taskRepository.createTask).not.toHaveBeenCalled();
     expect(workflowService.makeBoard).not.toHaveBeenCalled();

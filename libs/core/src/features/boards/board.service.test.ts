@@ -83,7 +83,7 @@ const defaultBoard = (): Pick<Workflow, 'columns' | 'transitions'> => ({
     way('finish', 'doing', 'review', {
       trigger: 'agent_finished',
       before: [{type: 'run_check', command: null}],
-      after: [{type: 'commit'}],
+      after: [{type: 'remove_worktree'}],
     }),
     way('approve', 'review', 'done'),
     way('back', 'review', 'doing', {
@@ -100,9 +100,8 @@ const task: TaskRecord = {
   title: 'Sessions',
   goal: '',
   scope: '',
+  type: 'feat',
   cancelledAt: null,
-  branch: null,
-  worktreePath: null,
   ...stamped,
 };
 
@@ -206,6 +205,14 @@ function setup({
       .mockImplementation(action =>
         Promise.resolve(results[action.type] ?? {ok: true, note: null}),
       ),
+    // Like the real one, for the one fill-in these tests use.
+    fillIn: vi
+      .fn<ActionService['fillIn']>()
+      .mockImplementation(text =>
+        text.includes('{nope}')
+          ? Promise.reject(new Error("{nope} isn't a fill-in."))
+          : Promise.resolve(text.replaceAll('{task.key}', 'TUK-12')),
+      ),
   };
   let endTurn!: () => void;
   const sessionService = {
@@ -287,11 +294,11 @@ const ran = (actionService: ReturnType<typeof setup>['actionService']) =>
 describe('moveWorkItem', () => {
   it("runs the checks and the column's leaving actions, moves, then runs the transition's and the new column's", async () => {
     const board = defaultBoard();
-    board.columns[0] = column('todo', {onLeave: [{type: 'commit'}]});
+    board.columns[0] = column('todo', {onLeave: [{type: 'remove_worktree'}]});
     board.columns[1] = column('doing', {onEnter: [{type: 'approve'}]});
     board.transitions[0] = way('start', 'todo', 'doing', {
       before: [{type: 'run_check', command: 'a'}],
-      after: [{type: 'create_worktree', scope: 'work_item'}],
+      after: [{type: 'create_worktree', name: 'b', from: 'dev'}],
     });
     const {service, actionService, workItemRepository, log, locks} = setup({
       board,
@@ -302,7 +309,7 @@ describe('moveWorkItem', () => {
     expect(result).toEqual({moved: true, columnId: 'doing', failure: null});
     expect(ran(actionService)).toEqual([
       'run_check',
-      'commit',
+      'remove_worktree',
       'create_worktree',
       'approve',
     ]);
@@ -313,7 +320,10 @@ describe('moveWorkItem', () => {
     expect(workItemRepository.updateWorkItem).toHaveBeenCalledWith('w1', {
       columnId: 'doing',
     });
-    expect(actionService.run).toHaveBeenCalledWith({type: 'commit'}, 'w1');
+    expect(actionService.run).toHaveBeenCalledWith(
+      {type: 'remove_worktree'},
+      'w1',
+    );
     expect(log).toEqual([
       [
         's1',
@@ -329,7 +339,7 @@ describe('moveWorkItem', () => {
     board.transitions[0] = way('start', 'todo', 'doing', {
       before: [
         {type: 'run_check', command: 'a'},
-        {type: 'create_worktree', scope: 'task'},
+        {type: 'create_worktree', name: 'b', from: 'dev'},
       ],
     });
     const failed: ActionResult = {
@@ -378,7 +388,7 @@ describe('moveWorkItem', () => {
       onEnter: [{type: 'approve'}],
     });
     board.transitions[0] = way('start', 'todo', 'doing', {
-      after: [{type: 'create_worktree', scope: 'work_item'}],
+      after: [{type: 'create_worktree', name: 'b', from: 'dev'}],
     });
     const {service, actionService, log, sent, columnOf} = setup({
       board,
@@ -407,7 +417,7 @@ describe('moveWorkItem', () => {
     board.columns[1] = column('doing', {
       kind: 'agent',
       prompt: 'Build it.',
-      onEnter: [{type: 'send_prompt', text: 'Read the README.'}],
+      onEnter: [{type: 'send_prompt', text: 'Read the README for {task.key}.'}],
     });
     const {service, sessionService, sent} = setup({
       board,
@@ -417,7 +427,7 @@ describe('moveWorkItem', () => {
     await service.moveWorkItem('t1', 1, 'start');
 
     expect(sent).toEqual([
-      ['s1', 'Read the README.', {whenBusy: 'queue'}],
+      ['s1', 'Read the README for TUK-12.', {whenBusy: 'queue'}],
       ['s1', 'W1 has come into "Doing".\n\nBuild it.', {whenBusy: 'queue'}],
     ]);
     expect(sessionService.createWorkItemSession).not.toHaveBeenCalled();
@@ -448,6 +458,23 @@ describe('moveWorkItem', () => {
     ]);
     // The story stays in the first session.
     expect(log.map(([id]) => id)).toEqual(['s1', 's1']);
+  });
+
+  it("fails when a prompt's fill-in can't be filled, and sends nothing", async () => {
+    const board = defaultBoard();
+    board.columns[1] = column('doing', {
+      kind: 'agent',
+      prompt: 'Build it.',
+      onEnter: [{type: 'send_prompt', text: 'On {nope}.'}],
+    });
+    const {service, sent} = setup({board, sessions: [session('s1', 'w1')]});
+
+    expect(await service.moveWorkItem('t1', 1, 'start')).toEqual({
+      moved: true,
+      columnId: 'doing',
+      failure: {action: 'send_prompt', message: "{nope} isn't a fill-in."},
+    });
+    expect(sent).toEqual([]);
   });
 
   it("tells the agent the transition's prompt, and the form with its label", async () => {
@@ -727,7 +754,7 @@ describe('finishWorkItem', () => {
 
     await vi.waitFor(() => expect(columnOf(1)).toBe('review'));
     await vi.waitFor(() =>
-      expect(ran(actionService)).toEqual(['run_check', 'commit']),
+      expect(ran(actionService)).toEqual(['run_check', 'remove_worktree']),
     );
     expect(log.map(([, type]) => type)).toEqual([
       'finished',

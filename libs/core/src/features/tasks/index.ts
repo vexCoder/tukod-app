@@ -23,6 +23,7 @@ export {
 export {BlankTaskTitleError, TaskNotFoundError} from './task.errors';
 export {
   type NewTaskInput,
+  TASK_TYPES,
   type TaskEdit,
   type TaskInput,
   TaskService,

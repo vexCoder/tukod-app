@@ -3,8 +3,12 @@ export {
   ActionService,
   type ActionServiceDeps,
   type CheckRun,
+  FILL_INS,
+  type FillIn,
+  fillTemplate,
+  GATES,
   type RunnableAction,
-  TEST_COMMAND_FACT,
+  slug,
 } from './action.service';
 export {
   BlankCommentError,

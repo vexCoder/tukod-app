@@ -72,10 +72,12 @@ describe("a project's task tools", () => {
   it('create tasks named by key, and list them with their status', async () => {
     expect(await call('list_tasks', {})).toBe('None yet.');
 
-    expect(await call('create_task', {title: 'Sessions'})).toBe(
+    expect(await call('create_task', {type: 'feat', title: 'Sessions'})).toBe(
       'Created TUK-1.',
     );
-    expect(await call('create_task', {title: 'Boards'})).toBe('Created TUK-2.');
+    expect(await call('create_task', {type: 'feat', title: 'Boards'})).toBe(
+      'Created TUK-2.',
+    );
 
     expect(await call('list_tasks', {})).toBe(
       ['- TUK-1: Sessions [planning]', '- TUK-2: Boards [planning]'].join('\n'),
@@ -85,6 +87,7 @@ describe("a project's task tools", () => {
   it('plan a whole task, and give it back as text, numbered as it is referred to', async () => {
     await services.workflowService.seedDefaultWorkflow();
     await call('create_task', {
+      type: 'feat',
       title: 'Sessions',
       goal: 'Talk to the agent',
       scope: 'No UI',
@@ -150,6 +153,7 @@ describe("a project's task tools", () => {
     expect(await call('get_task', {task: 'TUK-1'})).toBe(
       [
         '# Task TUK-1: Sessions',
+        'Type: feat',
         'Status: planning',
         'Goal: Talk to the agent',
         'Scope: No UI',
@@ -182,12 +186,13 @@ describe("a project's task tools", () => {
   });
 
   it('say when a part of a task has nothing yet, or a work item has no column', async () => {
-    await call('create_task', {title: 'Empty'});
+    await call('create_task', {type: 'feat', title: 'Empty'});
     await call('add_work_item', {task: 'TUK-1', title: 'Loose'});
 
     expect(await call('get_task', {task: 'TUK-1'})).toBe(
       [
         '# Task TUK-1: Empty',
+        'Type: feat',
         'Status: planning',
         'Goal: Not set.',
         'Scope: Not set.',
@@ -208,20 +213,24 @@ describe("a project's task tools", () => {
   });
 
   it('change and remove what they planned', async () => {
-    await call('create_task', {title: 'Sessions'});
+    await call('create_task', {type: 'feat', title: 'Sessions'});
     await call('ask_question', {task: 'TUK-1', text: 'Which table?'});
     await call('add_goal', {task: 'TUK-1', text: 'one'});
     await call('add_goal', {task: 'TUK-1', text: 'two'});
     await call('add_work_item', {task: 'TUK-1', title: 'Schema', goals: [1]});
     await call('add_work_item', {task: 'TUK-1', title: 'Service'});
 
-    await call('update_task', {task: 'TUK-1', scope: 'Backend only'});
+    await call('update_task', {
+      task: 'TUK-1',
+      scope: 'Backend only',
+      type: 'refactor',
+    });
     await call('update_work_item', {task: 'TUK-1', number: 1, goals: [2, 1]});
     await call('remove_work_item', {task: 'TUK-1', number: 2});
     await call('remove_question', {task: 'TUK-1', number: 1});
 
     const task = await taskOf('TUK-1');
-    expect(task.scope).toBe('Backend only');
+    expect(task).toMatchObject({scope: 'Backend only', type: 'refactor'});
     const items = await services.workItemService.listWorkItems(task.id);
     const goals = await services.goalService.listGoals(task.id);
     expect(items.map(w => [w.title, w.goalIds])).toEqual([
@@ -238,8 +247,12 @@ describe("a project's task tools", () => {
     const second = await workflowService.createWorkflow('Bug fix');
     await workflowService.addColumn(second.id, {name: 'Triage'});
 
-    await call('create_task', {title: 'Crash', workflow: 'Bug fix'});
-    await call('create_task', {title: 'Sessions'});
+    await call('create_task', {
+      type: 'feat',
+      title: 'Crash',
+      workflow: 'Bug fix',
+    });
+    await call('create_task', {type: 'feat', title: 'Sessions'});
 
     const crash = await workflowService.getBoard((await taskOf('TUK-1')).id);
     const sessions = await workflowService.getBoard((await taskOf('TUK-2')).id);
@@ -247,7 +260,7 @@ describe("a project's task tools", () => {
     expect(crash?.columns.map(c => c.name)).toEqual(['Triage']);
     expect(sessions?.workflow.name).toBe('First');
     await expect(
-      call('create_task', {title: 'x', workflow: 'Nope'}),
+      call('create_task', {type: 'feat', title: 'x', workflow: 'Nope'}),
     ).rejects.toStrictEqual(new WorkflowNotFoundError('Nope'));
     expect(await call('list_tasks', {})).toBe(
       ['- TUK-1: Crash [planning]', '- TUK-2: Sessions [planning]'].join('\n'),
@@ -255,7 +268,7 @@ describe("a project's task tools", () => {
   });
 
   it("add, change and remove a work item's test cases", async () => {
-    await call('create_task', {title: 'Sessions'});
+    await call('create_task', {type: 'feat', title: 'Sessions'});
     await call('add_work_item', {task: 'TUK-1', title: 'Schema'});
     await call('add_test_case', {
       task: 'TUK-1',
@@ -307,7 +320,7 @@ describe("a project's task tools", () => {
       toColumnId: doing.id,
       name: 'Start',
     });
-    await call('create_task', {title: 'Sessions'});
+    await call('create_task', {type: 'feat', title: 'Sessions'});
     await call('add_milestone', {task: 'TUK-1', title: 'Backend'});
     for (const title of ['Schema', 'Service', 'Tools', 'UI']) {
       await call('add_work_item', {
@@ -357,7 +370,7 @@ describe("a project's task tools", () => {
   });
 
   it("refuse a tag the project doesn't have", async () => {
-    await call('create_task', {title: 'Sessions'});
+    await call('create_task', {type: 'feat', title: 'Sessions'});
 
     await expect(
       call('add_work_item', {task: 'TUK-1', title: 'x', tags: ['ui']}),
@@ -375,6 +388,7 @@ describe("a project's task tools", () => {
       baseBranch: 'dev',
     });
     const theirs = await services.taskService.createTask(other.id, {
+      type: 'feat',
       title: 'Theirs',
     });
 

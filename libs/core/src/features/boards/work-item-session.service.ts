@@ -99,8 +99,8 @@ export class WorkItemSessionService {
     const {task, item} = await this.scope(session.workItemId);
     const project = await this.projectService.getProject(task.projectId);
     if (project === null) throw new ProjectNotFoundError(task.projectId);
-    const cwd = item.worktreePath ?? task.worktreePath ?? project.path;
-    const branch = item.branch ?? task.branch;
+    const cwd = item.worktreePath ?? project.path;
+    const branch = item.branch;
     return {
       cwd,
       systemPrompt: {

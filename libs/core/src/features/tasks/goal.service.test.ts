@@ -18,9 +18,8 @@ const task: TaskRecord = {
   title: 'Sessions',
   goal: '',
   scope: '',
+  type: 'feat',
   cancelledAt: null,
-  branch: null,
-  worktreePath: null,
   ...stamped,
 };
 

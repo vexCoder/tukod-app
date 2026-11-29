@@ -20,7 +20,7 @@ import type {MilestoneService} from './milestone.service';
 import {answerText, type QuestionService} from './question.service';
 import type {TestCaseService} from './test-case.service';
 import {TaskNotFoundError} from './task.errors';
-import type {TaskService, TaskState} from './task.service';
+import {TASK_TYPES, type TaskService, type TaskState} from './task.service';
 import type {WorkItemService} from './work-item.service';
 
 /** What a task's text is put together from. */
@@ -64,6 +64,11 @@ export async function describeTask(
 }
 
 const taskKey = z.string().describe("The task's key, like TUK-12.");
+const taskType = z
+  .enum(TASK_TYPES)
+  .describe(
+    'What kind of change it is: feat, fix, chore, docs, refactor or test.',
+  );
 const number = z.number().int().min(1);
 
 /**
@@ -149,6 +154,7 @@ export function taskTools(
         'Starts a task: a dev plan for one piece of work on the project. Its goal says what is true once it is done; its scope what it covers, and what it leaves out. Its board is a copy of a saved workflow: the first one saved, unless another is named.',
       input: z.object({
         title: z.string(),
+        type: taskType,
         goal: z.string().optional(),
         scope: z.string().optional(),
         workflow: z
@@ -174,10 +180,11 @@ export function taskTools(
     defineTool({
       name: 'update_task',
       description:
-        "Changes a task's title, goal or scope. What isn't given stays.",
+        "Changes a task's title, type, goal or scope. What isn't given stays.",
       input: z.object({
         task: taskKey,
         title: z.string().optional(),
+        type: taskType.optional(),
         goal: z.string().optional(),
         scope: z.string().optional(),
       }),
@@ -415,6 +422,7 @@ export function taskText({
 
   return [
     `# Task ${task.key}: ${task.title}`,
+    `Type: ${task.type}`,
     `Status: ${task.status}`,
     `Goal: ${task.goal || 'Not set.'}`,
     `Scope: ${task.scope || 'Not set.'}`,

@@ -68,6 +68,7 @@ describe('a task', () => {
       name: 'Finish',
     });
     const task = await taskService.createTask(projectId, {
+      type: 'feat',
       title: 'Sessions',
       goal: 'Talk to the agent',
       scope: 'No UI',
@@ -145,7 +146,10 @@ describe('a task', () => {
 
   it('has no board, and its work items no column, while no workflow is saved', async () => {
     const {taskService, workItemService, workflowService} = services;
-    const task = await taskService.createTask(projectId, {title: 'Sessions'});
+    const task = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Sessions',
+    });
 
     const item = await workItemService.addWorkItem(task.id, {title: 'Schema'});
 
@@ -164,9 +168,18 @@ describe('a task', () => {
       baseBranch: 'dev',
     });
 
-    const first = await taskService.createTask(projectId, {title: 'First'});
-    const second = await taskService.createTask(projectId, {title: 'Second'});
-    const theirs = await taskService.createTask(other.id, {title: 'Theirs'});
+    const first = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'First',
+    });
+    const second = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Second',
+    });
+    const theirs = await taskService.createTask(other.id, {
+      type: 'feat',
+      title: 'Theirs',
+    });
 
     expect([first.key, second.key, theirs.key]).toEqual([
       'TUK-1',
@@ -187,8 +200,14 @@ describe('a task', () => {
       path: '/work/other',
       baseBranch: 'dev',
     });
-    const mine = await taskService.createTask(projectId, {title: 'Mine'});
-    const theirs = await taskService.createTask(other.id, {title: 'Theirs'});
+    const mine = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Mine',
+    });
+    const theirs = await taskService.createTask(other.id, {
+      type: 'feat',
+      title: 'Theirs',
+    });
     await goalService.addGoal(theirs.id, 'Their goal');
     const theirTag = await tagService.addTag(other.id, 'db');
     const myTag = await tagService.addTag(projectId, 'db');
@@ -213,9 +232,15 @@ describe('a task', () => {
 
   it("lists a project's tasks oldest first, and removes one with all of its plan", async () => {
     const {taskService, questionService, workItemService} = services;
-    const first = await taskService.createTask(projectId, {title: 'First'});
+    const first = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'First',
+    });
     vi.setSystemTime(new Date(now.getTime() + 1000));
-    const second = await taskService.createTask(projectId, {title: 'Second'});
+    const second = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Second',
+    });
     await questionService.askQuestion(first.id, {text: 'Why?'});
     await workItemService.addWorkItem(first.id, {title: 'Do it'});
 
@@ -240,7 +265,7 @@ describe('a task', () => {
 
   it('is refused for a project that does not exist', async () => {
     await expect(
-      services.taskService.createTask('nope', {title: 'x'}),
+      services.taskService.createTask('nope', {type: 'feat', title: 'x'}),
     ).rejects.toStrictEqual(new ProjectNotFoundError('nope'));
   });
 });

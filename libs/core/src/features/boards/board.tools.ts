@@ -128,26 +128,34 @@ const CATEGORIES: Record<ColumnRecord['category'], string> = {
 /** An action on one line, as an agent reads it. */
 export function actionText(action: WorkflowAction): string {
   switch (action.type) {
+    case 'create_branch':
+      return `make the branch ${action.name} from ${action.from}`;
     case 'create_worktree':
-      return action.scope === 'task'
-        ? "create the task's worktree"
-        : "create the work item's worktree";
-    case 'commit':
-      return 'commit';
+      return `make the branch ${action.name} from ${action.from}, in a worktree of its own`;
     case 'merge':
-      return 'merge into the task';
+      return `merge into ${action.into}`;
     case 'remove_worktree':
       return 'remove the worktree';
-    case 'run_check':
-      return action.command
-        ? `run the check \`${action.command}\``
-        : "run the project's tests";
+    case 'remove_branch':
+      return `delete the branch ${action.name}`;
     case 'approve':
       return 'approve';
     case 'send_prompt':
       return `tell the agent: ${action.text}`;
-    case 'ask_question':
-      return `ask the person: ${action.text}`;
+    case 'run_check':
+      return action.command
+        ? `run the check \`${action.command}\``
+        : 'run no check';
+    case 'no_uncommitted_changes':
+      return 'nothing is left uncommitted';
+    case 'has_branch':
+      return 'it has a branch';
+    case 'has_worktree':
+      return 'it has a worktree';
+    case 'test_cases_passed':
+      return 'every test case is marked passed';
+    case 'questions_answered':
+      return 'every question it depends on is answered';
   }
 }
 

@@ -52,8 +52,7 @@ const task: TaskState = {
   goal: '',
   scope: '',
   cancelledAt: null,
-  branch: 'tukod/TUK-12',
-  worktreePath: null,
+  type: 'feat',
   key: 'TUK-12',
   status: 'in_progress',
   ...stamped,
@@ -308,22 +307,19 @@ describe('sessionOptions', () => {
     ]);
   });
 
-  it("starts in the task's worktree, or else the project's folder, when the work item has none", async () => {
-    const {service} = setup();
+  it("starts in the project's folder while the work item has no worktree, on the branch it has, if any", async () => {
+    const {service} = setup({
+      items: [item(1), item(2, {branch: 'feat/ivan-0012-schema'})],
+    });
 
-    const options = await service.sessionOptions(record('w2'));
+    const bare = await service.sessionOptions(record('w1'));
+    const branched = await service.sessionOptions(record('w2'));
 
-    expect(options.cwd).toBe('/work/tukod');
-    expect(options.systemPrompt?.text).toContain(
-      'You work in /work/tukod, on the branch tukod/TUK-12.',
-    );
-    const inTask = setup({taskChanges: {worktreePath: '/wt/TUK-12'}});
-    expect((await inTask.service.sessionOptions(record('w2'))).cwd).toBe(
-      '/wt/TUK-12',
-    );
-    // The work item's own worktree comes first.
-    expect((await inTask.service.sessionOptions(record('w1'))).cwd).toBe(
-      '/wt/TUK-12-W1',
+    expect(bare.cwd).toBe('/work/tukod');
+    expect(bare.systemPrompt?.text).toContain('You work in /work/tukod.\n');
+    expect(branched.cwd).toBe('/work/tukod');
+    expect(branched.systemPrompt?.text).toContain(
+      'You work in /work/tukod, on the branch feat/ivan-0012-schema.',
     );
   });
 

@@ -384,10 +384,19 @@ export class BoardService {
   ): Promise<ActionFailure | null> {
     for (const action of actions) {
       if (action.type === 'send_prompt') {
+        let text: string;
+        try {
+          text = await this.actionService.fillIn(action.text, item.id);
+        } catch (error) {
+          return {
+            action: action.type,
+            message: error instanceof Error ? error.message : String(error),
+          };
+        }
         const sessions = await this.sessionService.listWorkItemSessions(
           item.id,
         );
-        this.prompt(agent ?? sessions.at(-1)?.id ?? story, action.text);
+        this.prompt(agent ?? sessions.at(-1)?.id ?? story, text);
         continue;
       }
       const result = await this.actionService.run(action, item.id);

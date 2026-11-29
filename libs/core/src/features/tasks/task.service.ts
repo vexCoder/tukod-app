@@ -3,6 +3,7 @@ import type {
   ProjectRepository,
   TaskRecord,
   TaskRepository,
+  TaskType,
   WorkItemRecord,
   WorkItemRepository,
 } from '@tukod/infra-db';
@@ -38,8 +39,20 @@ export type TaskState = TaskRecord & {
 /** A task's key: the project's key, a dash, and the task's number. */
 const KEY = /^([A-Z][A-Z0-9]*)-([1-9][0-9]*)$/;
 
+/** The kinds of change a task can be, as its branches name them. */
+export const TASK_TYPES = [
+  'feat',
+  'fix',
+  'chore',
+  'docs',
+  'refactor',
+  'test',
+] as const satisfies readonly TaskType[];
+
 export interface TaskInput {
   title: string;
+  /** What kind of change it is. */
+  type: TaskType;
   goal?: string;
   scope?: string;
 }
@@ -89,6 +102,7 @@ export class TaskService {
       title,
       goal: input.goal?.trim() ?? '',
       scope: input.scope?.trim() ?? '',
+      type: input.type,
     });
     if (workflow !== null) {
       await this.workflowService.makeBoard(task.id, workflow.id);
@@ -137,6 +151,7 @@ export class TaskService {
       ...(edit.title !== undefined && {title: taskTitle(edit.title)}),
       ...(edit.goal !== undefined && {goal: edit.goal.trim()}),
       ...(edit.scope !== undefined && {scope: edit.scope.trim()}),
+      ...(edit.type !== undefined && {type: edit.type}),
     };
     if (!(await this.taskRepository.updateTask(id, changes))) {
       throw new TaskNotFoundError(id);

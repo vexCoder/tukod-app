@@ -68,7 +68,10 @@ async function taskOnSimpleBoard(
     name: 'Back',
     formLabel: 'Why',
   });
-  const task = await taskService.createTask(projectId, {title: 'Sessions'});
+  const task = await taskService.createTask(projectId, {
+    type: 'feat',
+    title: 'Sessions',
+  });
   await workItemService.addWorkItem(task.id, {title: 'Schema'});
   await workItemService.addWorkItem(task.id, {title: 'Service'});
   return task;
@@ -111,6 +114,7 @@ describe("a project's board tools", () => {
   it('show a board whole: its columns, what is in them, and its transitions', async () => {
     await services.workflowService.seedDefaultWorkflow();
     const task = await services.taskService.createTask(projectId, {
+      type: 'feat',
       title: 'Sessions',
     });
     await services.workItemService.addWorkItem(task.id, {title: 'Schema'});
@@ -132,12 +136,12 @@ describe("a project's board tools", () => {
         '',
         '## Transitions',
         '- Start: "Todo" to "In progress", moved by the person',
-        "  After: create the work item's worktree",
+        '  After: make the branch tukod/{task.key}-W{item.number} from {project.base}, in a worktree of its own',
         '- Finish: "In progress" to "Review", moved when the agent finishes',
-        "  Checks: run the project's tests",
-        '  After: commit',
+        '  Checks: run no check; nothing is left uncommitted',
         '- Approve: "Review" to "Done", moved by the person',
-        '  After: approve; merge into the task; remove the worktree',
+        '  Checks: merge into {project.base}',
+        '  After: approve; remove the worktree',
         '- Changes requested: "Review" to "In progress", moved by the person, needs "What to fix"',
         '  Prompt: Fix what the review found.',
       ].join('\n'),
@@ -145,7 +149,10 @@ describe("a project's board tools", () => {
   });
 
   it('say when a task has no board', async () => {
-    await services.taskService.createTask(projectId, {title: 'Bare'});
+    await services.taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Bare',
+    });
 
     expect(await call('get_board', {task: 'TUK-1'})).toBe(
       'TUK-1 has no board.',
@@ -222,6 +229,7 @@ describe("a project's board tools", () => {
       baseBranch: 'dev',
     });
     const theirs = await services.taskService.createTask(other.id, {
+      type: 'feat',
       title: 'Theirs',
     });
     await services.workItemService.addWorkItem(theirs.id, {title: 'x'});
