@@ -20,6 +20,7 @@ export {
 } from './project.errors';
 export {type ProjectToolServices, projectTools} from './project.tools';
 export {
+  type ProjectEdit,
   type ProjectInput,
   ProjectService,
   type ProjectServiceDeps,

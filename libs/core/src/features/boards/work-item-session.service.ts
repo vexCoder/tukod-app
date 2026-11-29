@@ -103,6 +103,7 @@ export class WorkItemSessionService {
     const branch = item.branch;
     return {
       cwd,
+      additionalDirectories: project.folders,
       systemPrompt: {
         mode: 'append',
         text: [

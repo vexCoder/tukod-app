@@ -18,6 +18,7 @@ const project: ProjectRecord = {
   name: 'linkhq',
   key: 'LIN',
   path: '/work/linkhq',
+  folders: [],
   baseBranch: 'dev',
   createdAt: new Date(0),
   updatedAt: new Date(0),

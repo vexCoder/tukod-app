@@ -216,6 +216,8 @@ describe('a work item on the Default board', () => {
       text: 'Saving a fact',
       expected: 'It is kept',
     });
+    const docs = join(dir, 'docs');
+    await services.projectService.updateProject(projectId, {folders: [docs]});
 
     expect(await boardService.startWorkItems(task.id, [1])).toEqual([
       {number: 1, started: true, reason: null},
@@ -236,6 +238,8 @@ describe('a work item on the Default board', () => {
     const [builder] = await sessionsOf(task.id, 1);
     const options = await optionsOf(builder?.id as string);
     expect(options.cwd).toBe(folder);
+    // The project's other folders come along.
+    expect(options.additionalDirectories).toEqual([docs]);
     expect(await prompts(builder?.id as string)).toEqual([
       `W1 has come into "In progress".\n\n${promptOf('In progress')}`,
     ]);

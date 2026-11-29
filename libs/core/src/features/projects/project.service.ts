@@ -53,6 +53,15 @@ export interface ProjectInput {
   name?: string;
   /** Short and unique, like TUK. Defaults to letters from the name. */
   key?: string;
+  /** Other folders its agents may work in, in order. None unless given. */
+  folders?: string[];
+}
+
+/** What can change about a project once it is added. */
+export interface ProjectEdit {
+  name?: string;
+  /** Other folders its agents may work in, in order, replacing the old. */
+  folders?: string[];
 }
 
 /** A capital letter, then capital letters or digits: ten at most. */
@@ -113,6 +122,7 @@ export class ProjectService {
     baseBranch,
     name,
     key,
+    folders = [],
   }: ProjectInput): Promise<ProjectRecord> {
     const {root, branches} = await this.inspectFolder(folder);
     if (!branches.includes(baseBranch)) {
@@ -126,6 +136,7 @@ export class ProjectService {
       name: checkedName,
       key: await this.projectKey(key, checkedName),
       path: root,
+      folders: otherFolders(folders, root),
       baseBranch,
     });
   }
@@ -136,6 +147,7 @@ export class ProjectService {
     baseBranch,
     name,
     key,
+    folders = [],
   }: ProjectInput): Promise<ProjectRecord> {
     const path = resolve(folder);
     const checkedName = projectName(name ?? basename(path));
@@ -152,6 +164,7 @@ export class ProjectService {
       name: checkedName,
       key: checkedKey,
       path: root,
+      folders: otherFolders(folders, root),
       baseBranch,
     });
   }
@@ -165,14 +178,20 @@ export class ProjectService {
     return this.projectRepository.getProject(id);
   }
 
-  async renameProject(id: string, name: string): Promise<void> {
-    if (
-      !(await this.projectRepository.updateProject(id, {
-        name: projectName(name),
-      }))
-    ) {
-      throw new ProjectNotFoundError(id);
-    }
+  /**
+   * Changes what is given. A name can't be made blank. Folders given replace
+   * the ones it had, cleaned like a new project's.
+   */
+  async updateProject(id: string, edit: ProjectEdit): Promise<void> {
+    const name = edit.name === undefined ? undefined : projectName(edit.name);
+    const project = await this.projectRepository.getProject(id);
+    if (project === null) throw new ProjectNotFoundError(id);
+    await this.projectRepository.updateProject(id, {
+      ...(name !== undefined && {name}),
+      ...(edit.folders !== undefined && {
+        folders: otherFolders(edit.folders, project.path),
+      }),
+    });
   }
 
   /** Forgets the project. Its folder and repo are left as they are. */
@@ -205,6 +224,7 @@ export class ProjectService {
     if (project === null) throw new ProjectNotFoundError(projectId);
     return {
       cwd: project.path,
+      additionalDirectories: project.folders,
       systemPrompt: {
         mode: 'append',
         text: [
@@ -271,6 +291,22 @@ function keyFrom(name: string): string {
   return start.slice(0, 3) || 'P';
 }
 
+/**
+ * A project's other folders as they are kept: each a full path, in order,
+ * with blanks, repeats and the project's own folder left out.
+ */
+function otherFolders(folders: string[], path: string): string[] {
+  const own = resolve(path);
+  const kept: string[] = [];
+  for (const folder of folders) {
+    if (folder.trim() === '') continue;
+    const full = resolve(folder.trim());
+    if (full === own || kept.includes(full)) continue;
+    kept.push(full);
+  }
+  return kept;
+}
+
 /** A project's name, trimmed. A blank name is refused. */
 function projectName(name: string): string {
   const trimmed = name.trim();
@@ -321,6 +357,9 @@ function detailsText({
   const lines = [
     `# Project: ${project.name}`,
     `Folder: ${project.path}`,
+    ...(project.folders.length > 0
+      ? [`Other folders: ${project.folders.join(', ')}`]
+      : []),
     `Work starts from the branch: ${project.baseBranch}`,
   ];
 

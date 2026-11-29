@@ -51,6 +51,7 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
         Promise.resolve({
           id: 'p1',
           ...project,
+          folders: project.folders ?? [],
           createdAt: new Date(),
           updatedAt: new Date(),
         }),
@@ -112,6 +113,7 @@ const linkhq: ProjectRecord = {
   name: 'linkhq',
   key: 'LIN',
   path: '/work/linkhq',
+  folders: [],
   baseBranch: 'dev',
   createdAt: now,
   updatedAt: now,
@@ -150,6 +152,23 @@ describe('inspect', () => {
 });
 
 describe('add', () => {
+  it("saves the other folders it is given, as full paths, in order, leaving out blanks, repeats and the repo's own", async () => {
+    const {projectRepository, service, repoAt} = setup();
+    repoAt('/work/linkhq', ['dev']);
+
+    const project = await service.addProject({
+      folder: '/work/linkhq',
+      baseBranch: 'dev',
+      folders: [' /work/docs ', '', '/work/linkhq', 'shared', '/work/docs'],
+    });
+
+    const folders = [resolve('/work/docs'), resolve('shared')];
+    expect(projectRepository.createProject).toHaveBeenCalledWith(
+      expect.objectContaining({folders}),
+    );
+    expect(project.folders).toEqual(folders);
+  });
+
   it("saves the repo's top folder, named after it, on the base branch", async () => {
     const {projectRepository, service, repoAt} = setup();
     repoAt('/work/linkhq', ['dev', 'main']);
@@ -163,6 +182,7 @@ describe('add', () => {
       name: 'linkhq',
       key: 'LIN',
       path: '/work/linkhq',
+      folders: [],
       baseBranch: 'dev',
     };
     expect(projectRepository.createProject).toHaveBeenCalledWith(saved);
@@ -307,6 +327,7 @@ describe('create', () => {
       name: 'pixel-tool',
       key: 'PIX',
       path: folder,
+      folders: [],
       baseBranch: 'dev',
       createdAt: now,
       updatedAt: now,
@@ -315,8 +336,23 @@ describe('create', () => {
       name: 'pixel-tool',
       key: 'PIX',
       path: folder,
+      folders: [],
       baseBranch: 'dev',
     });
+  });
+
+  it('saves the other folders it is given, cleaned the same way', async () => {
+    const {projectRepository, service} = setup();
+
+    await service.createProject({
+      folder: '/work/pixel-tool',
+      baseBranch: 'dev',
+      folders: ['/work/pixel-tool', '/work/art', '/work/art'],
+    });
+
+    expect(projectRepository.createProject).toHaveBeenCalledWith(
+      expect.objectContaining({folders: [resolve('/work/art')]}),
+    );
   });
 
   it('refuses a key another project has before making the repo', async () => {
@@ -362,33 +398,67 @@ describe('create', () => {
   });
 });
 
-describe('rename', () => {
-  it('saves the new name, trimmed', async () => {
+describe('updateProject', () => {
+  it('saves a new name, trimmed, and leaves the folders', async () => {
     const {projectRepository, service} = setup();
+    projectRepository.getProject.mockResolvedValue(tukod);
 
-    await service.renameProject('p0', ' LinkHQ ');
+    await service.updateProject('p1', {name: ' LinkHQ '});
 
-    expect(projectRepository.updateProject).toHaveBeenCalledWith('p0', {
+    expect(projectRepository.updateProject).toHaveBeenCalledWith('p1', {
       name: 'LinkHQ',
     });
   });
 
-  it('refuses a blank name and saves nothing', async () => {
+  it("replaces the other folders, as full paths, in order, leaving out blanks, repeats and the project's own", async () => {
     const {projectRepository, service} = setup();
+    projectRepository.getProject.mockResolvedValue(tukod);
 
-    await expect(service.renameProject('p0', '  ')).rejects.toStrictEqual(
-      new BlankProjectNameError(),
-    );
-    expect(projectRepository.updateProject).not.toHaveBeenCalled();
+    await service.updateProject('p1', {
+      folders: [
+        ' W:\\work\\docs ',
+        '',
+        'W:\\work\\tukod',
+        'W:\\work\\api',
+        'W:\\work\\docs',
+        'shared',
+      ],
+    });
+
+    expect(projectRepository.updateProject).toHaveBeenCalledWith('p1', {
+      folders: [
+        resolve('W:\\work\\docs'),
+        resolve('W:\\work\\api'),
+        resolve('shared'),
+      ],
+    });
   });
 
-  it('refuses a project that does not exist', async () => {
+  it('changes the name and the folders at once, and clears the folders with none', async () => {
     const {projectRepository, service} = setup();
-    projectRepository.updateProject.mockResolvedValue(false);
+    projectRepository.getProject.mockResolvedValue({
+      ...tukod,
+      folders: ['W:\\work\\docs'],
+    });
 
-    await expect(service.renameProject('nope', 'LinkHQ')).rejects.toStrictEqual(
-      new ProjectNotFoundError('nope'),
-    );
+    await service.updateProject('p1', {name: 'Tukod', folders: []});
+
+    expect(projectRepository.updateProject).toHaveBeenCalledWith('p1', {
+      name: 'Tukod',
+      folders: [],
+    });
+  });
+
+  it('refuses a blank name, or a project that does not exist, and saves nothing', async () => {
+    const {projectRepository, service} = setup();
+
+    await expect(
+      service.updateProject('p1', {name: '  '}),
+    ).rejects.toStrictEqual(new BlankProjectNameError());
+    await expect(
+      service.updateProject('nope', {folders: ['/x']}),
+    ).rejects.toStrictEqual(new ProjectNotFoundError('nope'));
+    expect(projectRepository.updateProject).not.toHaveBeenCalled();
   });
 });
 
@@ -416,6 +486,7 @@ const tukod: ProjectRecord = {
   name: 'tukod',
   key: 'TUK',
   path: 'W:\\work\\tukod',
+  folders: [],
   baseBranch: 'dev',
   createdAt: new Date(0),
   updatedAt: new Date(0),
@@ -541,6 +612,20 @@ describe('sessionOptions', () => {
     ).toBe(true);
     expect(text).toContain("you can't change it");
     expect(text.endsWith(await service.describeProject('p1'))).toBe(true);
+  });
+
+  it('may also work in its other folders, and is told them', async () => {
+    const {service, projectRepository} = setup();
+    const folders = ['W:\\work\\docs', 'W:\\work\\api'];
+    projectRepository.getProject.mockResolvedValue({...tukod, folders});
+
+    const options = await service.sessionOptions('p1');
+
+    expect(options.cwd).toBe('W:\\work\\tukod');
+    expect(options.additionalDirectories).toEqual(folders);
+    expect(options.systemPrompt?.text).toContain(
+      'Folder: W:\\work\\tukod\nOther folders: W:\\work\\docs, W:\\work\\api\n',
+    );
   });
 
   it("gives the project's tools", async () => {

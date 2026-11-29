@@ -93,6 +93,7 @@ describe('add', () => {
       name: 'linkhq',
       key: 'LIN',
       path: folder,
+      folders: [],
       baseBranch: 'dev',
       createdAt: now,
       updatedAt: now,
@@ -149,6 +150,7 @@ describe('create', () => {
       name: 'pixel-tool',
       key: 'PIX',
       path: folder,
+      folders: [],
       baseBranch: 'dev',
       createdAt: now,
       updatedAt: now,
@@ -199,14 +201,14 @@ describe('list and get', () => {
   });
 });
 
-describe('rename', () => {
+describe('update', () => {
   it('renames a project, trimmed', async () => {
     const {id} = await projects.addProject({
       folder: repo('kit'),
       baseBranch: 'main',
     });
 
-    await projects.renameProject(id, ' Kit ');
+    await projects.updateProject(id, {name: ' Kit '});
 
     expect((await projects.getProject(id))?.name).toBe('Kit');
   });
@@ -217,16 +219,49 @@ describe('rename', () => {
       baseBranch: 'main',
     });
 
-    await expect(projects.renameProject(id, ' ')).rejects.toStrictEqual(
+    await expect(projects.updateProject(id, {name: ' '})).rejects.toStrictEqual(
       new BlankProjectNameError(),
     );
     expect((await projects.getProject(id))?.name).toBe('kit');
   });
 
   it('refuses a project that does not exist', async () => {
-    await expect(projects.renameProject('nope', 'Kit')).rejects.toStrictEqual(
-      new ProjectNotFoundError('nope'),
-    );
+    await expect(
+      projects.updateProject('nope', {name: 'Kit'}),
+    ).rejects.toStrictEqual(new ProjectNotFoundError('nope'));
+  });
+});
+
+describe('other folders', () => {
+  it("are given when a project is added or made, changed later, and handed to the project's session", async () => {
+    const folder = repo('kit');
+    const docs = join(dir, 'docs');
+    const art = join(dir, 'art');
+    const made = join(dir, 'made');
+
+    const {id} = await projects.addProject({
+      folder,
+      baseBranch: 'main',
+      folders: [docs, folder, docs, ' '],
+    });
+    const created = await projects.createProject({
+      folder: made,
+      baseBranch: 'dev',
+      folders: [art],
+    });
+
+    expect((await projects.getProject(id))?.folders).toEqual([docs]);
+    expect(created.folders).toEqual([art]);
+    const options = await projects.sessionOptions(id);
+    expect(options.cwd).toBe(folder);
+    expect(options.additionalDirectories).toEqual([docs]);
+    expect(options.systemPrompt?.text).toContain(`Other folders: ${docs}`);
+
+    await projects.updateProject(id, {folders: [art, docs]});
+    expect((await projects.sessionOptions(id)).additionalDirectories).toEqual([
+      art,
+      docs,
+    ]);
   });
 });
 

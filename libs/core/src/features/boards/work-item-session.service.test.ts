@@ -40,6 +40,7 @@ const project: ProjectRecord = {
   name: 'tukod',
   key: 'TUK',
   path: '/work/tukod',
+  folders: ['/work/docs'],
   baseBranch: 'dev',
   ...stamped,
 };
@@ -287,6 +288,7 @@ describe('sessionOptions', () => {
     const options = await service.sessionOptions(record('w1'));
 
     expect(options.cwd).toBe('/wt/TUK-12-W1');
+    expect(options.additionalDirectories).toEqual(['/work/docs']);
     const text = options.systemPrompt?.text ?? '';
     expect(options.systemPrompt?.mode).toBe('append');
     expect(text).toMatch(

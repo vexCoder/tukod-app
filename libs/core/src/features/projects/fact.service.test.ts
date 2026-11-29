@@ -24,6 +24,7 @@ const project: ProjectRecord = {
   name: 'tukod',
   key: 'TUK',
   path: '/work/tukod',
+  folders: [],
   baseBranch: 'dev',
   createdAt: new Date(0),
   updatedAt: new Date(0),
