@@ -85,16 +85,26 @@ function setup() {
 }
 
 describe('milestones', () => {
-  it('adds them numbered, with the title trimmed, and lists them', async () => {
+  it('adds them numbered, with the title and description trimmed, and lists them', async () => {
     const {service, milestoneRepository} = setup();
 
-    const first = await service.addMilestone('t1', ' Backend ');
+    const first = await service.addMilestone(
+      't1',
+      ' Backend ',
+      ' The tables and the service over them ',
+    );
     await service.addMilestone('t1', 'UI');
 
-    expect(milestoneRepository.createMilestone).toHaveBeenCalledWith({
-      taskId: 't1',
-      title: 'Backend',
-    });
+    expect(milestoneRepository.createMilestone.mock.calls).toEqual([
+      [
+        {
+          taskId: 't1',
+          title: 'Backend',
+          description: 'The tables and the service over them',
+        },
+      ],
+      [{taskId: 't1', title: 'UI', description: ''}],
+    ]);
     expect(first).toMatchObject({number: 1, title: 'Backend'});
     expect(
       (await service.listMilestones('t1')).map(m => [m.number, m.title]),
@@ -104,15 +114,19 @@ describe('milestones', () => {
     ]);
   });
 
-  it('renames one by number, trimmed', async () => {
+  it('changes only what is given of one, by number, trimmed', async () => {
     const {service, milestoneRepository} = setup();
     await service.addMilestone('t1', 'Backend');
 
-    await service.renameMilestone('t1', 1, ' Server ');
+    await service.updateMilestone('t1', 1, {title: ' Server '});
+    await service.updateMilestone('t1', 1, {description: ' The tables '});
+    await service.updateMilestone('t1', 1, {description: ''});
 
-    expect(milestoneRepository.updateMilestone).toHaveBeenCalledWith('m1', {
-      title: 'Server',
-    });
+    expect(milestoneRepository.updateMilestone.mock.calls).toEqual([
+      ['m1', {title: 'Server'}],
+      ['m1', {description: 'The tables'}],
+      ['m1', {description: ''}],
+    ]);
   });
 
   it('removes one by number', async () => {
@@ -135,12 +149,12 @@ describe('milestones', () => {
     await expect(service.addMilestone('nope', 'x')).rejects.toStrictEqual(
       new TaskNotFoundError('nope'),
     );
-    await expect(service.renameMilestone('t1', 1, ' ')).rejects.toStrictEqual(
-      new BlankMilestoneTitleError(),
-    );
-    await expect(service.renameMilestone('t1', 2, 'x')).rejects.toStrictEqual(
-      new MilestoneNotFoundError(2),
-    );
+    await expect(
+      service.updateMilestone('t1', 1, {title: ' '}),
+    ).rejects.toStrictEqual(new BlankMilestoneTitleError());
+    await expect(
+      service.updateMilestone('t1', 2, {title: 'x'}),
+    ).rejects.toStrictEqual(new MilestoneNotFoundError(2));
     await expect(service.removeMilestone('t1', 2)).rejects.toStrictEqual(
       new MilestoneNotFoundError(2),
     );

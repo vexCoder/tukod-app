@@ -128,19 +128,34 @@ export const taskRouter = router({
       .query(({ctx, input}) =>
         ctx.milestoneService.listMilestones(input.taskId),
       ),
+    /** Its description is what it covers, in more words. */
     addMilestone: procedure
-      .input(z.object({taskId: z.string(), title: z.string()}))
+      .input(
+        z.object({
+          taskId: z.string(),
+          title: z.string(),
+          description: z.string().optional(),
+        }),
+      )
       .mutation(({ctx, input}) =>
-        ctx.milestoneService.addMilestone(input.taskId, input.title),
-      ),
-    renameMilestone: procedure
-      .input(z.object({taskId: z.string(), number, title: z.string()}))
-      .mutation(({ctx, input}) =>
-        ctx.milestoneService.renameMilestone(
+        ctx.milestoneService.addMilestone(
           input.taskId,
-          input.number,
           input.title,
+          input.description,
         ),
+      ),
+    /** Changes what is given. */
+    updateMilestone: procedure
+      .input(
+        z.object({
+          taskId: z.string(),
+          number,
+          title: z.string().optional(),
+          description: z.string().optional(),
+        }),
+      )
+      .mutation(({ctx, input: {taskId, number: n, ...edit}}) =>
+        ctx.milestoneService.updateMilestone(taskId, n, edit),
       ),
     removeMilestone: procedure
       .input(byNumber)
@@ -153,15 +168,30 @@ export const taskRouter = router({
     listGoals: procedure
       .input(byTask)
       .query(({ctx, input}) => ctx.goalService.listGoals(input.taskId)),
+    /** Its description is what it means, in more words. */
     addGoal: procedure
-      .input(z.object({taskId: z.string(), text: z.string()}))
+      .input(
+        z.object({
+          taskId: z.string(),
+          text: z.string(),
+          description: z.string().optional(),
+        }),
+      )
       .mutation(({ctx, input}) =>
-        ctx.goalService.addGoal(input.taskId, input.text),
+        ctx.goalService.addGoal(input.taskId, input.text, input.description),
       ),
+    /** Changes what is given. */
     updateGoal: procedure
-      .input(z.object({taskId: z.string(), number, text: z.string()}))
-      .mutation(({ctx, input}) =>
-        ctx.goalService.updateGoal(input.taskId, input.number, input.text),
+      .input(
+        z.object({
+          taskId: z.string(),
+          number,
+          text: z.string().optional(),
+          description: z.string().optional(),
+        }),
+      )
+      .mutation(({ctx, input: {taskId, number: n, ...edit}}) =>
+        ctx.goalService.updateGoal(taskId, n, edit),
       ),
     removeGoal: procedure
       .input(byNumber)

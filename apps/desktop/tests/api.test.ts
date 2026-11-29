@@ -606,8 +606,37 @@ describe('tasks', () => {
       text: 'Which table?',
       options: [{label: 'Reuse it'}, {label: 'A new one', description: null}],
     });
-    await api.tasks.milestones.addMilestone({taskId, title: 'Backend'});
+    await api.tasks.milestones.addMilestone({
+      taskId,
+      title: 'Backend',
+      description: 'The tables',
+    });
     await api.tasks.goals.addGoal({taskId, text: 'Talk to the agent'});
+    expect(
+      (await api.tasks.milestones.listMilestones({taskId}))[0]?.description,
+    ).toBe('The tables');
+    await api.tasks.milestones.updateMilestone({
+      taskId,
+      number: 1,
+      description: 'The tables and views',
+    });
+    await api.tasks.goals.updateGoal({
+      taskId,
+      number: 1,
+      description: 'Over ACP',
+    });
+    expect(
+      (await api.tasks.milestones.listMilestones({taskId})).map(m => [
+        m.title,
+        m.description,
+      ]),
+    ).toEqual([['Backend', 'The tables and views']]);
+    expect(
+      (await api.tasks.goals.listGoals({taskId})).map(g => [
+        g.text,
+        g.description,
+      ]),
+    ).toEqual([['Talk to the agent', 'Over ACP']]);
     const dbTag = await api.projects.tags.addTag({projectId, name: 'db'});
     const item = await api.tasks.workItems.addWorkItem({
       taskId,
@@ -1327,7 +1356,9 @@ describe('sessions', () => {
       'ask_question',
       'remove_question',
       'add_milestone',
+      'update_milestone',
       'add_goal',
+      'update_goal',
       'add_work_item',
       'update_work_item',
       'remove_work_item',

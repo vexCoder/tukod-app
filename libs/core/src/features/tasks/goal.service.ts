@@ -7,6 +7,12 @@ export interface GoalServiceDeps {
   goalRepository: GoalRepository;
 }
 
+/** What is given changes. Its text can't be made blank. */
+export interface GoalEdit {
+  text?: string;
+  description?: string;
+}
+
 /** A task's goals, numbered G1, G2, …: what is true once it's done. */
 export class GoalService {
   private readonly taskRepository: TaskRepository;
@@ -22,22 +28,36 @@ export class GoalService {
     return this.goalRepository.listGoalsByTask(taskId);
   }
 
-  async addGoal(taskId: string, text: string): Promise<GoalRecord> {
+  /** Its description is what it means, in more words. None by default. */
+  async addGoal(
+    taskId: string,
+    text: string,
+    description = '',
+  ): Promise<GoalRecord> {
     const checked = goalText(text);
     if ((await this.taskRepository.getTask(taskId)) === null) {
       throw new TaskNotFoundError(taskId);
     }
-    return this.goalRepository.createGoal({taskId, text: checked});
+    return this.goalRepository.createGoal({
+      taskId,
+      text: checked,
+      description: description.trim(),
+    });
   }
 
   async updateGoal(
     taskId: string,
     number: number,
-    text: string,
+    edit: GoalEdit,
   ): Promise<void> {
-    const checked = goalText(text);
+    const changes = {
+      ...(edit.text !== undefined && {text: goalText(edit.text)}),
+      ...(edit.description !== undefined && {
+        description: edit.description.trim(),
+      }),
+    };
     const goal = await this.goal(taskId, number);
-    await this.goalRepository.updateGoal(goal.id, {text: checked});
+    await this.goalRepository.updateGoal(goal.id, changes);
   }
 
   /** Also takes it off the work items that served it. */

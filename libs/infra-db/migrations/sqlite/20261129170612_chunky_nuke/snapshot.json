@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "c92789d5-35ba-48d6-ae1e-868f27a4817f",
+  "id": "bfa0cc96-01df-4b89-b53c-df06ea69acc1",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
@@ -418,6 +418,16 @@
     },
     {
       "table": "goals",
+      "name": "description",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "goals",
       "name": "created_at",
       "type": "integer",
       "notNull": true,
@@ -469,6 +479,16 @@
     {
       "table": "milestones",
       "name": "title",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "milestones",
+      "name": "description",
       "type": "text",
       "notNull": true,
       "autoincrement": false,

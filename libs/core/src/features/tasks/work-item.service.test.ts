@@ -71,7 +71,14 @@ const columns: ColumnRecord[] = [
 ];
 
 const milestones: MilestoneRecord[] = [
-  {id: 'm1', taskId: 't1', number: 1, title: 'Backend', ...stamped},
+  {
+    id: 'm1',
+    taskId: 't1',
+    number: 1,
+    title: 'Backend',
+    description: '',
+    ...stamped,
+  },
 ];
 
 const goals: GoalRecord[] = [1, 2].map(number => ({
@@ -79,6 +86,7 @@ const goals: GoalRecord[] = [1, 2].map(number => ({
   taskId: 't1',
   number,
   text: `goal ${number}`,
+  description: '',
   ...stamped,
 }));
 

@@ -69,7 +69,9 @@ describe("a project's task tools", () => {
       'ask_question',
       'remove_question',
       'add_milestone',
+      'update_milestone',
       'add_goal',
+      'update_goal',
       'add_work_item',
       'update_work_item',
       'remove_work_item',
@@ -126,11 +128,19 @@ describe("a project's task tools", () => {
     expect(
       await call('ask_question', {task: 'TUK-1', text: 'Who reviews?'}),
     ).toBe('Asked Q3.');
-    expect(await call('add_milestone', {task: 'TUK-1', title: 'Backend'})).toBe(
-      'Added M1.',
-    );
     expect(
-      await call('add_goal', {task: 'TUK-1', text: 'Talk to the agent'}),
+      await call('add_milestone', {
+        task: 'TUK-1',
+        title: 'Backend',
+        description: ' The tables and the service over them ',
+      }),
+    ).toBe('Added M1.');
+    expect(
+      await call('add_goal', {
+        task: 'TUK-1',
+        text: 'Talk to the agent',
+        description: 'Over ACP, as a session that resumes',
+      }),
     ).toBe('Added G1.');
     expect(
       await call('add_work_item', {
@@ -183,9 +193,11 @@ describe("a project's task tools", () => {
         '',
         '## Milestones',
         '- M1: Backend',
+        '  The tables and the service over them',
         '',
         '## Goals',
         '- G1: Talk to the agent',
+        '  Over ACP, as a session that resumes',
         '',
         '## Work items',
         '- W1: Schema (Todo) [M1, G1, db]',
@@ -238,6 +250,18 @@ describe("a project's task tools", () => {
       type: 'refactor',
     });
     await call('update_work_item', {task: 'TUK-1', number: 1, goals: [2, 1]});
+    await call('add_milestone', {task: 'TUK-1', title: 'Backend'});
+    await call('update_milestone', {
+      task: 'TUK-1',
+      number: 1,
+      description: 'The tables',
+    });
+    await call('update_goal', {
+      task: 'TUK-1',
+      number: 2,
+      text: 'Two',
+      description: 'The second',
+    });
     await call('remove_work_item', {task: 'TUK-1', number: 2});
     await call('remove_question', {task: 'TUK-1', number: 1});
 
@@ -248,6 +272,16 @@ describe("a project's task tools", () => {
     expect(items.map(w => [w.title, w.goalIds])).toEqual([
       ['Schema', [goals[1]?.id, goals[0]?.id]],
     ]);
+    expect(goals.map(g => [g.text, g.description])).toEqual([
+      ['one', ''],
+      ['Two', 'The second'],
+    ]);
+    expect(
+      (await services.milestoneService.listMilestones(task.id)).map(m => [
+        m.title,
+        m.description,
+      ]),
+    ).toEqual([['Backend', 'The tables']]);
     await expect(
       call('remove_question', {task: 'TUK-1', number: 1}),
     ).rejects.toStrictEqual(new QuestionNotFoundError(1));
@@ -455,7 +489,9 @@ describe("a project's task tools", () => {
         ['task_merged', {}],
         ['ask_question', {text: 'x'}],
         ['add_milestone', {title: 'x'}],
+        ['update_milestone', {number: 1, title: 'x'}],
         ['add_goal', {text: 'x'}],
+        ['update_goal', {number: 1, text: 'x'}],
         ['add_work_item', {title: 'x'}],
         ['start_work_items', {items: [1]}],
         ['add_test_case', {item: 1, text: 'x', expected: 'y'}],

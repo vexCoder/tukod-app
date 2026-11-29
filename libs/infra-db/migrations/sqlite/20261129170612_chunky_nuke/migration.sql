@@ -51,6 +51,7 @@ CREATE TABLE `goals` (
 	`task_id` text NOT NULL,
 	`number` integer NOT NULL,
 	`text` text NOT NULL,
+	`description` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_goals_task_id_tasks_id_fk` FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON DELETE CASCADE
@@ -61,6 +62,7 @@ CREATE TABLE `milestones` (
 	`task_id` text NOT NULL,
 	`number` integer NOT NULL,
 	`title` text NOT NULL,
+	`description` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_milestones_task_id_tasks_id_fk` FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON DELETE CASCADE

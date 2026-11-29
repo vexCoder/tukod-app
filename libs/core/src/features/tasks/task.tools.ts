@@ -247,23 +247,65 @@ export function taskTools(
     defineTool({
       name: 'add_milestone',
       description:
-        "Adds a milestone to the task: a step where its work stops for the person's review.",
-      input: z.object({task: taskKey, title: z.string()}),
-      run: async ({task, title}) => {
+        "Adds a milestone to the task: a step where its work stops for the person's review. Its description says what it covers, in more words.",
+      input: z.object({
+        task: taskKey,
+        title: z.string(),
+        description: z.string().optional(),
+      }),
+      run: async ({task, title, description}) => {
         const found = await ownTask(task);
-        const milestone = await milestoneService.addMilestone(found.id, title);
+        const milestone = await milestoneService.addMilestone(
+          found.id,
+          title,
+          description,
+        );
         return `Added M${milestone.number}.`;
+      },
+    }),
+    defineTool({
+      name: 'update_milestone',
+      description:
+        "Changes a milestone's title or description, by number. What isn't given stays.",
+      input: z.object({
+        task: taskKey,
+        number,
+        title: z.string().optional(),
+        description: z.string().optional(),
+      }),
+      run: async ({task, number: n, ...edit}) => {
+        const found = await ownTask(task);
+        await milestoneService.updateMilestone(found.id, n, edit);
       },
     }),
     defineTool({
       name: 'add_goal',
       description:
-        'Adds a goal to the task: something that is true once it is done.',
-      input: z.object({task: taskKey, text: z.string()}),
-      run: async ({task, text}) => {
+        'Adds a goal to the task: something that is true once it is done. Its description says what it means, in more words.',
+      input: z.object({
+        task: taskKey,
+        text: z.string(),
+        description: z.string().optional(),
+      }),
+      run: async ({task, text, description}) => {
         const found = await ownTask(task);
-        const goal = await goalService.addGoal(found.id, text);
+        const goal = await goalService.addGoal(found.id, text, description);
         return `Added G${goal.number}.`;
+      },
+    }),
+    defineTool({
+      name: 'update_goal',
+      description:
+        "Changes a goal's text or description, by number. What isn't given stays.",
+      input: z.object({
+        task: taskKey,
+        number,
+        text: z.string().optional(),
+        description: z.string().optional(),
+      }),
+      run: async ({task, number: n, ...edit}) => {
+        const found = await ownTask(task);
+        await goalService.updateGoal(found.id, n, edit);
       },
     }),
     defineTool({
@@ -460,10 +502,20 @@ export function taskText({
     ),
     '',
     '## Milestones',
-    ...none(milestones.map(m => `- M${m.number}: ${m.title}`)),
+    ...none(
+      milestones.flatMap(m => [
+        `- M${m.number}: ${m.title}`,
+        ...(m.description ? [`  ${m.description}`] : []),
+      ]),
+    ),
     '',
     '## Goals',
-    ...none(goals.map(g => `- G${g.number}: ${g.text}`)),
+    ...none(
+      goals.flatMap(g => [
+        `- G${g.number}: ${g.text}`,
+        ...(g.description ? [`  ${g.description}`] : []),
+      ]),
+    ),
     '',
     '## Work items',
     ...none(

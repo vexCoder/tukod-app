@@ -14,6 +14,12 @@ export interface MilestoneServiceDeps {
   milestoneRepository: MilestoneRepository;
 }
 
+/** What is given changes. A title can't be made blank. */
+export interface MilestoneEdit {
+  title?: string;
+  description?: string;
+}
+
 /** A task's milestones, numbered M1, M2, …: where its work stops for review. */
 export class MilestoneService {
   private readonly taskRepository: TaskRepository;
@@ -29,24 +35,36 @@ export class MilestoneService {
     return this.milestoneRepository.listMilestonesByTask(taskId);
   }
 
-  async addMilestone(taskId: string, title: string): Promise<MilestoneRecord> {
+  /** Its description is what it covers, in more words. None by default. */
+  async addMilestone(
+    taskId: string,
+    title: string,
+    description = '',
+  ): Promise<MilestoneRecord> {
     const checked = milestoneTitle(title);
     if ((await this.taskRepository.getTask(taskId)) === null) {
       throw new TaskNotFoundError(taskId);
     }
-    return this.milestoneRepository.createMilestone({taskId, title: checked});
+    return this.milestoneRepository.createMilestone({
+      taskId,
+      title: checked,
+      description: description.trim(),
+    });
   }
 
-  async renameMilestone(
+  async updateMilestone(
     taskId: string,
     number: number,
-    title: string,
+    edit: MilestoneEdit,
   ): Promise<void> {
-    const checked = milestoneTitle(title);
+    const changes = {
+      ...(edit.title !== undefined && {title: milestoneTitle(edit.title)}),
+      ...(edit.description !== undefined && {
+        description: edit.description.trim(),
+      }),
+    };
     const milestone = await this.milestone(taskId, number);
-    await this.milestoneRepository.updateMilestone(milestone.id, {
-      title: checked,
-    });
+    await this.milestoneRepository.updateMilestone(milestone.id, changes);
   }
 
   /** Its work items stay, in no milestone. */

@@ -77,31 +77,43 @@ function setup() {
 }
 
 describe('goals', () => {
-  it('adds them numbered, with the text trimmed, and lists them', async () => {
+  it('adds them numbered, with the text and description trimmed, and lists them', async () => {
     const {service, goalRepository} = setup();
 
-    const first = await service.addGoal('t1', ' Talk to the agent ');
+    const first = await service.addGoal(
+      't1',
+      ' Talk to the agent ',
+      ' Over ACP, as a session that resumes ',
+    );
     await service.addGoal('t1', 'Resume after restarts');
 
-    expect(goalRepository.createGoal).toHaveBeenCalledWith({
-      taskId: 't1',
-      text: 'Talk to the agent',
-    });
+    expect(goalRepository.createGoal.mock.calls).toEqual([
+      [
+        {
+          taskId: 't1',
+          text: 'Talk to the agent',
+          description: 'Over ACP, as a session that resumes',
+        },
+      ],
+      [{taskId: 't1', text: 'Resume after restarts', description: ''}],
+    ]);
     expect(first).toMatchObject({number: 1, text: 'Talk to the agent'});
     expect((await service.listGoals('t1')).map(g => g.number)).toEqual([1, 2]);
   });
 
-  it('changes one by number, trimmed, and removes one by number', async () => {
+  it('changes only what is given of one, by number, trimmed, and removes one by number', async () => {
     const {service, goalRepository} = setup();
     await service.addGoal('t1', 'one');
     await service.addGoal('t1', 'two');
 
-    await service.updateGoal('t1', 2, ' three ');
+    await service.updateGoal('t1', 2, {text: ' three '});
+    await service.updateGoal('t1', 2, {description: ' Why it matters '});
     await service.removeGoal('t1', 1);
 
-    expect(goalRepository.updateGoal).toHaveBeenCalledWith('g2', {
-      text: 'three',
-    });
+    expect(goalRepository.updateGoal.mock.calls).toEqual([
+      ['g2', {text: 'three'}],
+      ['g2', {description: 'Why it matters'}],
+    ]);
     expect(goalRepository.deleteGoal).toHaveBeenCalledWith('g1');
     expect((await service.listGoals('t1')).map(g => g.text)).toEqual(['three']);
   });
@@ -116,12 +128,12 @@ describe('goals', () => {
     await expect(service.addGoal('nope', 'x')).rejects.toStrictEqual(
       new TaskNotFoundError('nope'),
     );
-    await expect(service.updateGoal('t1', 1, '')).rejects.toStrictEqual(
+    await expect(service.updateGoal('t1', 1, {text: ''})).rejects.toStrictEqual(
       new BlankGoalError(),
     );
-    await expect(service.updateGoal('t1', 5, 'x')).rejects.toStrictEqual(
-      new GoalNotFoundError(5),
-    );
+    await expect(
+      service.updateGoal('t1', 5, {text: 'x'}),
+    ).rejects.toStrictEqual(new GoalNotFoundError(5));
     await expect(service.removeGoal('t1', 5)).rejects.toStrictEqual(
       new GoalNotFoundError(5),
     );

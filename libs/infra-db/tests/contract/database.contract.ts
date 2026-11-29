@@ -1187,8 +1187,13 @@ export function describeDatabaseContract(
         const milestone = await db.milestones.createMilestone({
           taskId: task.id,
           title: 'Backend',
+          description: '',
         });
-        const goal = await db.goals.createGoal({taskId: task.id, text: 'x'});
+        const goal = await db.goals.createGoal({
+          taskId: task.id,
+          text: 'x',
+          description: '',
+        });
         const item = await db.workItems.createWorkItem({
           taskId: task.id,
           title: 'Schema',
@@ -1412,35 +1417,43 @@ export function describeDatabaseContract(
     });
 
     describe('milestones', () => {
-      it('numbers milestones per task, renames them, and finds them by number', async () => {
+      it('numbers milestones per task, keeps their descriptions, changes them, and finds them by number', async () => {
         const {task} = await newTask();
 
         const first = await db.milestones.createMilestone({
           taskId: task.id,
           title: 'Backend',
+          description: 'The tables and the service over them',
         });
         const second = await db.milestones.createMilestone({
           taskId: task.id,
           title: 'UI',
+          description: '',
         });
         clockAt(2);
         await db.milestones.updateMilestone(first.id, {title: 'Server'});
+        await db.milestones.updateMilestone(second.id, {
+          description: 'Screens',
+        });
 
         expect(first).toEqual({
           id: first.id,
           taskId: task.id,
           number: 1,
           title: 'Backend',
+          description: 'The tables and the service over them',
           createdAt: t(0),
           updatedAt: t(0),
         });
         expect(await db.milestones.listMilestonesByTask(task.id)).toEqual([
           {...first, title: 'Server', updatedAt: t(2)},
-          second,
+          {...second, description: 'Screens', updatedAt: t(2)},
         ]);
-        expect(await db.milestones.getMilestoneByNumber(task.id, 2)).toEqual(
-          second,
-        );
+        expect(await db.milestones.getMilestoneByNumber(task.id, 2)).toEqual({
+          ...second,
+          description: 'Screens',
+          updatedAt: t(2),
+        });
         expect(await db.milestones.getMilestoneByNumber(task.id, 3)).toBeNull();
         expect(await db.milestones.updateMilestone('nope', {title: 'x'})).toBe(
           false,
@@ -1452,6 +1465,7 @@ export function describeDatabaseContract(
         const milestone = await db.milestones.createMilestone({
           taskId: task.id,
           title: 'Backend',
+          description: '',
         });
         const item = await db.workItems.createWorkItem({
           taskId: task.id,
@@ -1473,40 +1487,52 @@ export function describeDatabaseContract(
     });
 
     describe('goals', () => {
-      it('numbers goals per task, changes them, and finds them by number', async () => {
+      it('numbers goals per task, keeps their descriptions, changes them, and finds them by number', async () => {
         const {task} = await newTask();
 
         const first = await db.goals.createGoal({
           taskId: task.id,
           text: 'Talk to the agent',
+          description: 'Over ACP, as a session that resumes',
         });
         const second = await db.goals.createGoal({
           taskId: task.id,
           text: 'Keep it across restarts',
+          description: '',
         });
         clockAt(2);
         await db.goals.updateGoal(second.id, {text: 'Resume after restarts'});
+        await db.goals.updateGoal(first.id, {description: 'Over ACP'});
 
         expect(first).toEqual({
           id: first.id,
           taskId: task.id,
           number: 1,
           text: 'Talk to the agent',
+          description: 'Over ACP, as a session that resumes',
           createdAt: t(0),
           updatedAt: t(0),
         });
         expect(await db.goals.listGoalsByTask(task.id)).toEqual([
-          first,
+          {...first, description: 'Over ACP', updatedAt: t(2)},
           {...second, text: 'Resume after restarts', updatedAt: t(2)},
         ]);
-        expect(await db.goals.getGoalByNumber(task.id, 1)).toEqual(first);
+        expect(await db.goals.getGoalByNumber(task.id, 2)).toEqual({
+          ...second,
+          text: 'Resume after restarts',
+          updatedAt: t(2),
+        });
         expect(await db.goals.getGoalByNumber(task.id, 3)).toBeNull();
         expect(await db.goals.updateGoal('nope', {text: 'x'})).toBe(false);
       });
 
       it('takes a deleted goal off the work items that served it', async () => {
         const {columns, task} = await newTask();
-        const goal = await db.goals.createGoal({taskId: task.id, text: 'x'});
+        const goal = await db.goals.createGoal({
+          taskId: task.id,
+          text: 'x',
+          description: '',
+        });
         const item = await db.workItems.createWorkItem({
           taskId: task.id,
           title: 'Schema',
@@ -1533,12 +1559,21 @@ export function describeDatabaseContract(
           (typeof columns)[number],
         ];
         const goals = [
-          await db.goals.createGoal({taskId: task.id, text: 'one'}),
-          await db.goals.createGoal({taskId: task.id, text: 'two'}),
+          await db.goals.createGoal({
+            taskId: task.id,
+            text: 'one',
+            description: '',
+          }),
+          await db.goals.createGoal({
+            taskId: task.id,
+            text: 'two',
+            description: '',
+          }),
         ];
         const milestone = await db.milestones.createMilestone({
           taskId: task.id,
           title: 'Backend',
+          description: '',
         });
         const tags = [
           await db.tags.createTag({projectId: project.id, name: 'db'}),

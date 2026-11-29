@@ -416,11 +416,18 @@ export interface MilestoneRecord extends Timestamps {
   taskId: string;
   number: number;
   title: string;
+  /** What it covers, in more words than its title. Empty when there is none. */
+  description: string;
 }
 
-export type NewMilestone = Pick<MilestoneRecord, 'taskId' | 'title'>;
+export type NewMilestone = Pick<
+  MilestoneRecord,
+  'taskId' | 'title' | 'description'
+>;
 
-export type MilestoneChanges = Pick<MilestoneRecord, 'title'>;
+export type MilestoneChanges = Partial<
+  Pick<MilestoneRecord, 'title' | 'description'>
+>;
 
 export interface MilestoneRepository {
   /** Numbers it one past the task's highest, in one step. */
@@ -443,11 +450,13 @@ export interface GoalRecord extends Timestamps {
   taskId: string;
   number: number;
   text: string;
+  /** What it means, in more words than its text. Empty when there is none. */
+  description: string;
 }
 
-export type NewGoal = Pick<GoalRecord, 'taskId' | 'text'>;
+export type NewGoal = Pick<GoalRecord, 'taskId' | 'text' | 'description'>;
 
-export type GoalChanges = Pick<GoalRecord, 'text'>;
+export type GoalChanges = Partial<Pick<GoalRecord, 'text' | 'description'>>;
 
 export interface GoalRepository {
   /** Numbers it one past the task's highest, in one step. */
