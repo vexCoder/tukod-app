@@ -3,6 +3,7 @@ import {Bot, Check, Milestone, Pencil, Target} from 'lucide-react';
 import {Icon} from '../base/Icon';
 import {Tag} from '../marks/Tag';
 import {Changes, Outcome, Properties, Property} from './WorkItemParts';
+import {SplitLayout} from '../../layout/SplitLayout';
 
 const meta = {
   title: 'Work item/Parts',
@@ -56,56 +57,63 @@ export const AnOutcome: Story = {
 
 export const ItsProperties: Story = {
   render: () => (
-    <Properties>
-      <Property label="Status">
-        <p className="text-body">
-          <span className="font-semibold text-fg">In progress</span>{' '}
-          <span className="text-small text-muted">
-            · Claude Code is working
-          </span>
-        </p>
-        <p className="flex items-center gap-6 text-small text-faint">
-          <Icon icon={Pencil} size={12} />
-          Claude Code can change code here
-        </p>
-      </Property>
-      <Property label="Move to">
-        <p className="text-small text-faint">Nothing you move from here</p>
-        <p className="flex gap-6 text-small text-faint">
-          <Icon icon={Bot} size={12} className="mt-2" />
-          Goes to Review by itself when Claude Code finishes and pnpm lint
-          passes.
-        </p>
-      </Property>
-      <Property label="Approval">
-        <p className="flex items-center text-body text-muted">
-          <span className="flex-1">Not approved</span>
-          <span className="flex items-center gap-6 text-small text-fg-soft">
-            <Icon icon={Check} size={12} />
-            Approve
-          </span>
-        </p>
-      </Property>
-      <Property label="Milestone">
-        <p className="flex items-center gap-8 text-body text-fg-soft">
-          <Icon icon={Milestone} className="text-muted" />
-          <span className="font-mono text-small text-faint">M1</span>
-          Sign-in works
-        </p>
-      </Property>
-      <Property label="Goals">
-        <p className="flex items-center gap-8 text-body text-fg-soft">
-          <Icon icon={Target} className="text-muted" />
-          <span className="font-mono text-small text-faint">G1</span>
-          People sign in with Google
-        </p>
-      </Property>
-      <Property label="Tags">
-        <span className="flex gap-4">
-          <Tag name="api" />
-          <Tag name="auth" />
-        </span>
-      </Property>
-    </Properties>
+    <SplitLayout
+      label="W1 Refresh tokens"
+      side={
+        <Properties>
+          <Property label="Status">
+            <p className="text-body">
+              <span className="font-semibold text-fg">In progress</span>{' '}
+              <span className="text-small text-muted">
+                · Claude Code is working
+              </span>
+            </p>
+            <p className="flex items-center gap-6 text-small text-faint">
+              <Icon icon={Pencil} size={12} />
+              Claude Code can change code here
+            </p>
+          </Property>
+          <Property label="Move to">
+            <p className="text-small text-faint">Nothing you move from here</p>
+            <p className="flex gap-6 text-small text-faint">
+              <Icon icon={Bot} size={12} className="mt-2" />
+              Goes to Review by itself when Claude Code finishes and pnpm lint
+              passes.
+            </p>
+          </Property>
+          <Property label="Approval">
+            <p className="flex items-center text-body text-muted">
+              <span className="flex-1">Not approved</span>
+              <span className="flex items-center gap-6 text-small text-fg-soft">
+                <Icon icon={Check} size={12} />
+                Approve
+              </span>
+            </p>
+          </Property>
+          <Property label="Milestone">
+            <p className="flex items-center gap-8 text-body text-fg-soft">
+              <Icon icon={Milestone} className="text-muted" />
+              <span className="font-mono text-small text-faint">M1</span>
+              Sign-in works
+            </p>
+          </Property>
+          <Property label="Goals">
+            <p className="flex items-center gap-8 text-body text-fg-soft">
+              <Icon icon={Target} className="text-muted" />
+              <span className="font-mono text-small text-faint">G1</span>
+              People sign in with Google
+            </p>
+          </Property>
+          <Property label="Tags">
+            <span className="flex gap-4">
+              <Tag name="api" />
+              <Tag name="auth" />
+            </span>
+          </Property>
+        </Properties>
+      }
+    >
+      <p className="text-body text-muted">The work item’s page.</p>
+    </SplitLayout>
   ),
 };

@@ -8,7 +8,7 @@ const DONE = '#4cb782';
 const FAILED = '#e5534b';
 
 describe('Properties', () => {
-  it('names each property, beside the page', async () => {
+  it('names each property, one under another', async () => {
     await render(
       <Properties>
         <Property label="Status">
@@ -21,7 +21,6 @@ describe('Properties', () => {
     );
 
     const panel = page.getByRole('complementary', {name: 'Properties'});
-    expect(styleOf(panel.element()).position).toBe('sticky');
     await expect
       .element(panel.getByRole('region', {name: 'Status'}))
       .toHaveTextContent('StatusIn progress');

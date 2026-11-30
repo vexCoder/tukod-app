@@ -4,6 +4,7 @@ import {
   IconButton,
   ListEditor,
   ListGroup,
+  ListLayout,
   ListRow,
   PageTitle,
   RowMeta,
@@ -99,7 +100,7 @@ function Folders({project}: {project: Project}) {
           </span>
         </PageTitle>
       </ScreenBar>
-      <div className="flex flex-col pt-6 pb-20">
+      <ListLayout notice={error}>
         <ListGroup
           icon={<Icon icon={FolderGit2} className="text-muted" />}
           title="Repo"
@@ -167,12 +168,7 @@ function Folders({project}: {project: Project}) {
             />
           )}
         </ListGroup>
-        {error && (
-          <p role="alert" className="px-40 py-8 text-small text-failed">
-            {error}
-          </p>
-        )}
-      </div>
+      </ListLayout>
     </>
   );
 }

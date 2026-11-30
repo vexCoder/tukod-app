@@ -81,7 +81,7 @@ export function Board({
       order={columns.map(c => c.id)}
       cardLabel={cardLabel}
       columnLabel={nameOf}
-      className={cn('flex min-h-full items-start gap-12 p-16', className)}
+      className={cn('flex min-h-full items-start gap-10', className)}
     >
       {({columns: lists}) =>
         columns.map(column => {

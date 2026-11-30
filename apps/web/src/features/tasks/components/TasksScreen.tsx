@@ -1,10 +1,9 @@
 import {
   Button,
-  DURATION,
-  EASE_IN,
   EmptyState,
   Filter,
   ListGroup,
+  ListLayout,
   PageTitle,
   SlideIn,
   SlideList,
@@ -12,7 +11,6 @@ import {
   WindowCell,
 } from '@tukod/ui';
 import {ListChecks, Plus} from 'lucide-react';
-import {AnimatePresence, motion} from 'motion/react';
 import {useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {useDialogs} from '@/stores/dialogs';
@@ -73,16 +71,9 @@ export function TasksScreen({projectId}: {projectId: string}) {
       {tasks.map(task => (
         <TaskWatch key={task.id} task={task} onReport={report} />
       ))}
-      <AnimatePresence initial={false} mode="popLayout">
-        {none ? (
-          <motion.div
-            key="empty"
-            exit={{
-              opacity: 0,
-              transition: {duration: DURATION.fast, ease: EASE_IN},
-            }}
-            className="px-48 pt-28 pb-40"
-          >
+      <ListLayout
+        empty={
+          none && (
             <EmptyState
               icon={ListChecks}
               title="No tasks yet"
@@ -100,41 +91,35 @@ export function TasksScreen({projectId}: {projectId: string}) {
               A task is planned with Claude Code, then worked across its own
               board.
             </EmptyState>
-          </motion.div>
-        ) : (
-          <motion.div key="list" className="pt-6 pb-20">
-            {shown.length === 0 && (
-              <p className="px-20 py-12 text-small text-faint">
-                No tasks match these filters.
-              </p>
-            )}
-            <SlideList>
-              {groupByStatus(shown).map(group => (
-                <SlideIn key={group.status}>
-                  <ListGroup
-                    icon={<Status status={group.status} iconOnly />}
-                    title={group.title}
-                    count={group.tasks.length}
-                    defaultOpen={group.status !== 'cancelled'}
-                  >
-                    <SlideList>
-                      {group.tasks.map(task => (
-                        <SlideIn key={task.id}>
-                          <TaskRow
-                            task={task}
-                            info={infos[task.id]}
-                            now={now}
-                          />
-                        </SlideIn>
-                      ))}
-                    </SlideList>
-                  </ListGroup>
-                </SlideIn>
-              ))}
-            </SlideList>
-          </motion.div>
+          )
+        }
+      >
+        {shown.length === 0 && (
+          <p className="px-20 py-12 text-small text-faint">
+            No tasks match these filters.
+          </p>
         )}
-      </AnimatePresence>
+        <SlideList>
+          {groupByStatus(shown).map(group => (
+            <SlideIn key={group.status}>
+              <ListGroup
+                icon={<Status status={group.status} iconOnly />}
+                title={group.title}
+                count={group.tasks.length}
+                defaultOpen={group.status !== 'cancelled'}
+              >
+                <SlideList>
+                  {group.tasks.map(task => (
+                    <SlideIn key={task.id}>
+                      <TaskRow task={task} info={infos[task.id]} now={now} />
+                    </SlideIn>
+                  ))}
+                </SlideList>
+              </ListGroup>
+            </SlideIn>
+          ))}
+        </SlideList>
+      </ListLayout>
     </>
   );
 }

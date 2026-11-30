@@ -1,13 +1,11 @@
 import {
   Button,
-  DURATION,
-  EASE_OUT,
+  CenteredLayout,
   FaultyTerminal,
   Icon,
   SplitText,
 } from '@tukod/ui';
 import {FolderGit2, Plus} from 'lucide-react';
-import {motion} from 'motion/react';
 import {useEffect} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {useDialogs} from '@/stores/dialogs';
@@ -33,16 +31,14 @@ export function FirstLaunch() {
   }, [dialogOpen, openAddProject]);
 
   return (
-    <div className="relative h-full overflow-hidden">
+    <>
       <ScreenBar />
-      {/* React Bits' Faulty Terminal, monotone grey, only on first launch. */}
-      <FaultyTerminal tone="text-muted" brightness={0.5} />
-      <motion.section
-        aria-labelledby="welcome"
-        initial={{opacity: 0, y: 8}}
-        animate={{opacity: 1, y: 0}}
-        transition={{duration: DURATION.slow, ease: EASE_OUT, delay: 0.2}}
-        className="relative flex flex-col items-center gap-12 px-48 pt-190 text-center"
+      <CenteredLayout
+        labelledBy="welcome"
+        backdrop={
+          // React Bits’ Faulty Terminal, monotone grey, only on first launch.
+          <FaultyTerminal tone="text-muted" brightness={0.5} />
+        }
       >
         <Icon icon={FolderGit2} size={28} className="text-faint" />
         <h1 id="welcome" className="text-title font-semibold text-fg">
@@ -64,7 +60,7 @@ export function FirstLaunch() {
         <p className="text-small text-faint">
           Or pick a folder that isn’t a repo yet, and tukod makes one.
         </p>
-      </motion.section>
-    </div>
+      </CenteredLayout>
+    </>
   );
 }

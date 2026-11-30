@@ -1,5 +1,13 @@
 import {Link, useNavigate} from '@tanstack/react-router';
-import {BackButton, Changes, EmptyState, Outcome, WindowCell} from '@tukod/ui';
+import {
+  BackButton,
+  Changes,
+  EmptyLayout,
+  EmptyState,
+  Outcome,
+  SplitLayout,
+  WindowCell,
+} from '@tukod/ui';
 import {FileQuestion, Play, SquareKanban} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
@@ -36,9 +44,11 @@ export function WorkItemScreen({
     return (
       <>
         <BackToBoard projectId={projectId} taskId={taskId} />
-        <EmptyState icon={SquareKanban} title="This task is gone">
-          It was removed, or its link is from somewhere else.
-        </EmptyState>
+        <EmptyLayout>
+          <EmptyState icon={SquareKanban} title="This task is gone">
+            It was removed, or its link is from somewhere else.
+          </EmptyState>
+        </EmptyLayout>
       </>
     );
   }
@@ -92,9 +102,14 @@ function WorkItemPage({
     return (
       <>
         <BackToBoard projectId={task.projectId} taskId={task.id} />
-        <EmptyState icon={FileQuestion} title={`${task.key} has no W${number}`}>
-          It was removed, or its link is from somewhere else.
-        </EmptyState>
+        <EmptyLayout>
+          <EmptyState
+            icon={FileQuestion}
+            title={`${task.key} has no W${number}`}
+          >
+            It was removed, or its link is from somewhere else.
+          </EmptyState>
+        </EmptyLayout>
       </>
     );
   }
@@ -137,46 +152,44 @@ function WorkItemPage({
         }
       />
       {listeners}
-      <div className="flex min-h-full">
-        <article
-          aria-label={`W${item.number} ${item.title}`}
-          className="flex min-w-0 flex-1 flex-col gap-28 px-56 pt-28 pb-40"
-        >
-          <div className="flex max-w-720 flex-col gap-28">
-            <WorkItemHead
-              task={task}
-              item={item}
-              onRemoved={() =>
-                navigate({
-                  to: '/projects/$projectId/tasks/$taskId/board',
-                  params: {projectId: task.projectId, taskId: task.id},
-                })
-              }
-            />
-            {startError && (
-              <p role="alert" className="text-small text-failed">
-                {startError}
-              </p>
-            )}
-            {item.outcome && <Outcome by={AGENT}>{item.outcome}</Outcome>}
-            <TestCases taskId={task.id} number={item.number} />
-            {changes.length > 0 && (
-              <Changes
-                files={changes}
-                live={working ? AGENT : undefined}
-                open={changes.slice(0, 1).map(f => f.path)}
-              />
-            )}
-            <Comments
-              task={task}
-              item={item}
-              columns={board.columns}
-              feeds={feeds}
-            />
-          </div>
-        </article>
-        <WorkItemProperties task={task} item={item} board={board} line={line} />
-      </div>
+      <SplitLayout
+        label={`W${item.number} ${item.title}`}
+        notice={startError}
+        side={
+          <WorkItemProperties
+            task={task}
+            item={item}
+            board={board}
+            line={line}
+          />
+        }
+      >
+        <WorkItemHead
+          task={task}
+          item={item}
+          onRemoved={() =>
+            navigate({
+              to: '/projects/$projectId/tasks/$taskId/board',
+              params: {projectId: task.projectId, taskId: task.id},
+            })
+          }
+        />
+        {item.outcome && <Outcome by={AGENT}>{item.outcome}</Outcome>}
+        <TestCases taskId={task.id} number={item.number} />
+        {changes.length > 0 && (
+          <Changes
+            files={changes}
+            live={working ? AGENT : undefined}
+            open={changes.slice(0, 1).map(f => f.path)}
+          />
+        )}
+        <Comments
+          task={task}
+          item={item}
+          columns={board.columns}
+          feeds={feeds}
+        />
+      </SplitLayout>
     </>
   );
 }

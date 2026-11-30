@@ -10,13 +10,10 @@ import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {Count} from '../marks/Count';
 
-/** A work item's properties, sticky beside its page, with no divider. */
+/** A work item's properties, one under another; SplitLayout places them beside the page. */
 export function Properties({children}: {children: ReactNode}) {
   return (
-    <aside
-      aria-label="Properties"
-      className="sticky top-0 flex w-320 shrink-0 flex-col gap-24 self-start px-20 py-24"
-    >
+    <aside aria-label="Properties" className="flex flex-col gap-24">
       {children}
     </aside>
   );

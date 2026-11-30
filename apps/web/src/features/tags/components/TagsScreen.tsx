@@ -1,6 +1,7 @@
 import {
   ConfirmDialog,
   EmptyState,
+  ListLayout,
   Icon,
   IconButton,
   ListEditor,
@@ -91,12 +92,17 @@ export function TagsScreen({projectId}: {projectId: string}) {
           </span>
         </PageTitle>
       </ScreenBar>
-      <div className="flex flex-col pt-6 pb-20">
-        {error && (
-          <p role="alert" className="px-20 py-8 text-small text-failed">
-            {error}
-          </p>
-        )}
+      <ListLayout
+        notice={error}
+        empty={
+          tags.length === 0 &&
+          !adding && (
+            <EmptyState icon={TagIcon} title="No tags yet">
+              Tags name the parts of the project facts and work items are about.
+            </EmptyState>
+          )
+        }
+      >
         {adding && (
           <TagEditor
             projectId={projectId}
@@ -104,47 +110,41 @@ export function TagsScreen({projectId}: {projectId: string}) {
             onDone={() => setAdding(false)}
           />
         )}
-        {tags.length === 0 && !adding ? (
-          <EmptyState icon={TagIcon} title="No tags yet">
-            Tags name the parts of the project facts and work items are about.
-          </EmptyState>
-        ) : (
-          <SlideList>
-            {byName(tags).map(tag => {
-              const use = usageOf(tag.id, facts, workItems);
-              return (
-                <SlideIn key={tag.id}>
-                  {renaming === tag.id ? (
-                    <TagEditor
-                      projectId={projectId}
-                      tag={tag}
-                      hint={renameHint(counts(use))}
-                      onSaved={() => setRenamed(tag.id)}
-                      onDone={() => setRenaming(null)}
-                    />
-                  ) : (
-                    <TagRow
-                      tag={tag}
-                      use={use}
-                      appear={renamed === tag.id}
-                      onRename={() => {
-                        setAdding(false);
-                        setRenaming(tag.id);
-                      }}
-                      onRemove={() => {
-                        const note = removeNote(counts(use));
-                        if (note === null) return removeTag(tag);
-                        setAsked({tag, note});
-                        setAsking(true);
-                      }}
-                    />
-                  )}
-                </SlideIn>
-              );
-            })}
-          </SlideList>
-        )}
-      </div>
+        <SlideList>
+          {byName(tags).map(tag => {
+            const use = usageOf(tag.id, facts, workItems);
+            return (
+              <SlideIn key={tag.id}>
+                {renaming === tag.id ? (
+                  <TagEditor
+                    projectId={projectId}
+                    tag={tag}
+                    hint={renameHint(counts(use))}
+                    onSaved={() => setRenamed(tag.id)}
+                    onDone={() => setRenaming(null)}
+                  />
+                ) : (
+                  <TagRow
+                    tag={tag}
+                    use={use}
+                    appear={renamed === tag.id}
+                    onRename={() => {
+                      setAdding(false);
+                      setRenaming(tag.id);
+                    }}
+                    onRemove={() => {
+                      const note = removeNote(counts(use));
+                      if (note === null) return removeTag(tag);
+                      setAsked({tag, note});
+                      setAsking(true);
+                    }}
+                  />
+                )}
+              </SlideIn>
+            );
+          })}
+        </SlideList>
+      </ListLayout>
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}

@@ -4,6 +4,7 @@ import {
   Icon,
   IconButton,
   ListGroup,
+  ListLayout,
   ListRow,
   PageTitle,
   SlideIn,
@@ -69,12 +70,21 @@ export function FactsScreen({projectId}: {projectId: string}) {
           </span>
         </PageTitle>
       </ScreenBar>
-      <div className="flex flex-col pt-6 pb-20">
-        {error && (
-          <p role="alert" className="px-20 py-8 text-small text-failed">
-            {error}
-          </p>
-        )}
+      <ListLayout
+        notice={error}
+        empty={
+          facts.length === 0 &&
+          !adding && (
+            <EmptyState
+              icon={List}
+              title="No facts yet"
+              ask="Look over the repo and write down what you find."
+            >
+              Ask the project chat to look over the repo.
+            </EmptyState>
+          )
+        }
+      >
         {adding && (
           <FactEditor
             projectId={projectId}
@@ -83,52 +93,42 @@ export function FactsScreen({projectId}: {projectId: string}) {
             onDone={() => setAdding(false)}
           />
         )}
-        {facts.length === 0 && !adding ? (
-          <EmptyState
-            icon={List}
-            title="No facts yet"
-            ask="Look over the repo and write down what you find."
+        {groupFacts(facts).map(({section, facts: inSection}) => (
+          <ListGroup
+            key={section.id}
+            icon={<Icon icon={section.icon} className="text-muted" />}
+            title={section.title}
+            count={inSection.length}
           >
-            Ask the project chat to look over the repo.
-          </EmptyState>
-        ) : (
-          groupFacts(facts).map(({section, facts: inSection}) => (
-            <ListGroup
-              key={section.id}
-              icon={<Icon icon={section.icon} className="text-muted" />}
-              title={section.title}
-              count={inSection.length}
-            >
-              <SlideList>
-                {inSection.map(fact => (
-                  <SlideIn key={fact.id}>
-                    {editing === fact.id ? (
-                      <FactEditor
-                        projectId={projectId}
-                        fact={fact}
-                        facts={facts}
-                        tags={tags}
-                        indent
-                        onSaved={kept => setSaved(kept.key)}
-                        onDone={() => setEditing(null)}
-                      />
-                    ) : (
-                      <FactRow
-                        fact={fact}
-                        section={section}
-                        appear={saved === fact.key}
-                        tags={fact.tagIds.flatMap(id => tagName(id) ?? [])}
-                        onEdit={() => edit(fact)}
-                        onRemove={() => removeFact(fact)}
-                      />
-                    )}
-                  </SlideIn>
-                ))}
-              </SlideList>
-            </ListGroup>
-          ))
-        )}
-      </div>
+            <SlideList>
+              {inSection.map(fact => (
+                <SlideIn key={fact.id}>
+                  {editing === fact.id ? (
+                    <FactEditor
+                      projectId={projectId}
+                      fact={fact}
+                      facts={facts}
+                      tags={tags}
+                      indent
+                      onSaved={kept => setSaved(kept.key)}
+                      onDone={() => setEditing(null)}
+                    />
+                  ) : (
+                    <FactRow
+                      fact={fact}
+                      section={section}
+                      appear={saved === fact.key}
+                      tags={fact.tagIds.flatMap(id => tagName(id) ?? [])}
+                      onEdit={() => edit(fact)}
+                      onRemove={() => removeFact(fact)}
+                    />
+                  )}
+                </SlideIn>
+              ))}
+            </SlideList>
+          </ListGroup>
+        ))}
+      </ListLayout>
     </>
   );
 }

@@ -124,7 +124,7 @@ export interface InspectorProps {
   children: ReactNode;
 }
 
-/** The panel beside the canvas showing a picked column or transition, field by field. */
+/** A picked column or transition, field by field; CanvasLayout places it beside the canvas. */
 export function Inspector({
   title,
   mark,
@@ -133,10 +133,7 @@ export function Inspector({
   children,
 }: InspectorProps) {
   return (
-    <aside
-      aria-label={title}
-      className="flex w-340 shrink-0 flex-col gap-20 overflow-y-auto border-l border-line p-20 transition duration-180 starting:opacity-0 motion-safe:starting:translate-x-4"
-    >
+    <aside aria-label={title} className="flex flex-col gap-20">
       <div className="flex flex-col gap-6">
         <div className="flex items-center gap-8">
           {mark}

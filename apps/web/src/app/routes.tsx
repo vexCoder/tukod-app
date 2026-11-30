@@ -1,7 +1,7 @@
 // Each route's component: it reads the route's params and hands them to its
 // feature's screen, inside the app's frame.
 import {getRouteApi, Outlet} from '@tanstack/react-router';
-import {EmptyState} from '@tukod/ui';
+import {EmptyLayout, EmptyState} from '@tukod/ui';
 import {FolderX, Workflow} from 'lucide-react';
 import {BoardScreen} from '@/features/board/components/BoardScreen';
 import {ChatsScreen} from '@/features/chats/components/ChatsScreen';
@@ -42,9 +42,11 @@ export function ProjectLayout() {
   if (found === null) {
     return (
       <AppFrame>
-        <EmptyState icon={FolderX} title="This project is gone">
-          It was removed, or its link is from somewhere else.
-        </EmptyState>
+        <EmptyLayout>
+          <EmptyState icon={FolderX} title="This project is gone">
+            It was removed, or its link is from somewhere else.
+          </EmptyState>
+        </EmptyLayout>
       </AppFrame>
     );
   }
@@ -119,10 +121,12 @@ export function WorkflowsLayout() {
 /** /workflows while none is saved. */
 export function NoWorkflowsRoute() {
   return (
-    <EmptyState icon={Workflow} title="No saved workflows">
-      Each new task copies its board from a saved workflow. Make one with New
-      workflow, the + at the top of the sidebar.
-    </EmptyState>
+    <EmptyLayout>
+      <EmptyState icon={Workflow} title="No saved workflows">
+        Each new task copies its board from a saved workflow. Make one with New
+        workflow, the + at the top of the sidebar.
+      </EmptyState>
+    </EmptyLayout>
   );
 }
 

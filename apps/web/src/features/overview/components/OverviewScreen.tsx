@@ -1,4 +1,6 @@
 import {
+  DocumentLayout,
+  EmptyLayout,
   EmptyState,
   FileTree,
   OverviewItem,
@@ -43,7 +45,7 @@ export function OverviewScreen({projectId}: {projectId: string}) {
       {/* The project's layout shows that it is gone. */}
       {project &&
         (facts.length === 0 ? (
-          <div className="px-48">
+          <EmptyLayout>
             <EmptyState
               icon={NotebookText}
               title="No facts yet"
@@ -51,7 +53,7 @@ export function OverviewScreen({projectId}: {projectId: string}) {
             >
               Ask the project chat to look over the repo.
             </EmptyState>
-          </div>
+          </EmptyLayout>
         ) : (
           <Overview project={project} facts={facts} tags={tags} />
         ))}
@@ -101,13 +103,12 @@ function Overview({project, facts, tags}: OverviewProps) {
   );
 
   return (
-    <div className="flex flex-col gap-30 px-48 pt-28 pb-40">
-      <ProjectHead project={project} about={about} factCount={facts.length} />
-      {error && (
-        <p role="alert" className="text-small text-failed">
-          {error}
-        </p>
-      )}
+    <DocumentLayout
+      notice={error}
+      head={
+        <ProjectHead project={project} about={about} factCount={facts.length} />
+      }
+    >
       {groups.map(({section, facts: inSection}) =>
         section.id === 'folder' ? (
           <OverviewSection
@@ -155,7 +156,7 @@ function Overview({project, facts, tags}: OverviewProps) {
           </OverviewSection>
         ),
       )}
-    </div>
+    </DocumentLayout>
   );
 }
 

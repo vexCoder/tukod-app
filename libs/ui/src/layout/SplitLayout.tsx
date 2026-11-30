@@ -1,0 +1,35 @@
+import type {ReactNode} from 'react';
+import {NoticeLines, type ScreenNotice} from './notice';
+
+export interface SplitLayoutProps {
+  /** What the main column shows, read out, like a work item's id and title. */
+  label: string;
+  /** What the screen couldn't do, at the top of the main column. */
+  notice?: ScreenNotice;
+  /** The main column, top to bottom. It scrolls with the page. */
+  children: ReactNode;
+  /** Beside it, like a work item's properties; it stays in view as the page scrolls. */
+  side: ReactNode;
+}
+
+/**
+ * A page of one thing beside its properties, like a work item: the main
+ * column, and the panel staying in view beside it, with no divider
+ * (design/tukod.figcraft, Screens › Work item).
+ */
+export function SplitLayout({label, notice, children, side}: SplitLayoutProps) {
+  return (
+    <div className="flex min-h-full">
+      <article
+        aria-label={label}
+        className="flex min-w-0 flex-1 flex-col gap-28 px-56 pt-28 pb-40"
+      >
+        <NoticeLines notice={notice} />
+        {children}
+      </article>
+      <div className="sticky top-0 flex w-320 shrink-0 flex-col self-start px-20 py-24">
+        {side}
+      </div>
+    </div>
+  );
+}

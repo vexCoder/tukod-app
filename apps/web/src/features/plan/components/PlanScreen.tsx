@@ -1,4 +1,4 @@
-import {EmptyState, WindowCell} from '@tukod/ui';
+import {DocumentLayout, EmptyLayout, EmptyState, WindowCell} from '@tukod/ui';
 import {FileX, Play} from 'lucide-react';
 import {useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
@@ -13,7 +13,6 @@ import {
 import {unstarted} from '../utils/work-items';
 import {Goals} from './Goals';
 import {Milestones} from './Milestones';
-import {Refusal} from './parts';
 import {Questions} from './Questions';
 import {TaskHead} from './TaskHead';
 
@@ -25,9 +24,11 @@ export function PlanScreen({taskId}: {projectId: string; taskId: string}) {
   const {data: task} = useTask(taskId);
   if (!task) {
     return (
-      <EmptyState icon={FileX} title="This task is gone">
-        It was removed, or its link is from somewhere else.
-      </EmptyState>
+      <EmptyLayout>
+        <EmptyState icon={FileX} title="This task is gone">
+          It was removed, or its link is from somewhere else.
+        </EmptyState>
+      </EmptyLayout>
     );
   }
   return <Plan task={task} />;
@@ -39,13 +40,11 @@ function Plan({task}: {task: Task}) {
   return (
     <>
       <ScreenBar cells={<StartCell task={task} onRefused={setRefusal} />} />
-      <div className="flex max-w-792 flex-col gap-32 px-48 pt-28 pb-40">
-        {refusal && <Refusal>{refusal}</Refusal>}
-        <TaskHead task={task} />
+      <DocumentLayout notice={refusal} head={<TaskHead task={task} />}>
         <Questions task={task} />
         <Goals taskId={task.id} />
         <Milestones task={task} />
-      </div>
+      </DocumentLayout>
     </>
   );
 }

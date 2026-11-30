@@ -207,6 +207,17 @@ describe('Board', () => {
       .toBeVisible();
   });
 
+  it('lays its columns 262 wide, 10 apart, leaving its padding to its layout', async () => {
+    await render(<Kept onMove={() => {}} />);
+
+    const todo = page.getByRole('region', {name: 'Todo'}).element();
+    const doing = page.getByRole('region', {name: 'In progress'}).element();
+    const box = (el: Element) => el.getBoundingClientRect();
+    expect(box(todo).width).toBe(262);
+    expect(box(doing).left - box(todo).right).toBe(10);
+    expect(styleOf(todo.parentElement!).padding).toBe('0px');
+  });
+
   it('moves a card to the next column with Space and the arrow keys', async () => {
     const onMove = vi.fn<(move: BoardMove, value: BoardColumns) => void>();
     await render(<Kept onMove={onMove} />);

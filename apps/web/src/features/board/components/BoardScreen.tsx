@@ -2,8 +2,10 @@ import {Link} from '@tanstack/react-router';
 import {
   AddCard,
   Board,
+  BoardLayout,
   type BoardColumnInfo,
   EditPanel,
+  EmptyLayout,
   EmptyState,
   Icon,
   NewCard,
@@ -58,16 +60,20 @@ export function BoardScreen({
   const {data: board} = useBoard(taskId);
   if (task === null) {
     return (
-      <EmptyState icon={SquareKanban} title="This task is gone">
-        It was removed, or its link is from somewhere else.
-      </EmptyState>
+      <EmptyLayout>
+        <EmptyState icon={SquareKanban} title="This task is gone">
+          It was removed, or its link is from somewhere else.
+        </EmptyState>
+      </EmptyLayout>
     );
   }
   if (board === null) {
     return (
-      <EmptyState icon={SquareKanban} title="This task has no board">
-        Its board was never made.
-      </EmptyState>
+      <EmptyLayout>
+        <EmptyState icon={SquareKanban} title="This task has no board">
+          Its board was never made.
+        </EmptyState>
+      </EmptyLayout>
     );
   }
   return <TaskBoard projectId={projectId} task={task} board={board} />;
@@ -319,82 +325,74 @@ function TaskBoard({
         />
       </ScreenBar>
       {listeners}
-      {notStarted.length > 0 && (
-        <div role="alert" className="flex flex-col gap-2 px-16 pt-12">
-          {notStarted.map(reason => (
-            <p key={reason} className="text-small text-failed">
-              {reason}
-            </p>
-          ))}
-        </div>
-      )}
-      <Board
-        className="gap-10 px-14 pt-12 pb-14"
-        columns={info}
-        value={cardsByColumn(columns, shown)}
-        onMove={(_value, {key, from, to}) => dropped(key, from, to)}
-        canMove={(key, column) => {
-          const from = byNumber.get(numberOf(key))?.columnId ?? null;
-          return (
-            from === column || moveBetween(board, from, column) !== undefined
-          );
-        }}
-        cardLabel={key => byNumber.get(numberOf(key))?.title}
-        renderCard={key => {
-          const item = byNumber.get(numberOf(key));
-          if (!item) return null;
-          const view = views.get(item.number);
-          const refusal = refusals[item.number];
-          return (
+      <BoardLayout notice={notStarted}>
+        <Board
+          columns={info}
+          value={cardsByColumn(columns, shown)}
+          onMove={(_value, {key, from, to}) => dropped(key, from, to)}
+          canMove={(key, column) => {
+            const from = byNumber.get(numberOf(key))?.columnId ?? null;
+            return (
+              from === column || moveBetween(board, from, column) !== undefined
+            );
+          }}
+          cardLabel={key => byNumber.get(numberOf(key))?.title}
+          renderCard={key => {
+            const item = byNumber.get(numberOf(key));
+            if (!item) return null;
+            const view = views.get(item.number);
+            const refusal = refusals[item.number];
+            return (
+              <>
+                <WorkItemCard
+                  projectId={projectId}
+                  taskId={task.id}
+                  item={item}
+                  line={view?.line ?? null}
+                  diff={view?.diff ?? {added: 0, removed: 0}}
+                  tags={item.tagIds.flatMap(id => tagName.get(id) ?? [])}
+                />
+                {refusal && (
+                  <p role="alert" className="px-4 pt-6 text-small text-failed">
+                    {refusal}
+                  </p>
+                )}
+              </>
+            );
+          }}
+          empty={column =>
+            items.length === 0 && column === first?.id ? (
+              <EmptyState
+                size="column"
+                icon={ListChecks}
+                title="No work items yet"
+                action={
+                  <Link
+                    to="/projects/$projectId/tasks/$taskId/plan"
+                    params={{projectId, taskId: task.id}}
+                    className="group flex cursor-default items-center gap-6 py-2 text-body text-muted outline-none hover:text-fg-soft focus-visible:text-fg"
+                  >
+                    Open the plan
+                    <Icon
+                      icon={ArrowRight}
+                      size={12}
+                      className="transition-transform duration-120 motion-safe:group-hover:translate-x-2"
+                    />
+                  </Link>
+                }
+              >
+                The plan’s work items land here once you add them.
+              </EmptyState>
+            ) : null
+          }
+          footer={column => (
             <>
-              <WorkItemCard
-                projectId={projectId}
-                taskId={task.id}
-                item={item}
-                line={view?.line ?? null}
-                diff={view?.diff ?? {added: 0, removed: 0}}
-                tags={item.tagIds.flatMap(id => tagName.get(id) ?? [])}
-              />
-              {refusal && (
-                <p role="alert" className="px-4 pt-6 text-small text-failed">
-                  {refusal}
-                </p>
-              )}
+              {question(column)}
+              {column === first?.id && items.length > 0 && adder()}
             </>
-          );
-        }}
-        empty={column =>
-          items.length === 0 && column === first?.id ? (
-            <EmptyState
-              size="column"
-              icon={ListChecks}
-              title="No work items yet"
-              action={
-                <Link
-                  to="/projects/$projectId/tasks/$taskId/plan"
-                  params={{projectId, taskId: task.id}}
-                  className="group flex cursor-default items-center gap-6 py-2 text-body text-muted outline-none hover:text-fg-soft focus-visible:text-fg"
-                >
-                  Open the plan
-                  <Icon
-                    icon={ArrowRight}
-                    size={12}
-                    className="transition-transform duration-120 motion-safe:group-hover:translate-x-2"
-                  />
-                </Link>
-              }
-            >
-              The plan’s work items land here once you add them.
-            </EmptyState>
-          ) : null
-        }
-        footer={column => (
-          <>
-            {question(column)}
-            {column === first?.id && items.length > 0 && adder()}
-          </>
-        )}
-      />
+          )}
+        />
+      </BoardLayout>
     </>
   );
 }

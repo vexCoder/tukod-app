@@ -3,6 +3,7 @@ import {Bot, Plus} from 'lucide-react';
 import {useState} from 'react';
 import {TextAction} from '../actions/TextAction';
 import {Checkbox, RadioOptions} from '../forms/Choice';
+import {CanvasLayout} from '../../layout/CanvasLayout';
 import {Segmented} from '../forms/Segmented';
 import {type ColumnColor, ColumnMark} from '../marks/ColumnMark';
 import {
@@ -55,74 +56,90 @@ export const ColumnInspector: Story = {
     const [session, setSession] = useState<string | null>('item');
     return (
       <div className="h-[900px]">
-        <Inspector
-          title="In progress"
-          mark={<ColumnMark color={color} />}
-          onRemove={() => {}}
+        <CanvasLayout
+          label="Canvas"
+          side={
+            <Inspector
+              title="In progress"
+              mark={<ColumnMark color={color} />}
+              onRemove={() => {}}
+            >
+              <InspectorField label="Colour">
+                <ColorSwatches value={color} onValueChange={setColor} />
+              </InspectorField>
+              <Segmented
+                label="Who works it"
+                options={[
+                  {value: 'agent', label: 'Claude Code', icon: Bot},
+                  {value: 'you', label: 'You'},
+                ]}
+                value={worker}
+                onValueChange={setWorker}
+              />
+              <Segmented
+                label="Counts as"
+                options={[
+                  {value: 'unstarted', label: 'Not started'},
+                  {value: 'started', label: 'Started'},
+                  {value: 'done', label: 'Done'},
+                ]}
+                value={category}
+                onValueChange={setCategory}
+              />
+              <PromptField
+                label="Prompt"
+                value={prompt}
+                onValueChange={setPrompt}
+                hint="Sent to Claude Code each time a work item comes in"
+              />
+              <InspectorField
+                label="Claude Code can"
+                hint="Off, it can only read"
+              >
+                <Checkbox checked={canEdit} onCheckedChange={setCanEdit}>
+                  Edit code and run commands
+                </Checkbox>
+              </InspectorField>
+              <InspectorField label="Works in">
+                <RadioOptions
+                  label="Works in"
+                  value={session}
+                  onValueChange={setSession}
+                  options={[
+                    {
+                      value: 'item',
+                      label: 'The work item’s own session',
+                      description: 'One story across the columns',
+                    },
+                    {value: 'column', label: 'One this column keeps for it'},
+                    {
+                      value: 'each_time',
+                      label: 'A new one each time it comes in',
+                    },
+                  ]}
+                />
+              </InspectorField>
+              <InspectorField
+                label="When a work item arrives"
+                hint="Nothing yet"
+              >
+                <TextAction kind="add" icon={Plus}>
+                  Approve, or tell the agent
+                </TextAction>
+              </InspectorField>
+              <InspectorField label="Ways out">
+                <WayOut
+                  icon={Bot}
+                  name="Finish"
+                  to="Review"
+                  hint="when Claude Code finishes, after 1 check"
+                />
+              </InspectorField>
+            </Inspector>
+          }
         >
-          <InspectorField label="Colour">
-            <ColorSwatches value={color} onValueChange={setColor} />
-          </InspectorField>
-          <Segmented
-            label="Who works it"
-            options={[
-              {value: 'agent', label: 'Claude Code', icon: Bot},
-              {value: 'you', label: 'You'},
-            ]}
-            value={worker}
-            onValueChange={setWorker}
-          />
-          <Segmented
-            label="Counts as"
-            options={[
-              {value: 'unstarted', label: 'Not started'},
-              {value: 'started', label: 'Started'},
-              {value: 'done', label: 'Done'},
-            ]}
-            value={category}
-            onValueChange={setCategory}
-          />
-          <PromptField
-            label="Prompt"
-            value={prompt}
-            onValueChange={setPrompt}
-            hint="Sent to Claude Code each time a work item comes in"
-          />
-          <InspectorField label="Claude Code can" hint="Off, it can only read">
-            <Checkbox checked={canEdit} onCheckedChange={setCanEdit}>
-              Edit code and run commands
-            </Checkbox>
-          </InspectorField>
-          <InspectorField label="Works in">
-            <RadioOptions
-              label="Works in"
-              value={session}
-              onValueChange={setSession}
-              options={[
-                {
-                  value: 'item',
-                  label: 'The work item’s own session',
-                  description: 'One story across the columns',
-                },
-                {value: 'column', label: 'One this column keeps for it'},
-                {value: 'each_time', label: 'A new one each time it comes in'},
-              ]}
-            />
-          </InspectorField>
-          <InspectorField label="When a work item arrives" hint="Nothing yet">
-            <TextAction kind="add" icon={Plus}>
-              Approve, or tell the agent
-            </TextAction>
-          </InspectorField>
-          <InspectorField label="Ways out">
-            <WayOut
-              icon={Bot}
-              name="Finish"
-              to="Review"
-              hint="when Claude Code finishes, after 1 check"
-            />
-          </InspectorField>
-        </Inspector>
+          <div />
+        </CanvasLayout>
       </div>
     );
   },

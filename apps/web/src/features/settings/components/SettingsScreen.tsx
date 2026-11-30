@@ -1,5 +1,5 @@
 import {Link} from '@tanstack/react-router';
-import {Button, Icon, PageTitle, TextAction} from '@tukod/ui';
+import {Button, DocumentLayout, Icon, PageTitle, TextAction} from '@tukod/ui';
 import {Bot, CircleX, OctagonX} from 'lucide-react';
 import {type ReactNode, useId, useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
@@ -19,11 +19,14 @@ export function SettingsScreen() {
       <ScreenBar>
         <PageTitle title="Settings" />
       </ScreenBar>
-      <div className="flex flex-col gap-30 px-48 pt-28 pb-40">
-        {/* The window bar names the page; this is its look on the page. */}
-        <p aria-hidden className="text-display font-semibold text-fg">
-          Settings
-        </p>
+      <DocumentLayout
+        head={
+          // The window bar names the page; this is its look on the page.
+          <p aria-hidden className="text-display font-semibold text-fg">
+            Settings
+          </p>
+        }
+      >
         <Section title="Agent">
           <p className="flex items-center gap-8">
             <Icon icon={Bot} className="text-muted" />
@@ -74,7 +77,7 @@ export function SettingsScreen() {
             </TextAction>
           </div>
         </Section>
-      </div>
+      </DocumentLayout>
     </>
   );
 }

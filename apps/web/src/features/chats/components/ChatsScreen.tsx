@@ -2,8 +2,8 @@ import {
   Button,
   EmptyState,
   EventLine,
-  Icon,
   ListGroup,
+  ListLayout,
   ListRow,
   PageTitle,
   RowMeta,
@@ -12,7 +12,7 @@ import {
   Status,
   WindowCell,
 } from '@tukod/ui';
-import {CircleX, ListPlus, MessageSquare, Plus} from 'lucide-react';
+import {ListPlus, MessageSquare, Plus} from 'lucide-react';
 import {useMemo, useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {useNow} from '@/features/tasks/hooks/use-now';
@@ -82,59 +82,51 @@ export function ChatsScreen({projectId}: {projectId: string}) {
           onReport={report}
         />
       ))}
-      {error && (
-        <p
-          role="alert"
-          className="flex items-center gap-6 px-20 pt-12 text-small text-failed"
-        >
-          <Icon icon={CircleX} size={12} />
-          {error}
-        </p>
-      )}
-      {chats.length === 0 ? (
-        <div className="px-48 pt-28 pb-40">
-          <EmptyState
-            icon={MessageSquare}
-            title="No chats yet"
-            action={
-              <Button kind="primary" icon={Plus} onClick={newChat}>
-                New chat
-              </Button>
-            }
-          >
-            Ask Claude Code about the project, or have it plan a task.
-          </EmptyState>
-        </div>
-      ) : (
-        <div className="pt-6 pb-20">
-          <SlideList>
-            {groupChats(chats).map(group => (
-              <SlideIn key={group.status}>
-                <ListGroup
-                  icon={<Status status={group.status} iconOnly />}
-                  title={group.title}
-                  count={group.chats.length}
-                >
-                  <SlideList>
-                    {group.chats.map(({chat, number}) => (
-                      <SlideIn key={chat.id}>
-                        <ChatRow
-                          chat={chat}
-                          number={number}
-                          info={infos[chat.id]}
-                          now={now}
-                          open={chat.id === docked}
-                          onOpen={() => show(projectId, chat.id)}
-                        />
-                      </SlideIn>
-                    ))}
-                  </SlideList>
-                </ListGroup>
-              </SlideIn>
-            ))}
-          </SlideList>
-        </div>
-      )}
+      <ListLayout
+        notice={error}
+        empty={
+          chats.length === 0 && (
+            <EmptyState
+              icon={MessageSquare}
+              title="No chats yet"
+              action={
+                <Button kind="primary" icon={Plus} onClick={newChat}>
+                  New chat
+                </Button>
+              }
+            >
+              Ask Claude Code about the project, or have it plan a task.
+            </EmptyState>
+          )
+        }
+      >
+        <SlideList>
+          {groupChats(chats).map(group => (
+            <SlideIn key={group.status}>
+              <ListGroup
+                icon={<Status status={group.status} iconOnly />}
+                title={group.title}
+                count={group.chats.length}
+              >
+                <SlideList>
+                  {group.chats.map(({chat, number}) => (
+                    <SlideIn key={chat.id}>
+                      <ChatRow
+                        chat={chat}
+                        number={number}
+                        info={infos[chat.id]}
+                        now={now}
+                        open={chat.id === docked}
+                        onOpen={() => show(projectId, chat.id)}
+                      />
+                    </SlideIn>
+                  ))}
+                </SlideList>
+              </ListGroup>
+            </SlideIn>
+          ))}
+        </SlideList>
+      </ListLayout>
     </>
   );
 }

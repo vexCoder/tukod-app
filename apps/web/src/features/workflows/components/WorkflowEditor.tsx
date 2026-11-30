@@ -1,6 +1,7 @@
 import {useNavigate} from '@tanstack/react-router';
 import {
   CanvasActions,
+  CanvasLayout,
   ColumnMark,
   DURATION,
   Icon,
@@ -9,7 +10,7 @@ import {
   WindowCell,
 } from '@tukod/ui';
 import {ReactFlowProvider} from '@xyflow/react';
-import {CircleX, Copy, MousePointerClick} from 'lucide-react';
+import {Copy, MousePointerClick} from 'lucide-react';
 import {motion} from 'motion/react';
 import {useEffect, useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
@@ -133,99 +134,90 @@ function Editor({whole}: {whole: Workflow}) {
     <ReactFlowProvider>
       <CanvasContext.Provider value={{pick}}>
         <EditorBar whole={whole} onSaveAs={() => setAsking('save')} />
-        <div className="flex h-full min-h-0">
-          <section aria-label="Canvas" className="relative min-w-0 flex-1">
-            <WorkflowCanvas
-              whole={whole}
-              picked={picked}
-              onPick={pick}
-              fresh={fresh}
-              onMove={move}
-              onConnect={connect}
-              onBusyChange={setBusy}
-            />
-            <div className="absolute top-16 left-16 z-10">
-              {board ? (
-                // A board can't be renamed or removed: it goes with its task.
-                <CanvasActions onAddColumn={addOne} faded={busy} />
-              ) : (
-                <CanvasActions
-                  onAddColumn={addOne}
-                  onRename={() => setAsking('rename')}
-                  onRemove={() => setAsking('remove')}
-                  faded={busy}
-                />
-              )}
-            </div>
-            <div className="absolute bottom-24 left-20 z-10">
-              {error ? (
-                <p
-                  role="alert"
-                  className="flex items-center gap-6 text-small text-failed"
-                >
-                  <Icon icon={CircleX} size={12} />
-                  {error}
-                </p>
-              ) : (
-                <p className="flex items-center gap-6 text-small text-faint">
-                  <Icon icon={MousePointerClick} size={12} />
-                  Drag from a handle to another column to add a transition
-                </p>
-              )}
-            </div>
-            <div className="absolute right-16 bottom-16 z-10">
-              <ZoomBar />
-            </div>
-          </section>
-          {(column || transition) && (
-            <Inspector
-              title={column?.name ?? transition?.name ?? ''}
-              mark={
-                column ? (
-                  <ColumnMark color={column.color} />
-                ) : transition ? (
-                  <Icon
-                    icon={TRIGGER_ICONS[transition.trigger]}
-                    size={16}
-                    className="text-muted"
-                  />
-                ) : null
-              }
-              subtitle={
-                transition && (
-                  <TransitionRoute transition={transition} whole={whole} />
-                )
-              }
-              onRemove={remove}
-            >
-              {/* What is in it cross-fades between picks. */}
-              <motion.div
-                key={picked?.id}
-                initial={{opacity: 0}}
-                animate={{opacity: 1}}
-                transition={{duration: DURATION.base}}
-                className="flex flex-col gap-20"
+        <CanvasLayout
+          label="Canvas"
+          topLeft={
+            board ? (
+              // A board can't be renamed or removed: it goes with its task.
+              <CanvasActions onAddColumn={addOne} faded={busy} />
+            ) : (
+              <CanvasActions
+                onAddColumn={addOne}
+                onRename={() => setAsking('rename')}
+                onRemove={() => setAsking('remove')}
+                faded={busy}
+              />
+            )
+          }
+          hint={
+            <p className="flex items-center gap-6 text-small text-faint">
+              <Icon icon={MousePointerClick} size={12} />
+              Drag from a handle to another column to add a transition
+            </p>
+          }
+          notice={error}
+          bottomRight={<ZoomBar />}
+          side={
+            (column || transition) && (
+              <Inspector
+                title={column?.name ?? transition?.name ?? ''}
+                mark={
+                  column ? (
+                    <ColumnMark color={column.color} />
+                  ) : transition ? (
+                    <Icon
+                      icon={TRIGGER_ICONS[transition.trigger]}
+                      size={16}
+                      className="text-muted"
+                    />
+                  ) : null
+                }
+                subtitle={
+                  transition && (
+                    <TransitionRoute transition={transition} whole={whole} />
+                  )
+                }
+                onRemove={remove}
               >
-                {removeError && (
-                  <p role="alert" className="text-small text-failed">
-                    {removeError}
-                  </p>
-                )}
-                {column && (
-                  <ColumnFields
-                    column={column}
-                    whole={whole}
-                    fresh={column.id === freshColumn}
-                    onPick={pick}
-                  />
-                )}
-                {transition && (
-                  <TransitionFields transition={transition} whole={whole} />
-                )}
-              </motion.div>
-            </Inspector>
-          )}
-        </div>
+                {/* What is in it cross-fades between picks. */}
+                <motion.div
+                  key={picked?.id}
+                  initial={{opacity: 0}}
+                  animate={{opacity: 1}}
+                  transition={{duration: DURATION.base}}
+                  className="flex flex-col gap-20"
+                >
+                  {removeError && (
+                    <p role="alert" className="text-small text-failed">
+                      {removeError}
+                    </p>
+                  )}
+                  {column && (
+                    <ColumnFields
+                      column={column}
+                      whole={whole}
+                      fresh={column.id === freshColumn}
+                      onPick={pick}
+                    />
+                  )}
+                  {transition && (
+                    <TransitionFields transition={transition} whole={whole} />
+                  )}
+                </motion.div>
+              </Inspector>
+            )
+          }
+        >
+          <WorkflowCanvas
+            whole={whole}
+            picked={picked}
+            onPick={pick}
+            fresh={fresh}
+            onMove={move}
+            onConnect={connect}
+            onBusyChange={setBusy}
+          />
+        </CanvasLayout>
         <WorkflowAsks
           whole={whole}
           asking={asking}
