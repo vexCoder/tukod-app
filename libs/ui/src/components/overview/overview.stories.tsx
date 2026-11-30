@@ -40,6 +40,20 @@ export const Stack: Story = {
   ),
 };
 
+/** A plan's section: its + shows only while it is hovered. */
+export const AddOnHover: Story = {
+  render: () => (
+    <OverviewSection
+      title="Questions"
+      count="1 open · 2 answered"
+      onAdd={() => {}}
+      addOnHover
+    >
+      <OverviewItem icon={ScrollText} label="Where do tokens live?" />
+    </OverviewSection>
+  ),
+};
+
 export const Rules: Story = {
   render: () => (
     <OverviewSection title="Rules" count={2} onAdd={() => {}}>

@@ -6,6 +6,7 @@ import {TextAction} from '../actions/TextAction';
 import {Segmented} from '../forms/Segmented';
 import {Select} from '../forms/Select';
 import {TextField} from '../forms/TextField';
+import {CancelledBanner} from './CancelledBanner';
 import {ConfirmDialog} from './ConfirmDialog';
 import {Dialog} from './Dialog';
 import {EmptyState} from './EmptyState';
@@ -91,13 +92,13 @@ export const RemoveTask: Story = {
           open={open}
           onOpenChange={setOpen}
           title="Remove TUK-9?"
-          aside={<TextAction kind="link">Cancel it instead</TextAction>}
+          aside={<TextAction kind="underline">Cancel it instead</TextAction>}
           cancelLabel="Keep it"
           confirmLabel="Remove task"
           onConfirm={() => setOpen(false)}
         >
           Its worktree goes, with every change in it, and so do its board,
-          questions, milestones, goals and work items. This can’t be undone.
+          questions, milestones, goals and work items. Its branches stay.
         </ConfirmDialog>
       </>
     );
@@ -136,6 +137,14 @@ export const EmptyColumn: Story = {
       >
         The plan’s work items land here once you add them.
       </EmptyState>
+    </div>
+  ),
+};
+
+export const Cancelled: Story = {
+  render: () => (
+    <div className="w-720">
+      <CancelledBanner ago="3 days" onRestore={() => {}} onRemove={() => {}} />
     </div>
   ),
 };

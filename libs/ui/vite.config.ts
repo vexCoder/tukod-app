@@ -46,8 +46,12 @@ export default defineConfig({
         plugins: [tailwindcss()],
         test: {
           name: 'components',
-          // Its own browser server port: turbo runs the web app's beside it.
-          api: {port: 23316, strictPort: true},
+          // Its own browser server port: turbo runs the web app's beside it,
+          // and runs side by side each take their own.
+          api: {
+            port: Number(process.env['TUKOD_UI_TEST_PORT'] ?? 23316),
+            strictPort: true,
+          },
           include: ['src/**/*.test.tsx'],
           setupFiles: ['./src/test-setup.ts'],
           browser: {

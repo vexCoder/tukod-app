@@ -8,6 +8,7 @@ export {
 export {
   LiveSession,
   type LiveSessionDeps,
+  type PromptSource,
   type SendOptions,
   type SessionStatus,
   type SessionUpdate,

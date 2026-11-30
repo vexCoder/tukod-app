@@ -1,12 +1,13 @@
-import {ListChecks} from 'lucide-react';
+import {ListChecks, RotateCcw} from 'lucide-react';
 import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
-import {ListRow, RowMeta} from './ListRow';
+import {ListRow, RowAction, RowMeta} from './ListRow';
 
 const DONE = '#4cb782';
+const MUTED = '#8a8b91';
 
 const HOVER = '#ffffff0f';
 
@@ -65,6 +66,59 @@ describe('ListRow', () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it('shows its one lasting action at all times, before its meta, and it doesn’t open it', async () => {
+    const onOpen = vi.fn<() => void>();
+    const onRestore = vi.fn<() => void>();
+    await render(
+      <ListRow
+        title="Google auth"
+        onOpen={onOpen}
+        meta={<span>2d</span>}
+        action={
+          <RowAction icon={RotateCcw} width={76} onClick={onRestore}>
+            Restore
+          </RowAction>
+        }
+      />,
+    );
+    const restore = page.getByRole('button', {name: 'Restore'});
+
+    await userEvent.unhover(restore);
+    await expect.element(restore).toBeVisible();
+    const box = restore.element().getBoundingClientRect();
+    expect(box.width).toBe(76);
+    expect(box.right + 12).toBe(
+      page.getByText('2d').element().getBoundingClientRect().left,
+    );
+    await restore.click();
+
+    expect(onRestore).toHaveBeenCalledOnce();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('shows a lasting action small and muted, its mark before its word', async () => {
+    await render(
+      <RowAction icon={RotateCcw} onClick={() => {}}>
+        Restore
+      </RowAction>,
+    );
+
+    const restore = page.getByRole('button', {name: 'Restore'}).element();
+    expect(styleOf(restore).color).toBe(rgb(MUTED));
+    expect(styleOf(restore).fontSize).toBe('12px');
+    const mark = restore.firstElementChild!;
+    expect(mark.tagName.toLowerCase()).toBe('svg');
+    expect(mark.getAttribute('width')).toBe('12');
+  });
+
+  it('mutes its title, as a cancelled task’s', async () => {
+    await render(<ListRow title="Old idea" muted />);
+
+    expect(styleOf(page.getByText('Old idea').element()).color).toBe(
+      rgb(MUTED),
+    );
+  });
+
   it('is lit and marked as the one shown when open', async () => {
     await render(<ListRow title="Chat 3" open onOpen={() => {}} />);
 
@@ -93,6 +147,28 @@ describe('ListRow', () => {
 });
 
 describe('RowMeta in a column', () => {
+  it('sits 12 from the next piece of the row’s meta', async () => {
+    await render(
+      <ListRow
+        title="Google auth"
+        meta={
+          <>
+            <RowMeta width={48} label="work items">
+              1/6
+            </RowMeta>
+            <RowMeta width={28}>12m</RowMeta>
+          </>
+        }
+      />,
+    );
+
+    const count = page.getByLabelText('1/6 work items').element();
+    const age = page.getByText('12m').element();
+    expect(
+      age.getBoundingClientRect().left - count.getBoundingClientRect().right,
+    ).toBe(12);
+  });
+
   it('takes its column’s width, right-aligned, so every row’s meta lines up', async () => {
     await render(
       <div className="flex">
@@ -117,6 +193,39 @@ describe('RowMeta in a column', () => {
     // Without a column it is only as wide as its words.
     expect(gapRight(page.getByText('feat').element())).toBeLessThan(1);
     expect(column.getBoundingClientRect().width).toBe(48);
+  });
+});
+
+describe('RowMeta with nothing to say', () => {
+  it('keeps its column’s width, empty, so the next column stays in line', async () => {
+    await render(
+      <div className="flex w-200 justify-end" data-testid="row">
+        <RowMeta width={48} icon={ListChecks} label="work items" />
+        <RowMeta width={28}>12m</RowMeta>
+      </div>,
+    );
+
+    const row = page.getByTestId('row').element();
+    const empty = row.firstElementChild!;
+    expect(empty.getBoundingClientRect().width).toBe(48);
+    expect(empty.textContent).toBe('');
+    expect(empty.querySelector('svg')).toBeNull();
+    expect(empty.getAttribute('aria-hidden')).toBe('true');
+    expect(page.getByLabelText(/work items/).elements()).toEqual([]);
+    expect(
+      row.getBoundingClientRect().right -
+        page.getByText('12m').element().getBoundingClientRect().left,
+    ).toBeGreaterThanOrEqual(28 - 1);
+  });
+
+  it('is nothing at all without a column', async () => {
+    await render(
+      <div data-testid="row">
+        <RowMeta icon={ListChecks} />
+      </div>,
+    );
+
+    expect(page.getByTestId('row').element().childElementCount).toBe(0);
   });
 });
 

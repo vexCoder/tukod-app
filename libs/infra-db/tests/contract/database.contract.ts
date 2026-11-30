@@ -2021,6 +2021,52 @@ export function describeDatabaseContract(
         ).toBe(3);
       });
 
+      it("finds a session's latest event of the types asked, by its place in the log", async () => {
+        const app = await newProject('app');
+        const one = await db.sessions.createSession({
+          projectId: app.id,
+          workItemId: null,
+          agent: 'claude-code',
+        });
+        const two = await db.sessions.createSession({
+          projectId: app.id,
+          workItemId: null,
+          agent: 'claude-code',
+        });
+        const add = (sessionId: string, type: string, minute: number) =>
+          db.sessionEvents.createEvent({
+            sessionId,
+            createdAt: t(minute),
+            type,
+            data: {minute},
+          });
+        await add(one.id, 'move_refused', 5);
+        const moved = await add(one.id, 'moved', 6);
+        await add(one.id, 'message', 7);
+        // Logged later, though it says it happened earlier.
+        const failed = await add(one.id, 'action_failed', 1);
+        await add(one.id, 'stop', 8);
+        await add(two.id, 'moved', 9);
+
+        expect(
+          await db.sessionEvents.getLatestEvent(one.id, [
+            'move_refused',
+            'action_failed',
+            'moved',
+          ]),
+        ).toEqual(failed);
+        expect(
+          await db.sessionEvents.getLatestEvent(one.id, ['moved', 'nope']),
+        ).toEqual(moved);
+        expect(
+          await db.sessionEvents.getLatestEvent(one.id, ['finished']),
+        ).toBeNull();
+        expect(await db.sessionEvents.getLatestEvent(one.id, [])).toBeNull();
+        expect(
+          await db.sessionEvents.getLatestEvent('nope', ['moved']),
+        ).toBeNull();
+      });
+
       it('goes with its project, events and all', async () => {
         const app = await newProject('app');
         const {id} = await db.sessions.createSession({

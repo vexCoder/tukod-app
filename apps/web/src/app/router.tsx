@@ -233,11 +233,9 @@ const planRoute = createRoute({
 const boardRoute = createRoute({
   getParentRoute: () => taskRoute,
   path: 'board',
-  loader: async ({
-    context: {queryClient, trpc},
-    params: {taskId, projectId},
-  }) => {
-    const [, items] = await Promise.all([
+  // The board's work items carry their cards' test counts.
+  loader: ({context: {queryClient, trpc}, params: {taskId, projectId}}) =>
+    Promise.all([
       queryClient.ensureQueryData(
         trpc.tasks.board.getBoard.queryOptions({taskId}),
       ),
@@ -250,16 +248,7 @@ const boardRoute = createRoute({
       queryClient.ensureQueryData(
         trpc.projects.tags.listTags.queryOptions({projectId}),
       ),
-    ]);
-    // Each card's tests count, so the cards show whole.
-    await Promise.all(
-      items.map(({number}) =>
-        queryClient.prefetchQuery(
-          trpc.tasks.testCases.listTestCases.queryOptions({taskId, number}),
-        ),
-      ),
-    );
-  },
+    ]),
   component: BoardRoute,
 });
 
@@ -347,11 +336,27 @@ const workflowRoute = createRoute({
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',
-  loader: ({context: {queryClient, trpc}}) =>
-    Promise.all([
+  loader: async ({context: {queryClient, trpc}}) => {
+    const [, projects] = await Promise.all([
       queryClient.ensureQueryData(trpc.workflows.listWorkflows.queryOptions()),
       queryClient.ensureQueryData(trpc.projects.listProjects.queryOptions()),
-    ]),
+    ]);
+    // The last project's sidebar shows beside Settings: its project, tasks
+    // and chats, read before it shows, so it doesn't wait on them.
+    const last = usePlaces.getState().lastProjectId;
+    if (last === null || !projects.some(p => p.id === last)) return;
+    await Promise.all([
+      queryClient.ensureQueryData(
+        trpc.projects.getProject.queryOptions({id: last}),
+      ),
+      queryClient.ensureQueryData(
+        trpc.tasks.listTasks.queryOptions({projectId: last}),
+      ),
+      queryClient.ensureQueryData(
+        trpc.sessions.listProjectSessions.queryOptions({projectId: last}),
+      ),
+    ]);
+  },
   component: SettingsRoute,
 });
 

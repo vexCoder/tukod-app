@@ -7,6 +7,13 @@ export {
 } from './Button';
 export {IconButton, type IconButtonProps} from './IconButton';
 export {
+  ContextMenu,
+  type ContextMenuProps,
+  type MenuAction,
+  MoreMenu,
+  type MoreMenuProps,
+} from './ActionMenu';
+export {
   TextAction,
   type TextActionKind,
   type TextActionProps,

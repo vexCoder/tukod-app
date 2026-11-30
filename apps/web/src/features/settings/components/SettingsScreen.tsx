@@ -2,9 +2,9 @@ import {Link} from '@tanstack/react-router';
 import {Button, DocumentLayout, Icon, PageTitle, TextAction} from '@tukod/ui';
 import {Bot, CircleX, OctagonX} from 'lucide-react';
 import {type ReactNode, useId, useState} from 'react';
+import {useStopAllSessions} from '../api/settings';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {messageOf} from '@/lib/api';
-import {useStopAllSessions} from '@/features/chats/api/chats';
 import {useSavedWorkflows} from '../api/settings';
 import {workflowsHint} from '../utils/workflows';
 

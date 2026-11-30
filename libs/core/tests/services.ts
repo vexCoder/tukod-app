@@ -76,7 +76,6 @@ export function servicesFor(
     workflowService,
     boardEvents,
   });
-  const testCaseService = new TestCaseService(repositories);
   const agentHost = new AgentHost<LiveSession>({
     agentStarter: {agentId: 'fake', start: () => Promise.resolve(agent)},
   });
@@ -94,6 +93,11 @@ export function servicesFor(
   const questionService = new QuestionService({
     ...repositories,
     sessionService,
+  });
+  const testCaseService = new TestCaseService({
+    ...repositories,
+    sessionService,
+    boardEvents,
   });
   const taskService = new TaskService({
     ...repositories,

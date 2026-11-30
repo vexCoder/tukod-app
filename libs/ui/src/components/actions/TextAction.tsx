@@ -8,13 +8,15 @@ import {Icon} from '../base/Icon';
 /**
  * go: the main one in an editor, like Save, in the accent, an arrow after.
  * add: adds something, like Add goal, faint with a + before.
- * link: goes somewhere onward, like Edit workflows, faint with an arrow before.
+ * link: goes somewhere onward, like All 23 facts, muted with an arrow after.
+ * underline: another way out in a dialog's footer, like Cancel it instead,
+ * small and muted over a faint line, with no mark.
  */
-export type TextActionKind = 'go' | 'add' | 'link';
+export type TextActionKind = 'go' | 'add' | 'link' | 'underline';
 
 const LOOK: Record<
   TextActionKind,
-  {icon: LucideIcon; text: string; size: 12 | 14; after: boolean}
+  {icon: LucideIcon | null; text: string; size: 12 | 14; after: boolean}
 > = {
   go: {
     icon: ArrowRight,
@@ -30,7 +32,13 @@ const LOOK: Record<
   },
   link: {
     icon: ArrowRight,
-    text: 'text-faint hover:border-muted hover:text-muted',
+    text: 'text-muted hover:border-fg-soft hover:text-fg-soft',
+    size: 12,
+    after: true,
+  },
+  underline: {
+    icon: null,
+    text: 'border-faint text-small text-muted hover:border-muted hover:text-fg-soft',
     size: 12,
     after: false,
   },
@@ -39,7 +47,7 @@ const LOOK: Record<
 export interface TextActionProps {
   children: ReactNode;
   kind?: TextActionKind;
-  /** Another mark in place of the kind's, like a folder for Choose…. */
+  /** Another mark in place of the kind's, before its words, like a folder for Choose…. */
   icon?: LucideIcon;
   type?: 'button' | 'submit';
   disabled?: boolean;
@@ -64,14 +72,17 @@ export function TextAction({
   spark,
   className,
 }: TextActionProps) {
-  const {icon, text, size, after} = LOOK[kind];
-  const mark = (
+  const {icon, text, size} = LOOK[kind];
+  // The kind's own arrow leads onward, after; another mark names what it does, before.
+  const after = LOOK[kind].after && !own;
+  const glyph = own ?? icon;
+  const mark = glyph && (
     <Icon
-      icon={own ?? icon}
+      icon={glyph}
       size={own ? 14 : size}
       className={cn(
         'transition-transform duration-120',
-        (own ?? icon) === ArrowRight && 'motion-safe:group-hover:translate-x-2',
+        glyph === ArrowRight && 'motion-safe:group-hover:translate-x-2',
       )}
     />
   );

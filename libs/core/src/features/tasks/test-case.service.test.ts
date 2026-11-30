@@ -1,15 +1,31 @@
 import type {
+  TaskRecord,
+  TaskRepository,
   TestCaseRecord,
   TestCaseRepository,
   WorkItemRecord,
   WorkItemRepository,
 } from '@tukod/infra-db';
 import {describe, expect, it, vi} from 'vite-plus/test';
+import type {BoardEvents} from '../boards/board-events';
+import type {SessionService, SessionState} from '../sessions/session.service';
 import {BlankTestCaseError, TestCaseNotFoundError} from './test-case.errors';
 import {TestCaseService} from './test-case.service';
 import {WorkItemNotFoundError} from './work-item.errors';
 
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
+
+const session = (id: string, columnId: string | null): SessionState => ({
+  id,
+  projectId: 'p1',
+  workItemId: 'w1',
+  columnId,
+  agent: 'fake',
+  agentSessionId: null,
+  status: 'idle',
+  queued: [],
+  ...stamped,
+});
 
 const testCase = (number: number): TestCaseRecord => ({
   id: `tc${number}`,
@@ -22,9 +38,22 @@ const testCase = (number: number): TestCaseRecord => ({
   ...stamped,
 });
 
-/** Mocks that answer the way the real ones do: task t1 has W1, with T1 and T2. */
-function setup() {
+/**
+ * Mocks that answer the way the real ones do: task t1, of project p1, has W1,
+ * with T1 and T2, and W1 has `sessions`.
+ */
+function setup(sessions: SessionState[] = []) {
   const cases = [testCase(1), testCase(2)];
+  const made = [...sessions];
+  const taskRepository = {
+    getTask: vi
+      .fn<TaskRepository['getTask']>()
+      .mockImplementation(id =>
+        Promise.resolve(
+          id === 't1' ? ({id: 't1', projectId: 'p1'} as TaskRecord) : null,
+        ),
+      ),
+  };
   const workItemRepository = {
     getWorkItemByNumber: vi
       .fn<WorkItemRepository['getWorkItemByNumber']>()
@@ -62,12 +91,45 @@ function setup() {
       .fn<TestCaseRepository['deleteTestCase']>()
       .mockResolvedValue(true),
   };
+  const sessionService = {
+    listWorkItemSessions: vi
+      .fn<SessionService['listWorkItemSessions']>()
+      .mockImplementation(workItemId =>
+        Promise.resolve(made.filter(s => s.workItemId === workItemId)),
+      ),
+    createWorkItemSession: vi
+      .fn<SessionService['createWorkItemSession']>()
+      .mockImplementation((_, workItemId, columnId = null) => {
+        const created = {
+          ...session(`s${made.length + 1}`, columnId),
+          workItemId,
+        };
+        made.push(created);
+        return Promise.resolve(created);
+      }),
+    log: vi
+      .fn<SessionService['log']>()
+      .mockImplementation((sessionId, type, data) =>
+        Promise.resolve({
+          id: 'e1',
+          sessionId,
+          seq: 1,
+          createdAt: new Date(0),
+          type,
+          data,
+        }),
+      ),
+  };
+  const boardEvents = {changed: vi.fn<BoardEvents['changed']>()};
   // TestCaseService only uses these methods, so only those are mocked.
   const service = new TestCaseService({
+    taskRepository: taskRepository as unknown as TaskRepository,
     workItemRepository: workItemRepository as unknown as WorkItemRepository,
     testCaseRepository: testCaseRepository as unknown as TestCaseRepository,
+    sessionService: sessionService as unknown as SessionService,
+    boardEvents: boardEvents as unknown as BoardEvents,
   });
-  return {service, testCaseRepository};
+  return {service, testCaseRepository, sessionService, boardEvents};
 }
 
 describe('TestCaseService', () => {
@@ -139,6 +201,63 @@ describe('TestCaseService', () => {
       ['tc1', {status: 'failed', note: 'Threw'}],
       ['tc2', {status: 'passed', note: null}],
       ['tc2', {status: 'passed', note: null}],
+    ]);
+  });
+
+  it('tells the board of each change to its test cases, and of nothing it refuses', async () => {
+    const {service, boardEvents} = setup([session('s1', null)]);
+
+    await service.addTestCase('t1', 1, {text: 'Saving'});
+    await service.updateTestCase('t1', 1, 1, {text: 'Saving a fact'});
+    await service.setTestResult('t1', 1, 1, {status: 'passed'});
+    await service.removeTestCase('t1', 1, 2);
+    await expect(
+      service.setTestResult('t1', 1, 9, {status: 'passed'}),
+    ).rejects.toStrictEqual(new TestCaseNotFoundError(9));
+    await expect(
+      service.addTestCase('t1', 1, {text: ' '}),
+    ).rejects.toStrictEqual(new BlankTestCaseError());
+
+    expect(boardEvents.changed.mock.calls).toEqual([
+      ['t1'],
+      ['t1'],
+      ['t1'],
+      ['t1'],
+    ]);
+  });
+
+  it("logs a result in the work item's own session, not a column's", async () => {
+    const {service, sessionService, testCaseRepository} = setup([
+      session('review', 'c-review'),
+      session('own', null),
+    ]);
+
+    await service.setTestResult('t1', 1, 2, {
+      status: 'failed',
+      note: ' Threw ',
+    });
+    await service.setTestResult('t1', 1, 1, {status: 'passed'});
+
+    expect(sessionService.log.mock.calls).toEqual([
+      ['own', 'test_marked', {number: 2, status: 'failed', note: 'Threw'}],
+      ['own', 'test_marked', {number: 1, status: 'passed', note: null}],
+    ]);
+    expect(sessionService.log.mock.invocationCallOrder[0] ?? 0).toBeGreaterThan(
+      testCaseRepository.updateTestCase.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(sessionService.createWorkItemSession).not.toHaveBeenCalled();
+  });
+
+  it('makes the work item its own session to log a result in when it has none', async () => {
+    const {service, sessionService} = setup([session('review', 'c-review')]);
+
+    await service.setTestResult('t1', 1, 1, {status: 'passed'});
+
+    expect(sessionService.createWorkItemSession.mock.calls).toEqual([
+      ['p1', 'w1'],
+    ]);
+    expect(sessionService.log.mock.calls).toEqual([
+      ['s2', 'test_marked', {number: 1, status: 'passed', note: null}],
     ]);
   });
 

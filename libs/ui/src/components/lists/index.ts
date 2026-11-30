@@ -4,7 +4,9 @@ export {ListGroup, type ListGroupProps} from './ListGroup';
 export {
   ListRow,
   type ListRowProps,
+  RowAction,
+  type RowActionProps,
   RowMeta,
   type RowMetaProps,
 } from './ListRow';
-export {SlideIn, type SlideInProps, SlideList} from './SlideList';
+export {SlideIn, type SlideInProps, SlideList, useEntering} from './SlideList';

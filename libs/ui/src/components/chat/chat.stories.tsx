@@ -197,7 +197,7 @@ export const Working: Story = {};
 export const Idle: Story = {args: {status: 'idle'}};
 export const WaitingForYou: Story = {args: {status: 'waiting'}};
 
-/** Under a work item's comments: the same composer, in a box. */
+/** Under a work item's comments: the same composer, in a box; a comment stops the turn. */
 export const CommentBox: Story = {
   render: function Render() {
     const [text, setText] = useState('');
@@ -205,6 +205,7 @@ export const CommentBox: Story = {
       <div className="w-400 bg-app p-12">
         <Composer
           boxed
+          interrupts
           status="working"
           value={text}
           onValueChange={setText}

@@ -1,5 +1,5 @@
-import {AppShell, WindowBar, WindowCell, WindowToggle} from '@tukod/ui';
 import {useMutation} from '@tanstack/react-query';
+import {AppShell, WindowBar, WindowCell, WindowToggle} from '@tukod/ui';
 import {MessageSquare, Minus, Square, X} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {
@@ -8,9 +8,9 @@ import {
   BarStartSlot,
 } from '@/components/layout/bar-slots';
 import {ChatDock} from '@/features/chats/components/ChatDock';
-import {AddProjectDialog} from '@/features/projects/components/AddProjectDialog';
-import {ProjectRail} from '@/features/projects/components/ProjectRail';
-import {NewTaskDialog} from '@/features/tasks/components/NewTaskDialog';
+import {AddProjectDialog} from '@/features/projects/components/list/AddProjectDialog';
+import {ProjectRail} from '@/features/projects/components/list/ProjectRail';
+import {NewTaskDialog} from '@/features/tasks/components/list/NewTaskDialog';
 import {useTRPC} from '@/lib/trpc';
 import {useChatDock} from '@/stores/chat-dock';
 

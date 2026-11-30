@@ -236,6 +236,56 @@ describe('the Tasks list', () => {
       );
   });
 
+  it('shows what refused a work item’s last move as failed while no agent is busy, until a move clears it', async () => {
+    let taskId = '';
+    let transitionId = '';
+    const {backend} = await renderAppAfter(async b => {
+      const {projectId} = withProject(b);
+      const task = await seedTask(
+        b,
+        projectId,
+        'Stop test runs outliving the board',
+        {
+          type: 'fix',
+          items: ['Todo'],
+        },
+      );
+      taskId = task.id;
+      const board = await b.api.tasks.board.getBoard({taskId});
+      transitionId = board!.transitions.find(t => t.name === 'Start')!.id;
+      const session = b.addWorkItemSession(task.id, 1).id;
+      b.agentDoes(session, {
+        type: 'event',
+        event: 'move_refused',
+        data: {
+          transition: 'Start',
+          from: 'Todo',
+          to: 'In progress',
+          colors: {from: 'gray', to: 'amber'},
+          action: 'questions_answered',
+          message: 'Not answered yet: Q1.',
+        },
+      });
+      return `/projects/${projectId}/tasks`;
+    });
+
+    await expect
+      .poll(() => rowText('Stop test runs outliving the board'))
+      .toBe(
+        'LIN-1Stop test runs outliving the boardW1Not answered yet: Q1.0/1fixnow',
+      );
+
+    await backend.api.tasks.board.moveWorkItem({
+      taskId,
+      number: 1,
+      transitionId,
+    });
+
+    await expect
+      .poll(() => rowText('Stop test runs outliving the board'))
+      .not.toContain('Not answered yet');
+  });
+
   it('shows a question an agent asked on the turn it ended, while another agent works on', async () => {
     let taskId = '';
     const sessions: string[] = [];

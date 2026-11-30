@@ -14,7 +14,6 @@ import {useUpdateColumn} from '../api/workflows';
 import {wayOutHint} from '../utils/actions';
 import type {Picked} from '../utils/canvas';
 import {ActionList} from './ActionList';
-import {NameField} from './NameField';
 import {TRIGGER_ICONS} from './TransitionEdge';
 
 const WORKERS = [
@@ -41,18 +40,14 @@ const SESSIONS = [
 export interface ColumnFieldsProps {
   column: Column;
   whole: Workflow;
-  /** The column was just added: its name is typed first. */
-  fresh?: boolean;
   onPick: (picked: Picked) => void;
 }
 
-/** A column in the inspector, field by field: each change is saved at once. */
-export function ColumnFields({
-  column,
-  whole,
-  fresh,
-  onPick,
-}: ColumnFieldsProps) {
+/**
+ * A column in the inspector, field by field, under its name, which the
+ * inspector's title holds: each change is saved at once.
+ */
+export function ColumnFields({column, whole, onPick}: ColumnFieldsProps) {
   const update = useUpdateColumn(whole.workflow);
   const [prompt, setPrompt] = useState(column.prompt);
   const [error, setError] = useState<string | null>(null);
@@ -74,11 +69,6 @@ export function ColumnFields({
           {error}
         </p>
       )}
-      <NameField
-        value={column.name}
-        autoFocus={fresh}
-        onSave={name => update.mutateAsync({id: column.id, name})}
-      />
       <InspectorField label="Colour">
         <ColorSwatches
           value={column.color}

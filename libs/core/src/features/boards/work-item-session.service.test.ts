@@ -248,6 +248,8 @@ function setup({
     saved.map(i => ({
       ...i,
       sessions: sessions.filter(s => s.workItemId === i.id),
+      failure: null,
+      tests: {passed: 0, total: 0},
     }));
   const boardService = {
     currentSession: vi

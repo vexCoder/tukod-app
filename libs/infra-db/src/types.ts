@@ -641,6 +641,14 @@ export interface SessionEventRepository {
     sessionId: string,
     afterSeq?: number,
   ): Promise<SessionEventRecord[]>;
+  /**
+   * The session's latest event of one of these types, by its place in the
+   * log, read without the rest of it. `null` if it has none.
+   */
+  getLatestEvent(
+    sessionId: string,
+    types: readonly string[],
+  ): Promise<SessionEventRecord | null>;
 }
 
 export interface Database {

@@ -2,6 +2,8 @@ import type {ReactNode} from 'react';
 import {NoticeLines, type ScreenNotice} from './notice';
 
 export interface DocumentLayoutProps {
+  /** Across the top, the page's full width, like a cancelled task's banner. */
+  banner?: ReactNode;
   /** What the screen couldn't do, over its head. */
   notice?: ScreenNotice;
   /** Its head: the meta line, the title and the labelled text. */
@@ -15,12 +17,20 @@ export interface DocumentLayoutProps {
  * then its sections, filling the page's width (design/tukod.figcraft,
  * Screens › Task plan).
  */
-export function DocumentLayout({notice, head, children}: DocumentLayoutProps) {
+export function DocumentLayout({
+  banner,
+  notice,
+  head,
+  children,
+}: DocumentLayoutProps) {
   return (
-    <div className="flex flex-col gap-32 px-48 pt-28 pb-40">
-      <NoticeLines notice={notice} />
-      {head}
-      {children}
+    <div className="flex flex-col">
+      {banner}
+      <div className="flex flex-col gap-32 px-48 pt-28 pb-40">
+        <NoticeLines notice={notice} />
+        {head}
+        {children}
+      </div>
     </div>
   );
 }

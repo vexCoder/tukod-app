@@ -222,4 +222,34 @@ describe('the chat dock', () => {
       expect.any(String),
     ]);
   });
+
+  it('shows how full the chat’s context is once its agent says, and breaks it down when read', async () => {
+    await page.viewport(1440, 900);
+    const {backend} = await openDock();
+    const [chat] = backend.sessions;
+    await expect
+      .element(dock().getByRole('button', {name: 'Context, not known yet'}))
+      .toBeVisible();
+
+    backend.agentDoes(chat!.id, {
+      type: 'event',
+      event: 'usage',
+      data: {sessionUpdate: 'usage_update', used: 19_334, size: 1_000_000},
+    });
+
+    const chip = dock().getByRole('button', {name: 'Context, 2% used'});
+    await chip.click();
+    const breakdown = page.getByRole('region', {
+      name: 'Context of Chat 1',
+    });
+    await breakdown.getByRole('button', {name: 'Read context'}).click();
+
+    await expect
+      .element(breakdown.getByRole('list', {name: 'What fills it'}))
+      .toBeVisible();
+    await expect.element(breakdown.getByText('54%')).toBeVisible();
+    expect(
+      backend.calls.filter(c => c.path === 'sessions.readContext'),
+    ).toEqual([{path: 'sessions.readContext', input: {sessionId: chat!.id}}]);
+  });
 });

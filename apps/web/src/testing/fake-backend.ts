@@ -31,6 +31,13 @@ import type {ApiImplementation, Emit} from './fake-link';
 type TaskRecord = Omit<Task, 'key' | 'status'>;
 type SessionRecord = Omit<Chat, 'status' | 'queued'>;
 
+/**
+ * The events of a work item's story its failure is read from, as the real
+ * board reads it: the latest refusal or failed action, unless a move came
+ * after it. The board's watchers hear of each.
+ */
+const FAILURE_EVENTS = ['move_refused', 'action_failed', 'moved'];
+
 /** What the agent does on a turn, one step at a time. */
 export type AgentStep =
   /** Streams a piece of its message or thought, not yet saved. */
@@ -970,6 +977,7 @@ export class FakeBackend {
                 ...this.stamps(),
               };
               this.testCases.push(testCase);
+              this.boardChanged(taskId);
               return testCase;
             },
           ),
@@ -978,6 +986,7 @@ export class FakeBackend {
             ({taskId, number, testCase, ...edit}) => {
               const found = this.testCase(taskId, number, testCase);
               Object.assign(found, edit, {updatedAt: new Date()});
+              this.boardChanged(taskId);
             },
           ),
           removeTestCase: call(
@@ -987,6 +996,7 @@ export class FakeBackend {
                 this.testCases,
                 this.testCase(taskId, number, testCase),
               );
+              this.boardChanged(taskId);
             },
           ),
         },
@@ -1038,9 +1048,8 @@ export class FakeBackend {
                   failure: refusal,
                 };
               }
-              item.columnId = transition.toColumnId;
               item.updatedAt = new Date();
-              this.boardChanged(taskId);
+              this.moveAlong(item, transition);
               return {moved: true, columnId: item.columnId, failure: null};
             },
           ),
@@ -1081,8 +1090,7 @@ export class FakeBackend {
                 }
                 const refusal = this.refusalOf(item, start);
                 if (refusal) return result(refusal.message);
-                item.columnId = start.toColumnId;
-                this.boardChanged(taskId);
+                this.moveAlong(item, start);
                 return result(null, true);
               }),
           ),
@@ -1506,12 +1514,94 @@ export class FakeBackend {
   }
 
   private boardItems(taskId: string): BoardWorkItem[] {
-    return this.byTask(this.workItems, taskId).map(item => ({
-      ...item,
-      sessions: this.sessions
-        .filter(s => s.workItemId === item.id)
-        .map(s => this.chatOf(s)),
-    }));
+    return this.byTask(this.workItems, taskId).map(item => {
+      const sessions = this.sessions.filter(s => s.workItemId === item.id);
+      const cases = this.testCases.filter(t => t.workItemId === item.id);
+      return {
+        ...item,
+        sessions: sessions.map(s => this.chatOf(s)),
+        failure: this.failureOf(sessions),
+        tests: {
+          passed: cases.filter(t => t.status === 'passed').length,
+          total: cases.length,
+        },
+      };
+    });
+  }
+
+  /**
+   * What went wrong with a work item's last move, as the real board reads
+   * it from its own session's log. `null` without a session of its own.
+   */
+  private failureOf(
+    sessions: readonly SessionRecord[],
+  ): BoardWorkItem['failure'] {
+    const own = sessions.find(s => s.columnId === null);
+    const last = own
+      ? this.events.findLast(
+          e => e.sessionId === own.id && FAILURE_EVENTS.includes(e.type),
+        )
+      : undefined;
+    if (last === undefined || last.type === 'moved') return null;
+    const {message} = (last.data ?? {}) as {message?: unknown};
+    return {
+      message: typeof message === 'string' ? message : '',
+      at: last.createdAt,
+    };
+  }
+
+  /**
+   * Moves the work item along the transition once nothing refused it, as the
+   * real board does: it logs the move in the work item's own session, made
+   * if it has none, and a column an agent works sends that agent the
+   * column's prompt, in the session the column says: the work item's own,
+   * one the column keeps for it, or a new one each time. Its agent's turn
+   * isn't run.
+   */
+  private moveAlong(item: WorkItem, transition: Transition): void {
+    const from = this.columns.find(c => c.id === transition.fromColumnId);
+    const to = this.columns.find(c => c.id === transition.toColumnId);
+    item.columnId = transition.toColumnId;
+    const own =
+      this.sessions.find(s => s.workItemId === item.id && s.columnId === null)
+        ?.id ?? this.addWorkItemSession(item.taskId, item.number).id;
+    if (from && to) {
+      this.log(own, 'moved', {
+        transition: transition.name,
+        from: from.name,
+        to: to.name,
+        colors: {from: from.color, to: to.color},
+        by: 'person',
+      });
+    }
+    if (to?.kind === 'agent') {
+      this.log(this.columnSession(item, to, own), 'prompt', {
+        text: to.prompt,
+        source: {column: to.name},
+      });
+    }
+    this.boardChanged(item.taskId);
+  }
+
+  /** The session a column's agent works the work item in, made if needed. */
+  private columnSession(item: WorkItem, column: Column, own: string): string {
+    if (column.session === 'item') return own;
+    const kept = this.sessions.findLast(
+      s => s.workItemId === item.id && s.columnId === column.id,
+    );
+    if (column.session === 'column' && kept) return kept.id;
+    const task = this.task(item.taskId);
+    const session: SessionRecord = {
+      id: this.id('session'),
+      projectId: task.projectId,
+      workItemId: item.id,
+      columnId: column.id,
+      agent: 'claude-code',
+      agentSessionId: null,
+      ...this.stamps(),
+    };
+    this.sessions.push(session);
+    return session.id;
   }
 
   private boardChanged(taskId: string): void {
@@ -1589,8 +1679,12 @@ export class FakeBackend {
         }
       }
       if (failure) {
+        const to = this.columns.find(c => c.id === transition.toColumnId);
         this.log(storyId(), 'move_refused', {
           transition: transition.name,
+          from: from?.name ?? '',
+          to: to?.name ?? '',
+          colors: {from: from?.color ?? 'gray', to: to?.color ?? 'gray'},
           action: failure.action,
           message: failure.message,
         });
@@ -1660,6 +1754,12 @@ export class FakeBackend {
       this.drafts.delete(sessionId);
     }
     this.emitSession(sessionId, {type: 'event', event});
+    // The board shows what refused or failed a move, until a move after it.
+    if (FAILURE_EVENTS.includes(type)) {
+      const session = this.sessions.find(s => s.id === sessionId);
+      const item = this.workItems.find(w => w.id === session?.workItemId);
+      if (item) this.boardChanged(item.taskId);
+    }
     return event;
   }
 

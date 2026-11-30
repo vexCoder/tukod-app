@@ -11,6 +11,21 @@ import {
 } from './Question';
 
 const ACCENT = '#6b76db';
+const FAILED = '#e5534b';
+
+/** The lowest opacity the element is seen at over the next `ms`, frame by frame. */
+function lowestOpacity(find: () => Element, ms = 300): Promise<number> {
+  return new Promise(resolve => {
+    let lowest = Number.POSITIVE_INFINITY;
+    const end = performance.now() + ms;
+    const look = () => {
+      lowest = Math.min(lowest, Number(getComputedStyle(find()).opacity));
+      if (performance.now() < end) requestAnimationFrame(look);
+      else resolve(lowest);
+    };
+    look();
+  });
+}
 
 const SCOPES = [
   {label: 'openid email profile', description: 'Sign-in only.'},
@@ -45,6 +60,30 @@ describe('OpenQuestion', () => {
     expect(onAnswer).toHaveBeenCalledWith({chosen: [1], words: ''});
     const picked = page.getByRole('radio', {name: /calendar\.readonly/});
     expect(styleOf(picked.element()).borderTopColor).toBe(rgb(ACCENT));
+  });
+
+  it('takes nothing, its Answer dimmed, while it can’t be answered', async () => {
+    await render(
+      <OpenQuestion
+        number={2}
+        text="Which scopes do we ask for?"
+        options={SCOPES}
+        askedBy="Claude Code on W3"
+        answersTo="Claude Code on W3"
+        onAnswer={() => {}}
+        disabled
+      />,
+    );
+
+    await expect
+      .element(page.getByRole('radio', {name: /calendar\.readonly/}))
+      .toBeDisabled();
+    await expect
+      .element(page.getByRole('textbox', {name: 'Your own words'}))
+      .toBeDisabled();
+    const answer = page.getByRole('button', {name: 'Answer'});
+    await expect.element(answer).toBeDisabled();
+    expect(styleOf(answer.element()).opacity).toBe('0.35');
   });
 
   it('takes any of its options with words of the person’s own', async () => {
@@ -99,6 +138,37 @@ describe('OpenQuestion', () => {
   });
 });
 
+describe('OpenQuestion’s refusal', () => {
+  it('says why the answer was refused, in red over its actions', async () => {
+    await render(
+      <OpenQuestion
+        number={2}
+        text="Which scopes do we ask for?"
+        options={SCOPES}
+        askedBy="You"
+        answersTo="whoever works this task"
+        onAnswer={() => {}}
+        error="The task has no question Q2."
+      />,
+    );
+    const question = page.getByRole('form', {
+      name: 'Q2 Which scopes do we ask for?',
+    });
+
+    const alert = question.getByRole('alert');
+    await expect
+      .element(alert)
+      .toHaveTextContent('The task has no question Q2.');
+    expect(styleOf(alert.element()).color).toBe(rgb(FAILED));
+    expect(alert.element().getBoundingClientRect().bottom).toBeLessThan(
+      question
+        .getByRole('button', {name: 'Answer'})
+        .element()
+        .getBoundingClientRect().top,
+    );
+  });
+});
+
 describe('AnsweredQuestion', () => {
   it('folds to one line: the question, its answer and who asked, the person’s words under it', async () => {
     await render(
@@ -146,7 +216,73 @@ describe('AskQuestion', () => {
     expect(onAsk).toHaveBeenCalledWith({
       text: 'Which sign-in providers come after Google?',
       options: [{label: 'GitHub', description: 'Most of our people have it'}],
+      multiple: false,
     });
+  });
+
+  it('asks for any of its options to be picked once Multiple answers is ticked', async () => {
+    const onAsk = vi.fn<(question: NewQuestion) => void>();
+    await render(<AskQuestion number={4} onAsk={onAsk} onCancel={() => {}} />);
+    const multiple = page.getByRole('checkbox', {name: 'Multiple answers'});
+
+    await expect.element(multiple).not.toBeChecked();
+    await page
+      .getByRole('textbox', {name: 'Question'})
+      .fill('Which providers come next?');
+    await page.getByRole('button', {name: 'Add option'}).click();
+    await page
+      .getByRole('textbox', {name: 'Option 1', exact: true})
+      .fill('GitHub');
+    await page.getByRole('button', {name: 'Add option'}).click();
+    await page
+      .getByRole('textbox', {name: 'Option 2', exact: true})
+      .fill('Microsoft');
+    await multiple.click();
+    await page.getByRole('button', {name: 'Ask'}).click();
+
+    expect(onAsk).toHaveBeenCalledWith({
+      text: 'Which providers come next?',
+      options: [{label: 'GitHub'}, {label: 'Microsoft'}],
+      multiple: true,
+    });
+  });
+
+  it('slides a new option in under the last', async () => {
+    await render(
+      <AskQuestion number={4} onAsk={() => {}} onCancel={() => {}} />,
+    );
+    await page.getByRole('button', {name: 'Add option'}).click();
+    await page
+      .getByRole('textbox', {name: 'Option 1', exact: true})
+      .fill('GitHub');
+
+    await page.getByRole('button', {name: 'Add option'}).click();
+
+    const second = page.getByRole('textbox', {name: 'Option 2', exact: true});
+    const row = () => second.element().closest('[data-option]')!.parentElement!;
+    expect(await lowestOpacity(row)).toBeLessThan(1);
+    await expect.poll(() => getComputedStyle(row()).opacity).toBe('1');
+    expect(second.element().getBoundingClientRect().top).toBeGreaterThan(
+      page
+        .getByRole('textbox', {name: 'Option 1', exact: true})
+        .element()
+        .getBoundingClientRect().bottom,
+    );
+  });
+
+  it('says why asking was refused', async () => {
+    await render(
+      <AskQuestion
+        number={4}
+        onAsk={() => {}}
+        onCancel={() => {}}
+        error="There is no task TUK-9."
+      />,
+    );
+
+    await expect
+      .element(page.getByRole('form', {name: 'Ask Q4'}).getByRole('alert'))
+      .toHaveTextContent('There is no task TUK-9.');
   });
 
   it('removes an option, and gives up on Esc', async () => {
@@ -164,7 +300,11 @@ describe('AskQuestion', () => {
     await page.getByRole('textbox', {name: 'Question'}).click();
     await userEvent.keyboard('{Escape}');
 
-    expect(onAsk).toHaveBeenCalledWith({text: 'Which?', options: []});
+    expect(onAsk).toHaveBeenCalledWith({
+      text: 'Which?',
+      options: [],
+      multiple: false,
+    });
     expect(onCancel).toHaveBeenCalledOnce();
   });
 });

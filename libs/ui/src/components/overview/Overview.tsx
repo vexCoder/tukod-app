@@ -22,6 +22,7 @@ import type {ReactNode} from 'react';
 import ClickSpark from '../../bits/ClickSpark';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
+import {useEntering} from '../lists/SlideList';
 import {Count} from '../marks/Count';
 import {Tag} from '../marks/Tag';
 
@@ -31,22 +32,29 @@ export interface OverviewSectionProps {
   count?: number | string;
   /** Adds one, from the + at the end of its head. */
   onAdd?: () => unknown;
+  /** Shows the + only while the section is hovered or has the focus, as the plan's sections do. */
+  addOnHover?: boolean;
   children: ReactNode;
   className?: string;
 }
 
-/** A section of the project's overview: a head with its count and +, then its items. */
+/**
+ * A section of the project's overview, or of a task's plan: a head with its
+ * count and +, then its items. What is inside can show with it while it is
+ * hovered, with `group-hover/section:`.
+ */
 export function OverviewSection({
   title,
   count,
   onAdd,
+  addOnHover,
   children,
   className,
 }: OverviewSectionProps) {
   return (
     <section
       aria-label={title}
-      className={cn('flex flex-col gap-10', className)}
+      className={cn('group/section flex flex-col gap-10', className)}
     >
       <div className="flex items-center gap-8">
         <h2 className="text-body font-semibold text-fg-soft">{title}</h2>
@@ -61,7 +69,11 @@ export function OverviewSection({
           <Button
             aria-label={`Add to ${title}`}
             onClick={onAdd}
-            className="inline-flex cursor-default text-faint outline-none hover:text-muted focus-visible:text-fg"
+            className={cn(
+              'inline-flex cursor-default text-faint outline-none hover:text-muted focus-visible:text-fg',
+              addOnHover &&
+                'opacity-0 transition-opacity duration-120 group-focus-within/section:opacity-100 group-hover/section:opacity-100',
+            )}
           >
             <Icon icon={Plus} />
           </Button>
@@ -106,10 +118,13 @@ export function OverviewItem({
 }: OverviewItemProps) {
   const action =
     'inline-flex cursor-default items-center gap-6 text-muted outline-none hover:text-fg-soft focus-visible:text-fg';
+  // It fades in when it comes, but not with its list's first show.
+  const entering = useEntering();
   return (
     <div
       className={cn(
-        'group flex flex-col gap-1 py-4 transition duration-180 starting:opacity-0 motion-safe:starting:translate-y-2',
+        'group flex flex-col gap-1 py-4 transition duration-180',
+        entering && 'starting:opacity-0 motion-safe:starting:translate-y-2',
         className,
       )}
     >

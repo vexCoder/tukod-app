@@ -35,4 +35,25 @@ describe('BoardLayout', () => {
 
     expect(box(byText('Columns').parentElement!).height).toBe(600);
   });
+
+  it('puts a banner across the top, the page’s full width, over its notice and columns', async () => {
+    await render(
+      <Area width={1000}>
+        <BoardLayout
+          banner={<section>Cancelled 3 days ago.</section>}
+          notice="W1 didn’t start"
+        >
+          <div>Columns</div>
+        </BoardLayout>
+      </Area>,
+    );
+
+    const banner = byText('Cancelled 3 days ago.');
+    const area = box(banner.parentElement!);
+    expect(box(banner).top).toBe(area.top);
+    expect(box(banner).width).toBe(1000);
+    const line = byText('W1 didn’t start');
+    // Once the line has risen into place.
+    await expect.poll(() => box(line).top - box(banner).bottom).toBe(12);
+  });
 });

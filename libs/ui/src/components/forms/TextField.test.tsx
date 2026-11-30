@@ -109,6 +109,25 @@ describe('TextField', () => {
       .toBeInTheDocument();
   });
 
+  it('can go without its caption, still named by its label for screen readers', async () => {
+    await render(
+      <div data-testid="field">
+        <Typed
+          label="What to fix"
+          placeholder="What to fix"
+          hideLabel
+          multiline
+        />
+      </div>,
+    );
+    const answer = page.getByRole('textbox', {name: 'What to fix'});
+
+    await expect.element(answer).toBeInTheDocument();
+    // Nothing is drawn over the field: it starts at the top of its box.
+    const box = page.getByTestId('field').element().getBoundingClientRect();
+    expect(answer.element().getBoundingClientRect().top).toBe(box.top);
+  });
+
   it('takes several lines when it is long text', async () => {
     await render(<Typed label="Description" multiline />);
 

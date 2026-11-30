@@ -84,7 +84,11 @@ export const New: Story = {
   render: () => (
     <NewCard
       number={7}
-      milestones={[{id: 'm1', label: 'Sessions survive a restart'}]}
+      milestones={[{id: '2', mark: 'M2', label: 'Sessions survive a restart'}]}
+      goals={[
+        {id: '1', mark: 'G1', label: 'People sign in with Google'},
+        {id: '2', mark: 'G2', label: 'Tokens survive a restart'},
+      ]}
       tags={[
         {id: 't1', label: 'auth'},
         {id: 't2', label: 'db'},
@@ -153,8 +157,15 @@ export const DefaultBoard: Story = {
           (adding ? (
             <NewCard
               number={7}
-              milestones={[]}
-              tags={[]}
+              milestones={[
+                {id: '1', mark: 'M1', label: 'Sign-in works'},
+                {id: '2', mark: 'M2', label: 'Sessions survive a restart'},
+              ]}
+              goals={[
+                {id: '1', mark: 'G1', label: 'People sign in with Google'},
+                {id: '2', mark: 'G2', label: 'Tokens survive a restart'},
+              ]}
+              tags={[{id: 't1', label: 'auth'}]}
               onAdd={() => setAdding(false)}
               onCancel={() => setAdding(false)}
             />

@@ -97,8 +97,8 @@ describe('ChatsScreen', () => {
 
     await expect
       .poll(() => row(2).textContent)
-      .toBe('Chat 2New chat2 queuednow');
-    expect(row(1).textContent).toBe('Chat 1New chatnow');
+      .toBe('Chat 2New chat2 queued—now');
+    expect(row(1).textContent).toBe('Chat 1New chat—now');
   });
 
   it('marks the chat the dock shows only while the dock is open: the one picked, or else the newest', async () => {
@@ -119,5 +119,33 @@ describe('ChatsScreen', () => {
     expect(useChatDock.getState().chats[projectId]).toBe(
       backend.sessions[0]!.id,
     );
+  });
+
+  it('shows each chat’s context share as its agent reports it, in its column before the time', async () => {
+    let chatId = '';
+    const {backend} = await mountChats(async (b, projectId) => {
+      chatId = (await twoChats(b, projectId)).first.id;
+    });
+    const meter = () =>
+      row(1).querySelector<HTMLElement>(
+        '[role="meter"][aria-label="Context"]',
+      )!;
+    await expect
+      .poll(() => meter().getAttribute('aria-valuetext'))
+      .toBe('Not known yet');
+
+    backend.agentDoes(chatId, {
+      type: 'event',
+      event: 'usage',
+      data: {sessionUpdate: 'usage_update', used: 538_400, size: 1_000_000},
+    });
+
+    await expect
+      .poll(() => meter().getAttribute('aria-valuetext'))
+      .toBe('54% used');
+    const column = meter().getBoundingClientRect();
+    const time = meter().nextElementSibling!.getBoundingClientRect();
+    expect(column.width).toBe(64);
+    expect(time.left - column.right).toBe(12);
   });
 });

@@ -157,6 +157,12 @@ async function openPlan(seed: (backend: FakeBackend) => Promise<Plan>) {
   return {...app, ...at};
 }
 
+/** Opens the task to edit, from its menu. */
+async function editTask() {
+  await page.getByRole('button', {name: /'s actions$/}).click();
+  await page.getByRole('menuitem', {name: 'Edit task'}).click();
+}
+
 const section = (name: string) => page.getByRole('region', {name});
 
 /** The names of a section's questions, in the order shown. */
@@ -355,7 +361,7 @@ describe('editing the task', () => {
   it('opens its title, type, goal and scope in place, and saves them', async () => {
     const {backend, taskId} = await openPlan(designedPlan);
 
-    await page.getByRole('button', {name: 'Edit the task'}).click();
+    await editTask();
     const form = page.getByRole('form', {name: 'Edit the task'});
     await expect
       .element(form.getByLabelText('Title'))
@@ -408,7 +414,7 @@ describe('editing the task', () => {
   it('leaves the task as it was on Cancel, and on Esc', async () => {
     const {backend} = await openPlan(designedPlan);
 
-    await page.getByRole('button', {name: 'Edit the task'}).click();
+    await editTask();
     const form = page.getByRole('form', {name: 'Edit the task'});
     await form.getByLabelText('Title').fill('Something else');
     await form.getByRole('button', {name: 'Cancel'}).click();
@@ -417,7 +423,7 @@ describe('editing the task', () => {
       .element(page.getByRole('heading', {name: 'Google auth', level: 1}))
       .toBeVisible();
 
-    await page.getByRole('button', {name: 'Edit the task'}).click();
+    await editTask();
     await form.getByLabelText('Title').fill('Something else');
     await userEvent.keyboard('{Escape}');
     await expect.element(form).not.toBeInTheDocument();
@@ -430,7 +436,7 @@ describe('editing the task', () => {
   it('can’t save a blank title', async () => {
     await openPlan(designedPlan);
 
-    await page.getByRole('button', {name: 'Edit the task'}).click();
+    await editTask();
     const form = page.getByRole('form', {name: 'Edit the task'});
     await form.getByLabelText('Title').fill('   ');
 
@@ -442,7 +448,7 @@ describe('editing the task', () => {
   it('says why a save is refused, keeping the editor open', async () => {
     const {backend, taskId} = await openPlan(designedPlan);
 
-    await page.getByRole('button', {name: 'Edit the task'}).click();
+    await editTask();
     const form = page.getByRole('form', {name: 'Edit the task'});
     await form.getByLabelText('Title').fill('Google sign-in');
     // The task is removed elsewhere while it is being edited.
@@ -499,6 +505,7 @@ describe('asking a question', () => {
           {label: 'GitHub', description: 'Most of our people already have it'},
           {label: 'Microsoft'},
         ],
+        multiple: false,
       },
     ]);
     const q4 = page.getByRole('form', {

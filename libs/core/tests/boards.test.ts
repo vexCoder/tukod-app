@@ -131,9 +131,16 @@ async function types(sessionId: string) {
 
 /** What the session's agent was told, in order. */
 async function prompts(sessionId: string) {
+  return (await promptsLogged(sessionId)).map(
+    data => (data as {text: string}).text,
+  );
+}
+
+/** The session's prompts as its log keeps them: their text, and where they came from. */
+async function promptsLogged(sessionId: string) {
   return (await db.sessionEvents.listEventsBySession(sessionId))
     .filter(e => e.type === 'prompt')
-    .map(e => (e.data as {text: string}).text);
+    .map(e => e.data);
 }
 
 /** The options the agent opened the session with, once it has. */
@@ -288,7 +295,10 @@ describe('a work item on the Default board', () => {
     expect(await review.canUseTool?.(read)).toBe('allow');
     // What the builder may do follows the column too.
     expect(await options.canUseTool?.(edit)).toBe('reject');
-    expect(await types(builder)).toEqual([
+    // Its mark is in its story, whether or not the move beat it there.
+    expect(
+      (await types(builder)).filter(type => type !== 'test_marked'),
+    ).toEqual([
       'moved',
       'prompt',
       'message',
@@ -296,6 +306,24 @@ describe('a work item on the Default board', () => {
       'finished',
       'check_ran',
       'moved',
+    ]);
+    expect(
+      (await db.sessionEvents.listEventsBySession(builder))
+        .filter(e => e.type === 'test_marked')
+        .map(e => e.data),
+    ).toEqual([{number: 1, status: 'passed', note: 'Kept'}]);
+    // The board's prompts say which column they come from.
+    expect(await promptsLogged(builder)).toEqual([
+      {
+        text: `W1 has come into "In progress".\n\n${promptOf('In progress')}`,
+        source: {column: 'In progress'},
+      },
+    ]);
+    expect(await promptsLogged(reviewer)).toEqual([
+      {
+        text: `W1 has come into "Review".\n\n${promptOf('Review')}`,
+        source: {column: 'Review'},
+      },
     ]);
 
     // The person approves it.
@@ -413,6 +441,10 @@ describe('a work item on the Default board', () => {
       expect((await prompts(reviewer)).at(-1)).toBe('Look at the index too'),
     );
     expect(await prompts(builder)).not.toContain('Look at the index too');
+    // The person's own words come from no column.
+    expect((await promptsLogged(reviewer)).at(-1)).toEqual({
+      text: 'Look at the index too',
+    });
   });
 });
 
@@ -658,6 +690,68 @@ describe('a board', () => {
       [2, []],
     ]);
   });
+
+  it("gives each work item's test counts, which its watchers hear change, and what refused its last move until a move clears it", async () => {
+    const {boardService, testCaseService} = services;
+    const task = await taskWith('Schema', 'Service');
+    const heard: BoardWorkItem[][] = [];
+    const stop = boardService.watchBoard(task.id, items => heard.push(items));
+    const counts = () =>
+      heard.at(-1)?.map(i => [i.number, i.tests.passed, i.tests.total]);
+    await vi.waitFor(() =>
+      expect(counts()).toEqual([
+        [1, 0, 0],
+        [2, 0, 0],
+      ]),
+    );
+
+    await testCaseService.addTestCase(task.id, 1, {text: 'Saving a fact'});
+    await testCaseService.addTestCase(task.id, 1, {text: 'Deleting it'});
+    await vi.waitFor(() =>
+      expect(counts()).toEqual([
+        [1, 0, 2],
+        [2, 0, 0],
+      ]),
+    );
+    await testCaseService.setTestResult(task.id, 1, 2, {status: 'passed'});
+    await vi.waitFor(() =>
+      expect(counts()).toEqual([
+        [1, 1, 2],
+        [2, 0, 0],
+      ]),
+    );
+    await testCaseService.removeTestCase(task.id, 1, 1);
+    await vi.waitFor(() =>
+      expect(counts()).toEqual([
+        [1, 1, 1],
+        [2, 0, 0],
+      ]),
+    );
+    stop();
+
+    // Its check fails: the board refuses the move, and says why.
+    await boardService.startWorkItems(task.id, [1]);
+    const builder = await ownSessionOf(task.id, 1);
+    const options = await optionsOf(builder);
+    await call(options, 'finish_work_item', {outcome: 'Tried'});
+    const refusal = (await db.sessionEvents.listEventsBySession(builder)).find(
+      e => e.type === 'move_refused',
+    );
+    const [refused, untouched] = await boardService.listWorkItems(task.id);
+    expect(refused?.failure).toEqual({
+      message: `\`${CHECK}\` failed, with exit code 1.`,
+      at: refusal?.createdAt,
+    });
+    expect(untouched?.failure).toBeNull();
+    expect(untouched?.sessions).toEqual([]);
+
+    // Fixed, it moves on, and the failure is gone.
+    writeFileSync(join(task.worktreePath as string, 'ok.txt'), 'done\n');
+    await call(options, 'finish_work_item', {outcome: 'Fixed'});
+    await reviewing(task.id, 1);
+    const [moved] = await boardService.listWorkItems(task.id);
+    expect(moved?.failure).toBeNull();
+  });
 });
 
 describe('a board of its own', () => {
@@ -673,11 +767,15 @@ describe('a board of its own', () => {
       name: 'Doing',
       kind: 'agent',
       prompt: 'Build it.',
+      color: 'amber',
       onEnter: [
         {type: 'send_prompt', text: 'Read the README for {task.key} first.'},
       ],
     });
-    const stuck = await workflowService.addColumn(flow.id, {name: 'Stuck'});
+    const stuck = await workflowService.addColumn(flow.id, {
+      name: 'Stuck',
+      color: 'red',
+    });
     await workflowService.addTransition(flow.id, {
       fromColumnId: todo.id,
       toColumnId: triage.id,
@@ -716,14 +814,45 @@ describe('a board of its own', () => {
     );
     const events = await db.sessionEvents.listEventsBySession(session);
     expect(events.filter(e => e.type === 'moved').map(e => e.data)).toEqual([
-      {transition: 'Start', from: 'Todo', to: 'Triage', by: 'person'},
-      {transition: 'Doing', from: 'Triage', to: 'Doing', by: 'auto'},
+      {
+        transition: 'Start',
+        from: 'Todo',
+        to: 'Triage',
+        colors: {from: 'gray', to: 'gray'},
+        by: 'person',
+      },
+      {
+        transition: 'Doing',
+        from: 'Triage',
+        to: 'Doing',
+        colors: {from: 'gray', to: 'amber'},
+        by: 'auto',
+      },
     ]);
     expect(events.find(e => e.type === 'move_refused')?.data).toEqual({
       transition: 'Stuck',
+      from: 'Doing',
+      to: 'Stuck',
+      colors: {from: 'amber', to: 'red'},
       action: 'run_check',
       message: '`node -e "process.exit(3)"` failed, with exit code 3.',
     });
+    // Its prompts came from the column it went into.
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {
+        text: 'Read the README for TUK-1 first.',
+        source: {column: 'Doing'},
+      },
+      {
+        text: 'W1 has come into "Doing".\n\nBuild it.',
+        source: {column: 'Doing'},
+      },
+    ]);
+    // What refused the last move stays on the board.
+    const [item] = await services.boardService.listWorkItems(task.id);
+    expect(item?.failure?.message).toBe(
+      '`node -e "process.exit(3)"` failed, with exit code 3.',
+    );
   });
 
   it("tells each work item's agent a name from the project's counter, and holds it at its gates until the questions its agent asked are answered", async () => {

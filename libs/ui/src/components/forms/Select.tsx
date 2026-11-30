@@ -26,11 +26,16 @@ export interface SelectProps {
   /** Faint under the field, like what picking it does. */
   hint?: string;
   placeholder?: string;
+  /**
+   * Only what is picked, small and muted with a chevron, as in a section's
+   * head, like All sessions ▾. Its label names it for screen readers.
+   */
+  quiet?: boolean;
   name?: string;
   className?: string;
 }
 
-/** A field that opens a list to pick one from. */
+/** A field that opens a list to pick one from; quiet, a section head's picker. */
 export function Select({
   label,
   options,
@@ -38,13 +43,16 @@ export function Select({
   onValueChange,
   hint,
   placeholder = 'Pick one',
+  quiet,
   name,
   className,
 }: SelectProps) {
   const picked = options.find(o => o.value === value);
   return (
     <Field name={name} className={cn('flex flex-col gap-4', className)}>
-      <FieldLabel className="text-caption text-faint">{label}</FieldLabel>
+      {!quiet && (
+        <FieldLabel className="text-caption text-faint">{label}</FieldLabel>
+      )}
       <Base
         value={value}
         onValueChange={next => {
@@ -52,9 +60,17 @@ export function Select({
         }}
         items={options.map(o => ({value: o.value, label: o.label}))}
       >
-        <SelectTrigger className="flex w-full cursor-default items-center gap-8 border-b border-edge pt-4 pb-6 text-left text-body text-fg outline-none focus-visible:border-accent data-open:border-accent">
+        <SelectTrigger
+          aria-label={quiet ? label : undefined}
+          className={cn(
+            'flex cursor-default items-center text-left outline-none',
+            quiet
+              ? 'gap-6 self-end text-small text-muted transition-colors duration-120 hover:text-fg-soft focus-visible:text-fg data-open:text-fg-soft'
+              : 'w-full gap-8 border-b border-edge pt-4 pb-6 text-body text-fg focus-visible:border-accent data-open:border-accent',
+          )}
+        >
           {picked?.before}
-          <span className={cn('flex-1', !picked && 'text-faint')}>
+          <span className={cn(!quiet && 'flex-1', !picked && 'text-faint')}>
             {picked?.label ?? placeholder}
           </span>
           <Icon icon={ChevronDown} size={12} className="text-faint" />

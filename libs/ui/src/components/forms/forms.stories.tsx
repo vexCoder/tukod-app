@@ -59,10 +59,19 @@ export const WithAnAction: Story = {
     value: 'W:\\Projects\\ts\\linkhq',
     mono: true,
     action: (
-      <TextAction kind="link" icon={FolderOpen} className="text-muted">
+      <TextAction kind="link" icon={FolderOpen}>
         Choose…
       </TextAction>
     ),
+  },
+  render: args => <Typed {...args} />,
+};
+export const WithoutACaption: Story = {
+  args: {
+    label: 'What to fix',
+    hideLabel: true,
+    placeholder: 'What to fix',
+    multiline: true,
   },
   render: args => <Typed {...args} />,
 };
@@ -131,6 +140,30 @@ export const PickOne: Story = {
         value={workflow}
         onValueChange={setWorkflow}
       />
+    );
+  },
+};
+
+export const Quiet: Story = {
+  name: 'Select, quiet',
+  render: function Render() {
+    const [shown, setShown] = useState('all');
+    return (
+      <div className="flex items-end gap-8">
+        <h2 className="text-body font-semibold text-fg-soft">Comments</h2>
+        <span className="flex-1" />
+        <Select
+          quiet
+          label="Sessions"
+          options={[
+            {value: 'all', label: 'All sessions'},
+            {value: 's1', label: 'In progress · W3'},
+            {value: 's2', label: 'Review · W3'},
+          ]}
+          value={shown}
+          onValueChange={setShown}
+        />
+      </div>
     );
   },
 };

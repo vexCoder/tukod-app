@@ -141,6 +141,17 @@ export class SessionService {
   }
 
   /**
+   * The session's latest event of one of these types, read without the rest
+   * of its log. `null` if it has none.
+   */
+  latestEvent(
+    sessionId: string,
+    types: readonly string[],
+  ): Promise<SessionEventRecord | null> {
+    return this.sessionEventRepository.getLatestEvent(sessionId, types);
+  }
+
+  /**
    * Gives the agent a prompt, and resolves when its turn ends. A session that
    * doesn't exist is refused with SessionNotFoundError.
    */

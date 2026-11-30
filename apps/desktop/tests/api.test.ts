@@ -136,7 +136,11 @@ function contextFor(database: Database): ApiContext {
       workflowService,
       boardEvents,
     }),
-    testCaseService: new TestCaseService(repositories),
+    testCaseService: new TestCaseService({
+      ...repositories,
+      sessionService,
+      boardEvents,
+    }),
     tagService,
   };
   const boardService = new BoardService({

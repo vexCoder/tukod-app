@@ -31,6 +31,8 @@ export {
   type MoveResult,
   type Mover,
   type StartResult,
+  type TestCount,
+  type WorkItemFailure,
 } from './board.service';
 export {
   actionText,

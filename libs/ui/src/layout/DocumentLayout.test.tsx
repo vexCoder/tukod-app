@@ -30,4 +30,23 @@ describe('DocumentLayout', () => {
     expect(box(milestones).top - box(goals).bottom).toBe(32);
     expect(box(goals).width).toBe(1000 - 2 * 48);
   });
+
+  it('puts a banner across the top, the page’s full width, 28 over its head', async () => {
+    await render(
+      <Area width={1000}>
+        <DocumentLayout
+          banner={<section>Cancelled 3 days ago.</section>}
+          head={<h1>Google auth</h1>}
+        />
+      </Area>,
+    );
+
+    const banner = byText('Cancelled 3 days ago.');
+    const head = byText('Google auth');
+    const area = box(banner.parentElement!);
+    expect(box(banner).top).toBe(area.top);
+    expect(box(banner).left).toBe(area.left);
+    expect(box(banner).width).toBe(1000);
+    expect(box(head).top - box(banner).bottom).toBe(28);
+  });
 });

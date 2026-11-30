@@ -1,21 +1,21 @@
 import {useQueryClient, useSuspenseQuery} from '@tanstack/react-query';
 import {ChatHeader, ChatScroll, Composer, WhereTag} from '@tukod/ui';
 import {useEffect, useState} from 'react';
-import {messageOf} from '@/lib/api';
-import {useTRPC} from '@/lib/trpc';
-import {useChatDock} from '@/stores/chat-dock';
 import {
   useAnswerPermission,
   useChats,
-  useCreateChat,
-  useSendMessage,
   useSessionFeed,
   useStopSession,
-} from '../api/chats';
+} from '@/api/sessions';
+import {ChatFeed} from '@/components/chat-feed/ChatFeed';
+import {messageOf} from '@/lib/api';
+import {useTRPC} from '@/lib/trpc';
+import {useChatDock} from '@/stores/chat-dock';
+import {feedOf} from '@/utils/session-feed/feed';
+import {aboutFact, placeOf} from '@/utils/session-feed/where';
+import {useCreateChat, useSendMessage} from '../api/chats';
 import {useView} from '../hooks/use-view';
-import {feedOf} from '../utils/feed';
-import {aboutFact, placeOf} from '../utils/where';
-import {ChatFeed} from './ChatFeed';
+import {ChatContext} from './ChatContext';
 
 /** The project's chat with its agent, docked on the right of every screen. */
 export function ChatDock({projectId}: {projectId: string}) {
@@ -86,6 +86,14 @@ function DockedChat({projectId}: {projectId: string}) {
             fail(e);
           }
         }}
+        context={
+          <ChatContext
+            key={chat.id}
+            sessionId={chat.id}
+            who={`Chat ${number}`}
+            events={feed.events}
+          />
+        }
       />
       <ChatScroll label={`Chat ${number}`} className="flex-1">
         <ChatFeed

@@ -1,7 +1,7 @@
 import {Bot} from 'lucide-react';
 import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
-import {page} from 'vite-plus/test/browser';
+import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
 import {type ColumnColor} from '../marks/ColumnMark';
@@ -13,11 +13,14 @@ import {
   InspectorField,
   PromptField,
   WayOut,
+  ZoomBar,
 } from './Workflow';
 
 const ACCENT = '#6b76db';
 
 const AMBER = '#e4b64b';
+
+const FAILED = '#e5534b';
 
 describe('ColumnCard', () => {
   it('shows its colour, name and who works it, the accent once picked', async () => {
@@ -42,7 +45,7 @@ describe('ColumnCard', () => {
 });
 
 describe('CanvasActions', () => {
-  it('adds a column, and renames or removes only once something is picked', async () => {
+  it('adds a column, and renames or removes the workflow, each only when it can', async () => {
     const onAddColumn = vi.fn<() => void>();
     const onRemove = vi.fn<() => void>();
     await render(
@@ -58,6 +61,60 @@ describe('CanvasActions', () => {
     await expect
       .element(bar.getByRole('button', {name: 'Rename'}))
       .toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('saves a task’s board as a workflow, in place of rename and remove', async () => {
+    const onSaveAs = vi.fn<() => void>();
+    await render(
+      <CanvasActions board onAddColumn={() => {}} onSaveAs={onSaveAs} />,
+    );
+    const bar = page.getByRole('toolbar', {name: 'Workflow'});
+
+    await bar.getByRole('button', {name: 'Save as workflow'}).click();
+
+    expect(onSaveAs).toHaveBeenCalledOnce();
+    expect(
+      bar
+        .getByRole('button')
+        .elements()
+        .map(b => b.textContent),
+    ).toEqual(['Column', 'Save as workflow']);
+    expect(
+      bar
+        .getByRole('button', {name: 'Save as workflow'})
+        .element()
+        .querySelector('svg')
+        ?.classList.contains('lucide-copy'),
+    ).toBe(true);
+  });
+});
+
+describe('ZoomBar', () => {
+  it('shows how far in the canvas is, in whole percent, and zooms out, in and to fit', async () => {
+    const onZoomOut = vi.fn<() => void>();
+    const onZoomIn = vi.fn<() => void>();
+    const onFit = vi.fn<() => void>();
+    await render(
+      <ZoomBar
+        zoom={0.666}
+        onZoomOut={onZoomOut}
+        onZoomIn={onZoomIn}
+        onFit={onFit}
+      />,
+    );
+    const bar = page.getByRole('toolbar', {name: 'Zoom'});
+
+    await expect.element(bar).toHaveTextContent('67%');
+    await bar.getByRole('button', {name: 'Zoom out'}).click();
+    await bar.getByRole('button', {name: 'Zoom in'}).click();
+    await bar.getByRole('button', {name: 'Fit'}).click();
+
+    expect([onZoomOut, onZoomIn, onFit].map(f => f.mock.calls.length)).toEqual([
+      1, 1, 1,
+    ]);
+    expect(styleOf(page.getByText('67%').element()).fontFamily).toContain(
+      'Iosevka',
+    );
   });
 });
 
@@ -139,5 +196,114 @@ describe('Inspector', () => {
 
     expect(onCommit).toHaveBeenCalledWith('Fix it.');
     expect(onRemove).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Inspector’s title', () => {
+  /** An inspector renamed as a backend would: the name saved, trimmed. */
+  function Renaming({
+    onRename,
+    error,
+    autoFocusTitle,
+  }: {
+    onRename: (name: string) => unknown;
+    error?: string | null;
+    autoFocusTitle?: boolean;
+  }) {
+    const [name, setName] = useState('Review');
+    return (
+      <Inspector
+        title={name}
+        onRename={async next => {
+          try {
+            await onRename(next);
+            setName(next.trim());
+          } catch {
+            // Refused: the name stays, and `error` says why.
+          }
+        }}
+        renameError={error}
+        autoFocusTitle={autoFocusTitle}
+      >
+        <p>Its fields</p>
+      </Inspector>
+    );
+  }
+  const title = () => page.getByRole('textbox', {name: 'Name'});
+
+  it('renames it from its title typed in place, on Enter, showing it trimmed', async () => {
+    const onRename = vi.fn<(name: string) => void>();
+    await render(<Renaming onRename={onRename} />);
+
+    await expect.element(title()).toHaveValue('Review');
+    expect(styleOf(title().element()).fontSize).toBe('16px');
+    await title().fill('  Code review ');
+    await userEvent.keyboard('{Enter}');
+
+    await expect.poll(() => onRename.mock.calls).toEqual([['  Code review ']]);
+    await expect.element(title()).toHaveValue('Code review');
+    await expect
+      .element(page.getByRole('complementary', {name: 'Code review'}))
+      .toBeVisible();
+  });
+
+  it('renames it when you leave the title', async () => {
+    const onRename = vi.fn<(name: string) => void>();
+    await render(<Renaming onRename={onRename} />);
+
+    await title().fill('Code review');
+    await userEvent.tab();
+
+    await expect.poll(() => onRename.mock.calls).toEqual([['Code review']]);
+  });
+
+  it('renames nothing when the name is the same but for spaces', async () => {
+    const onRename = vi.fn<(name: string) => void>();
+    await render(<Renaming onRename={onRename} />);
+
+    await title().fill(' Review ');
+    await userEvent.keyboard('{Enter}');
+    await userEvent.tab();
+
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
+  it('shows why a name was refused in red under it, keeping what was typed', async () => {
+    await render(
+      <Renaming
+        onRename={() => Promise.reject(new Error('A column needs a name.'))}
+        error="A column needs a name."
+      />,
+    );
+
+    await title().fill(' ');
+    await userEvent.keyboard('{Enter}');
+
+    const alert = page.getByRole('alert');
+    await expect.element(alert).toHaveTextContent('A column needs a name.');
+    expect(styleOf(alert.element()).color).toBe(rgb(FAILED));
+    await expect
+      .element(title())
+      .toHaveAccessibleDescription('A column needs a name.');
+    await expect.element(title()).toHaveValue(' ');
+  });
+
+  it('takes the focus when asked, as for a column just added', async () => {
+    await render(<Renaming onRename={() => {}} autoFocusTitle />);
+
+    await expect.element(title()).toHaveFocus();
+  });
+
+  it('is only a heading when it can’t be renamed', async () => {
+    await render(
+      <Inspector title="Approve">
+        <p>Its fields</p>
+      </Inspector>,
+    );
+
+    await expect
+      .element(page.getByRole('heading', {name: 'Approve'}))
+      .toBeVisible();
+    expect(page.getByRole('textbox').elements()).toEqual([]);
   });
 });

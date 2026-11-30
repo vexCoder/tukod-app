@@ -8,7 +8,9 @@ import {
   definePrimitive,
   type TransferDraft,
   type TransferLists,
+  type TransferMessage,
   type TransferReason,
+  transferMessage,
 } from '@ui-sdk/core';
 
 /** Each column's cards, in order, by key. */
@@ -37,6 +39,27 @@ export interface BoardOptions {
   cardLabel?: (card: string) => string | undefined;
   /** A column's name, read out as a card moves into it. */
   columnLabel?: (column: string) => string | undefined;
+}
+
+/**
+ * What screen readers hear at each step: UI SDK's words, except for a drop
+ * into another column. That only asks for the move, which can still be
+ * refused, so it says the card is moving rather than that it moved.
+ * `columns` are the columns as they were before the drop.
+ */
+export function boardMessage(
+  message: TransferMessage,
+  columns: BoardColumns,
+  columnLabel: (column: string) => string = column => column,
+): string {
+  if (message.type !== 'drop') return transferMessage(message);
+  const from = Object.keys(columns).find(column =>
+    columns[column]?.includes(message.key),
+  );
+  if (from === undefined || columnLabel(from) === message.list) {
+    return transferMessage(message);
+  }
+  return `Moving ${message.label} to ${message.list}.`;
 }
 
 export const board = definePrimitive({
@@ -69,6 +92,12 @@ export const board = definePrimitive({
         context.options().canMove?.(card, column) ?? true,
       label: card => context.options().cardLabel?.(card),
       listLabel: column => context.options().columnLabel?.(column),
+      message: message =>
+        boardMessage(
+          message,
+          context.store.get().value,
+          column => context.options().columnLabel?.(column) ?? column,
+        ),
     });
     return {transfer};
   },

@@ -1,6 +1,6 @@
 import {useParams} from '@tanstack/react-router';
 import {beforeEach, describe, expect, it} from 'vite-plus/test';
-import {page} from 'vite-plus/test/browser';
+import {page, userEvent} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {withProject} from '@/testing/render-app';
 import {renderComponent} from '@/testing/render-component';
@@ -77,7 +77,7 @@ describe('WorkflowEditor', () => {
       .element(toolbar().getByRole('button', {name: 'Remove'}))
       .toBeEnabled();
     await expect
-      .element(bar().getByRole('button', {name: 'Save as workflow'}))
+      .element(toolbar().getByRole('button', {name: 'Save as workflow'}))
       .not.toBeInTheDocument();
   });
 
@@ -89,15 +89,13 @@ describe('WorkflowEditor', () => {
       .toHaveTextContent(
         'LIN-1 Google auththis task’s board, copied from Default',
       );
-    await expect
-      .element(toolbar().getByRole('button', {name: 'Rename'}))
-      .toBeDisabled();
-    await expect
-      .element(toolbar().getByRole('button', {name: 'Remove'}))
-      .toBeDisabled();
-    await expect
-      .element(bar().getByRole('button', {name: 'Save as workflow'}))
-      .toBeVisible();
+    expect(
+      toolbar()
+        .getByRole('button')
+        .elements()
+        .map(b => b.textContent),
+    ).toEqual(['Column', 'Save as workflow']);
+    expect(bar().getByRole('button').elements()).toEqual([]);
   });
 
   it('opens with nothing picked and the hint how to add a transition', async () => {
@@ -156,8 +154,52 @@ describe('WorkflowEditor', () => {
       .click();
 
     await expect
+      .element(
+        inspector('Changes requested').getByRole('textbox', {name: 'Name'}),
+      )
+      .toHaveValue('Changes requested');
+    await expect
       .element(inspector('Changes requested'))
-      .toMatchTextContent(/^Changes requestedReviewIn progressName/);
+      .toMatchTextContent(/^ReviewIn progressMoved by/);
+  });
+
+  it('renames a column from the inspector’s title, on the canvas too', async () => {
+    const {backend} = await openEditor();
+
+    await card('Review').click();
+    await inspector('Review')
+      .getByRole('textbox', {name: 'Name'})
+      .fill('Code review');
+    await userEvent.keyboard('{Enter}');
+
+    await expect.element(card('Code review')).toBeVisible();
+    await expect.element(inspector('Code review')).toBeVisible();
+    expect(
+      backend.calls
+        .filter(c => c.path === 'workflows.columns.updateColumn')
+        .map(c => c.input),
+    ).toEqual([
+      {
+        id: backend.columns.find(c => c.name === 'Code review')!.id,
+        name: 'Code review',
+      },
+    ]);
+  });
+
+  it('says why a name is refused under the title, until another is picked', async () => {
+    await openEditor();
+
+    await card('Review').click();
+    await inspector('Review').getByRole('textbox', {name: 'Name'}).fill(' ');
+    await userEvent.keyboard('{Enter}');
+    await expect
+      .element(inspector('Review').getByRole('alert'))
+      .toHaveTextContent('A column needs a name.');
+    await card('Done').click();
+
+    await expect
+      .element(inspector('Done').getByRole('alert'))
+      .not.toBeInTheDocument();
   });
 
   it('shows why the picked column can’t go, until another is picked', async () => {
@@ -256,7 +298,7 @@ describe('WorkflowEditor', () => {
     const {backend, history} = await openEditor(withTask, boardOf);
     const task = backend.tasks[0]!;
 
-    await bar().getByRole('button', {name: 'Save as workflow'}).click();
+    await toolbar().getByRole('button', {name: 'Save as workflow'}).click();
     const dialog = page.getByRole('dialog', {name: 'Save as workflow'});
     await expect
       .element(dialog.getByRole('textbox', {name: 'Name'}))

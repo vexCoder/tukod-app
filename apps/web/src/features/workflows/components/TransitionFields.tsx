@@ -5,7 +5,6 @@ import {messageOf, type Transition, type Workflow} from '@/lib/api';
 import {useUpdateTransition} from '../api/workflows';
 import {promptHint, TRIGGERS} from '../utils/actions';
 import {ActionList} from './ActionList';
-import {NameField} from './NameField';
 import {TRIGGER_ICONS} from './TransitionEdge';
 
 const MOVERS = (['manual', 'agent_finished', 'auto'] as const).map(value => ({
@@ -39,7 +38,10 @@ export interface TransitionFieldsProps {
   whole: Workflow;
 }
 
-/** A transition in the inspector, field by field: each change is saved at once. */
+/**
+ * A transition in the inspector, field by field, under its name, which the
+ * inspector's title holds: each change is saved at once.
+ */
 export function TransitionFields({transition, whole}: TransitionFieldsProps) {
   const update = useUpdateTransition(whole.workflow);
   const [prompt, setPrompt] = useState(transition.prompt);
@@ -63,10 +65,6 @@ export function TransitionFields({transition, whole}: TransitionFieldsProps) {
           {error}
         </p>
       )}
-      <NameField
-        value={transition.name}
-        onSave={name => update.mutateAsync({id: transition.id, name})}
-      />
       <Segmented
         label="Moved by"
         options={MOVERS}

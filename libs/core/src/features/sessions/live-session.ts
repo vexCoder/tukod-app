@@ -54,12 +54,23 @@ export type SessionUpdate =
   | {type: 'text'; chunk: TextChunk}
   | ({type: 'status'} & StatusUpdate);
 
+/** Where a prompt comes from when the person didn't write it: a board's column. */
+export interface PromptSource {
+  /** The column's name, as it was when the prompt was sent. */
+  column: string;
+}
+
 export interface SendOptions {
   /**
    * When the agent is on a turn: `queue` waits for it to end, and `interrupt`
    * stops it and goes next. Defaults to `queue`.
    */
   whenBusy?: 'queue' | 'interrupt';
+  /**
+   * Where the prompt comes from, when the person didn't write it. The log
+   * keeps it with the prompt; the agent isn't told.
+   */
+  source?: PromptSource;
   /**
    * Where the person is in the app as they send it, like "TUK-3's board".
    * The agent is told before the text, unless the last prompt that said
@@ -85,6 +96,7 @@ type Queued =
       kind: 'prompt';
       text: string;
       view: string | undefined;
+      source: PromptSource | undefined;
       resolve: (stopReason: StopReason) => void;
       reject: (error: unknown) => void;
     }
@@ -131,6 +143,8 @@ export class LiveSession {
   private lastContext: string | null | undefined;
   /** The status watchers heard last. */
   private heard: StatusUpdate = {status: 'idle', queued: []};
+  /** Where the prompt of the turn running now comes from, if not the person. */
+  private turnSource: PromptSource | undefined;
   /**
    * Everything watchers hear goes through here, one after another: saved
    * events, live text and status, in the order they happened.
@@ -176,13 +190,13 @@ export class LiveSession {
    */
   send(
     text: string,
-    {whenBusy = 'queue', view}: SendOptions = {},
+    {whenBusy = 'queue', view, source}: SendOptions = {},
   ): Promise<StopReason> {
     // It joins the queue at once, so prompts and stops keep the order they
     // were called in.
     let item!: Queued;
     const done = new Promise<StopReason>((resolve, reject) => {
-      item = {kind: 'prompt', text, view, resolve, reject};
+      item = {kind: 'prompt', text, view, source, resolve, reject};
     });
     if (whenBusy === 'interrupt' && this.turnRunning) {
       this.queue.unshift(item);
@@ -298,7 +312,7 @@ export class LiveSession {
       this.publishStatus();
       try {
         if (next.kind === 'prompt') {
-          next.resolve(await this.runTurn(next.text, next.view));
+          next.resolve(await this.runTurn(next.text, next.view, next.source));
         } else {
           next.resolve(await this.inConversation(s => s.readContext()));
         }
@@ -312,9 +326,16 @@ export class LiveSession {
     this.publishStatus();
   }
 
-  private runTurn(text: string, view: string | undefined): Promise<StopReason> {
+  private runTurn(
+    text: string,
+    view: string | undefined,
+    source: PromptSource | undefined,
+  ): Promise<StopReason> {
     return this.inConversation(async session => {
       const context = await this.contextFor(view);
+      // The agent logs the prompt as it sends it, which is where it gets
+      // its source.
+      this.turnSource = source;
       return session.send(text, context === undefined ? {} : {context});
     });
   }
@@ -400,7 +421,7 @@ export class LiveSession {
       });
     }
 
-    session.onEvent(event => void this.save(event));
+    session.onEvent(event => void this.save(this.sourced(event)));
     session.onChunk(chunk => this.publishText(chunk));
     if (!run.hasExited && !this.closing) this.conversation = {session, run};
     return session;
@@ -419,6 +440,17 @@ export class LiveSession {
     );
     const context = `The person is looking at ${view}.`;
     return context === this.lastContext ? undefined : context;
+  }
+
+  /**
+   * The event as the log keeps it: a prompt the person didn't write says
+   * where it comes from. A turn has one prompt, its own.
+   */
+  private sourced(
+    event: SessionEvent,
+  ): SessionEvent | {type: string; at: Date; data: unknown} {
+    if (event.type !== 'prompt' || this.turnSource === undefined) return event;
+    return {...event, data: {...event.data, source: this.turnSource}};
   }
 
   /** Puts the agent's question to the person, and waits for their answer. */

@@ -1,5 +1,7 @@
-// Tasks through the query cache: the project's list, one task, and the
-// changes made to them, which update both at once.
+// Tasks through the query cache: one task, making, changing, cancelling,
+// restoring and removing one, which update the project's list and the task
+// at once, asking again where one is, and watching a task's progress. A
+// project's list, which other domains read too, is in `@/api/tasks`.
 import {
   useMutation,
   useQuery,
@@ -10,33 +12,7 @@ import {
 import {useSubscription} from '@trpc/tanstack-react-query';
 import type {ColumnColor, Task} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
-import {movedOn, sessionsChanged} from '../utils/progress';
-
-export function useTasks(projectId: string) {
-  const trpc = useTRPC();
-  return useSuspenseQuery(trpc.tasks.listTasks.queryOptions({projectId}));
-}
-
-/** The task, or `null` once it is gone. */
-export function useTask(taskId: string) {
-  const trpc = useTRPC();
-  return useSuspenseQuery(trpc.tasks.getTask.queryOptions({id: taskId}));
-}
-
-/** Changes a task wherever the cache keeps it: in its project's list and on its own. */
-function usePatchTask() {
-  const trpc = useTRPC();
-  const queryClient = useQueryClient();
-  return (task: Pick<Task, 'id' | 'projectId'>, edit: (old: Task) => Task) => {
-    queryClient.setQueryData(
-      trpc.tasks.listTasks.queryKey({projectId: task.projectId}),
-      old => old?.map(t => (t.id === task.id ? edit(t) : t)),
-    );
-    queryClient.setQueryData(trpc.tasks.getTask.queryKey({id: task.id}), old =>
-      old ? edit(old) : old,
-    );
-  };
-}
+import {movedOn, sessionsChanged} from '../utils/list/progress';
 
 export function useCreateTask() {
   const trpc = useTRPC();
@@ -53,24 +29,6 @@ export function useCreateTask() {
           task,
         );
       },
-    }),
-  );
-}
-
-/** Changes a task's title, type, goal or scope. */
-export function useUpdateTask(task: Pick<Task, 'id' | 'projectId'>) {
-  const trpc = useTRPC();
-  const patch = usePatchTask();
-  return useMutation(
-    trpc.tasks.updateTask.mutationOptions({
-      onSuccess: (_, {id: _id, ...edit}) =>
-        patch(task, old => ({
-          ...old,
-          ...Object.fromEntries(
-            Object.entries(edit).filter(([, v]) => v !== undefined),
-          ),
-          ...(edit.title !== undefined && {title: edit.title.trim()}),
-        })),
     }),
   );
 }
@@ -123,21 +81,6 @@ export function useRemoveTask(task: Pick<Task, 'id' | 'projectId'>) {
       },
     }),
   );
-}
-
-/** Asks again where a task is, as its work items move. */
-export function useRefreshTaskStatus() {
-  const trpc = useTRPC();
-  const queryClient = useQueryClient();
-  return (task: Pick<Task, 'id' | 'projectId'>) =>
-    Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: trpc.tasks.listTasks.queryKey({projectId: task.projectId}),
-      }),
-      queryClient.invalidateQueries({
-        queryKey: trpc.tasks.getTask.queryKey({id: task.id}),
-      }),
-    ]);
 }
 
 /**
@@ -218,4 +161,58 @@ export function useWorkflowChoices(): WorkflowChoice[] {
     name: workflow.name,
     colors: wholes[at]?.data.columns.map(c => c.color) ?? [],
   }));
+}
+
+/** Changes a task wherever the cache keeps it: in its project's list and on its own. */
+function usePatchTask() {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  return (task: Pick<Task, 'id' | 'projectId'>, edit: (old: Task) => Task) => {
+    queryClient.setQueryData(
+      trpc.tasks.listTasks.queryKey({projectId: task.projectId}),
+      old => old?.map(t => (t.id === task.id ? edit(t) : t)),
+    );
+    queryClient.setQueryData(trpc.tasks.getTask.queryKey({id: task.id}), old =>
+      old ? edit(old) : old,
+    );
+  };
+}
+
+/** The task, or `null` once it is gone. */
+export function useTask(taskId: string) {
+  const trpc = useTRPC();
+  return useSuspenseQuery(trpc.tasks.getTask.queryOptions({id: taskId}));
+}
+
+/** Changes a task's title, type, goal or scope. */
+export function useUpdateTask(task: Pick<Task, 'id' | 'projectId'>) {
+  const trpc = useTRPC();
+  const patch = usePatchTask();
+  return useMutation(
+    trpc.tasks.updateTask.mutationOptions({
+      onSuccess: (_, {id: _id, ...edit}) =>
+        patch(task, old => ({
+          ...old,
+          ...Object.fromEntries(
+            Object.entries(edit).filter(([, v]) => v !== undefined),
+          ),
+          ...(edit.title !== undefined && {title: edit.title.trim()}),
+        })),
+    }),
+  );
+}
+
+/** Asks again where a task is, as its work items move. */
+export function useRefreshTaskStatus() {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  return (task: Pick<Task, 'id' | 'projectId'>) =>
+    Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: trpc.tasks.listTasks.queryKey({projectId: task.projectId}),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: trpc.tasks.getTask.queryKey({id: task.id}),
+      }),
+    ]);
 }

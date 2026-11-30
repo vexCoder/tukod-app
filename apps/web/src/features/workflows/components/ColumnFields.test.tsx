@@ -4,6 +4,7 @@ import type {Column, Workflow} from '@/lib/api';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
 import type {Picked} from '../utils/canvas';
+import {useWorkflow} from '../api/workflows';
 import {ColumnFields} from './ColumnFields';
 
 const field = (label: string) =>
@@ -20,10 +21,8 @@ const inputsOf = (backend: FakeBackend, path: string) =>
 async function openColumn(
   name: string,
   {
-    fresh,
     seed,
   }: {
-    fresh?: boolean;
     seed?: (backend: FakeBackend, whole: Workflow) => Promise<unknown>;
   } = {},
 ) {
@@ -36,18 +35,26 @@ async function openColumn(
     column = whole.columns.find(c => c.name === name)!;
     await seed?.(backend, whole);
     return (
-      <ColumnFields
-        column={column}
-        whole={whole}
-        fresh={fresh}
-        onPick={onPick}
-      />
+      <Live workflowId={workflow.id} columnId={column.id} onPick={onPick} />
     );
   });
-  await expect
-    .element(page.getByRole('textbox', {name: 'Name'}))
-    .toHaveValue(name);
+  await expect.element(field('Colour')).toBeVisible();
   return {...mounted, onPick, whole, column};
+}
+
+/** The column's fields fed from the cache, as the workflow editor feeds them. */
+function Live({
+  workflowId,
+  columnId,
+  onPick,
+}: {
+  workflowId: string;
+  columnId: string;
+  onPick: (picked: Picked) => void;
+}) {
+  const {data: whole} = useWorkflow(workflowId);
+  const column = whole.columns.find(c => c.id === columnId)!;
+  return <ColumnFields column={column} whole={whole} onPick={onPick} />;
 }
 
 describe('ColumnFields', () => {
@@ -160,29 +167,38 @@ describe('ColumnFields', () => {
       );
   });
 
-  it('types the name first for a column just added', async () => {
-    await openColumn('Done', {fresh: true});
+  it('shows a change at once, before the backend has saved it', async () => {
+    const {backend} = await openColumn('Review');
+    const columns = backend.api.workflows.columns;
+    const update = columns.updateColumn;
+    let save = () => {};
+    // The save waits until let go.
+    columns.updateColumn = async input => {
+      await new Promise<void>(resolve => {
+        save = resolve;
+      });
+      return update(input);
+    };
 
+    await page.getByRole('radio', {name: 'teal'}).click();
+
+    await expect.element(page.getByRole('radio', {name: 'teal'})).toBeChecked();
+    save();
     await expect
-      .element(page.getByRole('textbox', {name: 'Name'}))
-      .toHaveFocus();
-  });
-
-  it('leaves the name be for a column picked', async () => {
-    await openColumn('Done');
-
-    await expect
-      .element(page.getByRole('textbox', {name: 'Name'}))
-      .not.toHaveFocus();
+      .poll(() => inputsOf(backend, 'workflows.columns.updateColumn'))
+      .toHaveLength(1);
+    await expect.element(page.getByRole('radio', {name: 'teal'})).toBeChecked();
   });
 
   it('shows why a change is refused, and clears it once one is saved', async () => {
     const {backend, column} = await openColumn('Review');
     const columns = backend.api.workflows.columns;
     const update = columns.updateColumn;
-    // The column is gone for the first change, as if removed meanwhile.
+    // The column is gone for the first change, as if removed meanwhile. The
+    // refusal comes back on a later task, as the desktop app's IPC answers.
     columns.updateColumn = async input => {
       columns.updateColumn = update;
+      await new Promise(resolve => setTimeout(resolve, 0));
       throw new Error(`The workflow has no column "${input.id}".`);
     };
 
@@ -190,6 +206,10 @@ describe('ColumnFields', () => {
     await expect
       .element(page.getByRole('alert'))
       .toHaveTextContent(`The workflow has no column "${column.id}".`);
+    // The refused colour goes back to the one saved.
+    await expect
+      .element(page.getByRole('radio', {name: 'indigo'}))
+      .toBeChecked();
     await page.getByRole('radio', {name: 'Done'}).click();
 
     await expect.element(page.getByRole('alert')).not.toBeInTheDocument();

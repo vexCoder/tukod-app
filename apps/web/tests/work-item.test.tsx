@@ -360,13 +360,21 @@ describe('its changes', () => {
         .elements()
         .map(line => [line.getAttribute('data-kind'), line.textContent]),
     ).toEqual([
-      ['context', '   async refresh(token: Token) {'],
-      ['remove', "-      grant_type: 'refresh',"],
-      ['add', "+      grant_type: 'refresh_token',"],
-      ['add', '+      refresh_token: token.refresh,'],
+      // Each line's number from the hunk's head: a removed one's in the old
+      // file, the rest in the new.
+      ['context', '84   async refresh(token: Token) {'],
+      ['remove', "85-      grant_type: 'refresh',"],
+      ['add', "85+      grant_type: 'refresh_token',"],
+      ['add', '86+      refresh_token: token.refresh,'],
     ]);
     await changes.getByRole('button', {name: /src\/index\.ts/}).click();
-    await expect.element(changes.getByText('@@ new file @@')).toBeVisible();
+    // A new file's one line is numbered from 1.
+    await expect.element(changes.getByText('@@ -0,0 +1,1 @@')).toBeVisible();
+    await expect
+      .element(
+        changes.getByText("1+export {GoogleClient} from './google-client';"),
+      )
+      .toBeVisible();
   });
 
   it('shows no changes while its agents have changed nothing', async () => {
@@ -416,7 +424,10 @@ describe('its comments', () => {
     });
 
     await expect
-      .element(thread().getByText('Moved from Todo to In progress'))
+      .element(thread().getByText('Moved', {exact: true}))
+      .toBeVisible();
+    await expect
+      .element(thread().getByText('Todo', {exact: true}))
       .toBeVisible();
     await expect
       .element(
@@ -426,7 +437,9 @@ describe('its comments', () => {
       )
       .toBeVisible();
     await expect
-      .element(thread().getByText('Check failed · pnpm lint, exit 1'))
+      .element(
+        thread().getByRole('button', {name: /Check failed.*pnpm lint.*exit 1/}),
+      )
       .toBeVisible();
     // The failure is its one line, beside where it is.
     await expect
@@ -641,8 +654,9 @@ describe('its comments', () => {
     await question.getByRole('button', {name: 'Answer'}).click();
 
     await expect.element(question).not.toBeInTheDocument();
+    await expect.element(thread().getByText('Q2 answered →')).toBeVisible();
     await expect
-      .element(thread().getByText('Q2 answered: openid email profile'))
+      .element(thread().getByText('openid email profile', {exact: true}))
       .toBeVisible();
     expect(callsTo(backend, 'tasks.questions.answerQuestion')).toEqual([
       {taskId, number: 2, answer: {options: [0]}},
@@ -847,6 +861,27 @@ describe('moving it from its page', () => {
     ]);
   });
 
+  it('shows the prompt a column’s agent is sent as the work item arrives', async () => {
+    await openItem(1);
+
+    await property('Move to')
+      .getByRole('button', {name: 'Changes requested → In progress'})
+      .click();
+    const form = page.getByRole('form', {
+      name: 'Move W1 along Changes requested',
+    });
+    await form.getByLabelText('What to fix').fill('Keep auth.provider');
+    await form.getByRole('button', {name: 'Changes requested'}).click();
+
+    await expect
+      .element(thread().getByText('Do this work item.'))
+      .toBeVisible();
+    await expect.element(thread().getByText('step instructions')).toBeVisible();
+    await expect
+      .element(thread().getByText('In progress').first())
+      .toBeVisible();
+  });
+
   it('says why a check refused the move, leaving it where it was', async () => {
     await openItem(1, (b, {transition}) => {
       b.transitions.find(t => t.id === transition.approve)!.before = [
@@ -895,5 +930,42 @@ describe('moving it from its page', () => {
     await expect
       .element(page.getByRole('button', {name: 'Start'}))
       .toBeDisabled();
+  });
+});
+
+describe('a work item’s context', () => {
+  it('lists each session working it, reads one when asked, and opens its breakdown', async () => {
+    await page.viewport(1440, 900);
+    let sessionId = '';
+    const {backend} = await openItem(3, (b, {taskId}) => {
+      sessionId = b.addWorkItemSession(taskId, 3).id;
+    });
+    const context = property('Context');
+    const entry = context.getByRole('button', {name: /^Claude Code on W3/});
+    await expect.element(entry).toBeVisible();
+    await expect.element(context.getByText(/not read yet/)).toBeVisible();
+
+    await context.getByRole('button', {name: 'Read', exact: true}).click();
+
+    await expect.element(context.getByText('read just now')).toBeVisible();
+    await expect
+      .element(entry)
+      .toHaveAccessibleName('Claude Code on W3, 54% used');
+    expect(callsTo(backend, 'sessions.readContext')).toEqual([{sessionId}]);
+    await entry.click();
+    const breakdown = page.getByRole('region', {
+      name: 'Context of Claude Code on W3',
+    });
+    await expect
+      .element(breakdown.getByRole('list', {name: 'What fills it'}))
+      .toBeVisible();
+    await expect.element(breakdown.getByText('Read just now')).toBeVisible();
+  });
+
+  it('shows no Context while no session works it', async () => {
+    await openItem(3);
+
+    await expect.element(property('Status')).toBeVisible();
+    await expect.element(property('Context')).not.toBeInTheDocument();
   });
 });

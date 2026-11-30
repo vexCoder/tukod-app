@@ -8,10 +8,10 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query';
-import {useProjects} from '@/features/projects/api/projects';
-import {isActive} from '@/features/tasks/utils/status';
+import {useProjects} from '@/api/projects';
 import type {Task, Workflow} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
+import {isActive} from '@/utils/task-status';
 import {
   renamed,
   withColumn,
@@ -190,6 +190,31 @@ function usePatchWorkflow(workflow: Workflow['workflow']) {
   };
 }
 
+/**
+ * Keeps the workflow as the cache has it now, on its own and on its task's
+ * board, and gives back a way to put it back, for a change that is shown
+ * before it is saved and then refused.
+ */
+function useKeepWorkflow(workflow: Workflow['workflow']) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  return async () => {
+    const own = trpc.workflows.getWorkflow.queryKey({id: workflow.id});
+    const board =
+      workflow.taskId === null
+        ? null
+        : trpc.tasks.board.getBoard.queryKey({taskId: workflow.taskId});
+    await queryClient.cancelQueries({queryKey: own});
+    if (board) await queryClient.cancelQueries({queryKey: board});
+    const ownBefore = queryClient.getQueryData(own);
+    const boardBefore = board ? queryClient.getQueryData(board) : undefined;
+    return () => {
+      queryClient.setQueryData(own, ownBefore);
+      if (board) queryClient.setQueryData(board, boardBefore);
+    };
+  };
+}
+
 export function useAddColumn(workflow: Workflow['workflow']) {
   const trpc = useTRPC();
   const patch = usePatchWorkflow(workflow);
@@ -203,10 +228,17 @@ export function useAddColumn(workflow: Workflow['workflow']) {
 export function useUpdateColumn(workflow: Workflow['workflow']) {
   const trpc = useTRPC();
   const patch = usePatchWorkflow(workflow);
+  const keep = useKeepWorkflow(workflow);
   return useMutation(
     trpc.workflows.columns.updateColumn.mutationOptions({
-      onSuccess: (_, {id, ...edit}) =>
-        patch(old => withColumnEdit(old, id, edit)),
+      // The edit shows at once, as the field asks; a refusal puts the
+      // column back as it was.
+      onMutate: async ({id, ...edit}) => {
+        const putBack = await keep();
+        patch(old => withColumnEdit(old, id, edit));
+        return {putBack};
+      },
+      onError: (_error, _edit, kept) => kept?.putBack(),
     }),
   );
 }
@@ -234,10 +266,17 @@ export function useAddTransition(workflow: Workflow['workflow']) {
 export function useUpdateTransition(workflow: Workflow['workflow']) {
   const trpc = useTRPC();
   const patch = usePatchWorkflow(workflow);
+  const keep = useKeepWorkflow(workflow);
   return useMutation(
     trpc.workflows.transitions.updateTransition.mutationOptions({
-      onSuccess: (_, {id, ...edit}) =>
-        patch(old => withTransitionEdit(old, id, edit)),
+      // The edit shows at once, as the field asks; a refusal puts the
+      // transition back as it was.
+      onMutate: async ({id, ...edit}) => {
+        const putBack = await keep();
+        patch(old => withTransitionEdit(old, id, edit));
+        return {putBack};
+      },
+      onError: (_error, _edit, kept) => kept?.putBack(),
     }),
   );
 }

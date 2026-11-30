@@ -433,9 +433,13 @@ describe('a column in the inspector', () => {
       );
     await waysOut.getByRole('button', {name: /^Approve/}).click();
 
+    // Its name is its title, typed in place, over where it goes.
+    await expect
+      .element(inspector('Approve').getByRole('textbox', {name: 'Name'}))
+      .toHaveValue('Approve');
     await expect
       .element(inspector('Approve'))
-      .toMatchTextContent(/^ApproveReviewDoneName/);
+      .toMatchTextContent(/^ReviewDoneMoved by/);
     await expect
       .element(pill('Approve'))
       .toHaveAttribute('aria-pressed', 'true');
@@ -615,8 +619,11 @@ describe('changing the canvas', () => {
 
     await expect.element(pill('Done')).toHaveAttribute('aria-pressed', 'true');
     await expect
+      .element(inspector('Done').getByRole('textbox', {name: 'Name'}))
+      .toHaveValue('Done');
+    await expect
       .element(inspector('Done'))
-      .toMatchTextContent(/^DoneIn progressDoneName/);
+      .toMatchTextContent(/^In progressDoneMoved by/);
     expect(inputsOf(backend, 'workflows.transitions.addTransition')).toEqual([
       {
         workflowId: workflow.id,
@@ -779,7 +786,7 @@ describe('the workflows themselves', () => {
 });
 
 describe('a task’s board', () => {
-  it('opens from the sidebar, named for its task, and can’t be renamed or removed', async () => {
+  it('opens from the sidebar, named for its task, and saves as a workflow in place of renaming or removing', async () => {
     const {backend, history} = await openEditor(withTask);
     const board = backend.workflows.find(w => w.taskId !== null)!;
 
@@ -797,11 +804,12 @@ describe('a task’s board', () => {
     await expect
       .element(sidebar().getByRole('link', {name: 'LIN-1 Google auth, 4'}))
       .toHaveAttribute('aria-current', 'page');
-    for (const name of ['Rename', 'Remove']) {
-      await expect
-        .element(toolbar().getByRole('button', {name}))
-        .toHaveAttribute('aria-disabled', 'true');
-    }
+    expect(
+      toolbar()
+        .getByRole('button')
+        .elements()
+        .map(button => button.textContent),
+    ).toEqual(['Column', 'Save as workflow']);
   });
 
   it('changes the board alone, leaving the workflow it was copied from as it was', async () => {

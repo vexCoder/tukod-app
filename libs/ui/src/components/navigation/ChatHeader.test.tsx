@@ -39,4 +39,22 @@ describe('ChatHeader', () => {
     expect(onChatChange).toHaveBeenCalledWith('c2');
     expect(onNewChat).toHaveBeenCalledOnce();
   });
+
+  it('shows how full the chat’s context is, just before New chat', async () => {
+    await render(
+      <ChatHeader
+        chats={[{id: 'c1', title: 'Chat 1'}]}
+        chatId="c1"
+        onChatChange={() => {}}
+        onNewChat={() => {}}
+        context={<button type="button">Context, 2% used</button>}
+      />,
+    );
+
+    const context = page.getByRole('button', {name: 'Context, 2% used'});
+    await expect.element(context).toBeVisible();
+    expect(context.element().nextElementSibling).toBe(
+      page.getByRole('button', {name: 'New chat'}).element(),
+    );
+  });
 });

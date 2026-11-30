@@ -18,6 +18,8 @@ function valueClass(mono: boolean | undefined): string {
 
 export interface TextFieldProps {
   label: string;
+  /** Names it for screen readers only, with no caption over it, as where what is around it says what it is for. */
+  hideLabel?: boolean;
   value: string;
   onValueChange: (value: string) => void;
   placeholder?: string;
@@ -39,11 +41,13 @@ export interface TextFieldProps {
 }
 
 /**
- * A text field: its label faint above, a line under it that turns the accent
- * while you type, and a hint or the reason it was refused below.
+ * A text field: its label faint above, unless hidden, a line under it that
+ * turns the accent while you type, and a hint or the reason it was refused
+ * below.
  */
 export function TextField({
   label,
+  hideLabel,
   value,
   onValueChange,
   placeholder,
@@ -78,7 +82,11 @@ export function TextField({
       disabled={disabled}
       className={cn('flex flex-col gap-4', className)}
     >
-      <FieldLabel className="text-caption text-faint">{label}</FieldLabel>
+      <FieldLabel
+        className={cn('text-caption text-faint', hideLabel && 'sr-only')}
+      >
+        {label}
+      </FieldLabel>
       <div className="flex items-end gap-14">
         <div className="relative min-w-0 flex-1">
           {multiline ? (

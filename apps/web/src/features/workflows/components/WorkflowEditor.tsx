@@ -7,10 +7,9 @@ import {
   Icon,
   Inspector,
   PageTitle,
-  WindowCell,
 } from '@tukod/ui';
 import {ReactFlowProvider} from '@xyflow/react';
-import {Copy, MousePointerClick} from 'lucide-react';
+import {MousePointerClick} from 'lucide-react';
 import {motion} from 'motion/react';
 import {useEffect, useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
@@ -26,16 +25,17 @@ import {
   useRenameWorkflow,
   useSaveBoardAsWorkflow,
   useUpdateColumn,
+  useUpdateTransition,
   useWorkflow,
 } from '../api/workflows';
 import {nextSpot, type Picked, type Point} from '../utils/canvas';
 import {CanvasContext} from './canvas-context';
+import {CanvasZoom} from './CanvasZoom';
 import {ColumnFields} from './ColumnFields';
 import {TRIGGER_ICONS} from './TransitionEdge';
 import {TransitionFields, TransitionRoute} from './TransitionFields';
 import {WorkflowCanvas} from './WorkflowCanvas';
 import {NameDialog, RemoveWorkflowDialog} from './WorkflowDialogs';
-import {ZoomBar} from './ZoomBar';
 
 /** What a new column is called until it is named. */
 const NEW_COLUMN = 'New column';
@@ -58,12 +58,14 @@ function Editor({whole}: {whole: Workflow}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [asking, setAsking] = useState<Asking>(null);
   const addColumn = useAddColumn(workflow);
   const updateColumn = useUpdateColumn(workflow);
   const removeColumn = useRemoveColumn(workflow);
   const addTransition = useAddTransition(workflow);
   const removeTransition = useRemoveTransition(workflow);
+  const updateTransition = useUpdateTransition(workflow);
 
   const column =
     picked?.kind === 'column'
@@ -75,9 +77,12 @@ function Editor({whole}: {whole: Workflow}) {
       : undefined;
 
   const pick = setPicked;
-  // A refusal to remove one thing isn't about the next one picked.
+  // A refusal to remove or rename one thing isn't about the next one picked.
   const pickedId = picked?.id;
-  useEffect(() => setRemoveError(null), [pickedId]);
+  useEffect(() => {
+    setRemoveError(null);
+    setNameError(null);
+  }, [pickedId]);
 
   /** Runs a change made on the canvas, saying why if it is refused. */
   async function attempt(work: () => Promise<unknown>): Promise<void> {
@@ -119,6 +124,19 @@ function Editor({whole}: {whole: Workflow}) {
     });
   }
 
+  /** Renames what is picked, saying why under its name if that is refused. */
+  async function rename(name: string): Promise<void> {
+    setNameError(null);
+    try {
+      if (column) await updateColumn.mutateAsync({id: column.id, name});
+      if (transition) {
+        await updateTransition.mutateAsync({id: transition.id, name});
+      }
+    } catch (e) {
+      setNameError(messageOf(e));
+    }
+  }
+
   async function remove(): Promise<void> {
     setRemoveError(null);
     try {
@@ -133,13 +151,19 @@ function Editor({whole}: {whole: Workflow}) {
   return (
     <ReactFlowProvider>
       <CanvasContext.Provider value={{pick}}>
-        <EditorBar whole={whole} onSaveAs={() => setAsking('save')} />
+        <EditorBar whole={whole} />
         <CanvasLayout
           label="Canvas"
           topLeft={
             board ? (
               // A board can't be renamed or removed: it goes with its task.
-              <CanvasActions onAddColumn={addOne} faded={busy} />
+              // It can be saved as a workflow of its own.
+              <CanvasActions
+                board
+                onAddColumn={addOne}
+                onSaveAs={() => setAsking('save')}
+                faded={busy}
+              />
             ) : (
               <CanvasActions
                 onAddColumn={addOne}
@@ -156,11 +180,19 @@ function Editor({whole}: {whole: Workflow}) {
             </p>
           }
           notice={error}
-          bottomRight={<ZoomBar />}
+          bottomRight={<CanvasZoom />}
           side={
             (column || transition) && (
               <Inspector
+                // Each pick starts afresh: its name as saved, the cursor in a
+                // column just added.
+                key={picked?.id}
                 title={column?.name ?? transition?.name ?? ''}
+                onRename={rename}
+                renameError={nameError}
+                autoFocusTitle={
+                  column !== undefined && column.id === freshColumn
+                }
                 mark={
                   column ? (
                     <ColumnMark color={column.color} />
@@ -193,12 +225,7 @@ function Editor({whole}: {whole: Workflow}) {
                     </p>
                   )}
                   {column && (
-                    <ColumnFields
-                      column={column}
-                      whole={whole}
-                      fresh={column.id === freshColumn}
-                      onPick={pick}
-                    />
+                    <ColumnFields column={column} whole={whole} onPick={pick} />
                   )}
                   {transition && (
                     <TransitionFields transition={transition} whole={whole} />
@@ -229,13 +256,7 @@ function Editor({whole}: {whole: Workflow}) {
 }
 
 /** The window bar: the workflow's name and what it is, or the task a board is for. */
-function EditorBar({
-  whole: {workflow},
-  onSaveAs,
-}: {
-  whole: Workflow;
-  onSaveAs: () => void;
-}) {
+function EditorBar({whole: {workflow}}: {whole: Workflow}) {
   const {data: task} = useBoardTask(workflow.taskId);
   if (workflow.taskId === null) {
     return (
@@ -247,14 +268,7 @@ function EditorBar({
     );
   }
   return (
-    <ScreenBar
-      cells={
-        // The design puts Save as workflow in the canvas's floating bar, in
-        // place of Rename and Remove; CanvasActions can't hold it yet, so it
-        // waits here in the window bar.
-        <WindowCell icon={Copy} label="Save as workflow" onClick={onSaveAs} />
-      }
-    >
+    <ScreenBar>
       <PageTitle title={task ? `${task.key} ${task.title}` : workflow.name}>
         <span className="text-small text-faint">
           this task’s board, copied from {workflow.name}

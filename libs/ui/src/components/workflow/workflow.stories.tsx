@@ -14,6 +14,7 @@ import {
   InspectorField,
   PromptField,
   WayOut,
+  ZoomBar,
 } from './Workflow';
 
 const meta = {
@@ -43,6 +44,25 @@ export const Actions: Story = {
     />
   ),
 };
+/** On a task's board: Save as workflow in place of Rename and Remove. */
+export const BoardActions: Story = {
+  render: () => (
+    <CanvasActions board onAddColumn={() => {}} onSaveAs={() => {}} />
+  ),
+};
+export const Zoom: Story = {
+  render: function Render() {
+    const [zoom, setZoom] = useState(1);
+    return (
+      <ZoomBar
+        zoom={zoom}
+        onZoomOut={() => setZoom(z => z / 1.2)}
+        onZoomIn={() => setZoom(z => z * 1.2)}
+        onFit={() => setZoom(1)}
+      />
+    );
+  },
+};
 
 export const ColumnInspector: Story = {
   render: function Render() {
@@ -54,13 +74,15 @@ export const ColumnInspector: Story = {
     );
     const [canEdit, setCanEdit] = useState(true);
     const [session, setSession] = useState<string | null>('item');
+    const [name, setName] = useState('In progress');
     return (
       <div className="h-[900px]">
         <CanvasLayout
           label="Canvas"
           side={
             <Inspector
-              title="In progress"
+              title={name}
+              onRename={next => setName(next.trim())}
               mark={<ColumnMark color={color} />}
               onRemove={() => {}}
             >

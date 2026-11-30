@@ -8,6 +8,8 @@ const DONE = '#4cb782';
 
 const FAILED = '#e5534b';
 
+const FAINT = '#5a5b61';
+
 describe('Properties', () => {
   it('names each property, one under another', async () => {
     await render(
@@ -103,5 +105,131 @@ describe('Changes', () => {
     await expect
       .element(page.getByRole('button', {name: /src\/google-client\.ts/}))
       .toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+describe('Changes’ line numbers', () => {
+  it('numbers each line from its hunk’s head: a removed line by the old file, the rest by the new', async () => {
+    await render(
+      <Changes
+        open={['src/google-client.ts']}
+        files={[
+          {
+            path: 'src/google-client.ts',
+            added: 2,
+            removed: 1,
+            hunks: [
+              {
+                header: '@@ -84,4 +84,5 @@ export class GoogleClient',
+                lines: [
+                  {kind: 'context', text: '  async refresh(token: Token) {'},
+                  {kind: 'remove', text: "      grant_type: 'refresh',"},
+                  {kind: 'add', text: "      grant_type: 'refresh_token',"},
+                  {kind: 'add', text: '      refresh_token: token.refresh,'},
+                  {kind: 'context', text: '    });'},
+                ],
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    const numbers = [...document.querySelectorAll('[data-line-number]')].map(
+      n => n.textContent,
+    );
+    expect(numbers).toEqual(['84', '85', '85', '86', '87']);
+    const first = document.querySelector('[data-line-number]')!;
+    expect(styleOf(first).fontSize).toBe('11px');
+    expect(styleOf(first).color).toBe(rgb(FAINT));
+  });
+
+  it('leaves lines unnumbered when its head doesn’t say where it is', async () => {
+    await render(
+      <Changes
+        open={['notes.md']}
+        files={[
+          {
+            path: 'notes.md',
+            added: 1,
+            removed: 0,
+            hunks: [
+              {header: '@@ edit 1 @@', lines: [{kind: 'add', text: 'Hello'}]},
+            ],
+          },
+        ]}
+      />,
+    );
+
+    await expect.element(page.getByText('Hello', {exact: false})).toBeVisible();
+    expect(document.querySelectorAll('[data-line-number]')).toHaveLength(0);
+  });
+});
+
+describe('Changes’ lit hunks', () => {
+  const at = (lines: string[], removed = false) => [
+    {
+      path: 'src/google-client.ts',
+      added: removed ? 0 : lines.length,
+      removed: removed ? lines.length : 0,
+      hunks: [
+        {
+          header: '@@ -10,1 +10,1 @@',
+          lines: lines.map(text => ({
+            kind: removed ? ('remove' as const) : ('add' as const),
+            text,
+          })),
+        },
+        {
+          header: '@@ -40,1 +40,1 @@',
+          lines: [{kind: 'context' as const, text: 'export {}'}],
+        },
+      ],
+    },
+  ];
+  const lit = () => [...document.querySelectorAll('[data-lit]')];
+
+  it('lights nothing on first show', async () => {
+    await render(<Changes open={['src/google-client.ts']} files={at(['a'])} />);
+
+    await expect
+      .element(page.getByText('export {}', {exact: false}))
+      .toBeVisible();
+    expect(lit()).toEqual([]);
+  });
+
+  it('lights a hunk green as it changes, then fades it back, leaving the others be', async () => {
+    const screen = await render(
+      <Changes open={['src/google-client.ts']} files={at(['a'])} />,
+    );
+
+    await screen.rerender(
+      <Changes open={['src/google-client.ts']} files={at(['a', 'b'])} />,
+    );
+
+    await expect.poll(() => lit().length).toBe(1);
+    const light = lit()[0]!;
+    expect(light.parentElement!.textContent).toContain('b');
+    expect(light.parentElement!.textContent).not.toContain('export {}');
+    expect(sameColor(styleOf(light).backgroundColor, `${DONE}33`)).toBe(true);
+    expect(Number(styleOf(light).opacity)).toBeGreaterThan(0.5);
+    await expect
+      .poll(() => Number(styleOf(light).opacity), {timeout: 2000})
+      .toBe(0);
+  });
+
+  it('lights a hunk that only removes red', async () => {
+    const screen = await render(
+      <Changes open={['src/google-client.ts']} files={at(['a'], true)} />,
+    );
+
+    await screen.rerender(
+      <Changes open={['src/google-client.ts']} files={at(['a', 'b'], true)} />,
+    );
+
+    await expect.poll(() => lit().length).toBe(1);
+    expect(sameColor(styleOf(lit()[0]!).backgroundColor, `${FAILED}33`)).toBe(
+      true,
+    );
   });
 });

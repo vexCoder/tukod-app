@@ -4,9 +4,11 @@ import {
   CollapsibleTrigger,
 } from '@ui-sdk/react/collapsible';
 import {ChevronRight, FilePen, Flag} from 'lucide-react';
-import type {ReactNode} from 'react';
+import {motion} from 'motion/react';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
 import ShinyText from '../../bits/ShinyText';
 import {cn} from '../../utils/cn';
+import {EASE_OUT} from '../../utils/motion';
 import {Icon} from '../base/Icon';
 import {Count} from '../marks/Count';
 
@@ -63,7 +65,7 @@ export interface DiffLine {
 }
 
 export interface DiffHunk {
-  /** Its `@@` line. */
+  /** Its `@@` line. When it says where it is, like `@@ -84,7 +84,9 @@`, its lines are numbered from there. */
   header: string;
   lines: readonly DiffLine[];
 }
@@ -95,10 +97,71 @@ const SIGN_LOOK = {
   context: 'text-faint',
 } as const;
 
-/** A work item's changes so far: each file with its counts, opening to its diff. */
+/** Where a unified diff's `@@` line says its hunk starts, in the old file and the new. */
+const START = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+/**
+ * Each line's number: a removed line's in the old file, any other's in the
+ * new. None when the hunk's head doesn't say where it starts.
+ */
+function lineNumbers(hunk: DiffHunk): Array<number | null> {
+  const start = START.exec(hunk.header);
+  if (!start) return hunk.lines.map(() => null);
+  let old = Number(start[1]);
+  let now = Number(start[2]);
+  return hunk.lines.map(line => {
+    if (line.kind === 'remove') return old++;
+    if (line.kind === 'context') old += 1;
+    return now++;
+  });
+}
+
+/** A hunk is known by its file and its place in it. */
+const hunkId = (file: ChangedFile, at: number) => `${file.path}#${at}`;
+
+/**
+ * How many times each hunk has lit up: once each time it changes, but not
+ * on first show.
+ */
+function useLit(
+  files: readonly ChangedFile[],
+): Readonly<Record<string, number>> {
+  const [lit, setLit] = useState<Record<string, number>>({});
+  const last = useRef<ReadonlyMap<string, string> | null>(null);
+  useEffect(() => {
+    const now = new Map(
+      files.flatMap(file =>
+        (file.hunks ?? []).map(
+          (hunk, at) => [hunkId(file, at), JSON.stringify(hunk)] as const,
+        ),
+      ),
+    );
+    const before = last.current;
+    last.current = now;
+    if (before === null) return;
+    const changed = [...now].filter(([id, was]) => before.get(id) !== was);
+    if (changed.length === 0) return;
+    setLit(times => {
+      const next = {...times};
+      for (const [id] of changed) next[id] = (next[id] ?? 0) + 1;
+      return next;
+    });
+  }, [files]);
+  return lit;
+}
+
+/** How long a changed hunk takes to fade back, in seconds: about a second. */
+const LIT_FADE = 1;
+
+/**
+ * A work item's changes so far: each file with its counts, opening to its
+ * numbered diff. A hunk that just changed lights green, or red when it only
+ * removes, and fades back, so you see what the agent just touched.
+ */
 export function Changes({files, live, open = []}: ChangesProps) {
   const added = files.reduce((sum, f) => sum + f.added, 0);
   const removed = files.reduce((sum, f) => sum + f.removed, 0);
+  const lit = useLit(files);
   return (
     <section aria-label="Changes" className="flex flex-col gap-10">
       <div className="flex items-center gap-8">
@@ -140,26 +203,55 @@ export function Changes({files, live, open = []}: ChangesProps) {
           </CollapsibleTrigger>
           <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
             <div className="overflow-x-auto bg-sheet py-8 font-mono text-small">
-              {(file.hunks ?? []).map(hunk => (
-                <div key={hunk.header}>
-                  <p className="px-12 text-faint">{hunk.header}</p>
-                  {hunk.lines.map((line, at) => (
-                    <p
-                      key={`${at}:${line.text}`}
-                      data-kind={line.kind}
-                      className={cn(
-                        'flex gap-10 px-12 py-1 whitespace-pre',
-                        LINE_LOOK[line.kind],
-                      )}
-                    >
-                      <span aria-hidden className={SIGN_LOOK[line.kind]}>
-                        {SIGN[line.kind]}
-                      </span>
-                      {line.text}
-                    </p>
-                  ))}
-                </div>
-              ))}
+              {(file.hunks ?? []).map((hunk, place) => {
+                const id = hunkId(file, place);
+                const numbers = lineNumbers(hunk);
+                const adds = hunk.lines.some(line => line.kind === 'add');
+                return (
+                  <div key={id} className="relative">
+                    {lit[id] !== undefined && (
+                      // Lit as it changes, fading back.
+                      <motion.span
+                        key={lit[id]}
+                        aria-hidden
+                        data-lit
+                        initial={{opacity: 1}}
+                        animate={{opacity: 0}}
+                        transition={{duration: LIT_FADE, ease: EASE_OUT}}
+                        className={cn(
+                          'pointer-events-none absolute inset-0',
+                          adds ? 'bg-done/20' : 'bg-failed/20',
+                        )}
+                      />
+                    )}
+                    <p className="px-12 text-faint">{hunk.header}</p>
+                    {hunk.lines.map((line, at) => (
+                      <p
+                        key={`${at}:${line.text}`}
+                        data-kind={line.kind}
+                        className={cn(
+                          'flex gap-10 px-12 py-1 whitespace-pre',
+                          LINE_LOOK[line.kind],
+                        )}
+                      >
+                        {numbers[at] !== null && (
+                          <span
+                            aria-hidden
+                            data-line-number
+                            className="w-28 shrink-0 text-right text-caption text-faint tabular-nums"
+                          >
+                            {numbers[at]}
+                          </span>
+                        )}
+                        <span aria-hidden className={SIGN_LOOK[line.kind]}>
+                          {SIGN[line.kind]}
+                        </span>
+                        {line.text}
+                      </p>
+                    ))}
+                  </div>
+                );
+              })}
             </div>
           </CollapsiblePanel>
         </Collapsible>

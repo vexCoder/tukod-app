@@ -88,7 +88,21 @@ export const Tasks: Story = {
         count={1}
         defaultOpen={false}
       >
-        <ListRow id="TUK-3" title="An old idea" onOpen={() => {}} />
+        <ListRow
+          id="TUK-3"
+          title="An old idea"
+          onOpen={() => {}}
+          // No work items: the empty cell keeps the columns after it in line.
+          meta={
+            <>
+              <RowMeta width={48} icon={ListChecks} label="work items" />
+              <RowMeta width={40} mono>
+                chore
+              </RowMeta>
+              <RowMeta width={28}>2w</RowMeta>
+            </>
+          }
+        />
       </ListGroup>
     </>
   ),

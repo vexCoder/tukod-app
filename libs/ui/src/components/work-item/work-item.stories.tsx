@@ -1,7 +1,9 @@
 import type {Meta, StoryObj} from '@storybook/react-vite';
 import {Bot, Check, Milestone, Pencil, Target} from 'lucide-react';
+import {useEffect, useState} from 'react';
 import {Icon} from '../base/Icon';
 import {Tag} from '../marks/Tag';
+import {TestCaseRow} from './TestCaseRow';
 import {Changes, Outcome, Properties, Property} from './WorkItemParts';
 import {SplitLayout} from '../../layout/SplitLayout';
 
@@ -45,6 +47,71 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const ChangesSoFar: Story = {};
+
+/** The agent keeps adding to the hunk: it lights green each time, and fades back. */
+export const AHunkChanging: Story = {
+  render: function Render() {
+    const [lines, setLines] = useState(["      grant_type: 'refresh_token',"]);
+    useEffect(() => {
+      const timer = setInterval(
+        () => setLines(was => [...was, `      step_${was.length}: true,`]),
+        2000,
+      );
+      return () => clearInterval(timer);
+    }, []);
+    return (
+      <Changes
+        live="Claude Code"
+        open={['src/google-client.ts']}
+        files={[
+          {
+            path: 'src/google-client.ts',
+            added: lines.length,
+            removed: 0,
+            hunks: [
+              {
+                header: `@@ -84,1 +84,${lines.length + 1} @@`,
+                lines: [
+                  {
+                    kind: 'context',
+                    text: '    const body = new URLSearchParams({',
+                  },
+                  ...lines.map(text => ({kind: 'add' as const, text})),
+                ],
+              },
+            ],
+          },
+        ]}
+      />
+    );
+  },
+};
+
+export const TestCases: Story = {
+  render: () => (
+    <div className="flex flex-col">
+      <TestCaseRow
+        number={1}
+        text="Builds the consent URL"
+        expected="Has the client id, the scopes and a state"
+        status="passed"
+      />
+      <TestCaseRow
+        number={3}
+        text="Keeps tokens out of the logs"
+        expected="No token text in any log line"
+        status="failed"
+        note="The access token shows in a debug line, google-client.ts:88"
+      />
+      <TestCaseRow
+        number={4}
+        text="Retries once on a 5xx"
+        expected="One retry, then the error"
+        status="untested"
+      />
+    </div>
+  ),
+};
 
 export const AnOutcome: Story = {
   render: () => (

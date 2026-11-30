@@ -4,7 +4,22 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {styleOf} from '../../test-utils';
+import {SlideIn, SlideList} from '../lists/SlideList';
 import {FileTree, OverviewItem, OverviewSection} from './Overview';
+
+/** The lowest opacity the element is seen at over the next `ms`, frame by frame. */
+function lowestOpacity(find: () => Element, ms = 400): Promise<number> {
+  return new Promise(resolve => {
+    let lowest = Number.POSITIVE_INFINITY;
+    const end = performance.now() + ms;
+    const look = () => {
+      lowest = Math.min(lowest, Number(getComputedStyle(find()).opacity));
+      if (performance.now() < end) requestAnimationFrame(look);
+      else resolve(lowest);
+    };
+    look();
+  });
+}
 
 describe('OverviewSection and OverviewItem', () => {
   it('head a section with its count and +, its items with their hints and tags', async () => {
@@ -209,5 +224,105 @@ describe('OverviewItem’s Ask the chat', () => {
         return data.some((value, at) => at % 4 === 3 && value > 0);
       })
       .toBe(true);
+  });
+});
+
+describe('OverviewSection’s + on hover', () => {
+  /** Whether the + shows: it is there at all times, but faded out. */
+  const plus = (title: string) =>
+    page.getByRole('button', {name: `Add to ${title}`});
+  const shown = (title: string) =>
+    styleOf(plus(title).element()).opacity === '1';
+
+  it('shows its + only while the section is hovered, when asked', async () => {
+    await render(
+      <OverviewSection title="Goals" onAdd={() => {}} addOnHover>
+        <p>People sign in with Google</p>
+      </OverviewSection>,
+    );
+
+    expect(shown('Goals')).toBe(false);
+    await page.getByText('People sign in with Google').hover();
+    await expect.poll(() => shown('Goals')).toBe(true);
+  });
+
+  it('shows its + while the section has the focus, when asked', async () => {
+    await render(
+      <OverviewSection title="Goals" onAdd={() => {}} addOnHover>
+        <button type="button">G1</button>
+      </OverviewSection>,
+    );
+
+    page.getByRole('button', {name: 'G1'}).element().focus();
+
+    await expect.poll(() => shown('Goals')).toBe(true);
+  });
+
+  it('shows its + at all times otherwise', async () => {
+    await render(
+      <OverviewSection title="Rules" onAdd={() => {}}>
+        <p>Never call Xero</p>
+      </OverviewSection>,
+    );
+
+    expect(shown('Rules')).toBe(true);
+  });
+
+  it('lets what is inside show with it, as an add action does', async () => {
+    await render(
+      <OverviewSection title="Goals">
+        <p>People sign in with Google</p>
+        <span className="opacity-0 transition-opacity duration-120 group-hover/section:opacity-100">
+          Add goal
+        </span>
+      </OverviewSection>,
+    );
+    const add = page.getByText('Add goal').element();
+
+    expect(styleOf(add).opacity).toBe('0');
+    await page.getByText('People sign in with Google').hover();
+    await expect.poll(() => styleOf(add).opacity).toBe('1');
+  });
+});
+
+describe('OverviewItem in a SlideList', () => {
+  function Facts({facts, editing}: {facts: string[]; editing?: string}) {
+    return (
+      <SlideList>
+        {facts.map(fact => (
+          <SlideIn key={fact}>
+            {fact === editing ? (
+              <input aria-label="Fact" />
+            ) : (
+              <OverviewItem icon={ScrollText} label={fact} />
+            )}
+          </SlideIn>
+        ))}
+      </SlideList>
+    );
+  }
+  const item = (label: string) => () =>
+    page.getByText(label).element().closest('.group')!;
+
+  it('shows at once on the list’s first show, with nothing fading in', async () => {
+    await render(<Facts facts={['Never call Xero', 'Use pnpm']} />);
+
+    expect(await lowestOpacity(item('Never call Xero'))).toBe(1);
+  });
+
+  it('fades in when it comes back from its editor', async () => {
+    const screen = await render(
+      <Facts facts={['Never call Xero']} editing="Never call Xero" />,
+    );
+    await expect
+      .element(page.getByRole('textbox', {name: 'Fact'}))
+      .toBeVisible();
+
+    await screen.rerender(<Facts facts={['Never call Xero']} />);
+
+    expect(await lowestOpacity(item('Never call Xero'))).toBeLessThan(1);
+    await expect
+      .poll(() => styleOf(item('Never call Xero')()).opacity)
+      .toBe('1');
   });
 });

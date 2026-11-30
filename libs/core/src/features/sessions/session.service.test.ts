@@ -132,6 +132,17 @@ function setup(stored: SessionRecord[] = [session()]) {
       .mockImplementation(sessionId =>
         Promise.resolve(events.filter(e => e.sessionId === sessionId)),
       ),
+    // Like the real one: the last by its place in the log, of those types.
+    getLatestEvent: vi
+      .fn<SessionEventRepository['getLatestEvent']>()
+      .mockImplementation((sessionId, types) =>
+        Promise.resolve(
+          events
+            .filter(e => e.sessionId === sessionId && types.includes(e.type))
+            .sort((a, b) => a.seq - b.seq)
+            .at(-1) ?? null,
+        ),
+      ),
   };
   type Live = ReturnType<typeof liveMock>;
   const agentHost = {
@@ -161,7 +172,14 @@ function setup(stored: SessionRecord[] = [session()]) {
       sessionEventRepository as unknown as SessionEventRepository,
     agentHost: agentHost as unknown as AgentHost<LiveSession>,
   });
-  return {service, sessionRepository, agentHost, lives, events};
+  return {
+    service,
+    sessionRepository,
+    sessionEventRepository,
+    agentHost,
+    lives,
+    events,
+  };
 }
 
 beforeEach(() => {
@@ -591,5 +609,36 @@ describe('listEvents', () => {
     events.push(event, {...event, id: 'e2', sessionId: 's2'});
 
     expect(await service.listEvents('s1')).toEqual([event]);
+  });
+});
+
+describe('latestEvent', () => {
+  const event = (sessionId: string, seq: number, type: string) => ({
+    id: `${sessionId}-e${seq}`,
+    sessionId,
+    seq,
+    createdAt: now,
+    type,
+    data: {},
+  });
+
+  it("gives the session's latest event of the types asked, from its repository", async () => {
+    const {service, events, sessionEventRepository} = setup();
+    events.push(
+      event('s1', 1, 'move_refused'),
+      event('s1', 2, 'moved'),
+      event('s1', 3, 'message'),
+      event('s2', 4, 'moved'),
+    );
+
+    expect(await service.latestEvent('s1', ['move_refused', 'moved'])).toEqual(
+      event('s1', 2, 'moved'),
+    );
+    expect(await service.latestEvent('s1', ['finished'])).toBeNull();
+    expect(sessionEventRepository.getLatestEvent.mock.calls).toEqual([
+      ['s1', ['move_refused', 'moved']],
+      ['s1', ['finished']],
+    ]);
+    expect(sessionEventRepository.listEventsBySession).not.toHaveBeenCalled();
   });
 });

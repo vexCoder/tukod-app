@@ -1,7 +1,10 @@
 import type {
   ColumnRecord,
+  SessionEventRecord,
   TaskRecord,
   TaskRepository,
+  TestCaseRecord,
+  TestCaseRepository,
   TransitionRecord,
   WorkflowAction,
   WorkItemRecord,
@@ -79,14 +82,24 @@ const way = (
 
 /**
  * Todo, Doing (an agent's, in the work item's own session), Review (an
- * agent's, in a session the column keeps) and Done.
+ * agent's, in a session the column keeps) and Done, each its own colour.
  */
 const defaultBoard = (): Pick<Workflow, 'columns' | 'transitions'> => ({
   columns: [
     column('todo', {category: 'unstarted'}),
-    column('doing', {kind: 'agent', prompt: 'Build it.', canEdit: true}),
-    column('review', {kind: 'agent', prompt: 'Review it.', session: 'column'}),
-    column('done', {category: 'done'}),
+    column('doing', {
+      kind: 'agent',
+      prompt: 'Build it.',
+      canEdit: true,
+      color: 'amber',
+    }),
+    column('review', {
+      kind: 'agent',
+      prompt: 'Review it.',
+      session: 'column',
+      color: 'purple',
+    }),
+    column('done', {category: 'done', color: 'green'}),
   ],
   transitions: [
     way('start', 'todo', 'doing'),
@@ -145,6 +158,35 @@ const check = (exitCode: number): CheckRun => ({
   output: exitCode === 0 ? 'all passed' : '1 failed',
 });
 
+const testCase = (
+  workItemId: string,
+  number: number,
+  status: TestCaseRecord['status'],
+): TestCaseRecord => ({
+  id: `${workItemId}-t${number}`,
+  workItemId,
+  number,
+  text: `T${number}`,
+  expected: '',
+  status,
+  note: null,
+  ...stamped,
+});
+
+const event = (
+  sessionId: string,
+  seq: number,
+  type: string,
+  data: unknown = {},
+): SessionEventRecord => ({
+  id: `${sessionId}-e${seq}`,
+  sessionId,
+  seq,
+  createdAt: new Date(seq * 60_000),
+  type,
+  data,
+});
+
 const session = (
   id: string,
   workItemId: string | null,
@@ -165,23 +207,29 @@ const session = (
 
 /**
  * Mocks that answer the way the real ones do: task t1 has `items` on `board`,
- * `results` says how each kind of action goes (well, unless it says), and the
- * work items have `sessions`. The locks run work as it comes. Board events
- * and status changes reach whoever watches, the way the real ones do.
+ * `results` says how each kind of action goes (well, unless it says), the
+ * work items have `sessions` and `testCases`, and the sessions' logs start
+ * with `events`. The locks run work as it comes. Board events and status
+ * changes reach whoever watches, the way the real ones do.
  */
 function setup({
   board = defaultBoard(),
   items = [item(1, 'todo')],
   results = {},
   sessions = [],
+  testCases = [],
+  events = [],
 }: {
   board?: Pick<Workflow, 'columns' | 'transitions'> | null;
   items?: WorkItemRecord[];
   results?: Partial<Record<WorkflowAction['type'], ActionResult>>;
   sessions?: SessionState[];
+  testCases?: TestCaseRecord[];
+  events?: SessionEventRecord[];
 } = {}) {
   let saved = [...items];
   const made = [...sessions];
+  const logged = [...events];
   const log: Array<[string, string, unknown]> = [];
   const sent: Array<[string, string, unknown]> = [];
   const taskRepository = {
@@ -218,6 +266,13 @@ function setup({
         saved = saved.map(i => (i.id === id ? {...i, ...changes} : i));
         return Promise.resolve(saved.some(i => i.id === id));
       }),
+  };
+  const testCaseRepository = {
+    listTestCasesByWorkItem: vi
+      .fn<TestCaseRepository['listTestCasesByWorkItem']>()
+      .mockImplementation(workItemId =>
+        Promise.resolve(testCases.filter(t => t.workItemId === workItemId)),
+      ),
   };
   const workflowService = {
     getBoard: vi.fn<WorkflowService['getBoard']>().mockImplementation(taskId =>
@@ -274,15 +329,25 @@ function setup({
       .fn<SessionService['log']>()
       .mockImplementation((sessionId, type, data) => {
         log.push([sessionId, type, data]);
-        return Promise.resolve({
-          id: `e${log.length}`,
+        const record = event(
           sessionId,
-          seq: log.length,
-          createdAt: new Date(0),
+          logged.filter(e => e.sessionId === sessionId).length + 1,
           type,
           data,
-        });
+        );
+        logged.push(record);
+        return Promise.resolve(record);
       }),
+    // Like the real one: the last of those types in the session's log.
+    latestEvent: vi
+      .fn<SessionService['latestEvent']>()
+      .mockImplementation((sessionId, types) =>
+        Promise.resolve(
+          logged
+            .filter(e => e.sessionId === sessionId && types.includes(e.type))
+            .at(-1) ?? null,
+        ),
+      ),
     send: vi
       .fn<SessionService['send']>()
       .mockImplementation((sessionId, text, options) => {
@@ -324,6 +389,7 @@ function setup({
   const service = new BoardService({
     taskRepository: taskRepository as unknown as TaskRepository,
     workItemRepository: workItemRepository as unknown as WorkItemRepository,
+    testCaseRepository: testCaseRepository as unknown as TestCaseRepository,
     workflowService: workflowService as unknown as WorkflowService,
     actionService: actionService as unknown as ActionService,
     sessionService: sessionService as unknown as SessionService,
@@ -363,8 +429,12 @@ describe('moveWorkItem', () => {
     const board = defaultBoard();
     board.columns[0] = column('todo', {
       onLeave: [{type: 'test_cases_passed'}],
+      color: 'blue',
     });
-    board.columns[1] = column('doing', {onEnter: [{type: 'approve'}]});
+    board.columns[1] = column('doing', {
+      onEnter: [{type: 'approve'}],
+      color: 'amber',
+    });
     board.transitions[0] = way('start', 'todo', 'doing', {
       before: [{type: 'run_check', command: 'a'}],
       after: [{type: 'questions_answered'}],
@@ -403,7 +473,13 @@ describe('moveWorkItem', () => {
       [
         's1',
         'moved',
-        {transition: 'Start', from: 'Todo', to: 'Doing', by: 'person'},
+        {
+          transition: 'Start',
+          from: 'Todo',
+          to: 'Doing',
+          colors: {from: 'blue', to: 'amber'},
+          by: 'person',
+        },
       ],
     ]);
     expect(boardEvents.changed).toHaveBeenCalledWith('t1');
@@ -420,8 +496,15 @@ describe('moveWorkItem', () => {
       message: '`a` failed, with exit code 1.',
       check: check(1),
     };
-    const {service, actionService, workItemRepository, boardEvents, log, sent} =
-      setup({board, results: {run_check: failed}});
+    const {
+      service,
+      actionService,
+      workItemRepository,
+      boardEvents,
+      sessionService,
+      log,
+      sent,
+    } = setup({board, results: {run_check: failed}});
 
     const result = await service.moveWorkItem('t1', 1, 'start');
 
@@ -436,7 +519,11 @@ describe('moveWorkItem', () => {
     });
     expect(ran(actionService)).toEqual(['run_check']);
     expect(workItemRepository.updateWorkItem).not.toHaveBeenCalled();
-    expect(boardEvents.changed).not.toHaveBeenCalled();
+    // Nothing moved, but the board shows the refusal.
+    expect(boardEvents.changed.mock.calls).toEqual([['t1']]);
+    expect(boardEvents.changed.mock.invocationCallOrder[0]).toBeGreaterThan(
+      sessionService.log.mock.invocationCallOrder[1] ?? Infinity,
+    );
     expect(log).toEqual([
       ['s1', 'check_ran', check(1)],
       [
@@ -444,6 +531,9 @@ describe('moveWorkItem', () => {
         'move_refused',
         {
           transition: 'Start',
+          from: 'Todo',
+          to: 'Doing',
+          colors: {from: 'gray', to: 'amber'},
           action: 'run_check',
           message: '`a` failed, with exit code 1.',
         },
@@ -462,7 +552,7 @@ describe('moveWorkItem', () => {
     board.transitions[0] = way('start', 'todo', 'doing', {
       after: [{type: 'questions_answered'}],
     });
-    const {service, actionService, log, sent, columnOf} = setup({
+    const {service, actionService, boardEvents, log, sent, columnOf} = setup({
       board,
       results: {questions_answered: {ok: false, message: 'Not answered.'}},
     });
@@ -486,6 +576,8 @@ describe('moveWorkItem', () => {
       },
     ]);
     expect(sent).toEqual([]);
+    // Told once for the move, and again for what failed after it.
+    expect(boardEvents.changed.mock.calls).toEqual([['t1'], ['t1']]);
   });
 
   it("prompts the agent of a column that works in the work item's own session there, after the prompts sent on the way in", async () => {
@@ -502,9 +594,10 @@ describe('moveWorkItem', () => {
 
     await service.moveWorkItem('t1', 1, 'start');
 
+    const fromDoing = {whenBusy: 'queue', source: {column: 'Doing'}};
     expect(sent).toEqual([
-      ['s2', 'Read the README for TUK-12.', {whenBusy: 'queue'}],
-      ['s2', 'W1 has come into "Doing".\n\nBuild it.', {whenBusy: 'queue'}],
+      ['s2', 'Read the README for TUK-12.', fromDoing],
+      ['s2', 'W1 has come into "Doing".\n\nBuild it.', fromDoing],
     ]);
     expect(sessionService.createWorkItemSession).not.toHaveBeenCalled();
   });
@@ -581,7 +674,38 @@ describe('moveWorkItem', () => {
 
     await service.moveWorkItem('t1', 1, 'approve');
 
-    expect(sent).toEqual([['s1', 'Approved.', {whenBusy: 'queue'}]]);
+    expect(sent).toEqual([
+      ['s1', 'Approved.', {whenBusy: 'queue', source: {column: 'Done'}}],
+    ]);
+  });
+
+  it('says which column the board sends each prompt from: the one the work item is in as it goes', async () => {
+    const board = defaultBoard();
+    board.columns[0] = column('todo', {
+      category: 'unstarted',
+      onLeave: [{type: 'send_prompt', text: 'Leaving Todo.'}],
+    });
+    board.columns[1] = column('doing', {
+      kind: 'agent',
+      prompt: 'Build it.',
+      onEnter: [{type: 'send_prompt', text: 'In Doing.'}],
+    });
+    board.transitions[0] = way('start', 'todo', 'doing', {
+      before: [{type: 'send_prompt', text: 'Checking.'}],
+    });
+    const {service, sent} = setup({board, sessions: [session('s1', 'w1')]});
+
+    await service.moveWorkItem('t1', 1, 'start');
+
+    expect(sent.map(([, text, options]) => [text, options])).toEqual([
+      ['Checking.', {whenBusy: 'queue', source: {column: 'Todo'}}],
+      ['Leaving Todo.', {whenBusy: 'queue', source: {column: 'Todo'}}],
+      ['In Doing.', {whenBusy: 'queue', source: {column: 'Doing'}}],
+      [
+        'W1 has come into "Doing".\n\nBuild it.',
+        {whenBusy: 'queue', source: {column: 'Doing'}},
+      ],
+    ]);
   });
 
   it("fails when a prompt's fill-in can't be filled, and sends nothing", async () => {
@@ -618,7 +742,7 @@ describe('moveWorkItem', () => {
           'Fix what the review found.',
           'What to fix: Add an index',
         ].join('\n\n'),
-        {whenBusy: 'queue'},
+        {whenBusy: 'queue', source: {column: 'Doing'}},
       ],
     ]);
   });
@@ -898,6 +1022,7 @@ describe('finishWorkItem', () => {
       transition: 'Finish',
       from: 'Doing',
       to: 'Review',
+      colors: {from: 'amber', to: 'purple'},
       by: 'agent',
     });
   });
@@ -989,6 +1114,9 @@ describe('finishWorkItem', () => {
       'move_refused',
       {
         transition: 'Finish',
+        from: 'Doing',
+        to: 'Review',
+        colors: {from: 'gray', to: 'purple'},
         action: 'questions_answered',
         message: 'Q1 is open.',
       },
@@ -1133,9 +1261,113 @@ describe('listWorkItems', () => {
     });
 
     expect(await service.listWorkItems('t1')).toEqual([
-      {...item(1, 'review'), sessions: [sessions[0], sessions[2]]},
-      {...item(2, 'doing'), sessions: [sessions[1]]},
+      {
+        ...item(1, 'review'),
+        sessions: [sessions[0], sessions[2]],
+        failure: null,
+        tests: {passed: 0, total: 0},
+      },
+      {
+        ...item(2, 'doing'),
+        sessions: [sessions[1]],
+        failure: null,
+        tests: {passed: 0, total: 0},
+      },
     ]);
+  });
+
+  it("counts each work item's test cases, and those marked passed", async () => {
+    const {service} = setup({
+      items: [item(1, 'review'), item(2, 'doing')],
+      testCases: [
+        testCase('w1', 1, 'passed'),
+        testCase('w1', 2, 'failed'),
+        testCase('w1', 3, 'passed'),
+        testCase('w1', 4, 'untested'),
+        testCase('w2', 1, 'failed'),
+      ],
+    });
+
+    expect(
+      (await service.listWorkItems('t1')).map(i => [i.number, i.tests]),
+    ).toEqual([
+      [1, {passed: 2, total: 4}],
+      [2, {passed: 0, total: 1}],
+    ]);
+  });
+
+  it("gives the refusal or failed action its own session's log ends on, until a move after it", async () => {
+    const {service, sessionService} = setup({
+      items: [
+        item(1, 'doing'),
+        item(2, 'doing'),
+        item(3, 'doing'),
+        item(4, 'todo'),
+        item(5, 'review'),
+      ],
+      sessions: [
+        session('s1', 'w1'),
+        session('s2', 'w2'),
+        session('s3', 'w3'),
+        session('s5', 'w5', 'review'),
+      ],
+      events: [
+        // Refused, then moved, then an action failed after that move.
+        event('s1', 1, 'move_refused', {message: 'T1 is open.'}),
+        event('s1', 2, 'moved', {}),
+        event('s1', 3, 'action_failed', {message: 'Q1 is open.'}),
+        event('s1', 4, 'message', {text: 'On it.'}),
+        // Refused, then a move went through.
+        event('s2', 1, 'move_refused', {message: 'T1 is open.'}),
+        event('s2', 2, 'moved', {}),
+        event('s2', 3, 'stop', {}),
+        // Refused, and nothing has moved it since.
+        event('s3', 1, 'moved', {}),
+        event('s3', 2, 'move_refused', {message: 'The check failed.'}),
+        // Only a column's session says so: it isn't the story.
+        event('s5', 1, 'move_refused', {message: 'Not the story.'}),
+      ],
+    });
+
+    expect(
+      (await service.listWorkItems('t1')).map(i => [i.number, i.failure]),
+    ).toEqual([
+      [1, {message: 'Q1 is open.', at: new Date(3 * 60_000)}],
+      [2, null],
+      [3, {message: 'The check failed.', at: new Date(2 * 60_000)}],
+      [4, null],
+      [5, null],
+    ]);
+    expect(sessionService.latestEvent.mock.calls).toEqual(
+      ['s1', 's2', 's3'].map(id => [
+        id,
+        ['move_refused', 'action_failed', 'moved'],
+      ]),
+    );
+    expect(sessionService.createWorkItemSession).not.toHaveBeenCalled();
+  });
+
+  it('clears a failure once the work item moves on', async () => {
+    const board = defaultBoard();
+    board.transitions[0] = way('start', 'todo', 'doing', {
+      before: [{type: 'questions_answered'}],
+    });
+    const results: Partial<Record<WorkflowAction['type'], ActionResult>> = {
+      questions_answered: {ok: false, message: 'Q1 is open.'},
+    };
+    const {service} = setup({board, results});
+
+    await service.moveWorkItem('t1', 1, 'start');
+    const [refused] = await service.listWorkItems('t1');
+    delete results.questions_answered;
+    await service.moveWorkItem('t1', 1, 'start');
+    const [moved] = await service.listWorkItems('t1');
+
+    expect(refused?.failure).toEqual({
+      message: 'Q1 is open.',
+      at: new Date(60_000),
+    });
+    expect(moved?.failure).toBeNull();
   });
 
   it('refuses a task that is not there', async () => {

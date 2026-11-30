@@ -94,7 +94,7 @@ describe('the Chats list', () => {
         rowText('Merge LIN-1 into dev once its work items are approved'),
       )
       .toBe(
-        'Chat 2Merge LIN-1 into dev once its work items are approvedAsks to rungit merge --ff-only feat/LIN-1-work-item-diffnow',
+        'Chat 2Merge LIN-1 into dev once its work items are approvedAsks to rungit merge --ff-only feat/LIN-1-work-item-diff—now',
       );
     await expect
       .poll(() =>
@@ -103,12 +103,12 @@ describe('the Chats list', () => {
         ),
       )
       .toBe(
-        'Chat 3How does the board pick which session a column’s agent works in?Thinking · The board service writes each move into the work item’s own session…1 queuednow',
+        'Chat 3How does the board pick which session a column’s agent works in?Thinking · The board service writes each move into the work item’s own session…1 queued—now',
       );
     await expect
       .poll(() => rowText('Look over the repo and write down what you find.'))
       .toBe(
-        'Chat 1Look over the repo and write down what you find.Wrote down 9 facts and 4 tags. Ask me to change any of them.now',
+        'Chat 1Look over the repo and write down what you find.Wrote down 9 facts and 4 tags. Ask me to change any of them.—now',
       );
     const waiting = main()
       .getByRole('button', {
@@ -159,7 +159,7 @@ describe('the Chats list', () => {
     });
     await expect
       .poll(() => rowText('Migrate it'))
-      .toBe('Chat 1Migrate itThinking…now');
+      .toBe('Chat 1Migrate itThinking…—now');
     expect(groups()).toEqual(['Working, 1']);
 
     backend.agentDoes(chat, {
@@ -171,7 +171,7 @@ describe('the Chats list', () => {
     await expect.poll(groups).toEqual(['Waiting on you, 1']);
     await expect
       .poll(() => rowText('Migrate it'))
-      .toBe('Chat 1Migrate itAsks to runpnpm db:migratenow');
+      .toBe('Chat 1Migrate itAsks to runpnpm db:migrate—now');
   });
 
   it('makes a new chat from the window bar, and shows it in the dock', async () => {

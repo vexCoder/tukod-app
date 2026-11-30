@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
-import {styleOf} from '../../test-utils';
+import {sameColor, styleOf} from '../../test-utils';
 import {Board, type BoardColumnInfo} from './Board';
 import {type BoardColumns, type BoardMove} from './board.primitive';
 import {KanbanCard} from './KanbanCard';
@@ -29,10 +29,12 @@ function Kept({
   onMove,
   keep = true,
   canMove,
+  locked,
   onOpen,
 }: {
   onMove: (move: BoardMove, value: BoardColumns) => void;
   keep?: boolean;
+  locked?: boolean;
   canMove?: (card: string, column: string) => boolean;
   onOpen?: (card: string) => void;
 }) {
@@ -50,6 +52,7 @@ function Kept({
         if (keep) setValue(next);
       }}
       canMove={canMove}
+      locked={locked}
       cardLabel={card => TITLES[card]}
       renderCard={card => (
         <KanbanCard
@@ -61,6 +64,12 @@ function Kept({
     />
   );
 }
+
+/** What screen readers have been told, from UI SDK's live regions. */
+const heard = () =>
+  [...document.querySelectorAll('[data-ui-sdk-announcer]')]
+    .map(region => region.textContent)
+    .join(' ');
 
 /** The titles in a column, top to bottom. */
 const titlesIn = (column: string) =>
@@ -153,6 +162,34 @@ describe('Board', () => {
       .toEqual(['W1 Users table', 'W2 Sign-in screen']);
   });
 
+  it('tells screen readers a dropped card is moving, not that it moved, as the move can still be refused', async () => {
+    await render(<Kept onMove={() => {}} keep={false} />);
+    (
+      page.getByRole('button', {name: 'Users table'}).element() as HTMLElement
+    ).focus();
+
+    await userEvent.keyboard(' ');
+    await userEvent.keyboard('{ArrowRight}');
+    await userEvent.keyboard(' ');
+
+    await expect.poll(heard).toContain('Moving Users table to In progress.');
+    expect(heard()).not.toContain('Dropped');
+  });
+
+  it('tells screen readers a card put back where it was is dropped there', async () => {
+    await render(<Kept onMove={() => {}} />);
+    (
+      page.getByRole('button', {name: 'Users table'}).element() as HTMLElement
+    ).focus();
+
+    await userEvent.keyboard(' ');
+    await userEvent.keyboard(' ');
+
+    await expect
+      .poll(heard)
+      .toContain('Dropped Users table in Todo, position 1 of 2.');
+  });
+
   it('moves a card by dragging it', async () => {
     const onMove = vi.fn<(move: BoardMove, value: BoardColumns) => void>();
     await render(<Kept onMove={onMove} />);
@@ -169,6 +206,27 @@ describe('Board', () => {
     });
   });
 
+  it('moves nothing while locked, by dragging or by keys, and still opens a card', async () => {
+    const onMove = vi.fn<(move: BoardMove, value: BoardColumns) => void>();
+    const onOpen = vi.fn<(card: string) => void>();
+    await render(<Kept onMove={onMove} locked onOpen={onOpen} />);
+
+    await page
+      .getByRole('article', {name: 'W2 Sign-in screen'})
+      .dropTo(page.getByRole('list', {name: 'Done cards'}));
+    const users = page.getByRole('button', {name: 'Users table'});
+    (users.element() as HTMLElement).focus();
+    await userEvent.keyboard(' ');
+    await userEvent.keyboard('{ArrowRight}');
+    await userEvent.keyboard(' ');
+    await users.click();
+
+    expect(onMove).not.toHaveBeenCalled();
+    expect(titlesIn('Todo')).toEqual(['W1 Users table', 'W2 Sign-in screen']);
+    expect(titlesIn('Done')).toEqual([]);
+    expect(onOpen).toHaveBeenCalledWith('w1');
+  });
+
   it('still opens a card from its title, without moving it', async () => {
     const onMove = vi.fn<(move: BoardMove, value: BoardColumns) => void>();
     const onOpen = vi.fn<(card: string) => void>();
@@ -178,5 +236,109 @@ describe('Board', () => {
 
     expect(onOpen).toHaveBeenCalledWith('w3');
     expect(onMove).not.toHaveBeenCalled();
+  });
+});
+
+/** The lowest opacity the element is seen at over the next `ms`, frame by frame. */
+function lowestOpacity(find: () => Element, ms = 400): Promise<number> {
+  return new Promise(resolve => {
+    let lowest = Number.POSITIVE_INFINITY;
+    const end = performance.now() + ms;
+    const look = () => {
+      lowest = Math.min(lowest, Number(getComputedStyle(find()).opacity));
+      if (performance.now() < end) requestAnimationFrame(look);
+      else resolve(lowest);
+    };
+    look();
+  });
+}
+
+describe('Board’s lanes', () => {
+  it('runs each column the board’s full height, padded 8 round and 10 under, on a faint lane fading down', async () => {
+    await render(
+      <div style={{height: 400}}>
+        <Kept onMove={() => {}} />
+      </div>,
+    );
+
+    const todo = page.getByRole('region', {name: 'Todo'}).element();
+    const done = page.getByRole('region', {name: 'Done'}).element();
+    expect(todo.getBoundingClientRect().height).toBe(400);
+    expect(done.getBoundingClientRect().height).toBe(400);
+    const style = styleOf(todo);
+    expect([
+      style.paddingTop,
+      style.paddingRight,
+      style.paddingBottom,
+      style.paddingLeft,
+    ]).toEqual(['8px', '8px', '10px', '8px']);
+    // White at 6/255 at its head, 3/255 at 60% down, then nothing.
+    const lane = style.backgroundImage;
+    expect(lane.startsWith('linear-gradient(')).toBe(true);
+    const stops = lane.match(/rgba?\([^)]*\)( \d+%)?/g) ?? [];
+    expect(stops).toHaveLength(3);
+    expect(sameColor(stops[0]!, '#ffffff06')).toBe(true);
+    expect(sameColor(stops[1]!, '#ffffff03')).toBe(true);
+    expect(stops[1]!.endsWith(' 60%')).toBe(true);
+    expect(sameColor(stops[2]!, '#00000000')).toBe(true);
+  });
+});
+
+describe('Board’s cards coming and going', () => {
+  /** A board whose Todo gets W4 from a button, as a work item is added. */
+  function Growing() {
+    const [value, setValue] = useState<BoardColumns>({
+      todo: ['w1', 'w2'],
+      doing: ['w3'],
+      done: [],
+    });
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() =>
+            setValue(was => ({...was, todo: [...(was.todo ?? []), 'w4']}))
+          }
+        >
+          Add W4
+        </button>
+        <Board
+          columns={COLUMNS}
+          value={value}
+          onMove={setValue}
+          cardLabel={card => TITLES[card] ?? 'Store tokens'}
+          renderCard={card => (
+            <KanbanCard
+              number={Number(card.slice(1))}
+              title={TITLES[card] ?? 'Store tokens'}
+            />
+          )}
+        />
+      </>
+    );
+  }
+  const card = (name: string) => () =>
+    page.getByRole('article', {name}).element().closest('li')!;
+
+  it('shows the cards there at first in place, without fading them in', async () => {
+    await render(<Growing />);
+
+    expect(await lowestOpacity(card('W1 Users table'))).toBe(1);
+  });
+
+  it('slides a card in as it is added', async () => {
+    await render(<Growing />);
+
+    await page.getByRole('button', {name: 'Add W4'}).click();
+
+    expect(await lowestOpacity(card('W4 Store tokens'))).toBeLessThan(1);
+    await expect
+      .poll(() => styleOf(card('W4 Store tokens')()).opacity)
+      .toBe('1');
+    expect(titlesIn('Todo')).toEqual([
+      'W1 Users table',
+      'W2 Sign-in screen',
+      'W4 Store tokens',
+    ]);
   });
 });

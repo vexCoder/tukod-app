@@ -1,11 +1,13 @@
 import type {
   ColumnRecord,
   TaskRepository,
+  TestCaseRepository,
   TransitionRecord,
   WorkflowAction,
   WorkItemRecord,
   WorkItemRepository,
 } from '@tukod/infra-db';
+import type {PromptSource} from '../sessions/live-session';
 import type {SessionService, SessionState} from '../sessions/session.service';
 import {TaskNotFoundError} from '../tasks/task.errors';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
@@ -29,6 +31,7 @@ import type {Locks} from './locks';
 export interface BoardServiceDeps {
   taskRepository: TaskRepository;
   workItemRepository: WorkItemRepository;
+  testCaseRepository: TestCaseRepository;
   workflowService: WorkflowService;
   actionService: ActionService;
   sessionService: SessionService;
@@ -75,8 +78,38 @@ export interface FinishResult {
   checks: CheckRun[];
 }
 
-/** A work item on its board, with the sessions its agents work in, oldest first. */
-export type BoardWorkItem = WorkItemRecord & {sessions: SessionState[]};
+/**
+ * What went wrong with a work item's last move: the board refused it, or an
+ * action failed once it had moved. A move after it clears it.
+ */
+export interface WorkItemFailure {
+  message: string;
+  /** When it went wrong. */
+  at: Date;
+}
+
+/** How many of a work item's test cases are marked passed, of how many. */
+export interface TestCount {
+  passed: number;
+  total: number;
+}
+
+/**
+ * A work item on its board, with the sessions its agents work in, oldest
+ * first; what went wrong with its last move, if anything; and its test
+ * cases' count.
+ */
+export type BoardWorkItem = WorkItemRecord & {
+  sessions: SessionState[];
+  failure: WorkItemFailure | null;
+  tests: TestCount;
+};
+
+/**
+ * The events of a work item's story its failure is read from: the latest
+ * refusal or failed action, unless a move came after it.
+ */
+const FAILURE_EVENTS = ['move_refused', 'action_failed', 'moved'];
 
 /** How many `auto` transitions one move can follow, one after another. */
 const MOST_AUTO_MOVES = 10;
@@ -97,6 +130,7 @@ const MOST_AUTO_MOVES = 10;
 export class BoardService {
   private readonly taskRepository: TaskRepository;
   private readonly workItemRepository: WorkItemRepository;
+  private readonly testCaseRepository: TestCaseRepository;
   private readonly workflowService: WorkflowService;
   private readonly actionService: ActionService;
   private readonly sessionService: SessionService;
@@ -106,6 +140,7 @@ export class BoardService {
   constructor({
     taskRepository,
     workItemRepository,
+    testCaseRepository,
     workflowService,
     actionService,
     sessionService,
@@ -114,6 +149,7 @@ export class BoardService {
   }: BoardServiceDeps) {
     this.taskRepository = taskRepository;
     this.workItemRepository = workItemRepository;
+    this.testCaseRepository = testCaseRepository;
     this.workflowService = workflowService;
     this.actionService = actionService;
     this.sessionService = sessionService;
@@ -121,24 +157,41 @@ export class BoardService {
     this.boardEvents = boardEvents;
   }
 
-  /** The task's work items by number, each with its sessions. */
+  /**
+   * The task's work items by number, each with its sessions, what went
+   * wrong with its last move, and its test cases' count.
+   */
   async listWorkItems(taskId: string): Promise<BoardWorkItem[]> {
     if ((await this.taskRepository.getTask(taskId)) === null) {
       throw new TaskNotFoundError(taskId);
     }
     const items = await this.workItemRepository.listWorkItemsByTask(taskId);
     return Promise.all(
-      items.map(async item => ({
-        ...item,
-        sessions: await this.sessionService.listWorkItemSessions(item.id),
-      })),
+      items.map(async item => {
+        const sessions = await this.sessionService.listWorkItemSessions(
+          item.id,
+        );
+        const cases = await this.testCaseRepository.listTestCasesByWorkItem(
+          item.id,
+        );
+        return {
+          ...item,
+          sessions,
+          failure: await this.failureOf(sessions),
+          tests: {
+            passed: cases.filter(c => c.status === 'passed').length,
+            total: cases.length,
+          },
+        };
+      }),
     );
   }
 
   /**
    * Calls `watcher` with the task's work items now, and again each time one
-   * changes: it is added, edited, moved or removed, or one of its agents
-   * starts or stops. Changes close together are read once.
+   * changes: it is added, edited, moved or removed, its test cases change,
+   * or one of its agents starts or stops. Changes close together are read
+   * once.
    */
   watchBoard(
     taskId: string,
@@ -287,13 +340,14 @@ export class BoardService {
       const checks: CheckRun[] = [];
       const failure = await this.runActions(transition.before, item, {
         story,
+        column: this.column(board, transition.fromColumnId),
         checks,
       });
       if (failure) {
         if (item.pendingTransitionId !== null) {
           await this.setPending(item, null);
         }
-        await this.refused(story, transition, failure);
+        await this.refused(story, item, board, transition, failure);
         return {next: null, failure, checks};
       }
       // Finishing again in the same turn doesn't move it twice.
@@ -330,7 +384,7 @@ export class BoardService {
     if (said === '') throw new BlankCommentError();
     const item = await this.item(taskId, number);
     const session = await this.currentSession(item.id);
-    this.prompt(session.id, said, 'interrupt');
+    this.prompt(session.id, said, null, 'interrupt');
     return session;
   }
 
@@ -444,9 +498,12 @@ export class BoardService {
     const story = (await this.ownSession(item)).id;
 
     const leaving = [...(checked ? [] : transition.before), ...from.onLeave];
-    const refusal = await this.runActions(leaving, item, {story});
+    const refusal = await this.runActions(leaving, item, {
+      story,
+      column: from,
+    });
     if (refusal) {
-      await this.refused(story, transition, refusal);
+      await this.refused(story, item, board, transition, refusal);
       return {moved: false, columnId: from.id, failure: refusal};
     }
 
@@ -464,6 +521,7 @@ export class BoardService {
       transition: transition.name,
       from: from.name,
       to: to.name,
+      colors: {from: from.color, to: to.color},
       by,
     });
     // The new column's session, made now so prompts sent on the way in reach
@@ -473,17 +531,21 @@ export class BoardService {
     const failure = await this.runActions(
       [...transition.after, ...to.onEnter],
       moved,
-      {story, agent: agent?.id},
+      {story, column: to, agent: agent?.id},
     );
     if (failure) {
       await this.sessionService.log(story, 'action_failed', {
         transition: transition.name,
         ...failure,
       });
+      // The board shows what failed.
+      this.boardEvents.changed(item.taskId);
       return {moved: true, columnId: to.id, failure};
     }
     if (agent) {
-      this.prompt(agent.id, promptFor(moved, to, transition, form));
+      this.prompt(agent.id, promptFor(moved, to, transition, form), {
+        column: to.name,
+      });
     }
 
     const auto = board.transitions.find(
@@ -504,16 +566,23 @@ export class BoardService {
 
   /**
    * Runs the actions in order, and stops at the first that fails. Prompts go
-   * to `agent`'s session, or else the one the work item's agent works in now.
+   * to `agent`'s session, or else the one the work item's agent works in
+   * now, as coming from `column`: the one the work item is in as they run.
    */
   private async runActions(
     actions: WorkflowAction[],
     item: WorkItemRecord,
     {
       story,
+      column,
       agent,
       checks,
-    }: {story: string; agent?: string; checks?: CheckRun[]},
+    }: {
+      story: string;
+      column: ColumnRecord;
+      agent?: string;
+      checks?: CheckRun[];
+    },
   ): Promise<ActionFailure | null> {
     for (const action of actions) {
       if (action.type === 'send_prompt') {
@@ -526,7 +595,9 @@ export class BoardService {
             message: error instanceof Error ? error.message : String(error),
           };
         }
-        this.prompt(agent ?? (await this.currentSession(item.id)).id, text);
+        this.prompt(agent ?? (await this.currentSession(item.id)).id, text, {
+          column: column.name,
+        });
         continue;
       }
       const result = await this.actionService.run(action, item.id);
@@ -545,16 +616,48 @@ export class BoardService {
     return null;
   }
 
+  /**
+   * Logs that the move was refused, with its columns and why, and tells the
+   * board, which shows it.
+   */
   private async refused(
     story: string,
+    item: WorkItemRecord,
+    board: Workflow,
     transition: TransitionRecord,
     failure: ActionFailure,
   ): Promise<void> {
+    const from = this.column(board, transition.fromColumnId);
+    const to = this.column(board, transition.toColumnId);
     await this.sessionService.log(story, 'move_refused', {
       transition: transition.name,
+      from: from.name,
+      to: to.name,
+      colors: {from: from.color, to: to.color},
       action: failure.action,
       message: failure.message,
     });
+    this.boardEvents.changed(item.taskId);
+  }
+
+  /**
+   * What went wrong with the work item's last move, from its own session's
+   * log: its latest refusal or failed action, unless a move came after it.
+   * `null` for a work item with no session of its own, which never moved;
+   * none is made for it.
+   */
+  private async failureOf(
+    sessions: readonly SessionState[],
+  ): Promise<WorkItemFailure | null> {
+    const own = sessions.find(s => s.columnId === null);
+    if (!own) return null;
+    const last = await this.sessionService.latestEvent(own.id, FAILURE_EVENTS);
+    if (last === null || last.type === 'moved') return null;
+    const {message} = (last.data ?? {}) as {message?: unknown};
+    return {
+      message: typeof message === 'string' ? message : '',
+      at: last.createdAt,
+    };
   }
 
   private async setPending(
@@ -620,13 +723,20 @@ export class BoardService {
     return item?.taskId ?? null;
   }
 
-  /** Sends without waiting: how the turn goes is in the session's log. */
+  /**
+   * Sends without waiting: how the turn goes is in the session's log. The
+   * board's own prompts come from a column, which the log keeps with them;
+   * the person's come from no one but them.
+   */
   private prompt(
     sessionId: string,
     text: string,
+    source: PromptSource | null,
     whenBusy: 'queue' | 'interrupt' = 'queue',
   ): void {
-    this.sessionService.send(sessionId, text, {whenBusy}).catch(() => {});
+    this.sessionService
+      .send(sessionId, text, {whenBusy, ...(source && {source})})
+      .catch(() => {});
   }
 
   private async board(taskId: string): Promise<Workflow> {

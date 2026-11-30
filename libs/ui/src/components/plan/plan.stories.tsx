@@ -74,6 +74,19 @@ export const Answered: Story = {
 export const Asking: Story = {
   render: () => <AskQuestion number={4} onAsk={() => {}} onCancel={() => {}} />,
 };
+export const AskingRefused: Story = {
+  render: () => (
+    <AskQuestion
+      number={4}
+      onAsk={() => {}}
+      onCancel={() => {}}
+      error="There is no task TUK-9."
+    />
+  ),
+};
+export const AnswerRefused: Story = {
+  args: {error: 'The task has no question Q2.'},
+};
 
 export const GoalsAndMilestones: Story = {
   render: () => (
@@ -97,18 +110,37 @@ export const GoalsAndMilestones: Story = {
           number={1}
           title="Auth settings screen"
           session="working"
-          column="Review"
+          column={{name: 'Review', color: 'indigo'}}
+          onApprovedChange={() => {}}
+          onEdit={() => {}}
+          onRemove={() => {}}
         />
         <PlanWorkItem
           number={2}
           title="Users table"
           session="waiting"
-          column="In progress"
+          tests={{passed: 1, total: 2}}
+          column={{name: 'In progress', color: 'amber'}}
+          onApprovedChange={() => {}}
+          onEdit={() => {}}
+          onRemove={() => {}}
         />
         <PlanWorkItem
           number={4}
           title="Callback route and state check"
-          column="Todo"
+          column={{name: 'Todo', color: 'gray'}}
+          approved
+          onApprovedChange={() => {}}
+          onEdit={() => {}}
+          onRemove={() => {}}
+        />
+      </MilestoneItem>
+      <MilestoneItem number={null}>
+        <PlanWorkItem
+          number={0}
+          title="Spike: pick an OAuth library"
+          column={{name: 'Done', color: 'green'}}
+          done
           approved
         />
       </MilestoneItem>
@@ -131,7 +163,12 @@ export const TaskHeadEditing: Story = {
         onConfirm={() => {}}
         onCancel={() => {}}
       >
-        <TitleInput label="Title" value={title} onValueChange={setTitle} />
+        <TitleInput
+          label="Title"
+          value={title}
+          onValueChange={setTitle}
+          error={title.trim() === '' ? 'A task needs a title.' : null}
+        />
         <Segmented
           label="Type"
           hideLabel

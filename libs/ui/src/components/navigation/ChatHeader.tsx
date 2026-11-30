@@ -7,6 +7,7 @@ import {
   MenuTrigger,
 } from '@ui-sdk/react/menu';
 import {Check, ChevronDown, MessageSquare, Plus} from 'lucide-react';
+import type {ReactNode} from 'react';
 import {Icon} from '../base/Icon';
 import {type ChatStatus, Status} from '../marks/Status';
 
@@ -23,6 +24,8 @@ export interface ChatHeaderProps {
   chatId: string;
   onChatChange: (id: string) => void;
   onNewChat: () => unknown;
+  /** How full the chat's context is, before New chat: a ContextChip. */
+  context?: ReactNode;
 }
 
 /** The docked chat's head: which chat it is, a list to switch, and New chat. */
@@ -31,6 +34,7 @@ export function ChatHeader({
   chatId,
   onChatChange,
   onNewChat,
+  context,
 }: ChatHeaderProps) {
   const shown = chats.find(c => c.id === chatId);
   return (
@@ -74,6 +78,7 @@ export function ChatHeader({
         </MenuContent>
       </Menu>
       <span className="flex-1" />
+      {context}
       <Button
         aria-label="New chat"
         onClick={onNewChat}

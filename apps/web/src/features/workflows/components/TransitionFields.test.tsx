@@ -3,6 +3,7 @@ import {page, userEvent} from 'vite-plus/test/browser';
 import type {Transition, Workflow} from '@/lib/api';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
+import {useWorkflow} from '../api/workflows';
 import {TransitionFields, TransitionRoute} from './TransitionFields';
 
 const field = (label: string) =>
@@ -13,6 +14,19 @@ const inputsOf = (backend: FakeBackend, path: string) =>
   backend.calls.filter(c => c.path === path).map(c => c.input);
 
 /** The fields of the Default workflow's transition called `name`. */
+/** The transition's fields fed from the cache, as the workflow editor feeds them. */
+function Live({
+  workflowId,
+  transitionId,
+}: {
+  workflowId: string;
+  transitionId: string;
+}) {
+  const {data: whole} = useWorkflow(workflowId);
+  const transition = whole.transitions.find(t => t.id === transitionId)!;
+  return <TransitionFields transition={transition} whole={whole} />;
+}
+
 async function openTransition(
   name: string,
   edit?: (transition: Transition) => Transition,
@@ -21,14 +35,20 @@ async function openTransition(
   let transition = {} as Transition;
   const mounted = await renderComponent(async backend => {
     const workflow = backend.workflows.find(w => w.name === 'Default')!;
+    if (edit) {
+      // The change goes into the backend, for the cache to carry it.
+      const kept = backend.transitions.find(
+        t => t.workflowId === workflow.id && t.name === name,
+      )!;
+      Object.assign(kept, edit({...kept}));
+    }
     whole = await backend.api.workflows.getWorkflow({id: workflow.id});
     transition = whole.transitions.find(t => t.name === name)!;
-    if (edit) transition = edit(transition);
-    return <TransitionFields transition={transition} whole={whole} />;
+    return <Live workflowId={workflow.id} transitionId={transition.id} />;
   });
   await expect
-    .element(page.getByRole('textbox', {name: 'Name'}))
-    .toHaveValue(transition.name);
+    .element(page.getByRole('textbox', {name: 'Its prompt'}))
+    .toBeVisible();
   return {...mounted, whole, transition};
 }
 

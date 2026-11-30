@@ -6,6 +6,7 @@ import {
   ListLayout,
   ListRow,
   PageTitle,
+  ContextMeter,
   RowMeta,
   SlideIn,
   SlideList,
@@ -14,17 +15,19 @@ import {
 } from '@tukod/ui';
 import {ListPlus, MessageSquare, Plus} from 'lucide-react';
 import {useMemo, useState} from 'react';
+import {useChats, useSessionFeed} from '@/api/sessions';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {useNow} from '@/features/tasks/hooks/use-now';
-import {useReport, useReports} from '@/features/tasks/hooks/use-reports';
-import {ageOf} from '@/features/tasks/utils/age';
+import {useNow} from '@/hooks/use-now';
+import {useReport, useReports} from '@/hooks/use-reports';
 import {type Chat, messageOf} from '@/lib/api';
 import {useChatDock} from '@/stores/chat-dock';
-import {useChats, useCreateChat, useSessionFeed} from '../api/chats';
-import {feedOf} from '../utils/feed';
+import {ageOf} from '@/utils/age';
+import {type Usage, usageOf} from '@/utils/context/usage';
+import {feedOf} from '@/utils/session-feed/feed';
+import {firstWords, lineOf, type SessionLine} from '@/utils/session-feed/line';
+import {lineIcon} from '@/utils/session-feed/line-icons';
+import {useCreateChat} from '../api/chats';
 import {groupChats} from '../utils/groups';
-import {firstWords, lineOf, type SessionLine} from '../utils/line';
-import {lineIcon} from '../utils/line-icons';
 
 /** What a chat's row shows from its log, once it is in. */
 interface ChatInfo {
@@ -33,6 +36,8 @@ interface ChatInfo {
   line: SessionLine | null;
   /** When the last thing happened in it. */
   at: Date | null;
+  /** How full its agent's context last was. */
+  usage: Usage | null;
 }
 
 /** The project's chats, grouped by what each is doing; one opens in the dock. */
@@ -153,6 +158,7 @@ function ChatWatch({
     title: firstWords(items),
     line: lineOf(items, feed.status),
     at: feed.events.at(-1)?.createdAt ?? null,
+    usage: usageOf(feed.events),
   });
   return null;
 }
@@ -207,16 +213,11 @@ function ChatRow({chat, number, info, now, open, onOpen}: ChatRowProps) {
       }
       meta={
         <>
-          <span className="flex w-72 justify-end">
-            {chat.queued.length > 0 && (
-              <RowMeta
-                icon={ListPlus}
-              >{`${chat.queued.length} queued`}</RowMeta>
-            )}
-          </span>
-          <span className="flex w-28 justify-end">
-            <RowMeta>{ageOf(info?.at ?? chat.updatedAt, now)}</RowMeta>
-          </span>
+          <RowMeta width={72} icon={ListPlus}>
+            {chat.queued.length > 0 ? `${chat.queued.length} queued` : null}
+          </RowMeta>
+          <ContextMeter usage={info?.usage ?? null} className="w-64 shrink-0" />
+          <RowMeta width={28}>{ageOf(info?.at ?? chat.updatedAt, now)}</RowMeta>
         </>
       }
     />

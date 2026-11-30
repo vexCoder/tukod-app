@@ -13,4 +13,6 @@ export {
   type PromptFieldProps,
   WayOut,
   type WayOutProps,
+  ZoomBar,
+  type ZoomBarProps,
 } from './Workflow';

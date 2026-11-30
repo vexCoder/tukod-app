@@ -236,6 +236,28 @@ describe('a task’s board', () => {
       .toBeVisible();
   });
 
+  it('counts each card’s test cases from the board’s own list, and again as they change', async () => {
+    const {backend, taskId} = await openBoard();
+    const w2 = card('W2 Users table');
+    await expect
+      .element(w2.getByLabelText('1 of 2 tests passed'))
+      .toBeVisible();
+
+    await backend.api.tasks.testCases.addTestCase({
+      taskId,
+      number: 2,
+      text: 'Saving a user',
+    });
+
+    await expect
+      .element(w2.getByLabelText('1 of 3 tests passed'))
+      .toBeVisible();
+    // The cards ask for no test cases of their own.
+    expect(
+      backend.calls.filter(c => c.path === 'tasks.testCases.listTestCases'),
+    ).toEqual([]);
+  });
+
   it('says on each card what failed, what needs you, or what its agent is doing', async () => {
     await openBoard((b, {taskId}) => {
       const w1 = b.addWorkItemSession(taskId, 1);
@@ -588,6 +610,7 @@ describe('adding a work item', () => {
       title: 'Sign-out clears the keychain',
       description: 'A menu item that clears the session',
       milestone: 2,
+      goals: [],
       tagIds: [tag['auth']],
     });
     expect(backend.workItems.at(-1)).toMatchObject({
@@ -788,5 +811,29 @@ describe('an empty board', () => {
     await expect
       .poll(() => history.location.pathname)
       .toBe(`/projects/${projectId}/tasks/${taskId}/plan`);
+  });
+});
+
+describe('a card’s context', () => {
+  it('warns on the card once its agent’s context passes 85%, and not before', async () => {
+    let sessionId = '';
+    const {backend} = await openBoard((b, {taskId}) => {
+      sessionId = b.addWorkItemSession(taskId, 1).id;
+    });
+    const usage = (used: number) =>
+      backend.agentDoes(sessionId, {
+        type: 'event',
+        event: 'usage',
+        data: {sessionUpdate: 'usage_update', used, size: 1_000_000},
+      });
+    const warning = () =>
+      card('W1 Auth settings screen').getByLabelText(/^Context \d+% used$/);
+
+    usage(840_000);
+    await expect.element(card('W1 Auth settings screen')).toBeVisible();
+    await expect.element(warning()).not.toBeInTheDocument();
+    usage(880_000);
+
+    await expect.element(warning()).toHaveAccessibleName('Context 88% used');
   });
 });

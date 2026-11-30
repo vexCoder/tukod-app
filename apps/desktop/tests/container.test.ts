@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {FakeAgent} from '@tukod/infra-agent/testing';
 import type {AwilixContainer} from 'awilix';
-import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {appRouter} from '../src/api/routers/api.router';
 import {createAppContainer, type Cradle} from '../src/main/container';
 
@@ -88,6 +88,47 @@ describe('the app container', () => {
       ),
     ).toEqual(['Todo', 'In progress', 'Review', 'Done']);
     expect(await api.dialogs.pickFolder()).toBe('W:\\work\\app');
+  });
+
+  it("gives the board its work items' test counts, and tells its watchers when a test case changes", async () => {
+    container = await createAppContainer({
+      databasePath: join(dir, 'tukod.db'),
+      worktreeRoot: join(dir, 'worktrees'),
+      folderPicker: {pickFolder: () => Promise.resolve(null)},
+      windowControls,
+      logger: silent,
+      agentStarter,
+    });
+    const api = appRouter.createCaller(container.cradle);
+    const project = await api.projects.addProject({
+      folder: repo('linkhq'),
+      baseBranch: 'dev',
+    });
+    const {id: taskId} = await api.tasks.createTask({
+      type: 'feat',
+      projectId: project.id,
+      title: 'Sessions',
+    });
+    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
+    const heard: Array<Array<[number, number]>> = [];
+    const stream = await api.tasks.board.watchBoard({taskId});
+    const reading = (async () => {
+      for await (const items of stream) {
+        heard.push(items.map(i => [i.tests.passed, i.tests.total]));
+        // Stopping reading ends the subscription, as the UI does.
+        if (items[0]?.tests.total === 2) break;
+      }
+    })();
+
+    await vi.waitFor(() => expect(heard).toEqual([[[0, 0]]]));
+    await api.tasks.testCases.addTestCase({taskId, number: 1, text: 'Saving'});
+    await vi.waitFor(() => expect(heard.at(-1)).toEqual([[0, 1]]));
+    await api.tasks.testCases.addTestCase({taskId, number: 1, text: 'Moving'});
+    await reading;
+
+    expect(await api.tasks.board.listWorkItems({taskId})).toMatchObject([
+      {number: 1, tests: {passed: 0, total: 2}, failure: null, sessions: []},
+    ]);
   });
 
   it('hands every call the same services', async () => {

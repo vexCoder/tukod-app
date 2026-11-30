@@ -9,3 +9,8 @@ export {
   Properties,
   Property,
 } from './WorkItemParts';
+export {
+  TestCaseRow,
+  type TestCaseRowProps,
+  type TestCaseStatus,
+} from './TestCaseRow';

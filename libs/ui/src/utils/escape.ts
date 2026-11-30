@@ -7,7 +7,7 @@ import type {KeyboardEvent} from 'react';
  */
 export function cancelOnEscape(onCancel: () => void) {
   return (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (event.key !== 'Escape') return;
     const native = event.nativeEvent;
     setTimeout(() => {
       if (!native.defaultPrevented) onCancel();

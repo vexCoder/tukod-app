@@ -142,3 +142,59 @@ describe('Composer', () => {
       .toHaveAttribute('placeholder', 'Leave a comment for Claude Code…');
   });
 });
+
+describe('Composer that interrupts', () => {
+  const box = () => page.getByRole('textbox', {name: 'Message'});
+
+  it('stops the turn and sends what is typed on Enter while the agent works', async () => {
+    const onSend = vi.fn<(text: string, options: {now: boolean}) => void>();
+    await render(
+      <Typed interrupts status="working" onSend={onSend} onStop={() => {}} />,
+    );
+
+    await expect
+      .element(page.getByText('a message stops the turn and goes next'))
+      .toBeVisible();
+    await box().fill('Keep the provider');
+    await expect
+      .element(page.getByText('Enter stops the turn and sends it now'))
+      .toBeVisible();
+    expect(page.getByRole('button', {name: 'Queue'}).elements()).toEqual([]);
+    await userEvent.keyboard('{Enter}');
+    await box().fill('And the scopes');
+    await page.getByRole('button', {name: 'Send now'}).click();
+
+    expect(onSend.mock.calls).toEqual([
+      ['Keep the provider', {now: true}],
+      ['And the scopes', {now: true}],
+    ]);
+  });
+
+  it('still sends on Enter while the agent is idle, and stops it with nothing typed', async () => {
+    const onSend = vi.fn<(text: string, options: {now: boolean}) => void>();
+    const onStop = vi.fn<() => void>();
+    function Switching() {
+      const [status, setStatus] = useState<ChatStatus>('idle');
+      return (
+        <>
+          <button type="button" onClick={() => setStatus('working')}>
+            Start
+          </button>
+          <Typed interrupts status={status} onSend={onSend} onStop={onStop} />
+        </>
+      );
+    }
+    await render(<Switching />);
+
+    await expect
+      .element(page.getByText('Enter to send · Shift+Enter for a new line'))
+      .toBeVisible();
+    await box().fill('Add a sign-out item');
+    await userEvent.keyboard('{Enter}');
+    await page.getByRole('button', {name: 'Start'}).click();
+    await page.getByRole('button', {name: 'Stop'}).click();
+
+    expect(onSend.mock.calls).toEqual([['Add a sign-out item', {now: false}]]);
+    expect(onStop).toHaveBeenCalledOnce();
+  });
+});

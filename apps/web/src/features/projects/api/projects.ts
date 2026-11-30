@@ -1,35 +1,10 @@
-// Projects through the query cache: listing them, adding one from a repo or
-// making a new repo, and changing a project's name or other folders.
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-  useSuspenseQuery,
-} from '@tanstack/react-query';
+// Projects through the query cache: adding one from a repo or making a new
+// repo, changing its name or folders, picking a folder, and what a folder
+// is. The list and one project, which other domains read too, are in
+// `@/api/projects`.
+import {useMutation, useQueryClient} from '@tanstack/react-query';
 import type {Project} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
-
-export function useProjects() {
-  const trpc = useTRPC();
-  return useSuspenseQuery(trpc.projects.listProjects.queryOptions());
-}
-
-/** The project, or `null` once it is gone. */
-export function useProject(projectId: string) {
-  const trpc = useTRPC();
-  return useSuspenseQuery(
-    trpc.projects.getProject.queryOptions({id: projectId}),
-  );
-}
-
-/** The project, while the rest of a screen doesn't need it to show. */
-export function useProjectIfLoaded(projectId: string | undefined) {
-  const trpc = useTRPC();
-  return useQuery({
-    ...trpc.projects.getProject.queryOptions({id: projectId ?? ''}),
-    enabled: projectId !== undefined,
-  });
-}
 
 /** Puts a new project in the list and in its own place in the cache. */
 function useRemember() {
@@ -62,6 +37,17 @@ export function useCreateProject() {
   );
 }
 
+/** The repo a folder is in, and its branches. Refused for a folder in no repo. */
+export function useInspectFolder() {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  return (folder: string) =>
+    queryClient.fetchQuery({
+      ...trpc.projects.inspectFolder.queryOptions({folder}),
+      staleTime: 0,
+    });
+}
+
 /** Changes the name or the other folders; the project shows the change at once. */
 export function useUpdateProject() {
   const trpc = useTRPC();
@@ -83,17 +69,6 @@ export function useUpdateProject() {
       },
     }),
   );
-}
-
-/** The repo a folder is in, and its branches. Refused for a folder in no repo. */
-export function useInspectFolder() {
-  const trpc = useTRPC();
-  const queryClient = useQueryClient();
-  return (folder: string) =>
-    queryClient.fetchQuery({
-      ...trpc.projects.inspectFolder.queryOptions({folder}),
-      staleTime: 0,
-    });
 }
 
 /** Asks for a folder with the platform's dialog: `null` if they cancel. */

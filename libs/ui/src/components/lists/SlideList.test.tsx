@@ -1,7 +1,13 @@
 import {describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
-import {SlideIn, SlideList} from './SlideList';
+import {SlideIn, SlideList, useEntering} from './SlideList';
+
+/** Says whether it plays its entering motion. */
+function Entering({name}: {name: string}) {
+  const entering = useEntering();
+  return <p>{`${name}: ${entering ? 'enters' : 'already there'}`}</p>;
+}
 
 /** A list of these items, each its own SlideIn. */
 function List({items}: {items: string[]}) {
@@ -101,5 +107,34 @@ describe('SlideList and SlideIn', () => {
     await expect.element(page.getByText('A row')).toBeVisible();
     expect(page.getByText('A row').element().tagName).toBe('DIV');
     expect(page.getByRole('listitem').elements()).toEqual([]);
+  });
+});
+
+describe('useEntering', () => {
+  it('is false for what shows with its list at first, and true for what comes after', async () => {
+    function Shown({names}: {names: string[]}) {
+      return (
+        <SlideList>
+          {names.map(name => (
+            <SlideIn key={name}>
+              <Entering name={name} />
+            </SlideIn>
+          ))}
+        </SlideList>
+      );
+    }
+    const screen = await render(<Shown names={['W1']} />);
+    await expect.element(page.getByText('W1: already there')).toBeVisible();
+
+    await screen.rerender(<Shown names={['W1', 'W2']} />);
+
+    await expect.element(page.getByText('W2: enters')).toBeVisible();
+    await expect.element(page.getByText('W1: already there')).toBeVisible();
+  });
+
+  it('is true outside a SlideList', async () => {
+    await render(<Entering name="G1" />);
+
+    await expect.element(page.getByText('G1: enters')).toBeVisible();
   });
 });

@@ -16,10 +16,14 @@ export interface ListRowProps {
   title: ReactNode;
   /** The title is a path or a key, shown mono. */
   mono?: boolean;
+  /** The title is muted, as a cancelled task's is. */
+  muted?: boolean;
   /** One line about it, like an event line. */
   line?: ReactNode;
   /** Faint at the end, like its count of work items, type and age. */
   meta?: ReactNode;
+  /** Shown at all times, before its meta, like Restore on a cancelled task: a RowAction. */
+  action?: ReactNode;
   /** Shown while hovered or focused, like edit and remove. */
   actions?: ReactNode;
   /** It is the one shown now. */
@@ -42,8 +46,10 @@ export function ListRow({
   id,
   title,
   mono,
+  muted,
   line,
   meta,
+  action,
   actions,
   open,
   onOpen,
@@ -57,7 +63,8 @@ export function ListRow({
     <span
       className={cn(
         'truncate',
-        mono ? 'font-mono text-small text-fg' : 'text-body text-fg',
+        mono ? 'font-mono text-small' : 'text-body',
+        muted ? 'text-muted' : 'text-fg',
       )}
     >
       {title}
@@ -94,11 +101,15 @@ export function ListRow({
         name
       )}
       <span className="flex min-w-0 flex-1 pl-6">{line}</span>
+      {action && (
+        // Over the row's link, which covers the whole row.
+        <span className="relative flex shrink-0 items-center">{action}</span>
+      )}
       {meta && (
-        <span className="flex shrink-0 items-center gap-16">{meta}</span>
+        <span className="flex shrink-0 items-center gap-12">{meta}</span>
       )}
       {actions && (
-        <span className="invisible relative flex shrink-0 items-center gap-6 text-muted opacity-0 transition-[opacity,visibility] duration-120 group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100">
+        <span className="invisible relative flex shrink-0 items-center gap-6 text-muted opacity-0 transition-[opacity,visibility] duration-120 group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100 has-data-open:visible has-data-open:opacity-100">
           {actions}
         </span>
       )}
@@ -108,8 +119,11 @@ export function ListRow({
 
 export interface RowMetaProps {
   icon?: LucideIcon;
-  /** Its words, like `1/6`, `feat` or `12m`. */
-  children: string | number;
+  /**
+   * Its words, like `1/6`, `feat` or `12m`. Without any, it is an empty cell
+   * its column's width, so the columns after it stay in line.
+   */
+  children?: string | number | null;
   /** Its words are code, like a task's type. */
   mono?: boolean;
   /** It reads as done, like every work item finished. */
@@ -129,6 +143,10 @@ export function RowMeta({
   label,
   width,
 }: RowMetaProps) {
+  if (children === undefined || children === null || children === '') {
+    if (width === undefined) return null;
+    return <span aria-hidden className="shrink-0" style={{width}} />;
+  }
   return (
     <span
       aria-label={label === undefined ? undefined : `${children} ${label}`}
@@ -144,5 +162,28 @@ export function RowMeta({
       {/* A count ticks to its new number (React Bits' Count Up). */}
       {typeof children === 'number' ? <Count value={children} /> : children}
     </span>
+  );
+}
+
+export interface RowActionProps {
+  /** Its mark before its word, like rotate-ccw for Restore. */
+  icon: LucideIcon;
+  children: string;
+  onClick: () => unknown;
+  /** Its column's width in pixels, so the rows' meta lines up, right-aligned. */
+  width?: number;
+}
+
+/** A row's lasting action, small and muted with its mark, like a cancelled task's Restore. */
+export function RowAction({icon, children, onClick, width}: RowActionProps) {
+  return (
+    <Button
+      onClick={onClick}
+      style={width === undefined ? undefined : {width}}
+      className="inline-flex shrink-0 cursor-default items-center justify-end gap-6 text-small text-muted outline-none transition-colors duration-120 hover:text-fg-soft focus-visible:outline-1 focus-visible:outline-accent"
+    >
+      <Icon icon={icon} size={12} />
+      {children}
+    </Button>
   );
 }

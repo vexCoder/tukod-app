@@ -109,6 +109,8 @@ export interface SidebarTaskProps {
   /** Its pages, like its Plan and Board, shown while it is open. */
   children: ReactNode;
   defaultOpen?: boolean;
+  /** It is cancelled, listed only while one of its pages is open: faint. */
+  faint?: boolean;
 }
 
 /** A task in the sidebar, opening to its pages. */
@@ -117,12 +119,17 @@ export function SidebarTask({
   title,
   children,
   defaultOpen,
+  faint,
 }: SidebarTaskProps) {
   return (
     <Collapsible defaultOpen={defaultOpen} className="flex flex-col gap-1">
       <CollapsibleTrigger
         aria-label={`${taskKey} ${title}`}
-        className={cn('group gap-8 text-fg-soft', ROW)}
+        className={cn(
+          'group gap-8',
+          faint ? 'text-faint' : 'text-fg-soft',
+          ROW,
+        )}
       >
         <span className="shrink-0 font-mono text-small text-faint">
           {taskKey}

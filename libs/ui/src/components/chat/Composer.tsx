@@ -35,6 +35,11 @@ export interface ComposerProps {
    * the turn stops and this goes instead. Once it settles, the box empties.
    */
   onSend: (text: string, options: {now: boolean}) => unknown;
+  /**
+   * What is sent while a turn runs always stops it and goes next, as a work
+   * item's comments do: Enter sends now, and nothing is queued.
+   */
+  interrupts?: boolean;
   /** Stops the turn. */
   onStop: () => unknown;
   placeholder?: string;
@@ -59,29 +64,49 @@ const WORD: Record<ChatStatus, string> = {
 };
 
 /** What the one button does now. */
-type Action = 'send' | 'queue' | 'stop';
+type Action = 'send' | 'now' | 'queue' | 'stop';
 
-function actionOf(status: ChatStatus, typed: boolean): Action {
+function actionOf(
+  status: ChatStatus,
+  typed: boolean,
+  interrupts: boolean,
+): Action {
   if (status === 'idle') return 'send';
-  return typed ? 'queue' : 'stop';
+  if (!typed) return 'stop';
+  return interrupts ? 'now' : 'queue';
 }
 
 const BUTTON: Record<Action, {icon: LucideIcon; label: string; size: 12 | 16}> =
   {
     send: {icon: ArrowUp, label: 'Send', size: 16},
+    now: {icon: ArrowUp, label: 'Send now', size: 16},
     queue: {icon: ListPlus, label: 'Queue', size: 16},
     stop: {icon: Square, label: 'Stop', size: 12},
   };
 
+/** What the hint says while the agent works, by whether what is sent interrupts it. */
+const WHILE_WORKING = {
+  typed: {
+    queues: 'sends after this turn · Ctrl+Enter sends now',
+    interrupts: 'Enter stops the turn and sends it now',
+  },
+  empty: {
+    queues: 'type to queue',
+    interrupts: 'a message stops the turn and goes next',
+  },
+} as const;
+
 /**
  * Where you write to the agent. Its one button sends, queues while a turn
- * runs, or stops the turn when nothing is typed.
+ * runs, or stops the turn when nothing is typed. When it interrupts, what is
+ * sent while a turn runs stops it and goes next instead of queueing.
  */
 export function Composer({
   status,
   value,
   onValueChange,
   onSend,
+  interrupts = false,
   onStop,
   placeholder = 'Message the agent…',
   queued = [],
@@ -89,20 +114,21 @@ export function Composer({
   files = [],
   onRemoveFile,
   boxed,
-  workingHint = 'type to queue',
+  workingHint,
   className,
 }: ComposerProps) {
   const [sending, setSending] = useState(false);
   const typed = value.trim() !== '';
-  const action = actionOf(status, typed);
+  const action = actionOf(status, typed, interrupts);
+  const mode = interrupts ? 'interrupts' : 'queues';
   const hint =
     status === 'idle'
       ? 'Enter to send · Shift+Enter for a new line'
       : status === 'waiting' && !typed
         ? 'answer above, or stop the turn'
         : typed
-          ? 'sends after this turn · Ctrl+Enter sends now'
-          : workingHint;
+          ? WHILE_WORKING.typed[mode]
+          : (workingHint ?? WHILE_WORKING.empty[mode]);
 
   async function send(now: boolean): Promise<void> {
     if (!typed || sending) return;
@@ -117,13 +143,15 @@ export function Composer({
 
   function press(): Promise<void> | void {
     if (action === 'stop') return void onStop();
-    return send(false);
+    return send(action === 'now');
   }
 
   function keydown(event: KeyboardEvent<HTMLTextAreaElement>): void {
     if (event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
-    void send(status !== 'idle' && (event.ctrlKey || event.metaKey));
+    void send(
+      status !== 'idle' && (interrupts || event.ctrlKey || event.metaKey),
+    );
   }
 
   const {icon, label, size} = BUTTON[action];

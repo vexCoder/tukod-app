@@ -139,6 +139,15 @@ function setup(
           events.filter(e => e.sessionId === sessionId && e.seq > afterSeq),
         ),
       ),
+    getLatestEvent: vi
+      .fn<SessionEventRepository['getLatestEvent']>()
+      .mockImplementation((sessionId, types) =>
+        Promise.resolve(
+          events
+            .filter(e => e.sessionId === sessionId && types.includes(e.type))
+            .at(-1) ?? null,
+        ),
+      ),
   };
   const {host, run} = hostFor(agent, start);
   const statuses: StatusUpdate[] = [];
@@ -201,6 +210,33 @@ describe('send', () => {
       ['s1', 1, 'prompt', {text: 'hello'}],
       ['s1', 2, 'message', {text: 'You said: hello', messageId: null}],
       ['s1', 3, 'stop', {stopReason: 'end_turn'}],
+    ]);
+  });
+
+  it("logs where a prompt the person didn't write comes from, and leaves theirs as they are", async () => {
+    const {live, events} = setup();
+
+    await Promise.all([
+      live.send('Build it.', {source: {column: 'In progress'}}),
+      live.send('Looks odd', {view: "TUK-3's board"}),
+      live.send('Review it.', {source: {column: 'Review'}}),
+    ]);
+
+    expect(
+      events.filter(e => e.type !== 'stop').map(e => [e.type, e.data]),
+    ).toEqual([
+      ['prompt', {text: 'Build it.', source: {column: 'In progress'}}],
+      ['message', {text: 'You said: Build it.', messageId: null}],
+      [
+        'prompt',
+        {
+          text: 'Looks odd',
+          context: "The person is looking at TUK-3's board.",
+        },
+      ],
+      ['message', {text: 'You said: Looks odd', messageId: null}],
+      ['prompt', {text: 'Review it.', source: {column: 'Review'}}],
+      ['message', {text: 'You said: Review it.', messageId: null}],
     ]);
   });
 
