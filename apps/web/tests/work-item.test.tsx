@@ -377,6 +377,92 @@ describe('its changes', () => {
       .toBeVisible();
   });
 
+  it('numbers each region of a finished edit from where Claude Code says it starts', async () => {
+    const path = `${ROOT}\\src\\google-client.ts`;
+    await openItem(3, (b, {taskId}) => {
+      const session = b.addWorkItemSession(taskId, 3);
+      // What the edit asked for, unnumbered while it is being made,
+      b.agentDoes(session.id, {
+        type: 'event',
+        event: 'tool_call',
+        data: {
+          toolCallId: 't1',
+          title: 'Edit google-client.ts',
+          kind: 'edit',
+          status: 'pending',
+          locations: [{path}],
+          content: [
+            {
+              type: 'diff',
+              path,
+              oldText: "  scope: 'email',",
+              newText: "  scope: 'email profile',",
+            },
+          ],
+        },
+      });
+      // then, once made, each region with where it starts, as the adapter
+      // sends it: the first adds a line, so the second starts a line later.
+      b.agentDoes(session.id, {
+        type: 'event',
+        event: 'tool_update',
+        data: {
+          toolCallId: 't1',
+          _meta: {
+            claudeCode: {
+              toolName: 'Edit',
+              toolResponse: {
+                filePath: path,
+                structuredPatch: [
+                  {oldStart: 12, oldLines: 2, newStart: 12, newLines: 3},
+                  {oldStart: 40, oldLines: 2, newStart: 41, newLines: 2},
+                ],
+              },
+            },
+          },
+          locations: [
+            {path, line: 12},
+            {path, line: 41},
+          ],
+          content: [
+            {
+              type: 'diff',
+              path,
+              oldText: "const auth = {\n  scope: 'email',",
+              newText:
+                "const auth = {\n  scope: 'email profile',\n  prompt: 'consent',",
+            },
+            {
+              type: 'diff',
+              path,
+              oldText: '  refresh() {\n    return null;',
+              newText: '  refresh() {\n    return this.token;',
+            },
+          ],
+        },
+      });
+      b.agentDoes(session.id, {
+        type: 'event',
+        event: 'tool_update',
+        data: {toolCallId: 't1', status: 'completed'},
+      });
+    });
+    const changes = page.getByRole('region', {name: 'Changes'});
+
+    await expect.element(changes.getByText('1 file · +3 −2')).toBeVisible();
+    await expect.element(changes.getByText('@@ -12,2 +12,3 @@')).toBeVisible();
+    await expect.element(changes.getByText('@@ -40,2 +41,2 @@')).toBeVisible();
+    expect(
+      changes
+        .getByText(/return/)
+        .elements()
+        .map(line => [line.getAttribute('data-kind'), line.textContent]),
+    ).toEqual([
+      ['remove', '41-    return null;'],
+      ['add', '42+    return this.token;'],
+    ]);
+  });
+
   it('shows no changes while its agents have changed nothing', async () => {
     await openItem(3);
 
