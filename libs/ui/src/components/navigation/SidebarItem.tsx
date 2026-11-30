@@ -15,7 +15,7 @@ import {Count} from '../marks/Count';
 type Render = ComponentProps<typeof Button>['render'];
 
 const ROW =
-  'flex h-sidebar-item w-full min-w-0 cursor-default items-center px-8 text-left text-body transition-colors duration-120 outline-none hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent';
+  'flex h-sidebar-item w-full min-w-0 cursor-default items-center px-20 text-left text-body transition-colors duration-120 outline-none hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent';
 
 export interface SidebarItemProps {
   icon: LucideIcon;
@@ -50,7 +50,7 @@ export function SidebarItem({
       className={cn(
         ROW,
         'relative isolate gap-10',
-        nested && 'pl-28',
+        nested && 'pl-40',
         open ? 'text-fg' : 'text-fg-soft',
       )}
     >
@@ -87,7 +87,7 @@ export function SidebarSection({
 }: SidebarSectionProps) {
   return (
     <Collapsible defaultOpen={defaultOpen} className="flex flex-col gap-1">
-      <CollapsibleTrigger className="group flex cursor-default items-center gap-4 px-8 pt-14 pb-4 text-small font-semibold text-faint outline-none hover:text-muted focus-visible:text-fg-soft">
+      <CollapsibleTrigger className="group flex cursor-default items-center gap-4 px-20 pt-14 pb-4 text-small font-semibold text-faint outline-none hover:text-muted focus-visible:text-fg-soft">
         {title}
         <Icon
           icon={ChevronRight}

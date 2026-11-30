@@ -18,7 +18,6 @@ import {
   useInspectFolder,
 } from '../../api/projects';
 import {
-  defaultBaseBranch,
   folderName,
   suggestKey,
   withFolder,
@@ -37,7 +36,6 @@ interface Draft {
   folder: string;
   name: string;
   key: string;
-  baseBranch: string;
   folders: string[];
 }
 
@@ -46,7 +44,6 @@ const EMPTY: Draft = {
   folder: '',
   name: '',
   key: '',
-  baseBranch: '',
   folders: [],
 };
 
@@ -67,7 +64,7 @@ function AddProjectForm({onClose}: {onClose: () => void}) {
   const create = useCreateProject();
   const edit = (change: Partial<Draft>) => setDraft(d => ({...d, ...change}));
 
-  /** Picks the project's folder; an existing repo's name and branch come with it. */
+  /** Picks the project's folder; an existing repo's name comes with it. */
   async function choose(): Promise<void> {
     setError(null);
     try {
@@ -77,12 +74,8 @@ function AddProjectForm({onClose}: {onClose: () => void}) {
         edit({folder, name: draft.name || folderName(folder)});
         return;
       }
-      const {root, branches} = await inspect(folder);
-      edit({
-        folder: root,
-        name: folderName(root),
-        baseBranch: defaultBaseBranch(branches),
-      });
+      const {root} = await inspect(folder);
+      edit({folder: root, name: folderName(root)});
     } catch (e) {
       setError(messageOf(e));
     }
@@ -102,7 +95,6 @@ function AddProjectForm({onClose}: {onClose: () => void}) {
     setError(null);
     const input = {
       folder: draft.folder,
-      baseBranch: draft.baseBranch.trim(),
       name: draft.name,
       ...(draft.key.trim() !== '' && {key: draft.key.trim()}),
       folders: draft.folders,
@@ -131,11 +123,7 @@ function AddProjectForm({onClose}: {onClose: () => void}) {
       title="Add project"
       confirmLabel="Add project"
       onConfirm={confirm}
-      confirmDisabled={
-        draft.folder === '' ||
-        draft.name.trim() === '' ||
-        draft.baseBranch.trim() === ''
-      }
+      confirmDisabled={draft.folder === '' || draft.name.trim() === ''}
       note={draft.name.trim() && `Its tasks are ${key}-1, ${key}-2…`}
     >
       <Segmented
@@ -143,9 +131,7 @@ function AddProjectForm({onClose}: {onClose: () => void}) {
         hideLabel
         options={KINDS}
         value={draft.kind}
-        onValueChange={kind =>
-          setDraft({...EMPTY, kind, baseBranch: kind === 'new' ? 'main' : ''})
-        }
+        onValueChange={kind => setDraft({...EMPTY, kind})}
       />
       <TextField
         label="Folder"
@@ -180,17 +166,6 @@ function AddProjectForm({onClose}: {onClose: () => void}) {
           className="w-120"
         />
       </div>
-      <TextField
-        label="Base branch"
-        mono
-        value={draft.baseBranch}
-        onValueChange={baseBranch => edit({baseBranch})}
-        hint={
-          draft.baseBranch.trim()
-            ? `Each task branches from ${draft.baseBranch.trim()} into its own worktree.`
-            : 'The branch each task branches from.'
-        }
-      />
       <div className="flex flex-col gap-4">
         <span className="text-caption text-faint">Other folders</span>
         {draft.folders.length > 0 && (

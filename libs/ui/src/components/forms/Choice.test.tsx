@@ -5,7 +5,8 @@ import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
 import {Checkbox, RadioOptions} from './Choice';
 
-const ACCENT = '#6b76db';
+// The accent is Mono (design/tukod.figcraft, DS — Theme).
+const ACCENT = '#e6e6e8';
 
 describe('Checkbox', () => {
   it('ticks and unticks from its text, the accent while ticked', async () => {

@@ -12,9 +12,9 @@ type Render = ComponentProps<typeof Button>['render'];
 export type RailActivity = 'working' | 'needs-you';
 
 const SLOT =
-  'relative flex h-rail-slot w-rail shrink-0 cursor-default items-center justify-center outline-none';
+  'relative flex h-rail-slot w-full shrink-0 cursor-default items-center justify-center outline-none';
 const BADGE =
-  'flex size-rail-slot items-center justify-center rounded-full group-focus-visible:outline-1 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent';
+  'flex size-rail-badge items-center justify-center rounded-full group-focus-visible:outline-1 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent';
 
 export interface RailProjectProps {
   /** Its key, like `TUK`, on the badge. */
@@ -74,7 +74,7 @@ export function RailProject({
           <span
             data-activity={activity}
             className={cn(
-              'absolute -top-1 -right-1 size-9 rounded-full border-2 border-app',
+              'absolute -right-1 -bottom-1 size-9 rounded-full border-2 border-app',
               activity === 'working'
                 ? 'animate-breathe bg-working'
                 : 'animate-pulse-once bg-needs-you',

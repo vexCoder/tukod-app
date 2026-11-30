@@ -44,6 +44,7 @@ function session(id: string, agent = 'claude-code') {
     agentSessionId: null,
     status: 'idle' as const,
     queued: [],
+    title: null,
     createdAt: at,
     updatedAt: at,
   };

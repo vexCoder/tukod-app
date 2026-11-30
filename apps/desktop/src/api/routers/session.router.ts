@@ -43,6 +43,15 @@ export const sessionRouter = router({
     .mutation(({ctx, input: {sessionId, text, ...options}}) =>
       ctx.sessionService.send(sessionId, text, options),
     ),
+  /**
+   * Deletes one of the project's chats with its messages, stopping its turn
+   * first. What it changed in the repo stays.
+   */
+  removeSession: procedure
+    .input(bySession)
+    .mutation(({ctx, input}) =>
+      ctx.sessionService.removeProjectSession(input.sessionId),
+    ),
   /** Stops the agent's turn, and drops what was queued after it. */
   stopSession: procedure
     .input(bySession)

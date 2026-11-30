@@ -49,4 +49,15 @@ describe('DocumentLayout', () => {
     expect(box(banner).width).toBe(1000);
     expect(box(head).top - box(banner).bottom).toBe(28);
   });
+
+  it('drops its sides to 24 below 720 wide, so nothing scrolls sideways', async () => {
+    await render(
+      <Area width={600}>
+        <DocumentLayout head={<h1>Google auth</h1>} />
+      </Area>,
+    );
+
+    const head = byText('Google auth');
+    expect(padding(head.parentElement!)).toEqual([28, 24, 40, 24]);
+  });
 });

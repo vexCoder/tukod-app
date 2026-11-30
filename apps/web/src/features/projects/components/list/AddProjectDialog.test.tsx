@@ -35,17 +35,13 @@ describe('AddProjectDialog', () => {
     await expect.element(dialog()).toBeVisible();
   });
 
-  it('can’t add a project until it has a folder, a name and a base branch', async () => {
+  it('can’t add a project until it has a folder and a name', async () => {
     await openDialog();
 
     await expect.element(addButton()).toBeDisabled();
     await field('Folder').fill('W:\\work\\linkhq');
     await expect.element(addButton()).toBeDisabled();
     await field('Name').fill('linkhq');
-    await expect.element(addButton()).toBeDisabled();
-    await field('Base branch').fill('  ');
-    await expect.element(addButton()).toBeDisabled();
-    await field('Base branch').fill('dev');
     await expect.element(addButton()).toBeEnabled();
     await field('Name').fill(' ');
     await expect.element(addButton()).toBeDisabled();
@@ -66,23 +62,17 @@ describe('AddProjectDialog', () => {
       .toBeVisible();
   });
 
-  it('says what the base branch is for, and where each task branches from once given', async () => {
+  it('asks for no base branch: the agent picks where each task starts', async () => {
     await openDialog();
 
-    await expect
-      .element(dialog().getByText('The branch each task branches from.'))
-      .toBeVisible();
-    await field('Base branch').fill(' release ');
-    await expect
-      .element(
-        dialog().getByText(
-          'Each task branches from release into its own worktree.',
-        ),
-      )
-      .toBeVisible();
+    await expect.element(field('Name')).toBeVisible();
+    await expect.element(field('Base branch')).not.toBeInTheDocument();
+    await dialog().getByRole('radio', {name: 'New project'}).click();
+    await expect.element(field('Name')).toBeVisible();
+    await expect.element(field('Base branch')).not.toBeInTheDocument();
   });
 
-  it('takes the repo’s root for a folder inside it, its name, and main when it has no dev', async () => {
+  it('takes the repo’s root for a folder inside it, and its name', async () => {
     const {backend} = await openDialog(b =>
       b.addRepo('W:\\work\\linkhq', ['feature', 'main']),
     );
@@ -92,7 +82,6 @@ describe('AddProjectDialog', () => {
 
     await expect.element(field('Folder')).toHaveValue('W:\\work\\linkhq');
     await expect.element(field('Name')).toHaveValue('linkhq');
-    await expect.element(field('Base branch')).toHaveValue('main');
     expect(callsTo(backend, 'projects.inspectFolder')).toEqual([
       {folder: 'W:\\work\\linkhq\\src\\api'},
     ]);
@@ -111,12 +100,11 @@ describe('AddProjectDialog', () => {
     expect(callsTo(backend, 'projects.inspectFolder')).toEqual([]);
   });
 
-  it('starts a new project on main, keeping a name already typed when its folder is chosen', async () => {
+  it('starts a new project, keeping a name already typed when its folder is chosen', async () => {
     const {backend} = await openDialog();
     backend.picks.push('W:\\work\\pixel-tool');
 
     await dialog().getByRole('radio', {name: 'New project'}).click();
-    await expect.element(field('Base branch')).toHaveValue('main');
     await expect
       .element(field('Folder'))
       .toHaveAttribute('placeholder', 'A folder that isn’t a repo yet');
@@ -138,7 +126,7 @@ describe('AddProjectDialog', () => {
     await expect.element(field('Name')).toHaveValue('');
     await dialog().getByRole('radio', {name: 'Existing repo'}).click();
 
-    await expect.element(field('Base branch')).toHaveValue('');
+    await expect.element(field('Name')).toHaveValue('');
     await expect
       .element(field('Folder'))
       .toHaveAttribute('placeholder', 'A folder in a git repo');
@@ -182,7 +170,7 @@ describe('AddProjectDialog', () => {
     );
     backend.picks.push('W:\\work\\linkhq');
     await dialog().getByRole('button', {name: 'Choose…'}).click();
-    await expect.element(field('Base branch')).toHaveValue('dev');
+    await expect.element(field('Name')).toHaveValue('linkhq');
     await field('Key').fill(' lhq ');
 
     await addButton().click();
@@ -192,7 +180,6 @@ describe('AddProjectDialog', () => {
     expect(callsTo(backend, 'projects.addProject')).toEqual([
       {
         folder: 'W:\\work\\linkhq',
-        baseBranch: 'dev',
         name: 'linkhq',
         key: 'LHQ',
         folders: [],
@@ -208,7 +195,6 @@ describe('AddProjectDialog', () => {
     await dialog().getByRole('radio', {name: 'New project'}).click();
     await field('Folder').fill('W:\\work\\pixel-tool');
     await field('Name').fill('pixel-tool');
-    await field('Base branch').fill(' dev ');
 
     await addButton().click();
 
@@ -216,7 +202,6 @@ describe('AddProjectDialog', () => {
     expect(callsTo(backend, 'projects.createProject')).toEqual([
       {
         folder: 'W:\\work\\pixel-tool',
-        baseBranch: 'dev',
         name: 'pixel-tool',
         folders: [],
       },

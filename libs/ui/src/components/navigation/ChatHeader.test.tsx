@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
+import {Trash2} from 'lucide-react';
 import {type ChatChoice, ChatHeader} from './ChatHeader';
 
 describe('ChatHeader', () => {
@@ -56,5 +57,51 @@ describe('ChatHeader', () => {
     expect(context.element().nextElementSibling).toBe(
       page.getByRole('button', {name: 'New chat'}).element(),
     );
+  });
+
+  it('opens the shown chat’s menu from its …, before New chat', async () => {
+    const onDelete = vi.fn<() => void>();
+    await render(
+      <ChatHeader
+        chats={[{id: 'c1', title: 'Plan the deploy'}]}
+        chatId="c1"
+        onChatChange={() => {}}
+        onNewChat={() => {}}
+        actions={[
+          {
+            label: 'Delete chat…',
+            icon: Trash2,
+            danger: true,
+            onSelect: onDelete,
+          },
+        ]}
+      />,
+    );
+    const more = page.getByRole('button', {name: 'Chat actions'});
+    const add = page.getByRole('button', {name: 'New chat'});
+
+    expect(more.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      add.element().getBoundingClientRect().left,
+    );
+    await more.click();
+    await page.getByRole('menuitem', {name: 'Delete chat…'}).click();
+
+    expect(onDelete).toHaveBeenCalledOnce();
+  });
+
+  it('mutes the name of a chat nothing has been sent in yet', async () => {
+    await render(
+      <ChatHeader
+        chats={[{id: 'c1', title: 'New chat', untitled: true}]}
+        chatId="c1"
+        onChatChange={() => {}}
+        onNewChat={() => {}}
+      />,
+    );
+
+    expect(
+      getComputedStyle(page.getByText('New chat', {exact: true}).element())
+        .color,
+    ).toBe('rgb(138, 139, 145)');
   });
 });

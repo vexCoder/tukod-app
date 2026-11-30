@@ -27,14 +27,18 @@ type Story = StoryObj<typeof meta>;
 export const Stack: Story = {
   render: () => (
     <OverviewSection title="Stack" count={5} onAdd={() => {}}>
-      <OverviewItem icon={Code} label="TypeScript" note="strict, ESM" />
-      <OverviewItem icon={Package} label="pnpm" note="workspaces" />
-      <OverviewItem icon={FlaskConical} label="Vitest" note="through vp test" />
-      <OverviewItem icon={AppWindow} label="Electron" note="React 19" />
+      <OverviewItem icon={Code} label="TypeScript" value="strict, ESM" />
+      <OverviewItem icon={Package} label="pnpm" value="workspaces" />
+      <OverviewItem
+        icon={FlaskConical}
+        label="Vitest"
+        value="through vp test"
+      />
+      <OverviewItem icon={AppWindow} label="Electron" value="React 19" />
       <OverviewItem
         icon={Database}
         label="SQLite"
-        note="one migration until the first release"
+        value="one migration until the first release"
       />
     </OverviewSection>
   ),
@@ -60,13 +64,13 @@ export const Rules: Story = {
       <OverviewItem
         icon={ScrollText}
         label="Commit messages are one line"
-        description="Format <type>: <summary>, in the present tense, with no body or trailers."
+        value="Format <type>: <summary>, in the present tense, with no body or trailers."
       />
       <OverviewItem
         icon={ScrollText}
         label="Never call Xero"
         tags={['api']}
-        description="It is production: there is no sandbox, and a call there moves real money."
+        value="It is production: there is no sandbox, and a call there moves real money."
         onAsk={() => {}}
         onEdit={() => {}}
         onRemove={() => {}}
@@ -81,14 +85,12 @@ export const Commands: Story = {
       <OverviewItem
         icon={Terminal}
         label="pnpm build"
-        mono
-        note="builds every package"
+        value="builds every package"
       />
       <OverviewItem
         icon={Terminal}
         label="pnpm test"
-        mono
-        note="runs the unit and integration tests"
+        value="runs the unit and integration tests"
       />
     </OverviewSection>
   ),

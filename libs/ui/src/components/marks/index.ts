@@ -17,3 +17,4 @@ export {
 export {Tag, type TagProps} from './Tag';
 export {type TagChoice, TagPicker, type TagPickerProps} from './TagPicker';
 export {WhereTag, type WhereTagProps} from './WhereTag';
+export {FactTag, type FactTagProps} from './FactTag';

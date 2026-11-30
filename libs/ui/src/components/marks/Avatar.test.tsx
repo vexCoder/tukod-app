@@ -31,7 +31,8 @@ describe('Avatar', () => {
     );
 
     const you = styleOf(page.getByRole('img', {name: 'You'}).element());
-    expect(you.backgroundColor).toBe(rgb(HUE.indigo));
+    // Yours is the accent, Mono (design/tukod.figcraft, DS — Theme).
+    expect(you.backgroundColor).toBe(rgb('#e6e6e8'));
     expect([you.width, you.height, you.borderRadius]).toEqual([
       '26px',
       '26px',

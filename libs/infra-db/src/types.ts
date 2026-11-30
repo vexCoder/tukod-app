@@ -617,6 +617,11 @@ export interface SessionRepository {
   listSessionsByWorkItem(workItemId: string): Promise<SessionRecord[]>;
   /** `false` if there is no such session. */
   updateSession(id: string, changes: SessionChanges): Promise<boolean>;
+  /**
+   * Deletes the session and its log; questions it asked stay, no longer
+   * tied to it. `false` if there is no such session.
+   */
+  deleteSession(id: string): Promise<boolean>;
 }
 
 /** One entry in a session's log. It never changes once saved. */
@@ -646,6 +651,11 @@ export interface SessionEventRepository {
    * log, read without the rest of it. `null` if it has none.
    */
   getLatestEvent(
+    sessionId: string,
+    types: readonly string[],
+  ): Promise<SessionEventRecord | null>;
+  /** The session's first event of one of these types, by its place in the log. */
+  getFirstEvent(
     sessionId: string,
     types: readonly string[],
   ): Promise<SessionEventRecord | null>;

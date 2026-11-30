@@ -34,16 +34,35 @@ export class Git {
   }
 
   /**
-   * Makes `folder` a new repo on `branch`, creating the folder if it's missing.
-   * The branch only shows in `listBranches()` after the first commit. Returns the
+   * The branch the repo is on, even before its first commit; null when it is
+   * on no branch.
+   */
+  async currentBranch(repo: string): Promise<string | null> {
+    try {
+      const out = await gitIn(
+        repo,
+        'symbolic-ref',
+        '--quiet',
+        '--short',
+        'HEAD',
+      );
+      return out.trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Makes `folder` a new repo, creating the folder if it's missing: on
+   * `branch`, or on git's own default (init.defaultBranch) without one. The
+   * branch only shows in `listBranches()` after the first commit. Returns the
    * repo's top folder.
    */
-  async createRepo(folder: string, branch: string): Promise<string> {
+  async createRepo(folder: string, branch?: string): Promise<string> {
     await execFileAsync('git', [
       'init',
       '--quiet',
-      '--initial-branch',
-      branch,
+      ...(branch === undefined ? [] : ['--initial-branch', branch]),
       resolve(folder),
     ]);
     return resolve(folder);

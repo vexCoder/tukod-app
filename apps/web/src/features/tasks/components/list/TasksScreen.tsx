@@ -8,7 +8,6 @@ import {
   SlideIn,
   SlideList,
   Status,
-  WindowCell,
 } from '@tukod/ui';
 import {ListChecks, Plus} from 'lucide-react';
 import {useState} from 'react';
@@ -39,16 +38,8 @@ export function TasksScreen({projectId}: {projectId: string}) {
 
   return (
     <>
-      <ScreenBar
-        cells={
-          <WindowCell
-            icon={Plus}
-            label="New task"
-            tone="accent"
-            onClick={() => openNewTask(projectId)}
-          />
-        }
-      >
+      {/* New task is the sidebar head's + and the empty state's: no + here. */}
+      <ScreenBar>
         <PageTitle title="Tasks" count={shown.length}>
           {!none && (
             <>

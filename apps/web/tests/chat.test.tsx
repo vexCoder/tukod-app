@@ -28,14 +28,14 @@ describe('the chat dock', () => {
     const {backend, projectId} = await openDock();
 
     await expect
-      .element(dock().getByRole('button', {name: /Chat 1/}))
+      .element(dock().getByRole('button', {name: 'Chat: New chat'}))
       .toBeVisible();
     expect(backend.sessions).toMatchObject([{projectId, workItemId: null}]);
     await page.getByRole('button', {name: 'Chat'}).click();
     await expect.element(dock()).not.toBeInTheDocument();
   });
 
-  it('sends what you type with where you are, and shows the agent’s answer and how the turn ended', async () => {
+  it('sends what you type with where you are, unseen, and shows the agent’s answer', async () => {
     const {backend} = await openDock((b, projectId) => {
       b.sessions.push({
         id: 'chat-1',
@@ -73,14 +73,15 @@ describe('the chat dock', () => {
     await expect
       .element(log().getByText('How does the board pick a session?'))
       .toBeVisible();
-    await expect.element(log().getByText('on Tasks')).toBeVisible();
     await expect.element(log().getByText('board.service.ts')).toBeVisible();
     await expect
       .element(
         log().getByText('Each column says which session its agent works in.'),
       )
       .toBeVisible();
-    await expect.element(log().getByText('Done')).toBeVisible();
+    // Neither the page nor a plain end of the turn shows.
+    expect(log().getByText('Tasks').elements()).toEqual([]);
+    expect(log().getByText('Done', {exact: true}).elements()).toEqual([]);
     await expect.element(composer()).toHaveValue('');
     expect(
       backend.calls.find(c => c.path === 'sessions.sendMessage')?.input,
@@ -92,18 +93,18 @@ describe('the chat dock', () => {
     });
   });
 
-  it('sends without saying where you are once you drop the where-tag', async () => {
-    const {backend} = await openDock();
+  it('names the chat by its first message, in the dock and its list', async () => {
+    await openDock();
 
-    await dock().getByRole('button', {name: "Don't say where you are"}).click();
-    await composer().fill('Hello');
+    await composer().fill('Plan the k8s deploy\nfor LinkHQ');
     await userEvent.keyboard('{Enter}');
 
-    await expect.element(log().getByText('Hello')).toBeVisible();
-    const sent = backend.calls.find(
-      c => c.path === 'sessions.sendMessage',
-    )?.input;
-    expect(sent).not.toHaveProperty('view');
+    await expect
+      .element(dock().getByRole('button', {name: 'Chat: Plan the k8s deploy'}))
+      .toBeVisible();
+    await expect
+      .element(dock().getByRole('log', {name: 'Plan the k8s deploy'}))
+      .toBeVisible();
   });
 
   it('streams the agent’s words as they come, then keeps the whole message', async () => {
@@ -208,14 +209,12 @@ describe('the chat dock', () => {
 
     await dock().getByRole('button', {name: 'New chat'}).click();
     await expect
-      .element(dock().getByRole('log', {name: 'Chat 2'}))
+      .element(dock().getByRole('log', {name: 'New chat'}))
       .toBeVisible();
     expect(log().getByText('In the first').elements()).toHaveLength(0);
 
-    await dock()
-      .getByRole('button', {name: /Chat 2/})
-      .click();
-    await page.getByRole('menuitemradio', {name: /Chat 1/}).click();
+    await dock().getByRole('button', {name: 'Chat: New chat'}).click();
+    await page.getByRole('menuitemradio', {name: /In the first/}).click();
     await expect.element(log().getByText('In the first')).toBeVisible();
     expect(backend.sessions.map(s => s.id)).toEqual([
       first!.id,
@@ -240,7 +239,7 @@ describe('the chat dock', () => {
     const chip = dock().getByRole('button', {name: 'Context, 2% used'});
     await chip.click();
     const breakdown = page.getByRole('region', {
-      name: 'Context of Chat 1',
+      name: 'Context of New chat',
     });
     await breakdown.getByRole('button', {name: 'Read context'}).click();
 

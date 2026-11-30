@@ -12,23 +12,39 @@ import {
   Square,
   SquareCheck,
 } from 'lucide-react';
-import type {ReactNode} from 'react';
+import {createContext, type ReactNode, useContext} from 'react';
 import ShinyText from '../../bits/ShinyText';
 import {cn} from '../../utils/cn';
 import {TextAction} from '../actions/TextAction';
 import {Icon} from '../base/Icon';
 
-/** Events between messages, stacked on a thin rail through their icons. */
+/** Whether an event sits in a run of them, so it joins the next with the rail. */
+const InActivity = createContext(false);
+
+/**
+ * Events between messages, stacked 4 apart and joined by a thin rail: from
+ * the first icon's centre to the last's. A lone event has none.
+ */
 export function Activity({children}: {children: ReactNode}) {
   return (
-    <div className="relative flex flex-col gap-4">
-      <span
-        aria-hidden
-        className="absolute top-0 bottom-0 left-13 w-1 bg-guide"
-      />
-      {children}
-    </div>
+    <InActivity.Provider value>
+      <div className="flex flex-col gap-4">{children}</div>
+    </InActivity.Provider>
   );
+}
+
+/**
+ * The rail from an event's icon down to the next one's: its own height on
+ * from its icon's centre (11), and the gap. Not after the last.
+ */
+function RailDown() {
+  return useContext(InActivity) ? (
+    <span
+      aria-hidden
+      data-rail
+      className="absolute top-11 left-13 h-[calc(100%+4px)] w-1 bg-guide group-last/event:hidden"
+    />
+  ) : null;
 }
 
 export interface ChatEventProps {
@@ -70,7 +86,8 @@ export function ChatEvent({
   );
   if (detail === undefined) {
     return (
-      <div className={cn(LINE, className)}>
+      <div className={cn('group/event relative', LINE, className)}>
+        <RailDown />
         {mark}
         <span className="flex min-w-0 flex-1 items-center gap-6 text-small">
           {children}
@@ -80,7 +97,11 @@ export function ChatEvent({
     );
   }
   return (
-    <Collapsible defaultOpen={defaultOpen} className={className}>
+    <Collapsible
+      defaultOpen={defaultOpen}
+      className={cn('group/event relative', className)}
+    >
+      <RailDown />
       <div className={LINE}>
         {mark}
         <CollapsibleTrigger className="group flex min-w-0 flex-1 cursor-default items-center gap-6 text-left text-small outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent">

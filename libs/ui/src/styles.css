@@ -70,9 +70,9 @@
   --color-fg-soft: var(--color-gray-15); /* body text */
   --color-muted: var(--color-gray-14); /* icons, quieter text */
   --color-faint: var(--color-gray-13); /* hints, labels, meta */
-  --color-on-accent: var(--color-white);
+  --color-on-accent: var(--color-gray-1); /* on the light accent */
   /* Accent and status: */
-  --color-accent: var(--color-hue-indigo); /* primary actions, focus */
+  --color-accent: var(--color-gray-16); /* Mono: primary actions, focus */
   --color-working: var(--color-hue-amber); /* an agent is working */
   --color-needs-you: var(--color-hue-orange); /* waiting on you */
   --color-failed: var(--color-hue-red); /* failed or refused */
@@ -109,14 +109,17 @@
   --spacing-rail: 60px;
   --spacing-sidebar: 228px;
   --spacing-dock: 360px;
-  --spacing-bar: 36px;
+  --spacing-dock-min: 320px;
+  --spacing-dock-max: 640px;
+  --spacing-bar: 48px;
   --spacing-chat-header: 46px;
   --spacing-band: 34px;
   --spacing-row: 38px;
   --spacing-control: 28px;
   --spacing-control-sm: 24px;
   --spacing-avatar: 26px;
-  --spacing-rail-slot: 36px;
+  --spacing-rail-slot: 48px;
+  --spacing-rail-badge: 32px;
   --spacing-sidebar-item: 28px;
   --spacing-window-cell: 46px;
   --spacing-dialog: 540px;
@@ -221,4 +224,41 @@
   syntax: '<angle>';
   inherits: true;
   initial-value: 0deg;
+}
+
+/* Scrollbars (design/tukod.figcraft, DS — Scrollbars): a 10px gutter with no
+   track or arrows, a 6px square thumb 2px in from each side, shown only while
+   the pointer is over the area. */
+@layer base {
+  * {
+    scrollbar-color: auto;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+    background: transparent;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+  ::-webkit-scrollbar-thumb {
+    min-height: 32px;
+    min-width: 32px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    background-color: transparent;
+  }
+  *:hover::-webkit-scrollbar-thumb {
+    background-color: var(--color-strong);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-gray-11);
+  }
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--color-gray-12);
+  }
 }

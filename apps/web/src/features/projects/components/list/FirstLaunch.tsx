@@ -36,8 +36,9 @@ export function FirstLaunch() {
       <CenteredLayout
         labelledBy="welcome"
         backdrop={
-          // React Bits’ Faulty Terminal, monotone grey, only on first launch.
-          <FaultyTerminal tone="text-muted" brightness={0.5} />
+          // React Bits’ Faulty Terminal, one grey and faint, only on first
+          // launch: the eye goes to the middle.
+          <FaultyTerminal tone="text-muted" brightness={0.3} />
         }
       >
         <Icon icon={FolderGit2} size={28} className="text-faint" />

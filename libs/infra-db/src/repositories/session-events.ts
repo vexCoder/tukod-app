@@ -65,4 +65,24 @@ export class DrizzleSessionEventRepository implements SessionEventRepository {
       .limit(1);
     return latest ?? null;
   }
+
+  async getFirstEvent(
+    sessionId: string,
+    types: readonly string[],
+  ): Promise<SessionEventRecord | null> {
+    if (types.length === 0) return null;
+    const {sessionEvents} = this.ctx.tables;
+    const [first] = await this.ctx.db
+      .select()
+      .from(sessionEvents)
+      .where(
+        and(
+          eq(sessionEvents.sessionId, sessionId),
+          inArray(sessionEvents.type, [...types]),
+        ),
+      )
+      .orderBy(asc(sessionEvents.seq))
+      .limit(1);
+    return first ?? null;
+  }
 }

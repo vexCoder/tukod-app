@@ -109,7 +109,11 @@ export function useTaskActions(
         title={`Remove ${task.key}?`}
         aside={
           cancelled ? undefined : (
-            <TextAction kind="underline" onClick={() => ask('cancel')}>
+            <TextAction
+              kind="link"
+              icon={CircleX}
+              onClick={() => ask('cancel')}
+            >
               Cancel it instead
             </TextAction>
           )

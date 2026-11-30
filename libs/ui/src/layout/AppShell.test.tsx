@@ -3,6 +3,7 @@ import {useState} from 'react';
 import {describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
+import {box} from '../test-layout';
 import {styleOf} from '../test-utils';
 import {AppShell} from './AppShell';
 import {Rail} from './Rail';
@@ -21,7 +22,7 @@ describe('AppShell', () => {
           </Rail>
         }
         sidebar={
-          <Sidebar title="tukod" branch="dev">
+          <Sidebar title="tukod">
             <SidebarItem icon={NotebookText} label="Overview" />
           </Sidebar>
         }
@@ -37,7 +38,7 @@ describe('AppShell', () => {
       .toBeVisible();
     await expect
       .element(page.getByRole('navigation', {name: 'tukod pages'}))
-      .toHaveTextContent('tukoddevOverview');
+      .toHaveTextContent('tukodOverview');
     await expect.element(page.getByRole('main')).toHaveTextContent('The page');
     const chat = page.getByRole('complementary', {name: 'Chat'});
     await expect.element(chat).toHaveTextContent('The chat');
@@ -90,4 +91,74 @@ describe('AppShell', () => {
       .element(page.getByRole('complementary'))
       .not.toBeInTheDocument();
   });
+
+  it('resizes the chat from its left edge, between 320 and 640, back to 360 on a double-click', async () => {
+    await page.viewport(1400, 800);
+    await render(<Resizing />);
+    const chat = page.getByRole('complementary', {name: 'Chat'});
+    const edge = page.getByRole('separator', {name: 'Chat width'});
+    await expect.poll(() => box(chat.element()).width).toBe(360);
+
+    dragEdge(edge.element(), -100);
+    await expect.poll(() => box(chat.element()).width).toBe(460);
+    dragEdge(edge.element(), -1000);
+    await expect.poll(() => box(chat.element()).width).toBe(640);
+    dragEdge(edge.element(), 1000);
+    await expect.poll(() => box(chat.element()).width).toBe(320);
+    await edge.dblClick();
+
+    await expect.poll(() => box(chat.element()).width).toBe(360);
+    await expect.element(edge).toHaveAttribute('aria-valuenow', '360');
+  });
+
+  it('keeps the page at least 480 wide, however far the chat is dragged', async () => {
+    await page.viewport(1000, 800);
+    await render(<Resizing />);
+    const edge = page.getByRole('separator', {name: 'Chat width'});
+    await expect.element(edge).toBeVisible();
+
+    dragEdge(edge.element(), -600);
+
+    await expect
+      .poll(() => box(page.getByRole('main').element()).width)
+      .toBe(480);
+  });
 });
+
+/** The shell keeping the chat's width as its edge sets it. */
+function Resizing() {
+  const [width, setWidth] = useState(360);
+  return (
+    <AppShell
+      rail={<nav aria-label="Projects" />}
+      bar={<WindowBar cells={null} />}
+      chat={<p>The chat</p>}
+      chatWidth={width}
+      onChatWidthChange={setWidth}
+    >
+      <p>The page</p>
+    </AppShell>
+  );
+}
+
+/** Drags the edge `by` pixels sideways with the left button, as a mouse would. */
+function dragEdge(edge: Element, by: number): void {
+  const at = edge.getBoundingClientRect();
+  const x = at.left + at.width / 2;
+  const y = at.top + 100;
+  const fire = (type: string, clientX: number) =>
+    edge.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        button: 0,
+        buttons: type === 'pointerup' ? 0 : 1,
+        pointerId: 1,
+        clientX,
+        clientY: y,
+      }),
+    );
+  fire('pointerdown', x);
+  fire('pointermove', x + by / 2);
+  fire('pointermove', x + by);
+  fire('pointerup', x + by);
+}

@@ -7,7 +7,6 @@ import {
   ListLayout,
   ListRow,
   PageTitle,
-  RowMeta,
   SPRING,
   TextAction,
   TextField,
@@ -18,7 +17,6 @@ import {
   FolderGit2,
   FolderOpen,
   FolderPlus,
-  GitBranch,
   GripVertical,
   Plus,
   X,
@@ -109,14 +107,8 @@ function Folders({project}: {project: Project}) {
             mono
             line={
               <span className="truncate text-small text-faint">
-                Claude Code starts here; each task gets a worktree from{' '}
-                {project.baseBranch}
+                Claude Code starts here; each task gets a worktree of it
               </span>
-            }
-            meta={
-              <RowMeta icon={GitBranch} mono>
-                {project.baseBranch}
-              </RowMeta>
             }
           />
         </ListGroup>

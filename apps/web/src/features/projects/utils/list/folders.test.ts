@@ -1,6 +1,5 @@
 import {describe, expect, it} from 'vite-plus/test';
 import {
-  defaultBaseBranch,
   folderName,
   movedFolder,
   suggestKey,
@@ -12,15 +11,6 @@ describe('folderName', () => {
   it("is a path's last part, with either slash and a trailing one", () => {
     expect(folderName('W:\\Projects\\ts\\linkhq')).toBe('linkhq');
     expect(folderName('/home/ivan/pixel-tool/')).toBe('pixel-tool');
-  });
-});
-
-describe('defaultBaseBranch', () => {
-  it('picks dev, then main, then the first', () => {
-    expect(defaultBaseBranch(['main', 'dev'])).toBe('dev');
-    expect(defaultBaseBranch(['feature', 'main'])).toBe('main');
-    expect(defaultBaseBranch(['trunk', 'next'])).toBe('trunk');
-    expect(defaultBaseBranch([])).toBe('');
   });
 });
 

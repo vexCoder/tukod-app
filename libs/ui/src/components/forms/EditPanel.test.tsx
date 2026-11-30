@@ -6,7 +6,8 @@ import {rgb, styleOf} from '../../test-utils';
 import {TagPicker} from '../marks/TagPicker';
 import {EditPanel, TitleInput} from './EditPanel';
 
-const ACCENT = '#6b76db';
+// The accent is Mono (design/tukod.figcraft, DS — Theme).
+const ACCENT = '#e6e6e8';
 const EDGE = '#1e1f23';
 const FAILED = '#e5534b';
 

@@ -24,9 +24,10 @@ export function DocumentLayout({
   children,
 }: DocumentLayoutProps) {
   return (
-    <div className="flex flex-col">
+    <div className="@container flex flex-col">
       {banner}
-      <div className="flex flex-col gap-32 px-48 pt-28 pb-40">
+      {/* Below 720 wide its sides drop to 24, so nothing scrolls sideways. */}
+      <div className="flex min-w-0 flex-col gap-32 px-24 pt-28 pb-40 @min-[720px]:px-48">
         <NoticeLines notice={notice} />
         {head}
         {children}

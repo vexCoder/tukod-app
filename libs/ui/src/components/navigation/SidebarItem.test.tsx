@@ -4,6 +4,7 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
+import {Sidebar} from '../../layout/Sidebar';
 import {SidebarItem, SidebarSection, SidebarTask} from './SidebarItem';
 
 const HOVER = '#ffffff0f';
@@ -35,6 +36,45 @@ describe('SidebarItem', () => {
         .element()
         .querySelector('[data-open-fill]'),
     ).toBeNull();
+  });
+
+  it('runs edge to edge, its icon and count 20 in, a task’s page 40 in', async () => {
+    await render(
+      <div style={{display: 'flex', height: 600}}>
+        <Sidebar title="tukod">
+          <SidebarItem icon={MessageSquare} label="Chats" count={3} open />
+          <SidebarSection title="Project">
+            <SidebarItem icon={NotebookText} label="Overview" />
+          </SidebarSection>
+          <SidebarTask taskKey="TUK-1" title="Sign out" defaultOpen>
+            <SidebarItem nested icon={SquareKanban} label="Board" />
+          </SidebarTask>
+        </Sidebar>
+      </div>,
+    );
+
+    const edge = page
+      .getByRole('navigation', {name: 'tukod pages'})
+      .element()
+      .getBoundingClientRect();
+    const chats = page.getByRole('button', {name: 'Chats, 3'}).element();
+    const row = chats.getBoundingClientRect();
+    // From the sidebar's left edge to its 1px divider.
+    expect([row.left, row.right]).toEqual([edge.left, edge.right - 1]);
+    expect(row.height).toBe(28);
+    const icon = chats.querySelector('svg')!.getBoundingClientRect();
+    expect(icon.left - edge.left).toBe(20);
+    const count = page.getByText('3', {exact: true}).element();
+    expect(edge.right - 1 - count.getBoundingClientRect().right).toBe(20);
+    const project = page.getByRole('button', {name: 'Project'}).element();
+    expect(project.getBoundingClientRect().left).toBe(edge.left);
+    expect(styleOf(project).paddingLeft).toBe('20px');
+    const board = page
+      .getByRole('button', {name: 'Board'})
+      .element()
+      .querySelector('svg')!
+      .getBoundingClientRect();
+    expect(board.left - edge.left).toBe(40);
   });
 
   it('slides its open fill to the item opened next', async () => {

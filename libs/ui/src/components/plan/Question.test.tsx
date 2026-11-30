@@ -10,7 +10,8 @@ import {
   type QuestionAnswer,
 } from './Question';
 
-const ACCENT = '#6b76db';
+// The accent is Mono (design/tukod.figcraft, DS — Theme).
+const ACCENT = '#e6e6e8';
 const FAILED = '#e5534b';
 
 /** The lowest opacity the element is seen at over the next `ms`, frame by frame. */

@@ -86,7 +86,43 @@ describe('createRepo', () => {
     run(folder, 'commit', '--quiet', '--allow-empty', '-m', 'start');
     expect(await git.listBranches(folder)).toEqual(['dev']);
   });
+
+  it("creates it on git's own default branch when none is given", async () => {
+    const folder = join(dir, 'plain');
+
+    expect(await git.createRepo(folder)).toBe(folder);
+
+    expect(await git.currentBranch(folder)).toBe(defaultBranch());
+  });
 });
+
+describe('currentBranch', () => {
+  it('gives the branch the repo is on, even before its first commit', async () => {
+    const folder = repo('app', ['dev']);
+    run(folder, 'switch', '--quiet', 'dev');
+    const fresh = join(dir, 'fresh');
+    run(dir, 'init', '--quiet', '--initial-branch', 'trunk', fresh);
+
+    expect(await git.currentBranch(folder)).toBe('dev');
+    expect(await git.currentBranch(fresh)).toBe('trunk');
+  });
+
+  it('gives null when the repo is on no branch', async () => {
+    const folder = repo('app');
+    run(folder, 'switch', '--quiet', '--detach', 'main');
+
+    expect(await git.currentBranch(folder)).toBeNull();
+  });
+});
+
+/** git's own default branch here: init.defaultBranch, else master. */
+function defaultBranch(): string {
+  try {
+    return out(dir, 'config', '--get', 'init.defaultBranch');
+  } catch {
+    return 'master';
+  }
+}
 
 /** What `git` prints in `folder`, for checking what happened. */
 function out(folder: string, ...args: string[]): string {

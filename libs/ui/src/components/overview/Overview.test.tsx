@@ -22,14 +22,14 @@ function lowestOpacity(find: () => Element, ms = 400): Promise<number> {
 }
 
 describe('OverviewSection and OverviewItem', () => {
-  it('head a section with its count and +, its items with their hints and tags', async () => {
+  it('head a section with its count and +, its items with what they say and their tags', async () => {
     const onAdd = vi.fn<() => void>();
     await render(
       <OverviewSection title="Rules" count={1} onAdd={onAdd}>
         <OverviewItem
           icon={ScrollText}
-          label="Never call Xero"
-          description="It is production: there is no sandbox."
+          label="No Xero calls"
+          value="It is production: there is no sandbox."
           tags={['api']}
         />
       </OverviewSection>,
@@ -47,34 +47,57 @@ describe('OverviewSection and OverviewItem', () => {
     expect(onAdd).toHaveBeenCalledOnce();
   });
 
-  it('shows a command in mono, its actions while hovered', async () => {
+  it('shows its short name, then what it says under it, 21 in and muted, its code as code', async () => {
+    await render(
+      <OverviewItem
+        icon={Terminal}
+        label="Run HQ locally"
+        value="Start redis, then `npx nx serve link-hq-be` (port 3333)."
+      />,
+    );
+
+    const name = page.getByText('Run HQ locally').element();
+    expect(styleOf(name).color).toBe('rgb(230, 230, 232)');
+    const code = page.getByText('npx nx serve link-hq-be').element();
+    expect(code.tagName.toLowerCase()).toBe('code');
+    expect(styleOf(code).fontFamily).toMatch(/Iosevka/);
+    const value = code.parentElement!;
+    expect(value.textContent).toBe(
+      'Start redis, then npx nx serve link-hq-be (port 3333).',
+    );
+    expect(styleOf(value).color).toBe('rgb(138, 139, 145)');
+    expect(styleOf(value).paddingLeft).toBe('21px');
+  });
+
+  it('shows its actions while hovered, at the end of its name’s line, never wrapping', async () => {
     const onAsk = vi.fn<() => void>();
     const onEdit = vi.fn<() => void>();
     const onRemove = vi.fn<() => void>();
     await render(
-      <OverviewItem
-        icon={Terminal}
-        label="pnpm test"
-        mono
-        note="runs the unit and integration tests"
-        onAsk={onAsk}
-        onEdit={onEdit}
-        onRemove={onRemove}
-      />,
+      <div style={{width: 420}}>
+        <OverviewItem
+          icon={ScrollText}
+          label="Don’t modify shared auth: use the onboarding two-trip connect pattern instead"
+          tags={['xero', 'backend']}
+          onAsk={onAsk}
+          onEdit={onEdit}
+          onRemove={onRemove}
+        />
+      </div>,
     );
     const ask = page.getByRole('button', {name: 'Ask the chat'});
+    const name = page.getByText(/^Don’t modify shared auth/);
 
-    expect(styleOf(page.getByText('pnpm test').element()).fontFamily).toContain(
-      'Iosevka',
-    );
     expect(styleOf(ask.element().parentElement as Element).opacity).toBe('0');
-    await page.getByText('pnpm test').hover();
+    await name.hover();
     await expect
       .poll(() => styleOf(ask.element().parentElement as Element).opacity)
       .toBe('1');
+    // One line, however long the name: the name gives way.
+    expect(ask.element().getBoundingClientRect().height).toBeLessThan(20);
     await ask.click();
-    await page.getByRole('button', {name: 'Edit pnpm test'}).click();
-    await page.getByRole('button', {name: 'Remove pnpm test'}).click();
+    await page.getByRole('button', {name: /^Edit /}).click();
+    await page.getByRole('button', {name: /^Remove /}).click();
 
     expect([onAsk, onEdit, onRemove].map(f => f.mock.calls.length)).toEqual([
       1, 1, 1,
@@ -111,6 +134,34 @@ describe('FileTree', () => {
     await expect
       .element(tree.getByText('the Electron app'))
       .not.toBeInTheDocument();
+  });
+
+  it('fits a narrow page: names and notes give way, tags keep their width, nothing scrolls sideways', async () => {
+    await render(
+      <div style={{width: 360, overflow: 'auto'}} data-testid="page">
+        <FileTree
+          label="Folders"
+          nodes={[
+            {
+              id: 'backends',
+              name: 'backends/',
+              note: 'link-hq-be (main API: hq, capacity, practice, engagements, dashboards, admin)',
+              tags: ['backend'],
+            },
+          ]}
+        />
+      </div>,
+    );
+
+    const area = page.getByTestId('page').element();
+    await expect
+      .element(page.getByText('backend', {exact: true}))
+      .toBeVisible();
+    expect(area.scrollWidth).toBe(area.clientWidth);
+    const tag = page.getByText('backend', {exact: true}).element();
+    expect(tag.getBoundingClientRect().right).toBeLessThanOrEqual(
+      area.getBoundingClientRect().right,
+    );
   });
 
   it('moves through the folders with the arrow keys', async () => {

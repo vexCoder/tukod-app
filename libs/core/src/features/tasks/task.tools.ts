@@ -159,6 +159,12 @@ export function taskTools(
           .string()
           .optional()
           .describe("The saved workflow's name its board is copied from."),
+        from: z
+          .string()
+          .optional()
+          .describe(
+            "The branch its worktree starts from, as the project's rules say. Without one, the project's usual branch.",
+          ),
       }),
       run: async ({workflow, ...input}) => {
         let workflowId: string | undefined;

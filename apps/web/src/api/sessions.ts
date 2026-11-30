@@ -80,6 +80,18 @@ export function withUpdate(
   }
 }
 
+/** What a prompt said, its first line with something on it, trimmed. */
+function firstLine(data: unknown): string | null {
+  const text = (data as {text?: unknown} | null)?.text;
+  if (typeof text !== 'string') return null;
+  return (
+    text
+      .split('\n')
+      .map(line => line.trim())
+      .find(line => line !== '') ?? null
+  );
+}
+
 /**
  * A session's log, what streams in, and what its agent is doing, kept
  * current by its stream. Its status goes into the project's chats too, and
@@ -115,6 +127,23 @@ export function useSessionFeed(
               ? {of: sessionId, feed: withUpdate(old.feed, update)}
               : old,
           );
+          // A chat is named by its first message, once it is sent.
+          if (
+            update.type === 'event' &&
+            update.event.type === 'prompt' &&
+            projectId !== undefined
+          ) {
+            const title = firstLine(update.event.data);
+            queryClient.setQueryData(
+              trpc.sessions.listProjectSessions.queryKey({projectId}),
+              old =>
+                old?.map(chat =>
+                  chat.id === sessionId && chat.title === null && title
+                    ? {...chat, title}
+                    : chat,
+                ),
+            );
+          }
           if (update.type !== 'status') return;
           const before =
             was.current.of === sessionId ? was.current.status : null;

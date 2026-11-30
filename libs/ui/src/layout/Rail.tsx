@@ -12,7 +12,7 @@ export function Rail({children, footer}: RailProps) {
   return (
     <nav
       aria-label="Projects"
-      className="flex w-rail shrink-0 flex-col items-center gap-6 overflow-y-auto border-r border-line py-6"
+      className="flex w-rail shrink-0 flex-col items-center overflow-x-hidden overflow-y-auto border-r border-line pb-4"
     >
       {children}
       <span className="flex-1" />

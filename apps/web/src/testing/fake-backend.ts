@@ -29,7 +29,7 @@ import type {
 import type {ApiImplementation, Emit} from './fake-link';
 
 type TaskRecord = Omit<Task, 'key' | 'status'>;
-type SessionRecord = Omit<Chat, 'status' | 'queued'>;
+type SessionRecord = Omit<Chat, 'status' | 'queued' | 'title'>;
 
 /**
  * The events of a work item's story its failure is read from, as the real
@@ -415,10 +415,19 @@ export class FakeBackend {
         ),
         addProject: call('projects.addProject', input => {
           const {root, branches} = this.inspect(input.folder);
-          if (!branches.includes(input.baseBranch)) {
+          if (
+            input.baseBranch !== undefined &&
+            !branches.includes(input.baseBranch)
+          ) {
             throw new Error(`${root} has no branch "${input.baseBranch}".`);
           }
-          return this.newProject({...input, folder: root});
+          // As the real one: without a word, the branch the repo is on, which
+          // here is its first.
+          return this.newProject({
+            ...input,
+            folder: root,
+            baseBranch: input.baseBranch ?? branches[0] ?? 'main',
+          });
         }),
         createProject: call('projects.createProject', input => {
           if (this.repoOf(input.folder)) {
@@ -426,8 +435,10 @@ export class FakeBackend {
               `${input.folder} is already in a git repo. Add it instead.`,
             );
           }
-          this.addRepo(input.folder, [input.baseBranch]);
-          return this.newProject(input);
+          // On git's own default branch without one, as the real one.
+          const baseBranch = input.baseBranch ?? 'main';
+          this.addRepo(input.folder, [baseBranch]);
+          return this.newProject({...input, baseBranch});
         }),
         listProjects: call('projects.listProjects', () => [...this.projects]),
         getProject: call(
@@ -558,6 +569,22 @@ export class FakeBackend {
           ({projectId}) => this.newChat(projectId),
         ),
         sendMessage: call('sessions.sendMessage', input => this.send(input)),
+        removeSession: call('sessions.removeSession', ({sessionId}) => {
+          // As the real one: only a chat, its turn stopped first, its log gone.
+          const session = this.session(sessionId);
+          if (session.workItemId !== null) {
+            throw new Error(
+              `Session ${sessionId} is a work item's, not one of the project's chats.`,
+            );
+          }
+          this.stop(sessionId);
+          this.sessions.splice(this.sessions.indexOf(session), 1);
+          for (let at = this.events.length - 1; at >= 0; at -= 1) {
+            if (this.events[at]!.sessionId === sessionId) {
+              this.events.splice(at, 1);
+            }
+          }
+        }),
         stopSession: call('sessions.stopSession', ({sessionId}) => {
           this.stop(sessionId);
         }),
@@ -629,13 +656,14 @@ export class FakeBackend {
           const title = input.title.trim();
           if (title === '') throw new Error('A task needs a title.');
           const project = this.project(projectId);
-          // As the real one: the workflow and the base branch are checked
-          // before the task is made, so a refused one leaves nothing.
+          // As the real one: the workflow and the branch it starts from are
+          // checked before the task is made, so a refused one leaves nothing.
           if (input.workflowId !== undefined) this.workflowOf(input.workflowId);
           const repo = this.repoOf(project.path);
-          if (repo && !repo.branches.includes(project.baseBranch)) {
+          const from = input.from?.trim() || project.baseBranch;
+          if (repo && !repo.branches.includes(from)) {
             throw new Error(
-              `There is no branch "${project.baseBranch}" to make the task's worktree from. A new repo has none until its first commit.`,
+              `There is no branch "${from}" to make the task's worktree from. A new repo has none until its first commit.`,
             );
           }
           const number =
@@ -658,9 +686,9 @@ export class FakeBackend {
             ...this.stamps(),
           };
           this.tasks.push(task);
-          const from =
+          const workflow =
             input.workflowId ?? this.workflows.find(w => w.taskId === null)?.id;
-          if (from) this.copyWorkflow(from, task.id);
+          if (workflow) this.copyWorkflow(workflow, task.id);
           return this.stateOf(task);
         }),
         updateTask: call('tasks.updateTask', ({id, ...edit}) => {
@@ -1706,8 +1734,20 @@ export class FakeBackend {
     return this.status.get(sessionId) ?? {status: 'idle' as const, queued: []};
   }
 
+  /** As the real one: named by the first line of its first message. */
   private chatOf(session: SessionRecord): Chat {
-    return {...session, ...this.statusOf(session.id)};
+    const first = this.events.find(
+      e => e.sessionId === session.id && e.type === 'prompt',
+    );
+    const text = (first?.data as {text?: unknown} | undefined)?.text;
+    const title =
+      typeof text === 'string'
+        ? (text
+            .split('\n')
+            .map(line => line.trim())
+            .find(line => line !== '') ?? null)
+        : null;
+    return {...session, ...this.statusOf(session.id), title};
   }
 
   private chatsOf(projectId: string): Chat[] {

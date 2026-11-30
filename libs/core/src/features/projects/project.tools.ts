@@ -51,13 +51,19 @@ export function projectTools(
     defineTool({
       name: 'set_fact',
       description:
-        'Adds a fact about the project, or replaces the one with the same key. The key is lower-case words joined by dots, and its first part is the section: summary, glance.language, command.test, folder.infra-db. A rule every agent must follow is a fact in the rule section, like rule.no-xero: its label is the rule, and its value is why.',
+        'Adds a fact about the project, or replaces the one with the same key. The key is lower-case words joined by dots, and its first part is the section: project.about (what the project is, in a sentence or two, shown under its name), glance.language, command.serve, folder.infra-db, rule.no-xero. A rule every agent must follow is a fact in the rule section. Its label is only a short name, its value says it in full.',
       input: z.object({
         key: z.string(),
         label: z
           .string()
-          .describe('What is shown, like Language or a folder path.'),
-        value: z.string(),
+          .describe(
+            'Its short name, 2 to 5 words, never a sentence: like Language, Run HQ locally or No Xero calls. A folder fact is labelled by its path.',
+          ),
+        value: z
+          .string()
+          .describe(
+            'The fact in full. For a rule, the rule and then why; for a command, what to run and how, with each command in backticks.',
+          ),
         tags: z
           .array(z.string())
           .optional()

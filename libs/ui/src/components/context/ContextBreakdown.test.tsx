@@ -11,7 +11,8 @@ import {ContextBreakdown, DETAIL_ITEMS} from './ContextBreakdown';
 const RAISED = '#0d0d0f'; // bg/raised
 const EDGE = '#1e1f23'; // border/default
 const SUNKEN = '#070708'; // bg/sunken
-const ACCENT = '#6b76db';
+// The accent is Mono (design/tukod.figcraft, DS — Theme).
+const ACCENT = '#e6e6e8';
 const NEEDS_YOU = '#e5734f';
 
 /** Claude Code's report of a 1M window, mapped to tukod's shape. */

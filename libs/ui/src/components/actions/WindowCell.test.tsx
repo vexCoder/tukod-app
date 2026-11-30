@@ -7,10 +7,11 @@ import {rgb, styleOf} from '../../test-utils';
 import {WindowCell, WindowToggle} from './WindowCell';
 
 const FAILED = '#e5534b';
-const ACCENT = '#6b76db';
+// The accent is Mono (design/tukod.figcraft, DS — Theme).
+const ACCENT = '#e6e6e8';
 
 describe('WindowCell', () => {
-  it('is a 46 × 36 button named by what it does', async () => {
+  it('is a 46 × 48 button named by what it does', async () => {
     const onClick = vi.fn<() => void>();
     await render(
       <WindowCell icon={Play} label="Start" tone="accent" onClick={onClick} />,
@@ -21,7 +22,7 @@ describe('WindowCell', () => {
 
     expect(onClick).toHaveBeenCalledOnce();
     const style = styleOf(start.element());
-    expect([style.width, style.height]).toEqual(['46px', '36px']);
+    expect([style.width, style.height]).toEqual(['46px', '48px']);
     expect(style.color).toBe(rgb(ACCENT));
   });
 

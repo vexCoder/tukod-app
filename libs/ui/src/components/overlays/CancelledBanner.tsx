@@ -44,14 +44,14 @@ export function CancelledBanner({
       <Way
         icon={RotateCcw}
         onClick={onRestore}
-        className="font-semibold text-accent hover:opacity-80"
+        className="font-semibold text-accent hover:text-white"
       >
         Restore
       </Way>
       <Way
         icon={Trash2}
         onClick={onRemove}
-        className="text-faint hover:text-muted"
+        className="text-faint hover:text-fg-soft"
       >
         Remove…
       </Way>

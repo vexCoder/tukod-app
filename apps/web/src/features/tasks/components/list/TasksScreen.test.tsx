@@ -70,20 +70,21 @@ describe('TasksScreen', () => {
         .getByRole('button', {name: /^Status/})
         .elements(),
     ).toEqual([]);
-    // The empty state's own, after the window bar's.
+    // Only the empty state's: the window bar has no + of its own.
     const buttons = page.getByRole('button', {name: 'New task'});
-    expect(buttons.elements()).toHaveLength(2);
-    await buttons.last().click();
+    expect(buttons.elements()).toHaveLength(1);
+    await buttons.click();
 
     expect(useDialogs.getState().newTaskFor).toBe(projectId);
   });
 
-  it('opens the New task dialog for its project from the window bar', async () => {
-    const {projectId} = await mountTasks(threeTasks);
+  it('has no New task on its window bar: the sidebar’s + makes one', async () => {
+    await mountTasks(threeTasks);
 
-    await bar().getByRole('button', {name: 'New task'}).click();
-
-    expect(useDialogs.getState().newTaskFor).toBe(projectId);
+    await expect.element(bar().getByText('Tasks')).toBeVisible();
+    await expect
+      .element(bar().getByRole('button', {name: 'New task'}))
+      .not.toBeInTheDocument();
   });
 
   it('groups the tasks by status, newest first, with Cancelled closed', async () => {

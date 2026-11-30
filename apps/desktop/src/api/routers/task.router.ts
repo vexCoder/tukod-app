@@ -41,6 +41,8 @@ export const taskRouter = router({
         scope: z.string().optional(),
         /** The saved workflow its board is copied from. Defaults to the first. */
         workflowId: z.string().optional(),
+        /** The branch its worktree starts from; the project's usual one without. */
+        from: z.string().optional(),
       }),
     )
     .mutation(({ctx, input: {projectId, ...task}}) =>

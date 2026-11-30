@@ -104,7 +104,7 @@ describe('OverviewScreen', () => {
     await page.getByRole('button', {name: 'Edit Never call Xero'}).click();
 
     await expect
-      .element(section('Rules').getByLabelText('Rule'))
+      .element(section('Rules').getByLabelText('Name'))
       .toHaveValue('Never call Xero');
     await expect
       .element(section('Rules').getByText('It is production.'))
@@ -124,7 +124,7 @@ describe('OverviewScreen', () => {
     await page.getByRole('button', {name: 'Add to Commands'}).click();
 
     await expect
-      .element(section('Commands').getByLabelText('Command'))
+      .element(section('Commands').getByLabelText('What to run, and how'))
       .toBeVisible();
     expect(editors()).toHaveLength(1);
     await expect
@@ -138,7 +138,7 @@ describe('OverviewScreen', () => {
     await page.getByRole('button', {name: 'Add to Rules'}).click();
 
     await expect
-      .element(section('Rules').getByLabelText('Rule'))
+      .element(section('Rules').getByLabelText('Name'))
       .toHaveValue('');
     await expect
       .element(section('Rules').getByRole('button', {name: 'Add', exact: true}))

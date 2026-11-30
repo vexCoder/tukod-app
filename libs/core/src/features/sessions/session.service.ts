@@ -20,6 +20,7 @@ import {
   type Watcher,
 } from './live-session';
 import {
+  NotAChatError,
   PermissionRequestNotFoundError,
   SessionNotFoundError,
 } from './session.errors';
@@ -39,6 +40,24 @@ export interface SessionServiceDeps {
 
 /** A session as it is saved, and what it is doing now. */
 export type SessionState = SessionRecord & StatusUpdate;
+
+/**
+ * One of the project's chats: a session, named by the first line of its
+ * first message; `null` until one is sent.
+ */
+export type ChatState = SessionState & {title: string | null};
+
+/** The first line of what was sent, with something on it, trimmed. */
+function titleOf(prompt: SessionEventRecord | null): string | null {
+  const text = (prompt?.data as {text?: unknown} | null)?.text;
+  if (typeof text !== 'string') return null;
+  return (
+    text
+      .split('\n')
+      .map(line => line.trim())
+      .find(line => line !== '') ?? null
+  );
+}
 
 /** Hears a session's new status: what it is doing now. */
 export type StatusListener = (sessionId: string, status: StatusUpdate) => void;
@@ -75,32 +94,61 @@ export class SessionService {
   }
 
   /** The project's latest chat, made the first time one is asked for. */
-  async getProjectSession(projectId: string): Promise<SessionState> {
+  async getProjectSession(projectId: string): Promise<ChatState> {
     const chats = await this.listProjectSessions(projectId);
     return chats.at(-1) ?? this.createProjectSession(projectId);
   }
 
-  /** The project's chats, oldest first. Its work items' sessions aren't among them. */
-  async listProjectSessions(projectId: string): Promise<SessionState[]> {
+  /**
+   * The project's chats, oldest first, each named by its first message. Its
+   * work items' sessions aren't among them.
+   */
+  async listProjectSessions(projectId: string): Promise<ChatState[]> {
     if ((await this.projectRepository.getProject(projectId)) === null) {
       throw new ProjectNotFoundError(projectId);
     }
     const chats = await this.sessionRepository.listSessionsByProject(projectId);
-    return chats.map(session => this.stateOf(session));
+    return Promise.all(
+      chats.map(async session => ({
+        ...this.stateOf(session),
+        title: titleOf(
+          await this.sessionEventRepository.getFirstEvent(session.id, [
+            'prompt',
+          ]),
+        ),
+      })),
+    );
   }
 
-  /** A new chat with the project's agent. */
-  async createProjectSession(projectId: string): Promise<SessionState> {
+  /** A new chat with the project's agent, untitled until its first message. */
+  async createProjectSession(projectId: string): Promise<ChatState> {
     if ((await this.projectRepository.getProject(projectId)) === null) {
       throw new ProjectNotFoundError(projectId);
     }
-    return this.stateOf(
-      await this.sessionRepository.createSession({
-        projectId,
-        workItemId: null,
-        agent: this.agentHost.agentId,
-      }),
-    );
+    return {
+      ...this.stateOf(
+        await this.sessionRepository.createSession({
+          projectId,
+          workItemId: null,
+          agent: this.agentHost.agentId,
+        }),
+      ),
+      title: null,
+    };
+  }
+
+  /**
+   * Deletes one of the project's chats with all its messages, stopping its
+   * turn first. What it changed stays: files, commits, branches, facts and
+   * tags. A work item's sessions can't be deleted this way.
+   */
+  async removeProjectSession(sessionId: string): Promise<void> {
+    const session = await this.sessionRepository.getSession(sessionId);
+    if (session === null) throw new SessionNotFoundError(sessionId);
+    if (session.workItemId !== null) throw new NotAChatError(sessionId);
+    await this.agentHost.findLiveSession(sessionId)?.stop();
+    this.agentHost.forget(sessionId);
+    await this.sessionRepository.deleteSession(sessionId);
   }
 
   /**

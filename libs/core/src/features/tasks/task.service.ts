@@ -78,6 +78,11 @@ export interface NewTaskInput extends TaskInput {
    * saved; with none saved, the task has no board.
    */
   workflowId?: string;
+  /**
+   * The branch its worktree starts from, as the project's rules say; the
+   * project's usual one when left out.
+   */
+  from?: string;
 }
 
 export type TaskEdit = Partial<TaskInput>;
@@ -85,7 +90,7 @@ export type TaskEdit = Partial<TaskInput>;
 /**
  * A project's tasks: each one a dev plan, with its work items on its own
  * board. Each task has its own worktree, made with it: a copy of the
- * project's repo at the tip of its base branch, on no branch, where its work
+ * project's repo at the tip of the branch it starts from, on no branch, where its work
  * items' agents work. Branches, commits and merges are the agents' business;
  * the worktree goes once the task is merged, and its branches stay.
  */
@@ -121,8 +126,9 @@ export class TaskService {
 
   /**
    * Makes the task, its worktree at `<worktreeRoot>/<project key>/<task key>`
-   * from the project's base branch, and its board from the workflow it
-   * picks. If the worktree can't be made, neither is the task.
+   * from the branch it is given (the project's usual one without), and its
+   * board from the workflow it picks. If the worktree can't be made, neither
+   * is the task.
    */
   async createTask(projectId: string, input: NewTaskInput): Promise<TaskState> {
     const title = taskTitle(input.title);
@@ -131,8 +137,9 @@ export class TaskService {
       input.workflowId,
     );
     const branches = await this.git.listBranches(project.path);
-    if (!branches.includes(project.baseBranch)) {
-      throw new NoBaseBranchError(project.baseBranch);
+    const from = input.from?.trim() || project.baseBranch;
+    if (!branches.includes(from)) {
+      throw new NoBaseBranchError(from);
     }
     const task = await this.taskRepository.createTask({
       projectId,
@@ -144,11 +151,7 @@ export class TaskService {
     const key = keyOf(project.key, task);
     const worktreePath = join(this.worktreeRoot, project.key, key);
     try {
-      await this.git.addWorktree(
-        project.path,
-        worktreePath,
-        project.baseBranch,
-      );
+      await this.git.addWorktree(project.path, worktreePath, from);
     } catch (error) {
       await this.taskRepository.deleteTask(task.id);
       throw error;

@@ -52,7 +52,6 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
   return (
     <Sidebar
       title={project.name}
-      branch={project.baseBranch}
       actions={
         <IconButton
           icon={Plus}

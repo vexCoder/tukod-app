@@ -15,6 +15,8 @@ const DAY = 24 * HOUR;
 
 const main = () => page.getByRole('main');
 const bar = () => page.getByRole('banner');
+const sidebar = (project = 'linkhq') =>
+  page.getByRole('navigation', {name: `${project} pages`});
 const dialog = () => page.getByRole('dialog', {name: 'New task'});
 
 type Place = 'Todo' | 'In progress' | 'Review' | 'Done' | 'approved';
@@ -480,7 +482,7 @@ describe('the New task dialog', () => {
       return `/projects/${projectId}/tasks`;
     });
 
-    await bar().getByRole('button', {name: 'New task'}).click();
+    await sidebar().getByRole('button', {name: 'New task'}).click();
     await expect
       .element(dialog().getByText('It becomes LIN-3, in its own worktree.'))
       .toBeVisible();
@@ -538,7 +540,7 @@ describe('the New task dialog', () => {
       return `/projects/${projectId}/tasks`;
     });
 
-    await bar().getByRole('button', {name: 'New task'}).click();
+    await sidebar().getByRole('button', {name: 'New task'}).click();
     await dialog().getByLabelText('Title').fill('Google auth');
     await dialog().getByRole('combobox', {name: 'Workflow'}).click();
     await page.getByRole('option', {name: 'Review heavy'}).click();
@@ -593,7 +595,7 @@ describe('the New task dialog', () => {
       });
     });
 
-    await bar().getByRole('button', {name: 'New task'}).click();
+    await sidebar('fresh').getByRole('button', {name: 'New task'}).click();
     await dialog().getByLabelText('Title').fill('First commit');
     await dialog().getByRole('button', {name: 'Add task'}).click();
 
@@ -611,12 +613,12 @@ describe('the New task dialog', () => {
   it('closes on Esc, adding nothing, and opens empty again', async () => {
     const {backend} = await renderApp('/', b => withProject(b));
 
-    await bar().getByRole('button', {name: 'New task'}).click();
+    await sidebar().getByRole('button', {name: 'New task'}).click();
     await dialog().getByLabelText('Title').fill('Half a thought');
     await userEvent.keyboard('{Escape}');
 
     await expect.element(dialog()).not.toBeInTheDocument();
-    await bar().getByRole('button', {name: 'New task'}).click();
+    await sidebar().getByRole('button', {name: 'New task'}).click();
     await expect.element(dialog().getByLabelText('Title')).toHaveValue('');
     expect(backend.tasks).toEqual([]);
     expect(backend.calls.map(c => c.path)).not.toContain('tasks.createTask');

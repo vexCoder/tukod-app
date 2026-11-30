@@ -1,5 +1,5 @@
 import {useQueryClient, useSuspenseQuery} from '@tanstack/react-query';
-import {ChatHeader, ChatScroll, Composer, WhereTag} from '@tukod/ui';
+import {ChatHeader, ChatScroll, Composer, FactTag} from '@tukod/ui';
 import {useEffect, useState} from 'react';
 import {
   useAnswerPermission,
@@ -11,10 +11,12 @@ import {ChatFeed} from '@/components/chat-feed/ChatFeed';
 import {messageOf} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
 import {useChatDock} from '@/stores/chat-dock';
-import {feedOf} from '@/utils/session-feed/feed';
-import {aboutFact, placeOf} from '@/utils/session-feed/where';
+import {type FeedItem, feedOf} from '@/utils/session-feed/feed';
+import {aboutFact} from '@/utils/session-feed/where';
 import {useCreateChat, useSendMessage} from '../api/chats';
+import {useChatActions} from '../hooks/use-chat-actions';
 import {useView} from '../hooks/use-view';
+import {blankChat, chatName} from '../utils/name';
 import {ChatContext} from './ChatContext';
 
 /** The project's chat with its agent, docked on the right of every screen. */
@@ -48,37 +50,62 @@ function DockedChat({projectId}: {projectId: string}) {
   const picked = useChatDock(s => s.chats[projectId]);
   const show = useChatDock(s => s.show);
   const chat = chats.find(c => c.id === picked) ?? chats.at(-1)!;
-  const number = chats.indexOf(chat) + 1;
+  const name = chatName(chat);
   const feed = useSessionFeed(chat.id, projectId);
   const createChat = useCreateChat(projectId);
+  const actions = useChatActions(chat, projectId, chats);
   const send = useSendMessage();
   const stop = useStopSession();
   const answer = useAnswerPermission();
   const page = useView();
   const asking = useChatDock(s => s.asking[projectId]);
   const stopAsking = useChatDock(s => s.stopAsking);
-  // Asking about a fact says which, and where the person is.
+  // The page goes with every message, unseen; a fact asked about shows.
   const view =
     asking === undefined
       ? page
       : aboutFact(asking, page ?? "the project's overview");
   const [texts, setTexts] = useState<Record<string, string>>({});
-  const [sayWhere, setSayWhere] = useState(true);
+  const [sending, setSending] = useState<Sending[]>([]);
   const [error, setError] = useState<string | null>(null);
   const text = texts[chat.id] ?? '';
   const fail = (e: unknown) => setError(messageOf(e));
 
+  // What was sent shows at once, until the log has it.
+  const logged = feedOf(feed.events, feed.draft);
+  const said = logged.filter(item => item.kind === 'you').length;
+  const waiting = sending.filter(s => s.chatId === chat.id && s.after >= said);
+  // One queued behind the turn shows in the composer's queue instead.
+  const shownNow = waiting.filter(s => !feed.queued.includes(s.text));
+  const items: FeedItem[] = [
+    ...logged,
+    ...shownNow.map(s => ({
+      kind: 'you' as const,
+      id: s.id,
+      text: s.text,
+      where: s.where,
+      at: s.at,
+    })),
+  ];
+
   return (
     <>
       <ChatHeader
-        chats={chats.map((c, at) => ({
+        chats={chats.map(c => ({
           id: c.id,
-          title: `Chat ${at + 1}`,
+          title: chatName(c),
+          untitled: c.title === null,
           status: c.id === chat.id ? feed.status : c.status,
         }))}
         chatId={chat.id}
         onChatChange={id => show(projectId, id)}
         onNewChat={async () => {
+          // An untitled chat still empty is opened rather than another made.
+          const blank = blankChat(chats);
+          if (blank) {
+            show(projectId, blank.id);
+            return;
+          }
           try {
             const made = await createChat.mutateAsync({projectId});
             show(projectId, made.id);
@@ -90,14 +117,16 @@ function DockedChat({projectId}: {projectId: string}) {
           <ChatContext
             key={chat.id}
             sessionId={chat.id}
-            who={`Chat ${number}`}
+            who={name}
             events={feed.events}
           />
         }
+        actions={actions.items}
       />
-      <ChatScroll label={`Chat ${number}`} className="flex-1">
+      {actions.dialogs}
+      <ChatScroll label={name} className="flex-1">
         <ChatFeed
-          items={feedOf(feed.events, feed.draft)}
+          items={items}
           onAnswer={(toolCallId, decision) =>
             answer
               .mutateAsync({sessionId: chat.id, toolCallId, decision})
@@ -117,34 +146,54 @@ function DockedChat({projectId}: {projectId: string}) {
         placeholder="Message Claude Code…"
         queued={feed.queued}
         where={
-          view !== undefined && (sayWhere || asking !== undefined) ? (
-            <WhereTag
-              {...placeOf(view)}
-              onRemove={() =>
-                asking === undefined
-                  ? setSayWhere(false)
-                  : stopAsking(projectId)
-              }
-            />
+          asking !== undefined ? (
+            <FactTag factKey={asking} onRemove={() => stopAsking(projectId)} />
           ) : undefined
         }
-        onSend={(said, {now}) => {
+        onSend={(words, {now}) => {
           setError(null);
           setTexts(t => ({...t, [chat.id]: ''}));
+          const id = `sending-${Date.now()}-${sending.length}`;
+          setSending(old => [
+            // Those the log has caught up with go.
+            ...old.filter(s => s.chatId !== chat.id || s.after >= said),
+            {
+              id,
+              chatId: chat.id,
+              text: words,
+              where: asking !== undefined && view !== undefined ? view : null,
+              at: new Date(),
+              after: said + waiting.length,
+            },
+          ]);
           // It resolves when the turn ends; the box empties now.
           send
             .mutateAsync({
               sessionId: chat.id,
-              text: said,
+              text: words,
               whenBusy: now ? 'interrupt' : 'queue',
-              ...((sayWhere || asking !== undefined) &&
-                view !== undefined && {view}),
+              ...(view !== undefined && {view}),
             })
-            .catch(fail);
+            .catch((e: unknown) => {
+              // Refused, it never reaches the log: it stops showing.
+              setSending(old => old.filter(s => s.id !== id));
+              fail(e);
+            });
           if (asking !== undefined) stopAsking(projectId);
         }}
         onStop={() => stop.mutateAsync({sessionId: chat.id}).catch(fail)}
       />
     </>
   );
+}
+
+/** A message sent, shown before the log has it. */
+interface Sending {
+  id: string;
+  chatId: string;
+  text: string;
+  where: string | null;
+  at: Date;
+  /** How many of your messages the log had before it: it shows until there are more. */
+  after: number;
 }

@@ -9,12 +9,11 @@ import {Sidebar} from './Sidebar';
 // size/windowBar).
 
 describe('Sidebar', () => {
-  it('names its project and branch in a head as high as the window bar, then its pages', async () => {
+  it('names its project in a head as high as the window bar, 20 in, its pages 12 below', async () => {
     await render(
       <div style={{display: 'flex', height: 600}}>
         <Sidebar
           title="tukod"
-          branch="dev"
           actions={<button type="button">New task</button>}
         >
           <a href="#overview">Overview</a>
@@ -23,16 +22,15 @@ describe('Sidebar', () => {
     );
 
     const sidebar = page.getByRole('navigation', {name: 'tukod pages'});
-    expect(box(sidebar.element()).width).toBe(228);
+    const edge = box(sidebar.element());
+    expect(edge.width).toBe(228);
     expect(styleOf(sidebar.element()).borderRightWidth).toBe('1px');
     const head = byText('tukod').parentElement!;
-    expect(box(head).height).toBe(36);
-    expect(styleOf(byText('dev')).fontFamily).toMatch(/Iosevka/);
-    // Its actions sit at the end of its head.
+    expect(box(head).height).toBe(48);
+    expect(box(byText('tukod')).left - edge.left).toBe(20);
+    // Its actions sit at the end of its head, 16 from its divider.
     const actions = box(page.getByRole('button', {name: 'New task'}).element());
-    expect(actions.right).toBeGreaterThan(box(byText('dev')).right + 100);
-    expect(box(byText('Overview')).top).toBeGreaterThanOrEqual(
-      box(head).bottom,
-    );
+    expect(edge.right - 1 - actions.right).toBe(16);
+    expect(box(byText('Overview')).top - box(head).bottom).toBe(12);
   });
 });

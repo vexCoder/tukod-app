@@ -3,7 +3,8 @@ import {procedure, router} from '../trpc/procedure';
 
 const projectInput = z.object({
   folder: z.string(),
-  baseBranch: z.string(),
+  /** Where tasks start without a word from the agent; the repo's branch when left out. */
+  baseBranch: z.string().optional(),
   name: z.string().optional(),
   /** Short and unique, like TUK. Made from the name when left out. */
   key: z.string().optional(),

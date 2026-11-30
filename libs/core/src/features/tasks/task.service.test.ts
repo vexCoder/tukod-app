@@ -322,6 +322,32 @@ describe('createTask', () => {
     expect(tasks()[0]?.worktreePath).toBe(path);
   });
 
+  it('makes its worktree from the branch it is given, as the agent says', async () => {
+    const {service, git} = setup([], [], columns, undefined, {
+      branches: ['dev', 'k8s-dev-deploy'],
+    });
+
+    await service.createTask('p1', {
+      type: 'feat',
+      title: 'Sessions',
+      from: ' k8s-dev-deploy ',
+    });
+
+    expect(git.addWorktree.mock.calls).toEqual([
+      ['/work/tukod', join(root, 'TUK', 'TUK-9'), 'k8s-dev-deploy'],
+    ]);
+  });
+
+  it('refuses a branch to start from that isn’t there, making nothing', async () => {
+    const {service, git, taskRepository} = setup();
+
+    await expect(
+      service.createTask('p1', {type: 'feat', title: 'Sessions', from: 'nope'}),
+    ).rejects.toStrictEqual(new NoBaseBranchError('nope'));
+    expect(taskRepository.createTask).not.toHaveBeenCalled();
+    expect(git.addWorktree).not.toHaveBeenCalled();
+  });
+
   it("refuses a project whose base branch isn't there, making nothing", async () => {
     const {service, git, taskRepository} = setup([], [], columns, undefined, {
       branches: ['main'],

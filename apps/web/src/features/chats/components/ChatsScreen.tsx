@@ -11,7 +11,8 @@ import {
   SlideIn,
   SlideList,
   Status,
-  WindowCell,
+  ContextMenu,
+  MoreMenu,
 } from '@tukod/ui';
 import {ListPlus, MessageSquare, Plus} from 'lucide-react';
 import {useMemo, useState} from 'react';
@@ -24,15 +25,15 @@ import {useChatDock} from '@/stores/chat-dock';
 import {ageOf} from '@/utils/age';
 import {type Usage, usageOf} from '@/utils/context/usage';
 import {feedOf} from '@/utils/session-feed/feed';
-import {firstWords, lineOf, type SessionLine} from '@/utils/session-feed/line';
+import {lineOf, type SessionLine} from '@/utils/session-feed/line';
 import {lineIcon} from '@/utils/session-feed/line-icons';
 import {useCreateChat} from '../api/chats';
+import {useChatActions} from '../hooks/use-chat-actions';
 import {groupChats} from '../utils/groups';
+import {chatName} from '../utils/name';
 
 /** What a chat's row shows from its log, once it is in. */
 interface ChatInfo {
-  /** What the person first said in it. */
-  title: string | null;
   line: SessionLine | null;
   /** When the last thing happened in it. */
   at: Date | null;
@@ -67,16 +68,8 @@ export function ChatsScreen({projectId}: {projectId: string}) {
 
   return (
     <>
-      <ScreenBar
-        cells={
-          <WindowCell
-            icon={Plus}
-            label="New chat"
-            tone="accent"
-            onClick={newChat}
-          />
-        }
-      >
+      {/* A chat comes from the window bar's chat button and the chat's own +. */}
+      <ScreenBar>
         <PageTitle title="Chats" count={chats.length} />
       </ScreenBar>
       {chats.map(chat => (
@@ -114,11 +107,12 @@ export function ChatsScreen({projectId}: {projectId: string}) {
                 count={group.chats.length}
               >
                 <SlideList>
-                  {group.chats.map(({chat, number}) => (
+                  {group.chats.map(({chat}) => (
                     <SlideIn key={chat.id}>
                       <ChatRow
                         chat={chat}
-                        number={number}
+                        chats={chats}
+                        projectId={projectId}
                         info={infos[chat.id]}
                         now={now}
                         open={chat.id === docked}
@@ -155,7 +149,6 @@ function ChatWatch({
     [feed.events, feed.draft],
   );
   useReport(onReport, chat.id, {
-    title: firstWords(items),
     line: lineOf(items, feed.status),
     at: feed.events.at(-1)?.createdAt ?? null,
     usage: usageOf(feed.events),
@@ -165,8 +158,9 @@ function ChatWatch({
 
 interface ChatRowProps {
   chat: Chat;
-  /** Its number in the project, as in Chat 2. */
-  number: number;
+  /** The project's chats, for where the dock goes once this one is deleted. */
+  chats: readonly Chat[];
+  projectId: string;
   info: ChatInfo | undefined;
   now: Date;
   /** It is the one the dock shows. */
@@ -174,52 +168,75 @@ interface ChatRowProps {
   onOpen: () => void;
 }
 
-/** A chat in the Chats list: what it is doing, its number, first words, line, queue and age. */
-function ChatRow({chat, number, info, now, open, onOpen}: ChatRowProps) {
+/**
+ * A chat in the Chats list: what it is doing, its name, line, queue and age,
+ * and its menu, from `…` while hovered or a right-click.
+ */
+function ChatRow({
+  chat,
+  chats,
+  projectId,
+  info,
+  now,
+  open,
+  onOpen,
+}: ChatRowProps) {
   const line = info?.line;
+  const actions = useChatActions(chat, projectId, chats);
   return (
-    <ListRow
-      glideId={`chat-${chat.id}`}
-      icon={
-        // It pulses once as it starts waiting on you.
-        <Status
-          key={chat.status}
-          status={chat.status}
-          iconOnly
-          className={
-            chat.status === 'waiting'
-              ? 'motion-safe:animate-pulse-once'
-              : undefined
+    <>
+      <ContextMenu actions={actions.items}>
+        <ListRow
+          glideId={`chat-${chat.id}`}
+          icon={
+            // It pulses once as it starts waiting on you.
+            <Status
+              key={chat.status}
+              status={chat.status}
+              iconOnly
+              className={
+                chat.status === 'waiting'
+                  ? 'motion-safe:animate-pulse-once'
+                  : undefined
+              }
+            />
           }
+          title={chatName(chat)}
+          muted={chat.title === null}
+          open={open}
+          onOpen={onOpen}
+          line={
+            line && (
+              // A working line shimmers while the turn runs (React Bits' Shiny
+              // Text, in EventLine), as in the dock.
+              <EventLine
+                tone={line.tone}
+                icon={lineIcon(line.mark, line.tone)}
+                {...(line.code !== undefined && {code: line.code})}
+                id={line.id}
+              >
+                {line.text}
+              </EventLine>
+            )
+          }
+          meta={
+            <>
+              <RowMeta width={72} icon={ListPlus}>
+                {chat.queued.length > 0 ? `${chat.queued.length} queued` : null}
+              </RowMeta>
+              <ContextMeter
+                usage={info?.usage ?? null}
+                className="w-64 shrink-0"
+              />
+              <RowMeta width={28}>
+                {ageOf(info?.at ?? chat.updatedAt, now)}
+              </RowMeta>
+            </>
+          }
+          actions={<MoreMenu label="Chat actions" actions={actions.items} />}
         />
-      }
-      id={`Chat ${number}`}
-      title={info?.title ?? 'New chat'}
-      open={open}
-      onOpen={onOpen}
-      line={
-        line && (
-          // A working line shimmers while the turn runs (React Bits' Shiny
-          // Text, in EventLine), as in the dock.
-          <EventLine
-            tone={line.tone}
-            icon={lineIcon(line.mark, line.tone)}
-            {...(line.code !== undefined && {code: line.code})}
-            id={line.id}
-          >
-            {line.text}
-          </EventLine>
-        )
-      }
-      meta={
-        <>
-          <RowMeta width={72} icon={ListPlus}>
-            {chat.queued.length > 0 ? `${chat.queued.length} queued` : null}
-          </RowMeta>
-          <ContextMeter usage={info?.usage ?? null} className="w-64 shrink-0" />
-          <RowMeta width={28}>{ageOf(info?.at ?? chat.updatedAt, now)}</RowMeta>
-        </>
-      }
-    />
+      </ContextMenu>
+      {actions.dialogs}
+    </>
   );
 }

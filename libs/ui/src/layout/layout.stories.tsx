@@ -65,7 +65,6 @@ function Frame({chatOpen: startOpen}: {chatOpen: boolean}) {
       sidebar={
         <Sidebar
           title="tukod"
-          branch="dev"
           actions={
             <>
               <WindowCell icon={Search} label="Search" className="h-26 w-26" />

@@ -1,14 +1,16 @@
 import {describe, expect, it, vi} from 'vite-plus/test';
-import {page, userEvent} from 'vite-plus/test/browser';
+import {page} from 'vite-plus/test/browser';
 import {FolderOpen} from 'lucide-react';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
 import {TextAction} from './TextAction';
 
-const ACCENT = '#6b76db';
+// The accent is Mono (design/tukod.figcraft, DS — Theme).
+const ACCENT = '#e6e6e8';
 const FAINT = '#5a5b61';
 const MUTED = '#8a8b91';
 const FG_SOFT = '#c6c7cc';
+const FG = '#e6e6e8';
 
 describe('TextAction', () => {
   it('runs its action when pressed', async () => {
@@ -61,42 +63,45 @@ describe('TextAction', () => {
     expect(choose.lastChild?.textContent).toBe('Choose…');
   });
 
-  it('brightens and underlines a link onward while hovered', async () => {
+  it('brightens a link onward one step while hovered, with no line under it', async () => {
     await render(<TextAction kind="link">All 23 facts</TextAction>);
     const link = page.getByRole('button', {name: 'All 23 facts'});
 
     await link.hover();
 
-    await expect.poll(() => styleOf(link.element()).color).toBe(rgb(FG_SOFT));
-    await expect
-      .poll(() => styleOf(link.element()).borderBottomColor)
-      .toBe(rgb(FG_SOFT));
+    await expect.poll(() => styleOf(link.element()).color).toBe(rgb(FG));
+    expect(styleOf(link.element()).borderBottomWidth).toBe('0px');
   });
 
-  it('is underlined while hovered', async () => {
-    await render(<TextAction kind="add">Add goal</TextAction>);
+  it('brightens one step while hovered, the faint to body text and the accent to white', async () => {
+    await render(
+      <div>
+        <TextAction kind="add">Add goal</TextAction>
+        <TextAction kind="go">Save</TextAction>
+      </div>,
+    );
     const add = page.getByRole('button', {name: 'Add goal'});
+    const save = page.getByRole('button', {name: 'Save'});
 
-    await userEvent.unhover(add);
-    expect(styleOf(add.element()).borderBottomColor).toBe('rgba(0, 0, 0, 0)');
     await add.hover();
+    await expect.poll(() => styleOf(add.element()).color).toBe(rgb(FG_SOFT));
+    expect(styleOf(add.element()).borderBottomWidth).toBe('0px');
+    await save.hover();
 
     await expect
-      .poll(() => styleOf(add.element()).borderBottomColor)
-      .toBe(rgb(MUTED));
-    expect(styleOf(add.element()).color).toBe(rgb(MUTED));
+      .poll(() => styleOf(save.element()).color)
+      .toBe('rgb(255, 255, 255)');
   });
 
-  it('is small and muted over a faint line, with no mark, when it is another way out', async () => {
-    await render(<TextAction kind="underline">Cancel it instead</TextAction>);
+  it('hugs its words, even in a column that stretches its children', async () => {
+    await render(
+      <div style={{display: 'flex', flexDirection: 'column', width: 600}}>
+        <TextAction kind="add">Add folder</TextAction>
+      </div>,
+    );
 
-    const other = page
-      .getByRole('button', {name: 'Cancel it instead'})
-      .element();
-    expect(styleOf(other).color).toBe(rgb(MUTED));
-    expect(styleOf(other).fontSize).toBe('12px');
-    expect(styleOf(other).borderBottomColor).toBe(rgb(FAINT));
-    expect(other.querySelector('svg')).toBeNull();
+    const add = page.getByRole('button', {name: 'Add folder'}).element();
+    expect(add.getBoundingClientRect().width).toBeLessThan(120);
   });
 
   it('can be a link, keeping where it goes', async () => {

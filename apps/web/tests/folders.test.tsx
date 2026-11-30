@@ -35,7 +35,7 @@ const listed = () =>
     .map(item => item.textContent);
 
 describe('the folders page', () => {
-  it('shows the repo’s own folder first, with its base branch, then the other folders in their order', async () => {
+  it('shows the repo’s own folder first, then the other folders in their order', async () => {
     await openFolders();
 
     await expect
@@ -48,7 +48,7 @@ describe('the folders page', () => {
     await expect
       .element(
         page.getByText(
-          'Claude Code starts here; each task gets a worktree from dev',
+          'Claude Code starts here; each task gets a worktree of it',
         ),
       )
       .toBeVisible();

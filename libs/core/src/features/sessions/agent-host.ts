@@ -89,6 +89,12 @@ export class AgentHost<Live extends Closable = Closable> {
     return [...this.live.values()];
   }
 
+  /** Closes the session's live state, if it has any, and forgets it. */
+  forget(sessionId: string): void {
+    this.live.get(sessionId)?.close();
+    this.live.delete(sessionId);
+  }
+
   /** Closes every live session, then the program. */
   async close(): Promise<void> {
     for (const live of this.live.values()) live.close();

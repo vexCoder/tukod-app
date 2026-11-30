@@ -86,6 +86,22 @@ describe('live sessions', () => {
 
     expect(host.liveSessions()).toEqual([one, two]);
   });
+
+  it('closes and forgets one, leaving the others, and a new one is made after', () => {
+    const {host} = setup();
+    const one = closable();
+    const two = closable();
+    host.liveSession('s1', () => one);
+    host.liveSession('s2', () => two);
+
+    host.forget('s1');
+    host.forget('nope');
+
+    expect(one.close).toHaveBeenCalledOnce();
+    expect(two.close).not.toHaveBeenCalled();
+    expect(host.findLiveSession('s1')).toBeUndefined();
+    expect(host.liveSessions()).toEqual([two]);
+  });
 });
 
 describe('close', () => {

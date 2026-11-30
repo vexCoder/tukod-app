@@ -134,7 +134,7 @@ describe("a project's tools", () => {
       [
         '## Rules',
         'Every agent working on this project must follow these.',
-        '- Never call Xero Why: It is production (key: rule.no-xero)',
+        '- Never call Xero: It is production (key: rule.no-xero)',
         '',
         '## Facts',
         '### summary',
@@ -173,7 +173,7 @@ describe("a project's session options", () => {
     expect(options.cwd).toBe('W:\\work\\tukod');
     expect(options.systemPrompt?.mode).toBe('append');
     expect(options.systemPrompt?.text).toContain(
-      '- Never call Xero Why: It is production (key: rule.no-xero)',
+      '- Never call Xero: It is production (key: rule.no-xero)',
     );
     expect(options.systemPrompt?.text).toContain("you can't change it");
     expect(options.tools?.map(t => t.name)).toEqual([

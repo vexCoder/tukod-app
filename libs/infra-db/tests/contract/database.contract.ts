@@ -2067,6 +2067,68 @@ export function describeDatabaseContract(
         ).toBeNull();
       });
 
+      it("finds a session's first event of a few types, by its place in the log", async () => {
+        const app = await newProject('app');
+        const one = await db.sessions.createSession({
+          projectId: app.id,
+          workItemId: null,
+          agent: 'claude-code',
+        });
+        const add = (type: string, minute: number) =>
+          db.sessionEvents.createEvent({
+            sessionId: one.id,
+            createdAt: t(minute),
+            type,
+            data: {minute},
+          });
+        await add('message', 4);
+        const first = await add('prompt', 5);
+        await add('prompt', 1);
+
+        expect(
+          await db.sessionEvents.getFirstEvent(one.id, ['prompt', 'nope']),
+        ).toEqual(first);
+        expect(
+          await db.sessionEvents.getFirstEvent(one.id, ['stop']),
+        ).toBeNull();
+        expect(await db.sessionEvents.getFirstEvent(one.id, [])).toBeNull();
+        expect(
+          await db.sessionEvents.getFirstEvent('nope', ['prompt']),
+        ).toBeNull();
+      });
+
+      it('deletes a session with its log, leaving the others', async () => {
+        const app = await newProject('app');
+        const one = await db.sessions.createSession({
+          projectId: app.id,
+          workItemId: null,
+          agent: 'claude-code',
+        });
+        const two = await db.sessions.createSession({
+          projectId: app.id,
+          workItemId: null,
+          agent: 'claude-code',
+        });
+        for (const sessionId of [one.id, two.id]) {
+          await db.sessionEvents.createEvent({
+            sessionId,
+            createdAt: t(1),
+            type: 'prompt',
+            data: {text: 'hello'},
+          });
+        }
+
+        expect(await db.sessions.deleteSession(one.id)).toBe(true);
+
+        expect(await db.sessions.getSession(one.id)).toBeNull();
+        expect(await db.sessionEvents.listEventsBySession(one.id)).toEqual([]);
+        expect(await db.sessions.listSessionsByProject(app.id)).toEqual([two]);
+        expect(await db.sessionEvents.listEventsBySession(two.id)).toHaveLength(
+          1,
+        );
+        expect(await db.sessions.deleteSession(one.id)).toBe(false);
+      });
+
       it('goes with its project, events and all', async () => {
         const app = await newProject('app');
         const {id} = await db.sessions.createSession({

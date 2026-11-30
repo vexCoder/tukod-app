@@ -147,7 +147,8 @@ test('adds an existing repo with another folder, and opens at it again after a r
   const dialog = addDialog(page);
   await dialog.getByRole('button', {name: 'Choose…'}).click();
   await expect(dialog.getByLabel('Name')).toHaveValue('linkhq');
-  await expect(dialog.getByLabel('Base branch')).toHaveValue('dev');
+  // No base branch to set: the agent picks where each task starts.
+  await expect(dialog.getByLabel('Base branch')).toHaveCount(0);
   await expect(dialog.getByText('Its tasks are LIN-1, LIN-2…')).toBeVisible();
   await pickFolder(docs);
   await dialog.getByRole('button', {name: 'Add folder'}).click();
@@ -186,7 +187,6 @@ test('creates a new project as a git repo', async () => {
   await dialog.getByRole('radio', {name: 'New project'}).click();
   await dialog.getByRole('button', {name: 'Choose…'}).click();
   await expect(dialog.getByLabel('Name')).toHaveValue('pixel-tool');
-  await dialog.getByLabel('Base branch').fill('dev');
   await dialog.getByRole('button', {name: 'Add project'}).click();
 
   await expect(

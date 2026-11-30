@@ -65,11 +65,13 @@ const whatField = () => editor().getByLabelText('What it is');
 const paths = (backend: FakeBackend) => backend.calls.map(c => c.path);
 
 describe('ProjectHead', () => {
-  it('shows its key, base branch, folder, and what it is', async () => {
+  it('shows its key, folder, and what it is, but no branch', async () => {
     await openHead(about('Runs coding agents on a board.'));
 
     await expect.element(page.getByText('TUK', {exact: true})).toBeVisible();
-    await expect.element(page.getByText('dev', {exact: true})).toBeVisible();
+    await expect
+      .element(page.getByText('dev', {exact: true}))
+      .not.toBeInTheDocument();
     await expect.element(page.getByText(REPO, {exact: true})).toBeVisible();
     await expect
       .element(page.getByText('Runs coding agents on a board.'))

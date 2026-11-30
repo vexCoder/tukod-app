@@ -3,7 +3,8 @@ import {page} from 'vite-plus/test/browser';
 import {renderApp, withProject} from '@/testing/render-app';
 
 const dialog = () => page.getByRole('dialog', {name: 'Add project'});
-const ACCENT = 'rgb(107, 118, 219)';
+// The accent is Mono (design/tukod.figcraft, DS — Theme).
+const ACCENT = 'rgb(230, 230, 232)';
 
 /** A project's badge colour in the rail: the open one is the accent. */
 function badgeOf(name: string): string {
@@ -61,9 +62,6 @@ describe('adding a project', () => {
       .toHaveValue('W:\\work\\linkhq');
     await expect.element(dialog().getByLabelText('Name')).toHaveValue('linkhq');
     await expect
-      .element(dialog().getByLabelText('Base branch'))
-      .toHaveValue('dev');
-    await expect
       .element(dialog().getByText('Its tasks are LIN-1, LIN-2…'))
       .toBeVisible();
 
@@ -79,7 +77,8 @@ describe('adding a project', () => {
         name: 'linkhq',
         key: 'LIN',
         path: 'W:\\work\\linkhq',
-        baseBranch: 'dev',
+        // None was asked for: it keeps the branch the repo is on.
+        baseBranch: 'main',
         folders: ['W:\\docs\\linkhq'],
       },
     ]);
@@ -119,7 +118,6 @@ describe('adding a project', () => {
     await expect
       .element(dialog().getByLabelText('Name'))
       .toHaveValue('pixel-tool');
-    await dialog().getByLabelText('Base branch').fill('dev');
     await dialog().getByRole('button', {name: 'Add project'}).click();
 
     await expect.element(dialog()).not.toBeInTheDocument();
@@ -129,7 +127,8 @@ describe('adding a project', () => {
         name: 'pixel-tool',
         key: 'PIX',
         path: 'W:\\work\\pixel-tool',
-        baseBranch: 'dev',
+        // None was asked for: the new repo is on git's own default.
+        baseBranch: 'main',
       },
     ]);
   });

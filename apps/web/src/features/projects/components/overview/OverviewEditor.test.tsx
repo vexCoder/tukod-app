@@ -46,14 +46,18 @@ describe('OverviewEditor', () => {
     await openEditor({section: 'rule'});
 
     await expect
-      .element(page.getByRole('textbox', {name: 'Rule'}))
+      .element(page.getByRole('textbox', {name: 'Name'}))
       .toHaveFocus();
     await expect
-      .element(page.getByRole('textbox', {name: 'Why'}))
+      .element(page.getByRole('textbox', {name: 'The rule, and why'}))
       .toBeVisible();
     await expect.element(page.getByRole('button', {name: 'Add'})).toBeVisible();
     await expect
-      .element(page.getByText('Every agent here reads it from its next turn'))
+      .element(
+        page.getByText(
+          'A short name, 2–5 words; the rule and its why go below.',
+        ),
+      )
       .toBeVisible();
   });
 
@@ -71,8 +75,10 @@ describe('OverviewEditor', () => {
   it('adds a rule under a key made from its words, and closes', async () => {
     const {backend, onDone} = await openEditor({section: 'rule'});
 
-    await page.getByRole('textbox', {name: 'Rule'}).fill('Never call Xero');
-    await page.getByRole('textbox', {name: 'Why'}).fill('It is production.');
+    await page.getByRole('textbox', {name: 'Name'}).fill('Never call Xero');
+    await page
+      .getByRole('textbox', {name: 'The rule, and why'})
+      .fill('It is production.');
     await page.getByRole('button', {name: 'Add'}).click();
 
     await expect.poll(() => onDone.mock.calls.length).toBe(1);
@@ -100,7 +106,7 @@ describe('OverviewEditor', () => {
       },
     );
 
-    await page.getByRole('textbox', {name: 'Rule'}).fill('Never call Xero!');
+    await page.getByRole('textbox', {name: 'Name'}).fill('Never call Xero!');
     await userEvent.keyboard('{Enter}');
 
     await expect
@@ -125,12 +131,12 @@ describe('OverviewEditor', () => {
     const [fact] = backend.facts;
 
     await expect
-      .element(page.getByRole('textbox', {name: 'Why'}))
+      .element(page.getByRole('textbox', {name: 'The rule, and why'}))
       .toHaveFocus();
     await expect
-      .element(page.getByRole('textbox', {name: 'Rule'}))
+      .element(page.getByRole('textbox', {name: 'Name'}))
       .toHaveValue('One migration');
-    await page.getByRole('textbox', {name: 'Rule'}).fill('One migration only');
+    await page.getByRole('textbox', {name: 'Name'}).fill('One migration only');
     await page.getByRole('button', {name: 'Save'}).click();
 
     await expect.poll(() => onDone.mock.calls.length).toBe(1);
@@ -151,7 +157,7 @@ describe('OverviewEditor', () => {
     await page.getByRole('button', {name: 'Add'}).click();
 
     await expect
-      .element(page.getByRole('textbox', {name: 'Rule'}))
+      .element(page.getByRole('textbox', {name: 'Name'}))
       .toBeInvalid();
     expect(
       page
@@ -165,14 +171,14 @@ describe('OverviewEditor', () => {
   it('shows any other refusal below the fields', async () => {
     const {onDone} = await openEditor({section: 'rule', projectId: 'gone'});
 
-    await page.getByRole('textbox', {name: 'Rule'}).fill('Never call Xero');
+    await page.getByRole('textbox', {name: 'Name'}).fill('Never call Xero');
     await page.getByRole('button', {name: 'Add'}).click();
 
     await expect
       .element(page.getByRole('alert'))
       .toHaveTextContent('There is no project "gone".');
     await expect
-      .element(page.getByRole('textbox', {name: 'Rule'}))
+      .element(page.getByRole('textbox', {name: 'Name'}))
       .not.toBeInvalid();
     expect(onDone).not.toHaveBeenCalled();
   });
@@ -180,7 +186,7 @@ describe('OverviewEditor', () => {
   it('closes without saving on Cancel or Esc', async () => {
     const {backend, onDone} = await openEditor({section: 'rule'});
 
-    await page.getByRole('textbox', {name: 'Rule'}).fill('Never call Xero');
+    await page.getByRole('textbox', {name: 'Name'}).fill('Never call Xero');
     await userEvent.keyboard('{Escape}');
     await page.getByRole('button', {name: 'Cancel'}).click();
 

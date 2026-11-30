@@ -28,7 +28,7 @@ export interface ProjectHeadProps {
 }
 
 /**
- * The project at the top of its overview: its key and base branch, its name
+ * The project at the top of its overview: its key, its name
  * and what it is, which open in place to edit, its folder, and a way to all
  * its facts.
  */
@@ -38,7 +38,6 @@ export function ProjectHead({project, about, factCount}: ProjectHeadProps) {
     <div className="flex flex-col gap-10">
       <div className="flex items-center gap-8 font-mono text-small">
         <span className="text-faint">{project.key}</span>
-        <span className="text-accent">{project.baseBranch}</span>
       </div>
       {editing ? (
         <ProjectEditor
@@ -178,13 +177,6 @@ function ProjectEditor({project, about, onDone}: ProjectEditorProps) {
           label="Key"
           value={project.key}
           hint="Its tasks are named by it"
-          mono
-          className="flex-1"
-        />
-        <LockedField
-          label="Base branch"
-          value={project.baseBranch}
-          hint="Every task branches from it"
           mono
           className="flex-1"
         />

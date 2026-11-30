@@ -83,7 +83,7 @@ describe('ProjectSidebar', () => {
     expect(document.querySelectorAll('nav')).toHaveLength(0);
   });
 
-  it('shows the project, its base branch, and how many chats and tasks it has', async () => {
+  it('shows the project by name alone, and how many chats and tasks it has', async () => {
     await openSidebar({
       titles: ['Google auth', 'Short links'],
       seed: ({api}, {projectId}) =>
@@ -91,7 +91,10 @@ describe('ProjectSidebar', () => {
     });
 
     await expect.element(sidebar().getByText('linkhq')).toBeVisible();
-    await expect.element(sidebar().getByText('dev')).toBeVisible();
+    // No branch: the agent picks where each task starts.
+    await expect
+      .element(sidebar().getByText('dev', {exact: true}))
+      .not.toBeInTheDocument();
     expect(links().slice(0, 2)).toEqual(['Chats, 1', 'Tasks, 2 (open)']);
   });
 

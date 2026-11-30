@@ -8,7 +8,7 @@ import {CenteredLayout} from './CenteredLayout';
 // The measurements are the design's (design/tukod.figcraft, Screens).
 
 describe('CenteredLayout', () => {
-  it('centres its parts across, 218 down the page and 12 apart, over its backdrop', async () => {
+  it('centres its parts on the window, 30 left and 24 above the page’s centre, 12 apart, over its backdrop', async () => {
     await render(
       <Area width={1380} height={864}>
         <CenteredLayout
@@ -26,14 +26,23 @@ describe('CenteredLayout', () => {
     const welcome = page.getByRole('region', {name: 'Add your first project'});
     await expect.element(welcome).toBeVisible();
     const mark = () => box(page.getByTestId('mark').element());
-    // It rises in; once it has, its parts sit where the design puts them.
-    await expect.poll(() => mark().top - box(area()).top).toBe(218);
+    const block = () => box(welcome.element());
+    // It rises in; once it has, the block's centre is the window's: half the
+    // rail left of the page's centre, and half the top line above it.
+    await expect
+      .poll(() => block().top + block().height / 2 - box(area()).top)
+      .toBeCloseTo(864 / 2 - 24, 0);
+    expect(block().left + block().width / 2 - box(area()).left).toBeCloseTo(
+      1380 / 2 - 30,
+      0,
+    );
+    expect(block().width).toBe(440);
     const title = box(byText('Add your first project'));
     const text = box(byText('Point tukod at a git repo.'));
     expect(title.top - mark().bottom).toBe(12);
     expect(text.top - title.bottom).toBe(12);
-    // Each part keeps its own size, centred across the page.
-    const middle = box(area()).left + 1380 / 2;
+    // Each part keeps its own size, centred in the block.
+    const middle = block().left + block().width / 2;
     expect(mark().width).toBe(28);
     for (const part of [mark(), title, text]) {
       expect(part.left + part.width / 2).toBeCloseTo(middle, 0);
@@ -46,5 +55,10 @@ describe('CenteredLayout', () => {
       behind.compareDocumentPosition(welcome.element()) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    // Over the backdrop, a dark scrim calms the middle, on the window's centre.
+    const scrim = behind.querySelector('[data-scrim]')!;
+    expect(styleOf(scrim).backgroundImage).toContain(
+      'radial-gradient(420px 260px at calc(50% - 30px) calc(50% - 24px)',
+    );
   });
 });

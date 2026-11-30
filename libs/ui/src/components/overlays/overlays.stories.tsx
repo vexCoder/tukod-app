@@ -1,5 +1,5 @@
 import type {Meta, StoryObj} from '@storybook/react-vite';
-import {ListChecks, Plus} from 'lucide-react';
+import {CircleX, ListChecks, Plus} from 'lucide-react';
 import {useState} from 'react';
 import {Button} from '../actions/Button';
 import {TextAction} from '../actions/TextAction';
@@ -92,7 +92,11 @@ export const RemoveTask: Story = {
           open={open}
           onOpenChange={setOpen}
           title="Remove TUK-9?"
-          aside={<TextAction kind="underline">Cancel it instead</TextAction>}
+          aside={
+            <TextAction kind="link" icon={CircleX}>
+              Cancel it instead
+            </TextAction>
+          }
           cancelLabel="Keep it"
           confirmLabel="Remove task"
           onConfirm={() => setOpen(false)}

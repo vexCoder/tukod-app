@@ -81,7 +81,9 @@ describe('the overview', () => {
       .toBeVisible();
     const main = page.getByRole('main');
     await expect.element(main.getByText('TUK', {exact: true})).toBeVisible();
-    await expect.element(main.getByText('dev', {exact: true})).toBeVisible();
+    await expect
+      .element(main.getByText('dev', {exact: true}))
+      .not.toBeInTheDocument();
     await expect.element(page.getByText(WHAT)).toBeVisible();
     await expect.element(page.getByText(REPO, {exact: true})).toBeVisible();
     await expect
@@ -97,7 +99,7 @@ describe('the overview', () => {
     await expect
       .element(section('Stack'))
       .toHaveTextContent(
-        'Stack2TypeScript, strict, ESMLanguageAsk the chatpnpm workspacesPackage managerAsk the chat',
+        'Stack2LanguageAsk the chatTypeScript, strict, ESMPackage managerAsk the chatpnpm workspaces',
       );
     await expect
       .element(section('Rules'))
@@ -106,7 +108,7 @@ describe('the overview', () => {
       );
     await expect
       .element(section('Commands'))
-      .toHaveTextContent('Commands1pnpm buildbuilds every packageAsk the chat');
+      .toHaveTextContent('Commands1builds every packageAsk the chatpnpm build');
   });
 
   it('shows the folders as the repo’s tree, open, each with what it is for and its tags', async () => {
@@ -130,7 +132,7 @@ describe('the overview', () => {
       .toHaveTextContent('CLAUDE.mdthe rules every agent reads');
   });
 
-  it('edits the project’s name and what it is in place, its key and base branch fixed', async () => {
+  it('edits the project’s name and what it is in place, its key fixed', async () => {
     const {backend, projectId} = await openOverview(someFacts);
 
     await page.getByRole('button', {name: 'Edit the project'}).click();
@@ -142,12 +144,9 @@ describe('the overview', () => {
       .toHaveAttribute('readonly');
     await expect
       .element(editor.getByLabelText('Base branch'))
-      .toHaveValue('dev');
+      .not.toBeInTheDocument();
     await expect
       .element(editor.getByText('Its tasks are named by it'))
-      .toBeVisible();
-    await expect
-      .element(editor.getByText('Every task branches from it'))
       .toBeVisible();
     await expect
       .element(
@@ -242,11 +241,19 @@ describe('the overview', () => {
     await section('Rules').getByText('Never call Xero').hover();
     await page.getByRole('button', {name: 'Edit Never call Xero'}).click();
     await expect
-      .element(page.getByText('Every agent here reads it from its next turn'))
+      .element(
+        page.getByText(
+          'A short name, 2–5 words; the rule and its why go below.',
+        ),
+      )
       .toBeVisible();
-    await expect.element(page.getByLabelText('Why')).toHaveFocus();
-    await page.getByLabelText('Rule').fill('Never call Xero from tests');
-    await page.getByLabelText('Why').fill('A call moves real money.');
+    await expect
+      .element(page.getByLabelText('The rule, and why'))
+      .toHaveFocus();
+    await page.getByLabelText('Name').fill('Never call Xero from tests');
+    await page
+      .getByLabelText('The rule, and why')
+      .fill('A call moves real money.');
     await page.getByRole('button', {name: 'Remove api'}).click();
     await page.getByRole('button', {name: 'Save'}).click();
 
@@ -269,10 +276,10 @@ describe('the overview', () => {
     const {backend, projectId} = await openOverview(someFacts);
 
     await page.getByRole('button', {name: 'Add to Rules'}).click();
-    await expect.element(page.getByLabelText('Rule')).toHaveFocus();
-    await page.getByLabelText('Rule').fill('Branches come from dev');
+    await expect.element(page.getByLabelText('Name')).toHaveFocus();
+    await page.getByLabelText('Name').fill('Branches come from dev');
     await page
-      .getByLabelText('Why')
+      .getByLabelText('The rule, and why')
       .fill('Every change is a branch cut from dev.');
     await page.getByRole('button', {name: 'Add', exact: true}).click();
 
@@ -315,12 +322,12 @@ describe('the overview', () => {
   it('removes a fact from its section', async () => {
     const {backend} = await openOverview(someFacts);
 
-    await section('Stack').getByText('pnpm workspaces').hover();
-    await page.getByRole('button', {name: 'Remove pnpm workspaces'}).click();
+    await section('Stack').getByText('Package manager').hover();
+    await page.getByRole('button', {name: 'Remove Package manager'}).click();
 
     await expect
       .element(section('Stack'))
-      .toHaveTextContent('Stack1TypeScript, strict, ESMLanguageAsk the chat');
+      .toHaveTextContent('Stack1LanguageAsk the chatTypeScript, strict, ESM');
     expect(backend.facts.map(f => f.key)).not.toContain('glance.packages');
   });
 
@@ -336,9 +343,7 @@ describe('the overview', () => {
 
     const dock = page.getByRole('complementary', {name: 'Chat'});
     await expect.element(dock).toBeVisible();
-    await expect
-      .element(dock.getByText('on rule.never-call-xero · Overview'))
-      .toBeVisible();
+    await expect.element(dock.getByText('rule.never-call-xero')).toBeVisible();
     await dock.getByRole('textbox', {name: 'Message'}).fill('Why is this?');
     await userEvent.keyboard('{Enter}');
 
@@ -350,8 +355,10 @@ describe('the overview', () => {
         text: 'Why is this?',
         view: "the fact rule.never-call-xero on the project's overview",
       });
-    // The next message is about the page again.
-    await expect.element(dock.getByText('on Overview')).toBeVisible();
+    // The next message is about no fact: no tag shows, and the page never does.
+    await expect
+      .element(dock.getByRole('button', {name: "Don't ask about it"}))
+      .not.toBeInTheDocument();
   });
 
   it('goes to all the facts from the link under the project', async () => {

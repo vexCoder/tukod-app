@@ -3,13 +3,6 @@ export function folderName(folder: string): string {
   return folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
 }
 
-/** The branch to start from: `dev` if there is one, then `main`, then the first. */
-export function defaultBaseBranch(branches: string[]): string {
-  if (branches.includes('dev')) return 'dev';
-  if (branches.includes('main')) return 'main';
-  return branches[0] ?? '';
-}
-
 /**
  * The key tukod makes from a name when none is given: its first three
  * letters or digits, in capitals, starting with a letter. tukod is TUK; a

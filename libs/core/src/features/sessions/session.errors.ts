@@ -30,3 +30,14 @@ export class AgentExitedError extends Error {
     );
   }
 }
+
+/** Only a project's chat can be deleted; a work item's sessions are its own. */
+export class NotAChatError extends Error {
+  override readonly name = 'NotAChatError';
+
+  constructor(readonly sessionId: string) {
+    super(
+      `Session ${sessionId} is a work item's, not one of the project's chats.`,
+    );
+  }
+}

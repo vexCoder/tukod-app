@@ -22,3 +22,18 @@ export function useSendMessage() {
   const trpc = useTRPC();
   return useMutation(trpc.sessions.sendMessage.mutationOptions());
 }
+
+/** Deletes a chat, and takes it out of the project's list once it's gone. */
+export function useDeleteChat(projectId: string) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  return useMutation(
+    trpc.sessions.removeSession.mutationOptions({
+      onSuccess: (_, {sessionId}) =>
+        queryClient.setQueryData(
+          trpc.sessions.listProjectSessions.queryKey({projectId}),
+          old => old?.filter(chat => chat.id !== sessionId),
+        ),
+    }),
+  );
+}

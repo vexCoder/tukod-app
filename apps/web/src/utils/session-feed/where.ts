@@ -6,6 +6,11 @@ export interface Place {
   code?: boolean;
 }
 
+/** The fact a view is about, by its key: what a message shows; a page goes unseen. */
+export function factOf(view: string): string | null {
+  return /^the fact (\S+) on /.exec(view)?.[1] ?? null;
+}
+
 /** The view for a message about a fact, from where the person is. */
 export function aboutFact(key: string, view: string): string {
   return `the fact ${key} on ${view}`;

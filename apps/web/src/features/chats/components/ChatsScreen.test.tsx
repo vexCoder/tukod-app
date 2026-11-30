@@ -33,17 +33,34 @@ async function mountChats(
   return {...mounted, projectId};
 }
 
-/** Two chats nothing was said in yet; the second works with two prompts queued. */
-async function twoChats(b: FakeBackend, projectId: string) {
+/**
+ * Two chats, named by their first messages, Deploy plan and Review notes,
+ * unless `untitled`; the second works with two prompts queued.
+ */
+async function twoChats(
+  b: FakeBackend,
+  projectId: string,
+  {untitled = false}: {untitled?: boolean} = {},
+) {
   const first = await b.api.sessions.createProjectSession({projectId});
   const second = await b.api.sessions.createProjectSession({projectId});
+  if (!untitled) {
+    await b.api.sessions.sendMessage({
+      sessionId: first.id,
+      text: 'Deploy plan',
+    });
+    await b.api.sessions.sendMessage({
+      sessionId: second.id,
+      text: 'Review notes',
+    });
+  }
   b.setStatus(second.id, 'working', ['Then update the docs', 'And the README']);
   return {first, second};
 }
 
-/** A chat's row, by its number. */
-const row = (number: number) =>
-  page.getByText(`Chat ${number}`, {exact: true}).element().parentElement!;
+/** A chat's row, by its name. */
+const row = (name: string) =>
+  page.getByText(name, {exact: true}).element().parentElement!.parentElement!;
 
 const created = (backend: FakeBackend) =>
   backend.calls.filter(c => c.path === 'sessions.createProjectSession');
@@ -56,8 +73,8 @@ describe('ChatsScreen', () => {
       .element(page.getByRole('heading', {name: 'No chats yet'}))
       .toBeVisible();
     await expect.element(bar().getByText('0', {exact: true})).toBeVisible();
-    // The empty state's own, after the window bar's.
-    await page.getByRole('button', {name: 'New chat'}).last().click();
+    // The empty state's own: the window bar has none.
+    await page.getByRole('button', {name: 'New chat'}).click();
 
     await expect.poll(() => created(backend)).toHaveLength(1);
     const [made] = backend.sessions;
@@ -66,25 +83,22 @@ describe('ChatsScreen', () => {
       .toMatchObject({open: true, chats: {[projectId]: made!.id}});
   });
 
-  it('makes a new chat from the window bar and shows it in the dock', async () => {
-    const {backend, projectId} = await mountChats(twoChats);
+  it('has no New chat on its window bar: a chat comes from the chat button and its own +', async () => {
+    await mountChats(twoChats);
 
-    await bar().getByRole('button', {name: 'New chat'}).click();
-
-    await expect.poll(() => backend.sessions).toHaveLength(3);
-    expect(created(backend)).toEqual([
-      {path: 'sessions.createProjectSession', input: {projectId}},
-    ]);
     await expect
-      .poll(() => useChatDock.getState().chats[projectId])
-      .toBe(backend.sessions[2]!.id);
+      .element(bar().getByRole('heading', {level: 1, name: 'Chats'}))
+      .toBeVisible();
+    await expect
+      .element(bar().getByRole('button', {name: 'New chat'}))
+      .not.toBeInTheDocument();
   });
 
   it('says why a chat can’t be made', async () => {
-    const {backend, projectId} = await mountChats(twoChats);
+    const {backend, projectId} = await mountChats();
     backend.projects.splice(0);
 
-    await bar().getByRole('button', {name: 'New chat'}).click();
+    await page.getByRole('button', {name: 'New chat'}).click();
 
     await expect
       .element(page.getByRole('alert'))
@@ -92,30 +106,75 @@ describe('ChatsScreen', () => {
     expect(useChatDock.getState().open).toBe(false);
   });
 
-  it('calls a chat nothing was said in New chat, and counts what it has queued', async () => {
+  it('calls a chat nothing was said in New chat, muted, and counts what it has queued', async () => {
+    await mountChats((b, projectId) =>
+      twoChats(b, projectId, {untitled: true}),
+    );
+    const rows = () =>
+      page
+        .getByText('New chat', {exact: true})
+        .elements()
+        .map(name => name.parentElement!.parentElement!.textContent);
+
+    await expect
+      .poll(() => rows().sort())
+      .toEqual(['New chat2 queued—now', 'New chat—now']);
+    const name = page.getByText('New chat', {exact: true}).elements()[0]!;
+    expect(getComputedStyle(name).color).toBe('rgb(138, 139, 145)');
+  });
+
+  it('names a chat by its first message, with no number', async () => {
     await mountChats(twoChats);
 
     await expect
-      .poll(() => row(2).textContent)
-      .toBe('Chat 2New chat2 queued—now');
-    expect(row(1).textContent).toBe('Chat 1New chat—now');
+      .poll(() => row('Review notes').textContent)
+      .toMatch(/^Review notes/);
+    expect(row('Deploy plan').textContent).not.toContain('Chat 1');
+  });
+
+  it('deletes a chat from its row’s menu, after asking', async () => {
+    const {backend} = await mountChats(twoChats);
+    await expect.element(page.getByText('Deploy plan')).toBeVisible();
+
+    await page.getByText('Deploy plan').click({button: 'right'});
+    await page.getByRole('menuitem', {name: 'Delete chat…'}).click();
+    await page
+      .getByRole('alertdialog', {name: 'Delete this chat?'})
+      .getByRole('button', {name: 'Delete chat'})
+      .click();
+
+    await expect.element(page.getByText('Deploy plan')).not.toBeInTheDocument();
+    expect(backend.sessions).toHaveLength(1);
+    await expect.element(page.getByText('Review notes')).toBeVisible();
   });
 
   it('marks the chat the dock shows only while the dock is open: the one picked, or else the newest', async () => {
     const {backend, projectId} = await mountChats(twoChats);
-    const opens = (number: number) =>
-      page.elementLocator(row(number)).getByRole('button');
+    const opens = (name: string) =>
+      page.getByRole('button', {name, exact: true});
 
-    await expect.element(opens(1)).not.toHaveAttribute('aria-current');
-    await expect.element(opens(2)).not.toHaveAttribute('aria-current');
+    await expect
+      .element(opens('Deploy plan'))
+      .not.toHaveAttribute('aria-current');
+    await expect
+      .element(opens('Review notes'))
+      .not.toHaveAttribute('aria-current');
     useChatDock.getState().setOpen(true);
-    await expect.element(opens(2)).toHaveAttribute('aria-current', 'page');
-    await expect.element(opens(1)).not.toHaveAttribute('aria-current');
+    await expect
+      .element(opens('Review notes'))
+      .toHaveAttribute('aria-current', 'page');
+    await expect
+      .element(opens('Deploy plan'))
+      .not.toHaveAttribute('aria-current');
 
-    await opens(1).click();
+    await opens('Deploy plan').click();
 
-    await expect.element(opens(1)).toHaveAttribute('aria-current', 'page');
-    await expect.element(opens(2)).not.toHaveAttribute('aria-current');
+    await expect
+      .element(opens('Deploy plan'))
+      .toHaveAttribute('aria-current', 'page');
+    await expect
+      .element(opens('Review notes'))
+      .not.toHaveAttribute('aria-current');
     expect(useChatDock.getState().chats[projectId]).toBe(
       backend.sessions[0]!.id,
     );
@@ -127,7 +186,7 @@ describe('ChatsScreen', () => {
       chatId = (await twoChats(b, projectId)).first.id;
     });
     const meter = () =>
-      row(1).querySelector<HTMLElement>(
+      row('Deploy plan').querySelector<HTMLElement>(
         '[role="meter"][aria-label="Context"]',
       )!;
     await expect

@@ -12,6 +12,7 @@ import {ProjectNotFoundError} from '../projects/project.errors';
 import type {AgentHost} from './agent-host';
 import {LiveSession, type StatusUpdate} from './live-session';
 import {
+  NotAChatError,
   PermissionRequestNotFoundError,
   SessionNotFoundError,
 } from './session.errors';
@@ -64,6 +65,7 @@ function liveMock(status: StatusUpdate = {status: 'idle', queued: []}) {
       }),
     ),
     afterTurn: vi.fn<LiveSession['afterTurn']>().mockResolvedValue(),
+    close: vi.fn<LiveSession['close']>(),
     readContext: vi
       .fn<LiveSession['readContext']>()
       .mockResolvedValue(SAMPLE_CONTEXT),
@@ -125,6 +127,15 @@ function setup(stored: SessionRecord[] = [session()]) {
       .mockImplementation(workItemId =>
         Promise.resolve(sessions.filter(s => s.workItemId === workItemId)),
       ),
+    // Like the real one: gone, with its log; false if it wasn't there.
+    deleteSession: vi
+      .fn<SessionRepository['deleteSession']>()
+      .mockImplementation(id => {
+        const at = sessions.findIndex(s => s.id === id);
+        if (at === -1) return Promise.resolve(false);
+        sessions.splice(at, 1);
+        return Promise.resolve(true);
+      }),
   };
   const sessionEventRepository = {
     listEventsBySession: vi
@@ -141,6 +152,17 @@ function setup(stored: SessionRecord[] = [session()]) {
             .filter(e => e.sessionId === sessionId && types.includes(e.type))
             .sort((a, b) => a.seq - b.seq)
             .at(-1) ?? null,
+        ),
+      ),
+    // Like the real one: the first by its place in the log, of those types.
+    getFirstEvent: vi
+      .fn<SessionEventRepository['getFirstEvent']>()
+      .mockImplementation((sessionId, types) =>
+        Promise.resolve(
+          events
+            .filter(e => e.sessionId === sessionId && types.includes(e.type))
+            .sort((a, b) => a.seq - b.seq)
+            .at(0) ?? null,
         ),
       ),
   };
@@ -162,6 +184,11 @@ function setup(stored: SessionRecord[] = [session()]) {
       lives.get(id),
     ),
     liveSessions: vi.fn<() => Live[]>(() => [...lives.values()]),
+    // Like the real host: it closes the live state and forgets it.
+    forget: vi.fn<(id: string) => void>(id => {
+      lives.get(id)?.close();
+      lives.delete(id);
+    }),
   };
   // SessionService only uses these methods, so only those are mocked.
   const service = new SessionService({
@@ -199,6 +226,7 @@ describe('getProjectSession', () => {
       ...session('s2'),
       status: 'idle',
       queued: [],
+      title: null,
     });
     expect(sessionRepository.createSession).not.toHaveBeenCalled();
   });
@@ -323,6 +351,75 @@ describe("work items' sessions", () => {
       ['s2', 'idle'],
       ['s3', 'working'],
     ]);
+  });
+});
+
+/** What the person sent the session, as its log keeps it. */
+const prompt = (sessionId: string, seq: number, text: string) => ({
+  id: `e${sessionId}-${seq}`,
+  sessionId,
+  seq,
+  createdAt: new Date(seq),
+  type: 'prompt',
+  data: {text},
+});
+
+describe('chats', () => {
+  it('names each chat by the first line of its first message, untitled until one is sent', async () => {
+    const {service, events} = setup([session('s1'), session('s2')]);
+    events.push(
+      prompt('s1', 2, '\n  Plan the k8s deploy  \nfor LinkHQ'),
+      prompt('s1', 5, 'And the rollback'),
+    );
+
+    const chats = await service.listProjectSessions('p1');
+
+    expect(chats.map(c => [c.id, c.title])).toEqual([
+      ['s1', 'Plan the k8s deploy'],
+      ['s2', null],
+    ]);
+  });
+
+  it('makes a new chat untitled', async () => {
+    const {service} = setup([]);
+
+    expect(await service.createProjectSession('p1')).toMatchObject({
+      title: null,
+    });
+  });
+
+  it('deletes a chat, stopping its turn and letting its live state go first', async () => {
+    const {service, sessionRepository, agentHost, lives} = setup([
+      session('s1'),
+      session('s2'),
+    ]);
+    const live = liveMock({status: 'working', queued: []});
+    lives.set('s1', live);
+
+    await service.removeProjectSession('s1');
+
+    expect(live.stop).toHaveBeenCalledOnce();
+    expect(live.close).toHaveBeenCalledOnce();
+    expect(agentHost.forget).toHaveBeenCalledWith('s1');
+    expect(sessionRepository.deleteSession).toHaveBeenCalledWith('s1');
+    expect(live.stop.mock.invocationCallOrder[0]!).toBeLessThan(
+      sessionRepository.deleteSession.mock.invocationCallOrder[0]!,
+    );
+    expect((await service.listProjectSessions('p1')).map(c => c.id)).toEqual([
+      's2',
+    ]);
+  });
+
+  it("refuses a work item's session, or one that doesn't exist, deleting nothing", async () => {
+    const {service, sessionRepository} = setup([session('w1', 'item-1')]);
+
+    await expect(service.removeProjectSession('w1')).rejects.toStrictEqual(
+      new NotAChatError('w1'),
+    );
+    await expect(service.removeProjectSession('nope')).rejects.toStrictEqual(
+      new SessionNotFoundError('nope'),
+    );
+    expect(sessionRepository.deleteSession).not.toHaveBeenCalled();
   });
 });
 

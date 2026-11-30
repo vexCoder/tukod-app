@@ -94,7 +94,7 @@ describe('the Chats list', () => {
         rowText('Merge LIN-1 into dev once its work items are approved'),
       )
       .toBe(
-        'Chat 2Merge LIN-1 into dev once its work items are approvedAsks to rungit merge --ff-only feat/LIN-1-work-item-diff—now',
+        'Merge LIN-1 into dev once its work items are approvedAsks to rungit merge --ff-only feat/LIN-1-work-item-diff—now',
       );
     await expect
       .poll(() =>
@@ -103,12 +103,12 @@ describe('the Chats list', () => {
         ),
       )
       .toBe(
-        'Chat 3How does the board pick which session a column’s agent works in?Thinking · The board service writes each move into the work item’s own session…1 queued—now',
+        'How does the board pick which session a column’s agent works in?Thinking · The board service writes each move into the work item’s own session…1 queued—now',
       );
     await expect
       .poll(() => rowText('Look over the repo and write down what you find.'))
       .toBe(
-        'Chat 1Look over the repo and write down what you find.Wrote down 9 facts and 4 tags. Ask me to change any of them.—now',
+        'Look over the repo and write down what you find.Wrote down 9 facts and 4 tags. Ask me to change any of them.—now',
       );
     const waiting = main()
       .getByRole('button', {
@@ -133,7 +133,11 @@ describe('the Chats list', () => {
     await first.click();
 
     await expect
-      .element(dock().getByRole('log', {name: 'Chat 1'}))
+      .element(
+        dock().getByRole('log', {
+          name: 'Look over the repo and write down what you find.',
+        }),
+      )
       .toBeVisible();
     await expect
       .element(
@@ -159,7 +163,7 @@ describe('the Chats list', () => {
     });
     await expect
       .poll(() => rowText('Migrate it'))
-      .toBe('Chat 1Migrate itThinking…—now');
+      .toBe('Migrate itThinking…—now');
     expect(groups()).toEqual(['Working, 1']);
 
     backend.agentDoes(chat, {
@@ -171,24 +175,29 @@ describe('the Chats list', () => {
     await expect.poll(groups).toEqual(['Waiting on you, 1']);
     await expect
       .poll(() => rowText('Migrate it'))
-      .toBe('Chat 1Migrate itAsks to runpnpm db:migrate—now');
+      .toBe('Migrate itAsks to runpnpm db:migrate—now');
   });
 
-  it('makes a new chat from the window bar, and shows it in the dock', async () => {
+  it('makes a new chat from the chat’s own +, and lists it', async () => {
     let projectId = '';
     const {backend} = await renderAppAfter(async b => {
       projectId = withProject(b).projectId;
-      await b.api.sessions.createProjectSession({projectId});
+      const chat = await b.api.sessions.createProjectSession({projectId});
+      await b.api.sessions.sendMessage({sessionId: chat.id, text: 'Plan it'});
       return `/projects/${projectId}/chats`;
     });
     await expect
       .element(main().getByRole('button', {name: 'Idle, 1'}))
       .toBeVisible();
+    await page.getByRole('button', {name: 'Chat'}).click();
+    await expect
+      .element(dock().getByRole('log', {name: 'Plan it'}))
+      .toBeVisible();
 
-    await bar().getByRole('button', {name: 'New chat'}).click();
+    await dock().getByRole('button', {name: 'New chat'}).click();
 
     await expect
-      .element(dock().getByRole('log', {name: 'Chat 2'}))
+      .element(dock().getByRole('log', {name: 'New chat'}))
       .toBeVisible();
     expect(
       backend.calls.filter(c => c.path === 'sessions.createProjectSession'),
@@ -216,7 +225,7 @@ describe('the Chats list', () => {
     await main().getByRole('button', {name: 'New chat'}).click();
 
     await expect
-      .element(dock().getByRole('log', {name: 'Chat 1'}))
+      .element(dock().getByRole('log', {name: 'New chat'}))
       .toBeVisible();
     expect(backend.sessions).toMatchObject([{projectId, workItemId: null}]);
     await expect

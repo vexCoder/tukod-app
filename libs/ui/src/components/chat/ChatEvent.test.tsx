@@ -32,6 +32,71 @@ describe('ChatEvent', () => {
       .toBeInTheDocument();
   });
 
+  it('joins a run of events with the rail, from the first icon’s centre to the last’s', async () => {
+    await render(
+      <Activity>
+        <ChatEvent icon={FileText}>
+          <Verb>Read</Verb>
+          <Mono>a.ts</Mono>
+        </ChatEvent>
+        <ChatEvent icon={FileText}>
+          <Verb>Read</Verb>
+          <Mono>b.ts</Mono>
+        </ChatEvent>
+        <ChatEvent icon={FileText}>
+          <Verb>Read</Verb>
+          <Mono>c.ts</Mono>
+        </ChatEvent>
+      </Activity>,
+    );
+
+    const rails = [...document.querySelectorAll('[data-rail]')].filter(
+      rail => getComputedStyle(rail).display !== 'none',
+    );
+    const icons = [...document.querySelectorAll('svg')];
+    const middle = (el: Element) => {
+      const box = el.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    // Two pieces: from the first icon to the second, and on to the third.
+    expect(rails).toHaveLength(2);
+    expect(rails[0]!.getBoundingClientRect().top).toBeCloseTo(
+      middle(icons[0]!),
+      0,
+    );
+    expect(rails[1]!.getBoundingClientRect().bottom).toBeCloseTo(
+      middle(icons[2]!),
+      0,
+    );
+    expect(rails[0]!.getBoundingClientRect().bottom).toBeCloseTo(
+      rails[1]!.getBoundingClientRect().top,
+      0,
+    );
+  });
+
+  it('draws no rail for a lone event', async () => {
+    await render(
+      <Activity>
+        <ChatEvent icon={FileText}>
+          <Verb>Read</Verb>
+          <Mono>a.ts</Mono>
+        </ChatEvent>
+      </Activity>,
+    );
+
+    await expect.element(page.getByText('a.ts')).toBeVisible();
+    // No line in the rail's colour shows anywhere.
+    const lines = [...document.querySelectorAll('span')].filter(span => {
+      const look = getComputedStyle(span);
+      return (
+        look.backgroundColor === 'rgb(35, 36, 40)' &&
+        look.display !== 'none' &&
+        span.getBoundingClientRect().height > 0
+      );
+    });
+    expect(lines).toEqual([]);
+  });
+
   it('opens what it printed from its line', async () => {
     await render(
       <ChatEvent

@@ -18,10 +18,12 @@ export {
 } from './live-session';
 export {
   AgentExitedError,
+  NotAChatError,
   PermissionRequestNotFoundError,
   SessionNotFoundError,
 } from './session.errors';
 export {
+  type ChatState,
   type SessionScopes,
   SessionService,
   type SessionServiceDeps,

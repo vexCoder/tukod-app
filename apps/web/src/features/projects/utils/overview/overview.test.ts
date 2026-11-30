@@ -13,6 +13,7 @@ import {
 import {describe, expect, it} from 'vite-plus/test';
 import {
   allFactsLabel,
+  editorHint,
   factIcon,
   fieldNamesOf,
   folderTree,
@@ -39,65 +40,62 @@ describe('factIcon', () => {
 });
 
 describe('overviewItem', () => {
-  it('shows a rule as its words, with its why under them', () => {
+  it('shows any fact by its short label, with what it says in full under it', () => {
     expect(
       overviewItem({
-        key: 'rule.no-xero',
-        label: 'Never call Xero',
-        value: 'It is production.',
+        label: 'No Xero calls',
+        value: 'Don’t run anything that might call Xero: it is production.',
       }),
-    ).toEqual({label: 'Never call Xero', description: 'It is production.'});
-    expect(
-      overviewItem({key: 'rule.dev', label: 'Branch from dev', value: ' '}),
-    ).toEqual({label: 'Branch from dev'});
-  });
-
-  it('shows a command first, in mono, then what it is', () => {
-    expect(
-      overviewItem({key: 'command.build', label: 'Build', value: 'pnpm build'}),
-    ).toEqual({label: 'pnpm build', note: 'Build', mono: true});
-  });
-
-  it('shows the stack by its value first, then what it is', () => {
+    ).toEqual({
+      label: 'No Xero calls',
+      value: 'Don’t run anything that might call Xero: it is production.',
+    });
     expect(
       overviewItem({
-        key: 'glance.language',
-        label: 'Language',
-        value: 'TypeScript, strict, ESM',
+        label: 'Run HQ locally',
+        value: '`npx nx serve link-hq-be`',
       }),
-    ).toEqual({label: 'TypeScript, strict, ESM', note: 'Language'});
+    ).toEqual({label: 'Run HQ locally', value: '`npx nx serve link-hq-be`'});
   });
 
-  it('shows anything else, or one with no value, by its label first', () => {
-    expect(
-      overviewItem({key: 'deploy.where', label: 'Where', value: 'Fly.io'}),
-    ).toEqual({label: 'Where', note: 'Fly.io'});
-    expect(
-      overviewItem({key: 'command.lint', label: 'Lint', value: ''}),
-    ).toEqual({label: 'Lint'});
+  it('shows one with no value by its label alone', () => {
+    expect(overviewItem({label: 'Lint', value: ' '})).toEqual({label: 'Lint'});
   });
 });
 
 describe('fieldNamesOf', () => {
-  it('names a rule’s fields as its words and why', () => {
-    expect(fieldNamesOf('rule')).toEqual({label: 'Rule', value: 'Why'});
+  it('names a rule’s fields as a short name, then the rule and why', () => {
+    expect(fieldNamesOf('rule')).toEqual({
+      label: 'Name',
+      value: 'The rule, and why',
+    });
   });
 
-  it('names a folder’s and a command’s, the code in mono', () => {
+  it('names a folder’s, its path in mono, and a command’s', () => {
     expect(fieldNamesOf('folder')).toEqual({
       label: 'Folder',
       value: 'What it is for',
       labelMono: true,
     });
     expect(fieldNamesOf('command')).toEqual({
-      label: 'Label',
-      value: 'Command',
-      valueMono: true,
+      label: 'Name',
+      value: 'What to run, and how',
     });
   });
 
   it('names any other’s plainly', () => {
-    expect(fieldNamesOf('glance')).toEqual({label: 'Label', value: 'Value'});
+    expect(fieldNamesOf('glance')).toEqual({label: 'Name', value: 'Value'});
+  });
+});
+
+describe('editorHint', () => {
+  it('tells how to write a rule, and when anything else is read', () => {
+    expect(editorHint('rule')).toBe(
+      'A short name, 2–5 words; the rule and its why go below.',
+    );
+    expect(editorHint('command')).toBe(
+      'Every agent here reads it from its next turn',
+    );
   });
 });
 

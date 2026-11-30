@@ -35,9 +35,13 @@ export function AppFrame({
   children,
 }: AppFrameProps) {
   const dockOpen = useChatDock(s => s.open);
+  const dockWidth = useChatDock(s => s.width);
+  const setDockWidth = useChatDock(s => s.setWidth);
   return (
     <BarSlots>
       <AppShell
+        chatWidth={dockWidth}
+        onChatWidthChange={setDockWidth}
         rail={<ProjectRail openProjectId={projectId} />}
         sidebar={sidebar}
         bar={<AppBar projectId={chatProjectId} />}

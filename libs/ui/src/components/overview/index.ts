@@ -6,4 +6,5 @@ export {
   type OverviewItemProps,
   OverviewSection,
   type OverviewSectionProps,
+  WithCode,
 } from './Overview';

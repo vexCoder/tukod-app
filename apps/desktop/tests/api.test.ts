@@ -1395,7 +1395,7 @@ describe('sessions', () => {
     const [started] = agent.started;
     expect(started?.options.cwd).toBe(folder);
     expect(started?.options.systemPrompt?.text).toContain(
-      '- Never call Xero Why: It is production (key: rule.no-xero)',
+      '- Never call Xero: It is production (key: rule.no-xero)',
     );
     expect(started?.options.tools?.map(t => t.name)).toEqual([
       'get_project_details',

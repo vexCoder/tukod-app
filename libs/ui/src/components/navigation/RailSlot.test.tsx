@@ -6,7 +6,8 @@ import {rgb, styleOf} from '../../test-utils';
 import {Rail} from '../../layout/Rail';
 import {RailButton, RailProject} from './RailSlot';
 
-const ACCENT = '#6b76db';
+// The accent is Mono (design/tukod.figcraft, DS — Theme).
+const ACCENT = '#e6e6e8';
 
 const RAISED = '#0d0d0f';
 
@@ -31,6 +32,22 @@ describe('RailProject', () => {
     const badge = page.getByText('LHQ').element();
     expect(styleOf(badge).backgroundColor).toBe(rgb(RAISED));
     expect(styleOf(badge).borderRadius).toBe('9999px');
+  });
+
+  it('is a 32 badge in a 48 slot, 8 from its top', async () => {
+    await render(
+      <Rail>
+        <RailProject projectKey="LHQ" name="linkhq" />
+      </Rail>,
+    );
+
+    const slot = page.getByRole('button', {name: 'linkhq'}).element();
+    const badge = page.getByText('LHQ').element();
+    const slotBox = slot.getBoundingClientRect();
+    const badgeBox = badge.getBoundingClientRect();
+    expect(slotBox.height).toBe(48);
+    expect([badgeBox.width, badgeBox.height]).toEqual([32, 32]);
+    expect(badgeBox.top - slotBox.top).toBe(8);
   });
 
   it('is lit and marked current while open', async () => {

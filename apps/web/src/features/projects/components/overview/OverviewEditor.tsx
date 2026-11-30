@@ -7,7 +7,11 @@ import {
   refusedField,
   sectionNamed,
 } from '../../utils/facts/sections';
-import {factIcon, fieldNamesOf} from '../../utils/overview/overview';
+import {
+  editorHint,
+  factIcon,
+  fieldNamesOf,
+} from '../../utils/overview/overview';
 import {TagsField} from '../facts/TagsField';
 
 export interface OverviewEditorProps {
@@ -72,7 +76,7 @@ export function OverviewEditor({
   return (
     <ListEditor
       icon={fact ? factIcon(fact) : sectionNamed(section).icon}
-      hint="Every agent here reads it from its next turn"
+      hint={editorHint(section)}
       confirmLabel={fact ? 'Save' : 'Add'}
       onConfirm={confirm}
       onCancel={onDone}

@@ -39,6 +39,8 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
   const git = {
     getRepoRoot: vi.fn<Git['getRepoRoot']>().mockResolvedValue(null),
     listBranches: vi.fn<Git['listBranches']>().mockResolvedValue([]),
+    // Like the real one: the branch the repo is on, or null off any branch.
+    currentBranch: vi.fn<Git['currentBranch']>().mockResolvedValue(null),
     createRepo: vi
       .fn<Git['createRepo']>()
       .mockImplementation(folder => Promise.resolve(resolve(folder))),
@@ -105,9 +107,10 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
   });
 
   /** Makes git see a repo at `root`, with these branches. */
-  const repoAt = (root: string, branches: string[]) => {
+  const repoAt = (root: string, branches: string[], on?: string) => {
     git.getRepoRoot.mockResolvedValue(root);
     git.listBranches.mockResolvedValue(branches);
+    git.currentBranch.mockResolvedValue(on ?? null);
   };
 
   return {git, projectRepository, factService, taskService, service, repoAt};
@@ -228,6 +231,29 @@ describe('add', () => {
     expect(projectRepository.createProject).not.toHaveBeenCalled();
   });
 
+  it('keeps the branch the repo is on when it is given none, for tasks the agent starts nowhere else', async () => {
+    const {git, projectRepository, service, repoAt} = setup();
+    repoAt('/work/linkhq', ['dev', 'k8s-dev-deploy', 'main'], 'k8s-dev-deploy');
+
+    await service.addProject({folder: '/work/linkhq'});
+
+    expect(git.currentBranch).toHaveBeenCalledWith('/work/linkhq');
+    expect(projectRepository.createProject).toHaveBeenCalledWith(
+      expect.objectContaining({baseBranch: 'k8s-dev-deploy'}),
+    );
+  });
+
+  it('keeps the repo’s first branch when it is on none', async () => {
+    const {projectRepository, service, repoAt} = setup();
+    repoAt('/work/linkhq', ['dev', 'main']);
+
+    await service.addProject({folder: '/work/linkhq'});
+
+    expect(projectRepository.createProject).toHaveBeenCalledWith(
+      expect.objectContaining({baseBranch: 'dev'}),
+    );
+  });
+
   it('refuses a base branch the repo does not have, and saves nothing', async () => {
     const {projectRepository, service, repoAt} = setup();
     repoAt('/work/linkhq', ['main']);
@@ -344,6 +370,20 @@ describe('create', () => {
       folders: [],
       baseBranch: 'dev',
     });
+  });
+
+  it('starts a repo on git’s own default branch when given none, and keeps it', async () => {
+    const {git, projectRepository, service} = setup();
+    const folder = resolve('/work/pixel-tool');
+    git.currentBranch.mockResolvedValue('main');
+
+    await service.createProject({folder: '/work/pixel-tool'});
+
+    expect(git.createRepo).toHaveBeenCalledWith(folder, undefined);
+    expect(git.currentBranch).toHaveBeenCalledWith(folder);
+    expect(projectRepository.createProject).toHaveBeenCalledWith(
+      expect.objectContaining({baseBranch: 'main'}),
+    );
   });
 
   it('saves the other folders it is given, cleaned the same way', async () => {
@@ -576,11 +616,11 @@ describe('describeProject', () => {
       [
         '# Project: tukod',
         'Folder: W:\\work\\tukod',
-        'Work starts from the branch: dev',
+        "Tasks start from the branch the project's rules name, given to create_task; without one, from dev.",
         '',
         '## Rules',
         'Every agent working on this project must follow these.',
-        '- Never call Xero Why: It is production [db] (key: rule.no-xero)',
+        '- Never call Xero: It is production [db] (key: rule.no-xero)',
         '- Keep tests out of git (key: rule.no-tests-in-git)',
         '',
         '## Facts',
@@ -608,7 +648,7 @@ describe('describeProject', () => {
       [
         '# Project: tukod',
         'Folder: W:\\work\\tukod',
-        'Work starts from the branch: dev',
+        "Tasks start from the branch the project's rules name, given to create_task; without one, from dev.",
         '',
         '## Rules',
         'None yet.',

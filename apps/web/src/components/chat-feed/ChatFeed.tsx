@@ -4,6 +4,7 @@ import {
   CodeBlock,
   ColumnMark,
   Command,
+  FactTag,
   Message,
   Mono,
   Output,
@@ -12,7 +13,6 @@ import {
   Thinking,
   Took,
   Verb,
-  WhereTag,
 } from '@tukod/ui';
 import {
   Brain,
@@ -45,7 +45,8 @@ import type {
   NoteShows,
   ToolKind,
 } from '@/utils/session-feed/feed';
-import {placeOf} from '@/utils/session-feed/where';
+import {runsOf, shownFeed, type ToolRun} from '@/utils/session-feed/runs';
+import {factOf} from '@/utils/session-feed/where';
 
 const TOOL_ICONS: Record<ToolKind, LucideIcon> = {
   read: FileText,
@@ -216,6 +217,46 @@ function ShownNote({
         </ChatEvent>
       );
   }
+}
+
+/**
+ * Calls to the same tool, one after another, as one line: what they said and
+ * how many worked, a spinner while one still runs. It opens to each call.
+ */
+function RunLine({run}: {run: ToolRun}) {
+  return (
+    <ChatEvent
+      icon={TOOL_ICONS[run.tool]}
+      detail={
+        <Activity>
+          {run.calls.map(call => (
+            <Fragment key={call.id}>
+              <Line item={call} />
+            </Fragment>
+          ))}
+        </Activity>
+      }
+    >
+      {run.verb && <Verb>{run.verb}</Verb>}
+      {run.tool === 'execute' ? (
+        <Command>{run.target}</Command>
+      ) : (
+        <Mono>{run.target}</Mono>
+      )}
+      <span className="shrink-0 font-mono text-caption text-faint">
+        {run.calls.length}
+      </span>
+      {run.running ? (
+        <LoaderCircle
+          aria-label="running"
+          size={12}
+          className="shrink-0 animate-spin text-working"
+        />
+      ) : (
+        <Check aria-label="done" size={12} className="shrink-0 text-done" />
+      )}
+    </ChatEvent>
+  );
 }
 
 function Line({item, onAnswer}: {item: ActivityItem; onAnswer?: Answer}) {
@@ -397,7 +438,7 @@ export function ChatFeed({
 }: ChatFeedProps) {
   return (
     <>
-      {items.map(item => {
+      {shownFeed(items).map(item => {
         switch (item.kind) {
           case 'you':
             return (
@@ -406,10 +447,11 @@ export function ChatFeed({
                 kind="you"
                 author="You"
                 time={clockOf(item.at)}
+                // Only a fact asked about shows; the page went to the agent unseen.
                 where={
-                  item.where === null ? undefined : (
-                    <WhereTag {...placeOf(item.where)} />
-                  )
+                  item.where !== null && factOf(item.where) !== null ? (
+                    <FactTag factKey={factOf(item.where)!} />
+                  ) : undefined
                 }
               >
                 <p className="whitespace-pre-wrap">{item.text}</p>
@@ -457,9 +499,13 @@ export function ChatFeed({
           case 'activity':
             return (
               <Activity key={item.id}>
-                {item.items.map(line => (
+                {runsOf(item.items).map(line => (
                   <Fragment key={line.id}>
-                    <Line item={line} onAnswer={onAnswer} />
+                    {line.kind === 'run' ? (
+                      <RunLine run={line} />
+                    ) : (
+                      <Line item={line} onAnswer={onAnswer} />
+                    )}
                   </Fragment>
                 ))}
               </Activity>

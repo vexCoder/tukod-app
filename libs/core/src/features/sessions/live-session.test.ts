@@ -148,6 +148,15 @@ function setup(
             .at(-1) ?? null,
         ),
       ),
+    getFirstEvent: vi
+      .fn<SessionEventRepository['getFirstEvent']>()
+      .mockImplementation((sessionId, types) =>
+        Promise.resolve(
+          events.find(
+            e => e.sessionId === sessionId && types.includes(e.type),
+          ) ?? null,
+        ),
+      ),
   };
   const {host, run} = hostFor(agent, start);
   const statuses: StatusUpdate[] = [];

@@ -26,6 +26,19 @@ describe('Button', () => {
     await expect.element(button).toHaveTextContent('Add projectEnter');
   });
 
+  it('is the Mono accent with near-black words when it is the main one, darkening while hovered', async () => {
+    await render(<Button kind="primary">Add project</Button>);
+    const add = page.getByRole('button', {name: 'Add project'});
+
+    expect(styleOf(add.element()).backgroundColor).toBe('rgb(230, 230, 232)');
+    expect(styleOf(add.element()).color).toBe('rgb(5, 5, 5)');
+    await add.hover();
+
+    await expect
+      .poll(() => styleOf(add.element()).backgroundImage)
+      .toContain('rgba(0, 0, 0, 0.1)');
+  });
+
   it('does nothing while disabled', async () => {
     const onClick = vi.fn<() => void>();
     await render(

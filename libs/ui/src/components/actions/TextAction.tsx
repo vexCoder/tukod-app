@@ -9,10 +9,8 @@ import {Icon} from '../base/Icon';
  * go: the main one in an editor, like Save, in the accent, an arrow after.
  * add: adds something, like Add goal, faint with a + before.
  * link: goes somewhere onward, like All 23 facts, muted with an arrow after.
- * underline: another way out in a dialog's footer, like Cancel it instead,
- * small and muted over a faint line, with no mark.
  */
-export type TextActionKind = 'go' | 'add' | 'link' | 'underline';
+export type TextActionKind = 'go' | 'add' | 'link';
 
 const LOOK: Record<
   TextActionKind,
@@ -20,27 +18,21 @@ const LOOK: Record<
 > = {
   go: {
     icon: ArrowRight,
-    text: 'font-semibold text-accent hover:border-accent',
+    text: 'font-semibold text-accent hover:text-white',
     size: 14,
     after: true,
   },
   add: {
     icon: Plus,
-    text: 'text-faint hover:border-muted hover:text-muted',
+    text: 'text-faint hover:text-fg-soft',
     size: 12,
     after: false,
   },
   link: {
     icon: ArrowRight,
-    text: 'text-muted hover:border-fg-soft hover:text-fg-soft',
+    text: 'text-muted hover:text-fg',
     size: 12,
     after: true,
-  },
-  underline: {
-    icon: null,
-    text: 'border-faint text-small text-muted hover:border-muted hover:text-fg-soft',
-    size: 12,
-    after: false,
   },
 };
 
@@ -60,7 +52,10 @@ export interface TextActionProps {
   className?: string;
 }
 
-/** An action written as text, underlined while hovered. */
+/**
+ * An action written as text, hugging its words: never underlined, it brightens
+ * one step while hovered, and rings while focused from the keyboard.
+ */
 export function TextAction({
   children,
   kind = 'go',
@@ -93,8 +88,8 @@ export function TextAction({
       onClick={onClick}
       render={render}
       className={cn(
-        'group inline-flex cursor-default items-center gap-6 border-b border-transparent pb-1 text-body outline-none transition-colors duration-120',
-        'focus-visible:outline-1 focus-visible:outline-accent data-disabled:opacity-40 data-pending:opacity-70',
+        'group inline-flex w-fit cursor-default items-center gap-6 text-body outline-none transition-colors duration-120',
+        'focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent data-disabled:opacity-40 data-pending:opacity-70',
         text,
         spark && 'relative',
         className,

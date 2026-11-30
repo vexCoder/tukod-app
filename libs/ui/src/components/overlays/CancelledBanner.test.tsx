@@ -9,7 +9,8 @@ const BAND = '#0a0a0b';
 const LINE = '#141517';
 const FAINT = '#5a5b61';
 const FG_SOFT = '#c6c7cc';
-const ACCENT = '#6b76db';
+// The accent is Mono (design/tukod.figcraft, DS — Theme).
+const ACCENT = '#e6e6e8';
 
 const banner = () => page.getByRole('region', {name: 'Cancelled'});
 

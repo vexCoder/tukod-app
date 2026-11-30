@@ -67,4 +67,14 @@ export class DrizzleSessionRepository implements SessionRepository {
     );
     return updated.length > 0;
   }
+
+  async deleteSession(id: string): Promise<boolean> {
+    const {sessions} = this.ctx.tables;
+    // Its log goes with it, and its questions let go of it, by their keys.
+    const deleted = await this.ctx.db
+      .delete(sessions)
+      .where(eq(sessions.id, id))
+      .returning({id: sessions.id});
+    return deleted.length > 0;
+  }
 }

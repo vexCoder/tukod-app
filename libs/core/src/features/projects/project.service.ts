@@ -48,7 +48,8 @@ export interface RepoInfo {
 export interface ProjectInput {
   folder: string;
   /** The branch tickets start from, like `dev`. */
-  baseBranch: string;
+  /** Where tasks start without a word from the agent; the repo's branch when left out. */
+  baseBranch?: string;
   /** Defaults to the repo's folder name. */
   name?: string;
   /** Short and unique, like TUK. Defaults to letters from the name. */
@@ -107,7 +108,7 @@ export class ProjectService {
     };
   }
 
-  /** Looks at the repo `folder` is in, so a base branch can be picked. */
+  /** Looks at the repo `folder` is in: its top folder and its branches. */
   async inspectFolder(folder: string): Promise<RepoInfo> {
     const root = await this.git.getRepoRoot(folder);
     if (root === null) {
@@ -119,14 +120,18 @@ export class ProjectService {
   /** Adds an existing repo. A folder inside it adds the whole repo. */
   async addProject({
     folder,
-    baseBranch,
+    baseBranch: given,
     name,
     key,
     folders = [],
   }: ProjectInput): Promise<ProjectRecord> {
     const {root, branches} = await this.inspectFolder(folder);
-    if (!branches.includes(baseBranch)) {
-      throw new UnknownBaseBranchError(root, baseBranch);
+    // Tasks start where the agent says; without a word, from the branch the
+    // repo is on when it is added.
+    const baseBranch =
+      given ?? (await this.git.currentBranch(root)) ?? branches[0] ?? 'main';
+    if (given !== undefined && !branches.includes(given)) {
+      throw new UnknownBaseBranchError(root, given);
     }
     const checkedName = projectName(name ?? basename(root));
     if ((await this.projectRepository.getProjectByPath(root)) !== null) {
@@ -141,10 +146,13 @@ export class ProjectService {
     });
   }
 
-  /** Makes `folder` a new repo on `baseBranch`, creating it if it's missing. */
+  /**
+   * Makes `folder` a new repo, creating it if it's missing: on `baseBranch`,
+   * or on git's own default branch.
+   */
   async createProject({
     folder,
-    baseBranch,
+    baseBranch: given,
     name,
     key,
     folders = [],
@@ -156,10 +164,11 @@ export class ProjectService {
     if ((await this.git.getRepoRoot(path)) !== null) {
       throw new AlreadyAGitRepoError(path);
     }
-    const root = await this.git.createRepo(path, baseBranch);
+    const root = await this.git.createRepo(path, given);
     if ((await this.projectRepository.getProjectByPath(root)) !== null) {
       throw new ProjectAlreadyAddedError(root);
     }
+    const baseBranch = given ?? (await this.git.currentBranch(root)) ?? 'main';
     return this.projectRepository.createProject({
       name: checkedName,
       key: checkedKey,
@@ -398,16 +407,17 @@ function detailsText({
     ...(project.folders.length > 0
       ? [`Other folders: ${project.folders.join(', ')}`]
       : []),
-    `Work starts from the branch: ${project.baseBranch}`,
+    `Tasks start from the branch the project's rules name, given to create_task; without one, from ${project.baseBranch}.`,
   ];
 
   const rules = facts.filter(fact => sectionOf(fact.key) === 'rule');
   lines.push('', '## Rules');
   if (rules.length === 0) lines.push('None yet.');
   else lines.push('Every agent working on this project must follow these.');
+  // A rule's label is its short name; its value says it in full, then why.
   for (const rule of rules) {
-    const why = rule.value ? ` Why: ${rule.value}` : '';
-    lines.push(`- ${rule.label}${why}${tagged(rule)} (key: ${rule.key})`);
+    const said = rule.value ? `: ${rule.value}` : '';
+    lines.push(`- ${rule.label}${said}${tagged(rule)} (key: ${rule.key})`);
   }
 
   const sections = new Map<string, string[]>();

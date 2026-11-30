@@ -22,11 +22,16 @@ export interface ButtonProps {
   className?: string;
 }
 
-// A filled button's hover lays bg-hover over its colour.
+// A filled button's hover lays bg-hover over its colour; the light accent's
+// darkens instead.
 const overlay =
   'hover:bg-[image:linear-gradient(var(--color-hover),var(--color-hover))]';
+const darken = 'hover:bg-[image:linear-gradient(#0000001a,#0000001a)]';
 const KINDS: Record<ButtonKind, string> = {
-  primary: cn('bg-accent font-semibold text-on-accent', overlay),
+  primary: cn(
+    'bg-accent font-semibold text-on-accent focus-visible:outline-muted',
+    darken,
+  ),
   plain: 'bg-control text-fg-soft hover:bg-chip',
   danger: cn('bg-failed font-semibold text-on-accent', overlay),
   outline: 'border border-failed/40 text-failed hover:bg-failed/8',

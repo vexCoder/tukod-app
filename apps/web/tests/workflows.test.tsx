@@ -186,14 +186,17 @@ describe('the workflow editor', () => {
       };
     };
 
-    await expect.poll(() => offset('Todo')).toMatchObject({left: 40, top: 220});
+    // The page area is 12 shorter under the 48 top line, and the workflow
+    // stays centred in it, so it sits 6 higher than the design's 220.
+    await expect.poll(() => offset('Todo')).toMatchObject({left: 40, top: 214});
     await card('Review').click();
     await expect.element(inspector('Review')).toBeVisible();
 
     // The canvas is the design's 812 wide beside the inspector, and Done
     // keeps its 102 from the right edge.
     expect(canvas().element().getBoundingClientRect().width).toBe(812);
-    expect(offset('Done')).toEqual({left: 560, top: 500, right: 102});
+    // 6 higher than the design's 500, as Todo is, under the 48 top line.
+    expect(offset('Done')).toEqual({left: 560, top: 494, right: 102});
   });
 
   it('draws its dots behind the columns, closer as it zooms out (React Bits’ Dot Grid)', async () => {

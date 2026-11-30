@@ -45,35 +45,16 @@ export function factIcon(fact: Pick<Fact, 'key'>): LucideIcon {
 }
 
 export interface ItemLook {
+  /** Its short name. */
   label: string;
-  /** The label is code, like a command. */
-  mono?: boolean;
-  /** A few faint words beside it. */
-  note?: string;
-  /** More of it, under it, like a rule's why. */
-  description?: string;
+  /** What it says in full, under its name. */
+  value?: string;
 }
 
-/**
- * How a fact reads as an overview item. A rule is its words with its why
- * under them; in the stack and the commands the value comes first, like
- * `pnpm build`, with the label after it; anything else is its label, then
- * its value.
- */
-export function overviewItem(
-  fact: Pick<Fact, 'key' | 'label' | 'value'>,
-): ItemLook {
-  const section = sectionOf(fact.key);
+/** How a fact reads as an overview item: its short label, then its value under it. */
+export function overviewItem(fact: Pick<Fact, 'label' | 'value'>): ItemLook {
   const value = fact.value.trim();
-  return section === 'rule'
-    ? {label: fact.label, ...(value ? {description: value} : {})}
-    : value && (section === 'glance' || section === 'command')
-      ? {
-          label: value,
-          note: fact.label,
-          ...(section === 'command' ? {mono: true} : {}),
-        }
-      : {label: fact.label, ...(value ? {note: value} : {})};
+  return {label: fact.label, ...(value ? {value} : {})};
 }
 
 export interface FieldNames {
@@ -89,14 +70,24 @@ export interface FieldNames {
 export function fieldNamesOf(section: string): FieldNames {
   switch (section) {
     case 'rule':
-      return {label: 'Rule', value: 'Why'};
+      return {label: 'Name', value: 'The rule, and why'};
     case 'folder':
       return {label: 'Folder', value: 'What it is for', labelMono: true};
     case 'command':
-      return {label: 'Label', value: 'Command', valueMono: true};
+      return {label: 'Name', value: 'What to run, and how'};
     default:
-      return {label: 'Label', value: 'Value'};
+      return {label: 'Name', value: 'Value'};
   }
+}
+
+/**
+ * What an overview editor says under its fields: for a rule, how to write
+ * it; for anything else, when the agents read it.
+ */
+export function editorHint(section: string): string {
+  return section === 'rule'
+    ? 'A short name, 2–5 words; the rule and its why go below.'
+    : 'Every agent here reads it from its next turn';
 }
 
 /** How the facts link reads: `All 23 facts`. */

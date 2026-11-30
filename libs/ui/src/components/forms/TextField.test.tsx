@@ -5,7 +5,8 @@ import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
 import {LockedField, TextField, type TextFieldProps} from './TextField';
 
-const ACCENT = '#6b76db';
+// The accent is Mono (design/tukod.figcraft, DS — Theme).
+const ACCENT = '#e6e6e8';
 
 const EDGE = '#1e1f23';
 

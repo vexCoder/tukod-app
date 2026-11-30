@@ -16,7 +16,8 @@ import {
   ZoomBar,
 } from './Workflow';
 
-const ACCENT = '#6b76db';
+// The accent is Mono (design/tukod.figcraft, DS — Theme).
+const ACCENT = '#e6e6e8';
 
 const AMBER = '#e4b64b';
 

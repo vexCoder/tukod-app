@@ -63,7 +63,7 @@ describe('tookOf', () => {
 });
 
 describe('ChatFeed', () => {
-  it('shows your message with its time and where you were', async () => {
+  it('shows your message with its time, and the fact it asked about, but never the page you were on', async () => {
     await render(
       <ChatFeed
         items={[
@@ -74,16 +74,24 @@ describe('ChatFeed', () => {
             where: "TUK-12's board",
             at: AT,
           },
+          {
+            kind: 'you',
+            id: 'y2',
+            text: 'Why is this a rule?',
+            where: "the fact rule.no-xero on TUK-12's board",
+            at: AT,
+          },
         ]}
       />,
     );
 
-    const message = page.getByRole('article', {name: 'You at 14:07'});
-    await expect.element(message).toBeVisible();
-    await expect.element(message.getByText('on TUK-12 · Board')).toBeVisible();
-    await expect
-      .element(message.getByText('How does the board pick a session?'))
-      .toBeVisible();
+    const [first, second] = page
+      .getByRole('article', {name: 'You at 14:07'})
+      .elements();
+    expect(first!.textContent).toBe(
+      'You14:07How does the board\npick a session?',
+    );
+    expect(second!.textContent).toBe('Yourule.no-xero14:07Why is this a rule?');
   });
 
   it('shows the agent’s words by its name, with its fenced code as code', async () => {
@@ -507,7 +515,7 @@ describe('ChatFeed', () => {
     await expect.element(page.getByText('Write the test')).toBeVisible();
   });
 
-  it('says how a turn ended: done or stopped, how long it took and its tool calls', async () => {
+  it('says how a turn ended only when it was stopped: a plain end goes unsaid', async () => {
     const end = (
       id: string,
       stopped: boolean,
@@ -529,7 +537,45 @@ describe('ChatFeed', () => {
         .getByText(/^(Done|Stopped)$/)
         .elements()
         .map(e => e.parentElement?.textContent),
-    ).toEqual(['Done1m 4s · 3 tool calls', 'Stopped1 tool call', 'Done6s']);
+    ).toEqual(['Stopped1 tool call']);
+  });
+
+  it('makes calls to the same tool, one after another, one line with a count, opening to each', async () => {
+    const tag = (id: string, status: 'done' | 'failed' | 'running') => ({
+      kind: 'tool' as const,
+      id,
+      tool: 'other' as const,
+      verb: '',
+      target: 'tukod: add_tag',
+      status,
+      output: status === 'failed' ? 'No such tag.' : '',
+      at: AT,
+    });
+    await render(
+      <ChatFeed
+        items={[
+          activity(
+            tag('t1', 'done'),
+            tag('t2', 'failed'),
+            tag('t3', 'done'),
+            tag('t4', 'done'),
+          ),
+        ]}
+      />,
+    );
+
+    // Those inside the closed run are there but hidden.
+    const shown = () =>
+      page
+        .getByText('tukod: add_tag', {exact: true})
+        .elements()
+        .filter(line => line.checkVisibility());
+    // The run, counting the three that worked, then the failure on its own.
+    await expect.poll(() => shown().length).toBe(2);
+    expect(shown()[0]!.parentElement!.textContent).toBe('tukod: add_tag3');
+    await page.getByRole('button', {name: /^tukod: add_tag\s*3/}).click();
+
+    await expect.poll(() => shown().length).toBe(5);
   });
 
   it('shows why a turn failed, and a note, each with its time', async () => {

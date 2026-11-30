@@ -1,4 +1,4 @@
-import {existsSync} from 'node:fs';
+import {existsSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {AgentTool} from '@tukod/infra-agent';
 import {openDatabase, type Database} from '@tukod/infra-db';
@@ -95,6 +95,25 @@ describe("a project's task tools", () => {
     expect(await call('list_tasks', {})).toBe(
       ['- TUK-1: Sessions [planning]', '- TUK-2: Boards [planning]'].join('\n'),
     );
+  });
+
+  it('start a task from the branch the agent names, at that branch’s tip', async () => {
+    git(repo.repo, 'switch', '--quiet', '--create', 'k8s-dev-deploy');
+    writeFileSync(join(repo.repo, 'deploy.yaml'), 'kind: Deployment\n');
+    git(repo.repo, 'add', '--all');
+    git(repo.repo, 'commit', '--quiet', '-m', 'deploy');
+    git(repo.repo, 'switch', '--quiet', 'dev');
+
+    expect(
+      await call('create_task', {
+        type: 'feat',
+        title: 'Sessions',
+        from: 'k8s-dev-deploy',
+      }),
+    ).toBe('Created TUK-1.');
+
+    const [task] = await services.taskService.listTasks(projectId);
+    expect(existsSync(join(task!.worktreePath!, 'deploy.yaml'))).toBe(true);
   });
 
   it('plan a whole task, and give it back as text, numbered as it is referred to', async () => {
