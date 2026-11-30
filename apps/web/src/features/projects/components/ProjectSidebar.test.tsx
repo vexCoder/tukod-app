@@ -1,0 +1,178 @@
+import {beforeEach, describe, expect, it} from 'vite-plus/test';
+import {page} from 'vite-plus/test/browser';
+import {useDialogs} from '@/stores/dialogs';
+import type {FakeBackend} from '@/testing/fake-backend';
+import {withProject} from '@/testing/render-app';
+import {renderComponent} from '@/testing/render-component';
+import {ProjectSidebar} from './ProjectSidebar';
+
+beforeEach(async () => {
+  await page.viewport(1440, 900);
+});
+
+interface Ids {
+  projectId: string;
+  /** Its tasks' ids, by title. */
+  task: Record<string, string>;
+}
+
+/**
+ * linkhq's sidebar on the page `route` names, at the path `path` gives,
+ * with the tasks `titles`, those in `cancelled` cancelled.
+ */
+async function openSidebar({
+  route = '/projects/$projectId/tasks',
+  path = ({projectId}) => `/projects/${projectId}/tasks`,
+  titles = [],
+  cancelled = [],
+  seed,
+}: {
+  route?: string;
+  path?: (ids: Ids) => string;
+  titles?: string[];
+  cancelled?: string[];
+  seed?: (b: FakeBackend, ids: Ids) => Promise<unknown>;
+} = {}) {
+  let ids: Ids = {projectId: '', task: {}};
+  const mounted = await renderComponent(async b => {
+    const {projectId} = withProject(b);
+    ids = {projectId, task: {}};
+    for (const title of titles) {
+      const task = await b.api.tasks.createTask({
+        projectId,
+        title,
+        type: 'feat',
+      });
+      ids.task[title] = task.id;
+      if (cancelled.includes(title))
+        await b.api.tasks.cancelTask({id: task.id});
+    }
+    await seed?.(b, ids);
+    return {
+      ui: <ProjectSidebar projectId={projectId} />,
+      route,
+      path: path(ids),
+    };
+  });
+  return {...mounted, ids};
+}
+
+const sidebar = () => page.getByRole('navigation', {name: 'linkhq pages'});
+/**
+ * Each link in the sidebar, and whether it is lit as the page shown. (A
+ * link's own `aria-current` follows the URL, not what the sidebar says.)
+ */
+const links = () =>
+  sidebar()
+    .getByRole('link')
+    .elements()
+    .map(
+      link =>
+        `${link.getAttribute('aria-label') ?? link.textContent}${link.querySelector('[data-open-fill]') ? ' (open)' : ''}`,
+    );
+
+describe('ProjectSidebar', () => {
+  it('shows nothing once the project is gone', async () => {
+    const {backend, queryClient} = await openSidebar();
+    await expect.element(sidebar()).toBeVisible();
+
+    backend.projects.splice(0, 1);
+    await queryClient.invalidateQueries();
+
+    await expect.element(sidebar()).not.toBeInTheDocument();
+    expect(document.querySelectorAll('nav')).toHaveLength(0);
+  });
+
+  it('shows the project, its base branch, and how many chats and tasks it has', async () => {
+    await openSidebar({
+      titles: ['Google auth', 'Short links'],
+      seed: ({api}, {projectId}) =>
+        api.sessions.createProjectSession({projectId}),
+    });
+
+    await expect.element(sidebar().getByText('linkhq')).toBeVisible();
+    await expect.element(sidebar().getByText('dev')).toBeVisible();
+    expect(links().slice(0, 2)).toEqual(['Chats, 1', 'Tasks, 2 (open)']);
+  });
+
+  it('marks the project’s page shown', async () => {
+    await openSidebar({
+      route: '/projects/$projectId/facts',
+      path: ({projectId}) => `/projects/${projectId}/facts`,
+    });
+
+    expect(links()).toEqual([
+      'Chats, 0',
+      'Tasks, 0',
+      'Overview',
+      'Facts (open)',
+      'Tags',
+      'Folders',
+    ]);
+  });
+
+  it('lists only the tasks being planned or worked on, under Active tasks', async () => {
+    await openSidebar({
+      titles: ['Google auth', 'Old idea', 'Short links'],
+      cancelled: ['Old idea'],
+    });
+
+    expect(
+      sidebar()
+        .getByRole('button', {name: /^LIN-/})
+        .elements()
+        .map(task => task.getAttribute('aria-label')),
+    ).toEqual(['LIN-1 Google auth', 'LIN-3 Short links']);
+  });
+
+  it('shows no Active tasks while none is active', async () => {
+    await openSidebar({titles: ['Old idea'], cancelled: ['Old idea']});
+
+    await expect
+      .element(sidebar().getByText('Active tasks'))
+      .not.toBeInTheDocument();
+    await expect.element(sidebar().getByText('Project')).toBeVisible();
+  });
+
+  it('opens the one active task to its pages', async () => {
+    await openSidebar({titles: ['Google auth']});
+
+    expect(links().slice(-2)).toEqual(['Plan', 'Board']);
+  });
+
+  it('opens the task whose plan is shown, with its Plan marked, and leaves the others shut', async () => {
+    await openSidebar({
+      titles: ['Google auth', 'Short links'],
+      route: '/projects/$projectId/tasks/$taskId/plan',
+      path: ({projectId, task}) =>
+        `/projects/${projectId}/tasks/${task['Short links']}/plan`,
+    });
+
+    expect(links().slice(6)).toEqual(['Plan (open)', 'Board']);
+    await expect
+      .element(sidebar().getByRole('button', {name: 'LIN-2 Short links'}))
+      .toHaveAttribute('aria-expanded', 'true');
+    await expect
+      .element(sidebar().getByRole('button', {name: 'LIN-1 Google auth'}))
+      .toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('marks the task’s Board on one of its work items’ pages', async () => {
+    await openSidebar({
+      titles: ['Google auth', 'Short links'],
+      route: '/projects/$projectId/tasks/$taskId/items/$number',
+      path: ({projectId, task}) =>
+        `/projects/${projectId}/tasks/${task['Google auth']}/items/3`,
+    });
+
+    expect(links().slice(6)).toEqual(['Plan', 'Board (open)']);
+  });
+
+  it('opens a New task dialog for the project', async () => {
+    const {ids} = await openSidebar();
+
+    await sidebar().getByRole('button', {name: 'New task'}).click();
+
+    expect(useDialogs.getState().newTaskFor).toBe(ids.projectId);
+  });
+});

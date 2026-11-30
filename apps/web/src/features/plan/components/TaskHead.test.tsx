@@ -1,0 +1,177 @@
+import {describe, expect, it} from 'vite-plus/test';
+import {page, userEvent} from 'vite-plus/test/browser';
+import {useTask} from '@/features/tasks/api/tasks';
+import type {FakeBackend} from '@/testing/fake-backend';
+import {withProject} from '@/testing/render-app';
+import {renderComponent} from '@/testing/render-component';
+import {TaskHead} from './TaskHead';
+
+/** The head of the task as the cache keeps it, as the plan shows it. */
+function Head({taskId}: {taskId: string}) {
+  const {data: task} = useTask(taskId);
+  return task ? <TaskHead task={task} /> : null;
+}
+
+/** TUK-1, a fix, with the goal and scope given. */
+async function openHead(fields: {goal?: string; scope?: string} = {}) {
+  let taskId = '';
+  const mounted = await renderComponent(async (backend: FakeBackend) => {
+    const {projectId} = withProject(backend, 'tukod');
+    ({id: taskId} = await backend.api.tasks.createTask({
+      projectId,
+      title: 'Sign out everywhere',
+      type: 'fix',
+      ...fields,
+    }));
+    return <Head taskId={taskId} />;
+  });
+  await expect
+    .element(page.getByRole('heading', {level: 1}))
+    .toHaveTextContent('Sign out everywhere');
+  return {...mounted, taskId};
+}
+
+const form = () => page.getByRole('form', {name: 'Edit the task'});
+const updates = (backend: FakeBackend) =>
+  backend.calls
+    .filter(call => call.path === 'tasks.updateTask')
+    .map(call => call.input);
+
+describe('TaskHead', () => {
+  it('shows its key, type and title, and its goal and scope under their names', async () => {
+    await openHead({
+      goal: 'Every session ends at once',
+      scope: 'Every device.\nNot the API tokens.',
+    });
+
+    const head = page.getByRole('banner').last();
+    await expect.element(head.getByText('TUK-1')).toBeVisible();
+    await expect.element(head.getByText('fix', {exact: true})).toBeVisible();
+    await expect.element(head.getByText('Goal')).toBeVisible();
+    await expect
+      .element(head.getByText('Every session ends at once'))
+      .toBeVisible();
+    await expect.element(head.getByText('Scope')).toBeVisible();
+    await expect
+      .element(head.getByText('Every device. Not the API tokens.'))
+      .toBeVisible();
+  });
+
+  it('shows no goal or scope when the task has none', async () => {
+    await openHead();
+
+    await expect.element(page.getByText('Goal')).not.toBeInTheDocument();
+    await expect.element(page.getByText('Scope')).not.toBeInTheDocument();
+  });
+
+  it('opens in place with what the task has, the title focused', async () => {
+    await openHead({goal: 'Every session ends', scope: 'Every device'});
+
+    await page.getByRole('button', {name: 'Edit the task'}).click();
+
+    await expect
+      .element(page.getByRole('heading', {level: 1}))
+      .not.toBeInTheDocument();
+    await expect
+      .element(form().getByLabelText('Title'))
+      .toHaveValue('Sign out everywhere');
+    await expect.element(form().getByLabelText('Title')).toHaveFocus();
+    await expect
+      .element(form().getByRole('radio', {name: 'fix'}))
+      .toBeChecked();
+    await expect
+      .element(form().getByLabelText('Goal'))
+      .toHaveValue('Every session ends');
+    await expect
+      .element(form().getByLabelText('Scope'))
+      .toHaveValue('Every device');
+    expect(
+      form()
+        .getByRole('radio')
+        .elements()
+        .map(radio => radio.textContent),
+    ).toEqual(['feat', 'fix', 'chore', 'docs', 'refactor', 'test']);
+  });
+
+  it('saves the title and type, and the goal and scope trimmed, then reads again', async () => {
+    const {backend, taskId} = await openHead();
+
+    await page.getByRole('button', {name: 'Edit the task'}).click();
+    await form().getByLabelText('Title').fill('Sign out of every device');
+    await form().getByRole('radio', {name: 'feat'}).click();
+    await form().getByLabelText('Goal').fill('  No session is left  ');
+    await form().getByLabelText('Scope').fill('\n Desktop and web \n');
+    await form().getByRole('button', {name: 'Save'}).click();
+
+    await expect.element(form()).not.toBeInTheDocument();
+    expect(updates(backend)).toEqual([
+      {
+        id: taskId,
+        title: 'Sign out of every device',
+        type: 'feat',
+        goal: 'No session is left',
+        scope: 'Desktop and web',
+      },
+    ]);
+    await expect
+      .element(page.getByRole('heading', {level: 1}))
+      .toHaveTextContent('Sign out of every device');
+    await expect.element(page.getByText('feat', {exact: true})).toBeVisible();
+    await expect.element(page.getByText('No session is left')).toBeVisible();
+  });
+
+  it('can’t save a title of only spaces', async () => {
+    await openHead();
+
+    await page.getByRole('button', {name: 'Edit the task'}).click();
+    await form().getByLabelText('Title').fill('  ');
+
+    await expect
+      .element(form().getByRole('button', {name: 'Save'}))
+      .toBeDisabled();
+  });
+
+  it('saves nothing on Cancel or Esc, reading as it was', async () => {
+    const {backend} = await openHead();
+
+    await page.getByRole('button', {name: 'Edit the task'}).click();
+    await form().getByLabelText('Title').fill('Something else');
+    await form().getByRole('button', {name: 'Cancel'}).click();
+    await expect.element(form()).not.toBeInTheDocument();
+
+    await page.getByRole('button', {name: 'Edit the task'}).click();
+    await expect
+      .element(form().getByLabelText('Title'))
+      .toHaveValue('Sign out everywhere');
+    await form().getByLabelText('Title').fill('Something else');
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(form()).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('heading', {level: 1}))
+      .toHaveTextContent('Sign out everywhere');
+    expect(updates(backend)).toEqual([]);
+  });
+
+  it('says why a save is refused, keeping what was typed, until it closes', async () => {
+    const {backend, taskId} = await openHead();
+
+    await page.getByRole('button', {name: 'Edit the task'}).click();
+    await form().getByLabelText('Title').fill('Sign out of every device');
+    backend.tasks.splice(
+      backend.tasks.findIndex(t => t.id === taskId),
+      1,
+    );
+    await form().getByRole('button', {name: 'Save'}).click();
+
+    await expect
+      .element(page.getByRole('alert'))
+      .toHaveTextContent(`There is no task "${taskId}".`);
+    await expect
+      .element(form().getByLabelText('Title'))
+      .toHaveValue('Sign out of every device');
+
+    await form().getByRole('button', {name: 'Cancel'}).click();
+    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+  });
+});

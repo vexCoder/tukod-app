@@ -25,6 +25,7 @@ import {
   useGoals,
   useMilestones,
   useMoveWorkItem,
+  usePatchWorkItem,
   useTags,
 } from '@/features/board/api/board';
 import {movesFrom} from '@/features/board/utils/board';
@@ -62,6 +63,7 @@ export function WorkItemProperties({
   const move = useMoveWorkItem(task);
   const {approve, unapprove} = useApproval(task);
   const update = useUpdateWorkItem(task);
+  const patch = usePatchWorkItem();
   const [asking, setAsking] = useState<Transition | null>(null);
   const [answer, setAnswer] = useState('');
   const [moveError, setMoveError] = useState<string | null>(null);
@@ -270,11 +272,19 @@ export function WorkItemProperties({
         <TagPicker
           tags={tags.map(tag => ({id: tag.id, label: tag.name}))}
           value={item.tagIds}
-          onValueChange={tagIds =>
+          onValueChange={tagIds => {
+            // The tags show as picked at once, and as they were if refused.
+            const before = item.tagIds;
+            const setTags = (ids: string[]) =>
+              patch(task.id, item.number, i => ({...i, tagIds: ids}));
+            setTags(tagIds);
             update
               .mutateAsync({taskId: task.id, number: item.number, tagIds})
-              .catch(e => setError(messageOf(e)))
-          }
+              .catch(e => {
+                setTags(before);
+                setError(messageOf(e));
+              });
+          }}
         />
       </Property>
       {error && (
