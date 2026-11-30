@@ -2,6 +2,8 @@ import type {ReactNode} from 'react';
 import {NoticeLines, type ScreenNotice} from './notice';
 
 export interface SplitLayoutProps {
+  /** Across the top, over both columns, like a cancelled task's banner. */
+  banner?: ReactNode;
   /** What the main column shows, read out, like a work item's id and title. */
   label: string;
   /** What the screen couldn't do, at the top of the main column. */
@@ -17,18 +19,27 @@ export interface SplitLayoutProps {
  * column, and the panel staying in view beside it, with no divider
  * (design/tukod.figcraft, Screens › Work item).
  */
-export function SplitLayout({label, notice, children, side}: SplitLayoutProps) {
+export function SplitLayout({
+  banner,
+  label,
+  notice,
+  children,
+  side,
+}: SplitLayoutProps) {
   return (
-    <div className="flex min-h-full">
-      <article
-        aria-label={label}
-        className="flex min-w-0 flex-1 flex-col gap-28 px-56 pt-28 pb-40"
-      >
-        <NoticeLines notice={notice} />
-        {children}
-      </article>
-      <div className="sticky top-0 flex w-320 shrink-0 flex-col self-start px-20 py-24">
-        {side}
+    <div className="flex min-h-full flex-col">
+      {banner}
+      <div className="flex flex-1">
+        <article
+          aria-label={label}
+          className="flex min-w-0 flex-1 flex-col gap-28 px-56 pt-28 pb-40"
+        >
+          <NoticeLines notice={notice} />
+          {children}
+        </article>
+        <div className="sticky top-0 flex w-320 shrink-0 flex-col self-start px-20 py-24">
+          {side}
+        </div>
       </div>
     </div>
   );

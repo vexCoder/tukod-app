@@ -205,6 +205,59 @@ describe('cancelling a task', () => {
   });
 });
 
+describe('a cancelled task’s work item', () => {
+  const item = ({projectId, taskId}: Seeded) =>
+    `/projects/${projectId}/tasks/${taskId}/items/1`;
+  const property = (name: string) =>
+    page.getByRole('region', {name, exact: true});
+
+  it('can only be read, under its banner: nothing is edited, moved, approved, tagged, commented or answered', async () => {
+    await openTask(item, {cancelled: true, asking: true});
+
+    await expect.element(cancelled()).toHaveTextContent(BANNER);
+    await expect.element(start()).toBeDisabled();
+    expect(getComputedStyle(start().element()).opacity).toBe('0.3');
+    await expect
+      .element(main().getByRole('heading', {name: 'End the sessions'}))
+      .toBeVisible();
+    for (const name of ['Edit', 'Remove W1', 'Add a test case', 'Approve']) {
+      await expect
+        .element(page.getByRole('button', {name, exact: true}))
+        .not.toBeInTheDocument();
+    }
+    await expect
+      .element(property('Move to'))
+      .toHaveTextContent('Move toNothing moves while the task is cancelled');
+    await expect.element(property('Tags')).toHaveTextContent('TagsNo tags');
+    await expect
+      .element(page.getByRole('textbox', {name: 'Message'}))
+      .not.toBeInTheDocument();
+    await expect
+      .element(
+        page.getByText('Its agents are stopped. Restore the task to comment.'),
+      )
+      .toBeVisible();
+    await expect
+      .element(page.getByText('pnpm db:migrate'))
+      .not.toBeInTheDocument();
+  });
+
+  it('can be worked again once restored from its banner', async () => {
+    await openTask(item, {cancelled: true, asking: true});
+
+    await cancelled().getByRole('button', {name: 'Restore'}).click();
+
+    await expect.element(cancelled()).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('button', {name: 'Edit', exact: true}))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole('textbox', {name: 'Message'}))
+      .toBeVisible();
+    await expect.element(page.getByText('pnpm db:migrate')).toBeVisible();
+  });
+});
+
 describe('removing a task', () => {
   it('removes it from its plan’s menu, and goes to the project’s Tasks', async () => {
     const {backend, history, projectId, taskId} = await openTask(plan);

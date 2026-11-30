@@ -19,11 +19,13 @@ import {
   useWatchBoard,
   useStartWorkItems,
 } from '../../api/board';
+import {ReadOnly} from '../../hooks/read-only';
 import {useSessionFeeds} from '../../hooks/use-session-feeds';
 import {AGENT, unstarted} from '../../utils/board/board';
 import {changesOf} from '../../utils/board/changes';
 import {oneLineOf} from '../../utils/board/one-line';
 import {logsOf, storyOf} from '../../utils/board/story';
+import {TaskBanner} from '../TaskBanner';
 import {Comments} from './Comments';
 import {TestCases} from './TestCases';
 import {WorkItemHead} from './WorkItemHead';
@@ -124,6 +126,8 @@ function WorkItemPage({
   const changes = changesOf(story.events, task.worktreePath);
   const working = item.sessions.some(s => s.status === 'working');
   const startable = unstarted(board.columns, [item]).length > 0;
+  // A cancelled task's work items can only be read, under its banner.
+  const cancelled = task.cancelledAt !== null;
 
   async function startIt(): Promise<void> {
     setStartError(null);
@@ -139,7 +143,7 @@ function WorkItemPage({
   }
 
   return (
-    <>
+    <ReadOnly value={cancelled}>
       <BackToBoard
         projectId={task.projectId}
         taskId={task.id}
@@ -148,13 +152,16 @@ function WorkItemPage({
             icon={Play}
             label="Start"
             tone="accent"
-            disabled={!startable}
+            disabled={cancelled || !startable}
+            // A cancelled task's Start is off, and fainter than one with nothing to start.
+            {...(cancelled && {className: 'data-disabled:opacity-30'})}
             onClick={startIt}
           />
         }
       />
       {listeners}
       <SplitLayout
+        banner={<TaskBanner task={task} className="px-56" />}
         label={`W${item.number} ${item.title}`}
         notice={startError}
         side={
@@ -193,6 +200,6 @@ function WorkItemPage({
           feeds={feeds}
         />
       </SplitLayout>
-    </>
+    </ReadOnly>
   );
 }

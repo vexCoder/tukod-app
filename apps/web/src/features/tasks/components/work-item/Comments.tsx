@@ -16,9 +16,11 @@ import {
 import {feedOf} from '@/utils/session-feed/feed';
 import {useAnswerQuestion, useCommentOnWorkItem} from '../../api/work-items';
 import {useFollowBottom} from '../../hooks/use-follow-bottom';
+import {useReadOnly} from '../../hooks/read-only';
 import {AGENT} from '../../utils/board/board';
 import {openQuestionsOf} from '../../utils/board/one-line';
 import {logsOf, storyOf} from '../../utils/board/story';
+import {withoutAsks} from '../../utils/work-item/asks';
 import {sessionName} from '../../utils/work-item/properties';
 
 /** Every session, in the session picker. */
@@ -48,6 +50,7 @@ export function Comments({task, item, columns, feeds}: CommentsProps) {
   const stop = useStopSession();
   const answerPermission = useAnswerPermission();
   const answerQuestion = useAnswerQuestion(task.id);
+  const readOnly = useReadOnly();
   const [shown, setShown] = useState(ALL);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +109,13 @@ export function Comments({task, item, columns, feeds}: CommentsProps) {
           </p>
         ) : (
           <ChatFeed
-            items={feedOf(story.events, story.draft)}
+            // A cancelled task's agents are stopped: what they asked to run
+            // and never heard back on isn't shown.
+            items={
+              readOnly
+                ? withoutAsks(feedOf(story.events, story.draft))
+                : feedOf(story.events, story.draft)
+            }
             workItem={item.number}
             onAnswer={(toolCallId, decision) => {
               const asker = askerOf(toolCallId);
@@ -130,6 +139,7 @@ export function Comments({task, item, columns, feeds}: CommentsProps) {
             askedBy={who}
             time={clockOf(question.at)}
             answersTo={who}
+            disabled={readOnly}
             onAnswer={({chosen, words}) =>
               answerQuestion
                 .mutateAsync({
@@ -150,31 +160,37 @@ export function Comments({task, item, columns, feeds}: CommentsProps) {
           {error}
         </p>
       )}
-      {/* A comment always stops the turn and goes next. */}
-      <Composer
-        boxed
-        interrupts
-        status={statusOf(item)}
-        value={text}
-        onValueChange={setText}
-        placeholder={`Leave a comment for ${AGENT}…`}
-        workingHint="a comment stops its turn and goes next"
-        onSend={async said => {
-          setError(null);
-          try {
-            await comment.mutateAsync({
-              taskId: task.id,
-              number: item.number,
-              text: said,
-            });
-          } catch (e) {
-            fail(e);
+      {readOnly ? (
+        <p className="text-small text-faint">
+          Its agents are stopped. Restore the task to comment.
+        </p>
+      ) : (
+        // A comment always stops the turn and goes next.
+        <Composer
+          boxed
+          interrupts
+          status={statusOf(item)}
+          value={text}
+          onValueChange={setText}
+          placeholder={`Leave a comment for ${AGENT}…`}
+          workingHint="a comment stops its turn and goes next"
+          onSend={async said => {
+            setError(null);
+            try {
+              await comment.mutateAsync({
+                taskId: task.id,
+                number: item.number,
+                text: said,
+              });
+            } catch (e) {
+              fail(e);
+            }
+          }}
+          onStop={() =>
+            current && stop.mutateAsync({sessionId: current.id}).catch(fail)
           }
-        }}
-        onStop={() =>
-          current && stop.mutateAsync({sessionId: current.id}).catch(fail)
-        }
-      />
+        />
+      )}
     </section>
   );
 }

@@ -7,6 +7,7 @@ import {
   Properties,
   Property,
   TagPicker,
+  Tag,
   TextAction,
   TextField,
 } from '@tukod/ui';
@@ -44,6 +45,7 @@ import {
   ownMovePhrase,
   statusPhrase,
 } from '../../utils/work-item/properties';
+import {useReadOnly} from '../../hooks/read-only';
 import {WorkItemContext} from './WorkItemContext';
 
 export interface WorkItemPropertiesProps {
@@ -76,6 +78,7 @@ export function WorkItemProperties({
   const [asking, setAsking] = useState<Transition | null>(null);
   const [answer, setAnswer] = useState('');
   const [moveError, setMoveError] = useState<string | null>(null);
+  const readOnly = useReadOnly();
   const [error, setError] = useState<string | null>(null);
 
   const column = board.columns.find(c => c.id === item.columnId);
@@ -134,7 +137,11 @@ export function WorkItemProperties({
       </Property>
       <WorkItemContext item={item} columns={board.columns} feeds={feeds} />
       <Property label="Move to">
-        {moves.length === 0 ? (
+        {readOnly ? (
+          <p className="text-small text-faint">
+            Nothing moves while the task is cancelled
+          </p>
+        ) : moves.length === 0 ? (
           <p className="text-small text-faint">Nothing you move from here</p>
         ) : (
           <div className="flex flex-wrap gap-6">
@@ -182,7 +189,7 @@ export function WorkItemProperties({
             {moveError}
           </p>
         )}
-        {own && (
+        {own && !readOnly && (
           <p className="flex gap-6 text-small text-faint">
             <Icon icon={Bot} size={12} className="mt-2" />
             {own}
@@ -207,7 +214,7 @@ export function WorkItemProperties({
             )}
             {approved ? 'Approved' : 'Not approved'}
           </Flash>
-          {approved ? (
+          {readOnly ? null : approved ? (
             <TextAction
               kind="link"
               icon={Undo2}
@@ -279,23 +286,31 @@ export function WorkItemProperties({
         )}
       </Property>
       <Property label="Tags">
-        <TagPicker
-          tags={tags.map(tag => ({id: tag.id, label: tag.name}))}
-          value={item.tagIds}
-          onValueChange={tagIds => {
-            // The tags show as picked at once, and as they were if refused.
-            const before = item.tagIds;
-            const setTags = (ids: string[]) =>
-              patch(task.id, item.number, i => ({...i, tagIds: ids}));
-            setTags(tagIds);
-            update
-              .mutateAsync({taskId: task.id, number: item.number, tagIds})
-              .catch(e => {
-                setTags(before);
-                setError(messageOf(e));
-              });
-          }}
-        />
+        {readOnly ? (
+          <ItsTags
+            names={item.tagIds.flatMap(
+              id => tags.find(tag => tag.id === id)?.name ?? [],
+            )}
+          />
+        ) : (
+          <TagPicker
+            tags={tags.map(tag => ({id: tag.id, label: tag.name}))}
+            value={item.tagIds}
+            onValueChange={tagIds => {
+              // The tags show as picked at once, and as they were if refused.
+              const before = item.tagIds;
+              const setTags = (ids: string[]) =>
+                patch(task.id, item.number, i => ({...i, tagIds: ids}));
+              setTags(tagIds);
+              update
+                .mutateAsync({taskId: task.id, number: item.number, tagIds})
+                .catch(e => {
+                  setTags(before);
+                  setError(messageOf(e));
+                });
+            }}
+          />
+        )}
       </Property>
       {error && (
         <p role="alert" className="text-small text-failed">
@@ -303,5 +318,18 @@ export function WorkItemProperties({
         </p>
       )}
     </Properties>
+  );
+}
+
+/** A work item's tags, only shown, as on a cancelled task. */
+function ItsTags({names}: {names: readonly string[]}) {
+  if (names.length === 0)
+    return <p className="text-small text-faint">No tags</p>;
+  return (
+    <div className="flex flex-wrap gap-6">
+      {names.map(name => (
+        <Tag key={name} name={name} />
+      ))}
+    </div>
   );
 }

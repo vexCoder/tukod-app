@@ -9,6 +9,7 @@ import {Pencil, Trash2} from 'lucide-react';
 import {useState} from 'react';
 import {type BoardWorkItem, messageOf, type Task} from '@/lib/api';
 import {useRemoveWorkItem, useUpdateWorkItem} from '../../api/work-items';
+import {useReadOnly} from '../../hooks/read-only';
 import {AGENT} from '../../utils/board/board';
 
 export interface WorkItemHeadProps {
@@ -22,6 +23,7 @@ export interface WorkItemHeadProps {
 export function WorkItemHead({task, item, onRemoved}: WorkItemHeadProps) {
   const update = useUpdateWorkItem(task);
   const remove = useRemoveWorkItem(task);
+  const readOnly = useReadOnly();
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(item.title);
   const [description, setDescription] = useState(item.description);
@@ -83,14 +85,23 @@ export function WorkItemHead({task, item, onRemoved}: WorkItemHeadProps) {
             <h1 className="text-display font-semibold text-fg transition-opacity duration-180 starting:opacity-0">
               {item.title}
             </h1>
-            <IconButton icon={Pencil} label="Edit" size={14} onClick={edit} />
-            <span className="flex-1" />
-            <IconButton
-              icon={Trash2}
-              label={`Remove W${item.number}`}
-              size={14}
-              onClick={() => setRemoving(true)}
-            />
+            {!readOnly && (
+              <>
+                <IconButton
+                  icon={Pencil}
+                  label="Edit"
+                  size={14}
+                  onClick={edit}
+                />
+                <span className="flex-1" />
+                <IconButton
+                  icon={Trash2}
+                  label={`Remove W${item.number}`}
+                  size={14}
+                  onClick={() => setRemoving(true)}
+                />
+              </>
+            )}
           </div>
           {item.description && (
             <p className="whitespace-pre-wrap text-body text-fg-soft transition-opacity duration-180 starting:opacity-0">

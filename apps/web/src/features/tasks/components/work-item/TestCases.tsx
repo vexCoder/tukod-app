@@ -11,11 +11,13 @@ import {Plus} from 'lucide-react';
 import {useState} from 'react';
 import {messageOf} from '@/lib/api';
 import {useAddTestCase, useTestCases} from '../../api/work-items';
+import {useReadOnly} from '../../hooks/read-only';
 
 /** The work item's test cases: each one's mark, what it checks and what should happen. */
 export function TestCases({taskId, number}: {taskId: string; number: number}) {
   const {data: tests} = useTestCases(taskId, number);
   const add = useAddTestCase(taskId, number);
+  const readOnly = useReadOnly();
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState('');
   const [expected, setExpected] = useState('');
@@ -53,15 +55,17 @@ export function TestCases({taskId, number}: {taskId: string; number: number}) {
           )}
         </span>
         <span className="flex-1" />
-        <IconButton
-          icon={Plus}
-          label="Add a test case"
-          size={14}
-          onClick={() => {
-            setError(null);
-            setAdding(true);
-          }}
-        />
+        {!readOnly && (
+          <IconButton
+            icon={Plus}
+            label="Add a test case"
+            size={14}
+            onClick={() => {
+              setError(null);
+              setAdding(true);
+            }}
+          />
+        )}
       </div>
       <ul className="flex flex-col">
         <SlideList>

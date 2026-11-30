@@ -51,4 +51,28 @@ describe('SplitLayout', () => {
     await expect.poll(() => area().scrollTop).toBe(1000);
     expect(box(byText('Status').parentElement!).top).toBe(top);
   });
+
+  it('puts a banner across the top, over both columns', async () => {
+    await render(
+      <Area width={1152}>
+        <SplitLayout
+          label="W1 Refresh tokens"
+          banner={<section>Cancelled 3 days ago.</section>}
+          side={<aside aria-label="Properties">Status</aside>}
+        >
+          <h1>Refresh tokens</h1>
+        </SplitLayout>
+      </Area>,
+    );
+
+    const banner = byText('Cancelled 3 days ago.');
+    const main = page.getByRole('article', {name: 'W1 Refresh tokens'});
+    expect(box(banner).width).toBe(1152);
+    expect(box(banner).top).toBe(box(banner.parentElement!).top);
+    expect(box(main.element()).top).toBe(box(banner).bottom);
+    const side = page
+      .getByRole('complementary', {name: 'Properties'})
+      .element().parentElement!;
+    expect(box(side).top).toBe(box(banner).bottom);
+  });
 });
