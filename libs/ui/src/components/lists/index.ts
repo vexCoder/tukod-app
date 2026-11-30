@@ -7,3 +7,4 @@ export {
   RowMeta,
   type RowMetaProps,
 } from './ListRow';
+export {SlideIn, type SlideInProps, SlideList} from './SlideList';

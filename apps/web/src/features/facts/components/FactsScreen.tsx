@@ -6,13 +6,14 @@ import {
   ListGroup,
   ListRow,
   PageTitle,
+  SlideIn,
+  SlideList,
   Tag,
   WindowCell,
 } from '@tukod/ui';
 import {List, Pencil, Plus, X} from 'lucide-react';
 import {useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {SlideIn, SlideList} from '@/components/motion/SlideIn';
 import {useTags} from '@/features/tags/api/tags';
 import {type Fact, messageOf} from '@/lib/api';
 import {useFacts, useRemoveFact} from '../api/facts';

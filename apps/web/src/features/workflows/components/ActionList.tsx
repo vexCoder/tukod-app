@@ -3,12 +3,13 @@ import {
   IconButton,
   InspectorField,
   RadioOptions,
+  SlideIn,
+  SlideList,
   TextAction,
   TextField,
 } from '@tukod/ui';
 import {X} from 'lucide-react';
 import {useState} from 'react';
-import {SlideIn, SlideList} from '@/components/motion/SlideIn';
 import {messageOf, type WorkflowAction} from '@/lib/api';
 import {
   ACTIONS,

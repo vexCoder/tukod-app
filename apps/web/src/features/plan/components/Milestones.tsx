@@ -6,6 +6,8 @@ import {
   IconButton,
   MilestoneItem,
   PlanWorkItem,
+  SlideIn,
+  SlideList,
   TextField,
 } from '@tukod/ui';
 import {
@@ -16,7 +18,6 @@ import {
   X,
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
-import {SlideIn, SlideList} from '@/components/motion/SlideIn';
 import {
   type BoardWorkItem,
   messageOf,

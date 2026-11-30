@@ -1,4 +1,13 @@
-import {cn, Count, EditPanel, Icon, IconButton, TextField} from '@tukod/ui';
+import {
+  cn,
+  Count,
+  EditPanel,
+  Icon,
+  IconButton,
+  SlideIn,
+  SlideList,
+  TextField,
+} from '@tukod/ui';
 import {
   CircleX,
   type LucideIcon,
@@ -7,7 +16,6 @@ import {
   SquareCheck,
 } from 'lucide-react';
 import {useState} from 'react';
-import {SlideIn, SlideList} from '@/components/motion/SlideIn';
 import {messageOf, type TestCase} from '@/lib/api';
 import {useAddTestCase, useTestCases} from '../api/work-items';
 

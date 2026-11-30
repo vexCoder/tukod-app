@@ -7,13 +7,14 @@ import {
   ListRow,
   PageTitle,
   RowMeta,
+  SlideIn,
+  SlideList,
   Status,
   WindowCell,
 } from '@tukod/ui';
 import {CircleX, ListPlus, MessageSquare, Plus} from 'lucide-react';
 import {useMemo, useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {SlideIn, SlideList} from '@/components/motion/SlideIn';
 import {useNow} from '@/features/tasks/hooks/use-now';
 import {useReport, useReports} from '@/features/tasks/hooks/use-reports';
 import {ageOf} from '@/features/tasks/utils/age';

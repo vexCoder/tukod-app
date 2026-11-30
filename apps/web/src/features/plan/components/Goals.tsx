@@ -1,6 +1,5 @@
-import {EditPanel, GoalItem, TextField} from '@tukod/ui';
+import {EditPanel, GoalItem, SlideIn, SlideList, TextField} from '@tukod/ui';
 import {useState} from 'react';
-import {SlideIn, SlideList} from '@/components/motion/SlideIn';
 import {type Goal, messageOf} from '@/lib/api';
 import {useAddGoal, useGoals, useRemoveGoal, useUpdateGoal} from '../api/plan';
 import {nextNumber} from '../utils/questions';

@@ -3,9 +3,10 @@ import {
   AskQuestion,
   OpenQuestion,
   type QuestionAnswer,
+  SlideIn,
+  SlideList,
 } from '@tukod/ui';
 import {useState} from 'react';
-import {SlideIn, SlideList} from '@/components/motion/SlideIn';
 import {useChats} from '@/features/chats/api/chats';
 import {clockOf} from '@/features/chats/components/ChatFeed';
 import {messageOf, type Question, type Task} from '@/lib/api';

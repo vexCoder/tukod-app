@@ -4,11 +4,12 @@ import {
   OverviewItem,
   OverviewSection,
   PageTitle,
+  SlideIn,
+  SlideList,
 } from '@tukod/ui';
 import {NotebookText} from 'lucide-react';
 import {useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {SlideIn, SlideList} from '@/components/motion/SlideIn';
 import {useFacts, useRemoveFact} from '@/features/facts/api/facts';
 import {groupFacts, type Section} from '@/features/facts/utils/sections';
 import {useProject} from '@/features/projects/api/projects';

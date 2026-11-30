@@ -1,9 +1,10 @@
-// The design's Animated List (React Bits): what is added to a list slides in,
-// and what leaves fades out, while the rest glide to make room. What is
-// there when the list first shows doesn't move, so a fast load never flashes.
-import {GLIDE} from '@tukod/ui';
+// The design's Animated List (after React Bits'): what is added to a list
+// slides in, and what leaves fades out, while the rest glide to make room.
+// What is there when the list first shows doesn't move, so a fast load never
+// flashes.
 import {AnimatePresence, motion} from 'motion/react';
 import type {ReactNode} from 'react';
+import {DURATION, GLIDE} from '../../utils/motion';
 
 /** A list whose items slide in as they are added. */
 export function SlideList({children}: {children: ReactNode}) {
@@ -25,7 +26,7 @@ export function SlideIn({children, as = 'div', className}: SlideInProps) {
       layout="position"
       initial={{opacity: 0, y: 8}}
       animate={{opacity: 1, y: 0}}
-      exit={{opacity: 0, transition: {duration: 0.12}}}
+      exit={{opacity: 0, transition: {duration: DURATION.fast}}}
       transition={GLIDE}
       className={className}
     >

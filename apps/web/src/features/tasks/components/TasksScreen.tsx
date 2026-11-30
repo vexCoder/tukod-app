@@ -6,6 +6,8 @@ import {
   Filter,
   ListGroup,
   PageTitle,
+  SlideIn,
+  SlideList,
   Status,
   WindowCell,
 } from '@tukod/ui';
@@ -13,7 +15,6 @@ import {ListChecks, Plus} from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import {useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {SlideIn, SlideList} from '@/components/motion/SlideIn';
 import {useDialogs} from '@/stores/dialogs';
 import {useTasks} from '../api/tasks';
 import {useNow} from '../hooks/use-now';

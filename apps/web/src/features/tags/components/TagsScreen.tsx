@@ -7,6 +7,8 @@ import {
   ListRow,
   PageTitle,
   RowMeta,
+  SlideIn,
+  SlideList,
   TextField,
   WindowCell,
 } from '@tukod/ui';
@@ -20,7 +22,6 @@ import {
 } from 'lucide-react';
 import {useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {SlideIn, SlideList} from '@/components/motion/SlideIn';
 import {useFacts} from '@/features/facts/api/facts';
 import {CrossFade} from '@/features/facts/components/CrossFade';
 import {messageOf, type Tag} from '@/lib/api';

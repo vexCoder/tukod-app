@@ -1,8 +1,14 @@
 import {Link, useNavigate, useParams} from '@tanstack/react-router';
-import {IconButton, Sidebar, SidebarItem, SidebarSection} from '@tukod/ui';
+import {
+  IconButton,
+  Sidebar,
+  SidebarItem,
+  SidebarSection,
+  SlideIn,
+  SlideList,
+} from '@tukod/ui';
 import {Plus, SquareKanban, Workflow} from 'lucide-react';
 import {useState} from 'react';
-import {SlideIn, SlideList} from '@/components/motion/SlideIn';
 import {
   useColumnCounts,
   useCreateWorkflow,

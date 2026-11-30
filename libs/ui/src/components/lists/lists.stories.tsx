@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import {useState} from 'react';
+import {Button} from '../actions/Button';
 import {Icon} from '../base/Icon';
 import {TextField} from '../forms/TextField';
 import {Status} from '../marks/Status';
@@ -21,6 +22,7 @@ import {EventLine} from './EventLine';
 import {ListEditor} from './ListEditor';
 import {ListGroup} from './ListGroup';
 import {ListRow, RowMeta} from './ListRow';
+import {SlideIn, SlideList} from './SlideList';
 
 const meta = {
   title: 'Lists/List',
@@ -186,6 +188,39 @@ export const EventLines: Story = {
       <EventLine tone="quiet">Wrote down 9 facts and 4 tags.</EventLine>
     </div>
   ),
+};
+
+export const SlidingIn: Story = {
+  render: function Render() {
+    const [goals, setGoals] = useState(['Google auth', 'Board']);
+    const [next, setNext] = useState(1);
+    return (
+      <div className="flex flex-col gap-12">
+        <div className="flex gap-8">
+          <Button
+            onClick={() => {
+              setGoals([...goals, `Goal ${next}`]);
+              setNext(next + 1);
+            }}
+          >
+            Add
+          </Button>
+          <Button kind="outline" onClick={() => setGoals(goals.slice(1))}>
+            Remove first
+          </Button>
+        </div>
+        <ul className="flex flex-col gap-4">
+          <SlideList>
+            {goals.map(goal => (
+              <SlideIn key={goal} as="li">
+                <ListRow title={goal} />
+              </SlideIn>
+            ))}
+          </SlideList>
+        </ul>
+      </div>
+    );
+  },
 };
 
 export const EditingInPlace: Story = {
