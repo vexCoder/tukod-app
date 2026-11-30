@@ -12,6 +12,7 @@ import {
 import {Check, Plus, Search} from 'lucide-react';
 import {useState} from 'react';
 import {cn} from '../../utils/cn';
+import {focusBack} from '../../utils/focus';
 import {Icon} from '../base/Icon';
 
 export interface FilterOption {
@@ -43,6 +44,7 @@ export function Filter({
   className,
 }: FilterProps) {
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
   const [query, setQuery] = useState('');
   const labelOf = (v: string) => options.find(o => o.value === v)?.label ?? v;
   const noun = label.toLowerCase();
@@ -53,6 +55,9 @@ export function Filter({
       value={value}
       onValueChange={next => onValueChange(next)}
       itemToLabel={labelOf}
+      onOpenChangeComplete={open => {
+        if (!open) focusBack(button, content);
+      }}
       query={query}
       onQueryChange={setQuery}
       onOpenChange={open => {
@@ -84,6 +89,7 @@ export function Filter({
         )}
       </ComboboxTrigger>
       <ComboboxContent
+        ref={setContent}
         anchor={button}
         align="start"
         sideOffset={4}

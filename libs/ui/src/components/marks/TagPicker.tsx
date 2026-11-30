@@ -11,6 +11,7 @@ import {Check, Plus} from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import {useState} from 'react';
 import {cn} from '../../utils/cn';
+import {focusBack} from '../../utils/focus';
 import {GLIDE} from '../../utils/motion';
 import {Icon} from '../base/Icon';
 import {Tag} from './Tag';
@@ -37,6 +38,7 @@ export function TagPicker({
   className,
 }: TagPickerProps) {
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
   const labelOf = (id: string) => tags.find(t => t.id === id)?.label ?? id;
   return (
     <div className={cn('flex flex-wrap items-center gap-4', className)}>
@@ -64,6 +66,9 @@ export function TagPicker({
           value={value}
           onValueChange={next => onValueChange(next)}
           itemToLabel={labelOf}
+          onOpenChangeComplete={open => {
+            if (!open) focusBack(button, content);
+          }}
         >
           <ComboboxTrigger
             ref={setButton}
@@ -73,6 +78,7 @@ export function TagPicker({
             <Icon icon={Plus} size={12} />
           </ComboboxTrigger>
           <ComboboxContent
+            ref={setContent}
             anchor={button}
             align="start"
             className="w-200 border border-edge bg-raised shadow-dialog outline-none origin-(--transform-origin) transition-[opacity,scale] duration-180 ease-out data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-120 data-ending-style:ease-in"

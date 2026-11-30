@@ -1,13 +1,14 @@
 import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
-import {page} from 'vite-plus/test/browser';
+import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
-import {rgb, styleOf} from '../../test-utils';
+import {rgb, slowFrames, styleOf} from '../../test-utils';
 import {Avatar} from './Avatar';
 import {COLUMN_COLORS, ColumnMark} from './ColumnMark';
 import {Key} from './Key';
 import {Status} from './Status';
 import {Tag} from './Tag';
+import {TagPicker} from './TagPicker';
 import {WhereTag} from './WhereTag';
 
 // The design's colours (design/tukod.figcraft, Design system › Colours).
@@ -230,5 +231,51 @@ describe('Status, as only its icon', () => {
     expect(icon()).not.toBe(before);
     expect(styleOf(icon()).transitionProperty).toContain('opacity');
     expect(styleOf(icon()).transitionProperty).toContain('scale');
+  });
+});
+
+describe('TagPicker', () => {
+  function Picked() {
+    const [value, setValue] = useState<string[]>([]);
+    return (
+      <TagPicker
+        tags={[
+          {id: 't1', label: 'auth'},
+          {id: 't2', label: 'db'},
+        ]}
+        value={value}
+        onValueChange={setValue}
+      />
+    );
+  }
+  const plus = () => page.getByRole('button', {name: 'Add a tag'});
+  const find = () => page.getByRole('combobox', {name: 'Find a tag'});
+
+  /** Opens the list from its +, then closes it with Escape. */
+  async function openAndEscape() {
+    await plus().click();
+    await expect.element(find()).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    await expect.element(find()).not.toBeInTheDocument();
+  }
+
+  it('gives focus back to its + when the list closes', async () => {
+    await render(<Picked />);
+
+    await openAndEscape();
+
+    await expect.element(plus()).toHaveFocus();
+  });
+
+  it('gives focus back to its + on a busy machine too, when its frames are slow', async () => {
+    await render(<Picked />);
+    const stop = slowFrames(20);
+    try {
+      await openAndEscape();
+
+      await expect.element(plus()).toHaveFocus();
+    } finally {
+      stop();
+    }
   });
 });

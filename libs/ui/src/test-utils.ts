@@ -65,3 +65,22 @@ export function sameColor(css: string, hex: string): boolean {
 export function styleOf(element: Element): CSSStyleDeclaration {
   return getComputedStyle(element);
 }
+
+/**
+ * Makes every frame take at least `ms`, like a busy machine, until the
+ * returned function is called.
+ */
+export function slowFrames(ms: number): () => void {
+  let slowing = true;
+  const frame = () => {
+    const end = performance.now() + ms;
+    while (performance.now() < end) {
+      // Busy, like a machine with more to do than this page.
+    }
+    if (slowing) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+  return () => {
+    slowing = false;
+  };
+}

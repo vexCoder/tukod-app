@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
+import {slowFrames} from '../../test-utils';
 import {Filter, type FilterOption} from './Filter';
 
 const TAGS: FilterOption[] = [
@@ -97,5 +98,24 @@ describe('Filter', () => {
     await userEvent.keyboard('{Escape}');
 
     await expect.element(chip()).toHaveFocus();
+  });
+
+  it('gives focus back to the chip on a busy machine too, when its frames are slow', async () => {
+    await render(<Kept onChange={() => {}} />);
+    const stop = slowFrames(20);
+    try {
+      await chip().click();
+      await expect
+        .element(page.getByRole('combobox', {name: 'Filter tags'}))
+        .toHaveFocus();
+      await userEvent.keyboard('{Escape}');
+
+      await expect
+        .element(page.getByRole('combobox', {name: 'Filter tags'}))
+        .not.toBeInTheDocument();
+      await expect.element(chip()).toHaveFocus();
+    } finally {
+      stop();
+    }
   });
 });
