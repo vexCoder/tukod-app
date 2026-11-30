@@ -3,7 +3,7 @@ import {
   type Agent,
   type SessionOptions,
 } from '@tukod/infra-agent';
-import {FakeAgent} from '@tukod/infra-agent/testing';
+import {FakeAgent, SAMPLE_CONTEXT} from '@tukod/infra-agent/testing';
 import type {
   SessionEventRecord,
   SessionEventRepository,
@@ -385,6 +385,77 @@ describe('queueing and interrupting', () => {
     const {live} = setup();
 
     expect(await live.send('hello', {whenBusy: 'interrupt'})).toBe('end_turn');
+  });
+});
+
+describe('reading the context', () => {
+  it('asks the agent session, starting it, and logs only what it says', async () => {
+    const {live, agent, log, events, statuses} = setup();
+
+    const usage = await live.readContext();
+
+    expect(usage).toEqual(SAMPLE_CONTEXT);
+    expect(agent.sessions.map(s => s.contextReads)).toEqual([1]);
+    expect(log()).toEqual(['context']);
+    expect(events[0]?.data).toEqual(SAMPLE_CONTEXT);
+    // It isn't the agent working for the person.
+    expect(statuses.map(s => s.status)).not.toContain('working');
+    expect(live.status).toEqual({status: 'idle', queued: []});
+  });
+
+  it('waits for the turn running and the prompts before it, and is never among what is queued', async () => {
+    const {live, agent, log} = setup();
+    const first = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    const second = live.send('two');
+
+    const read = live.readContext();
+
+    expect(live.status).toEqual({status: 'working', queued: ['two']});
+    agent.sessions[0]?.finish();
+    expect(await read).toEqual(SAMPLE_CONTEXT);
+    await first;
+    await second;
+    expect(log()).toEqual([
+      'prompt',
+      'message',
+      'stop',
+      'prompt',
+      'message',
+      'stop',
+      'context',
+    ]);
+  });
+
+  it('is null from an agent that can’t say, logging nothing', async () => {
+    const agent = new FakeAgent();
+    agent.context = null;
+    const {live, log} = setup(undefined, {agent});
+
+    expect(await live.readContext()).toBeNull();
+    expect(log()).toEqual([]);
+  });
+
+  it('is dropped, with nothing read, when the turn before it is stopped', async () => {
+    const {live, agent} = setup();
+    const first = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    const read = live.readContext();
+
+    await live.stop();
+
+    expect(await first).toBe('cancelled');
+    expect(await read).toBeNull();
+    expect(agent.sessions[0]?.contextReads).toBe(0);
+  });
+
+  it('fails for a session that does not exist, starting nothing', async () => {
+    const {live, agent} = setup([]);
+
+    await expect(live.readContext()).rejects.toStrictEqual(
+      new SessionNotFoundError('s1'),
+    );
+    expect(agent.sessions).toEqual([]);
   });
 });
 

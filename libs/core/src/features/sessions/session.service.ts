@@ -1,4 +1,5 @@
 import type {
+  ContextReport,
   PermissionDecision,
   SessionOptions,
   StopReason,
@@ -164,6 +165,33 @@ export class SessionService {
       throw new SessionNotFoundError(sessionId);
     }
     return this.live(sessionId).log(type, data);
+  }
+
+  /**
+   * What fills the session's context window, read from its agent now, once
+   * its turn and the prompts before it are done. The log keeps it as a
+   * `context` event. `null` from an agent that can't say.
+   */
+  async readContext(sessionId: string): Promise<ContextReport | null> {
+    if ((await this.sessionRepository.getSession(sessionId)) === null) {
+      throw new SessionNotFoundError(sessionId);
+    }
+    return this.live(sessionId).readContext();
+  }
+
+  /** The context window as it was last read, and when; `null` if it never was. */
+  async lastContext(
+    sessionId: string,
+  ): Promise<{report: ContextReport; at: Date} | null> {
+    if ((await this.sessionRepository.getSession(sessionId)) === null) {
+      throw new SessionNotFoundError(sessionId);
+    }
+    const events =
+      await this.sessionEventRepository.listEventsBySession(sessionId);
+    const last = events.findLast(event => event.type === 'context');
+    return last
+      ? {report: last.data as ContextReport, at: last.createdAt}
+      : null;
   }
 
   /** Resolves once the session's turn running now has ended. */

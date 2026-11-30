@@ -18,10 +18,13 @@ import {
   type Session,
   type SessionEvent,
   type Setting,
+  type AgentChannel,
+  type StopReason,
   type TextChunk,
   type ToolCall,
   type Usage,
 } from './types';
+import {checkReport} from './context-report';
 
 /** ACP's error code for "authentication required". */
 const AUTH_REQUIRED = -32000;
@@ -73,6 +76,14 @@ export function createSession(
   readCommand: ReadCommand,
   /** Names of tukod's own tools for this session: allowed without asking. */
   ownTools: ReadonlySet<string> = new Set(),
+  /** The agent's own ways, past ACP's methods, from its profile. */
+  {
+    listen = () => () => {},
+    readContext = () => Promise.resolve(null),
+  }: {
+    listen?: AgentChannel['listen'];
+    readContext?: (channel: AgentChannel) => Promise<unknown>;
+  } = {},
 ): SessionController {
   const toolCalls = new ToolCalls(readCommand);
   const on = {
@@ -87,6 +98,8 @@ export function createSession(
   const log = (event: SessionEvent) => on.event.emit(event);
   let settings = toSettings(configOptions);
   let decide: Decide | null = null;
+  /** A quiet prompt runs: what the agent says on it is neither logged nor streamed. */
+  let quiet = false;
   const waitingPermissions = new Set<() => void>();
 
   // Message and thought chunks are joined until something else happens, a new
@@ -115,6 +128,29 @@ export function createSession(
   const replaceSettings = (options: SessionConfigOption[]) => {
     settings = toSettings(options);
     on.settings.emit(settings);
+  };
+
+  const channel: AgentChannel = {
+    sessionId,
+    async quietPrompt(text): Promise<StopReason> {
+      quiet = true;
+      try {
+        const {stopReason} = await peer.request('session/prompt', {
+          sessionId,
+          prompt: [{type: 'text', text}],
+        });
+        return stopReason;
+      } catch (error) {
+        if (error instanceof RequestError && error.code === AUTH_REQUIRED) {
+          throw new AgentLoginRequiredError(error.message);
+        }
+        throw error;
+      } finally {
+        quiet = false;
+      }
+    },
+    listen,
+    request: (method, params) => peer.request(method, params),
   };
 
   const session: Session = {
@@ -152,6 +188,15 @@ export function createSession(
       return stopReason;
     },
 
+    async readContext() {
+      const mapped = await readContext(channel);
+      if (mapped === null || mapped === undefined) return null;
+      // Every agent's report, checked against tukod's one shape.
+      const report = checkReport(mapped);
+      log({type: 'context', at: new Date(), data: report});
+      return report;
+    },
+
     async stop() {
       log({type: 'cancel', at: new Date(), data: {}});
       for (const cancel of waitingPermissions) cancel();
@@ -186,6 +231,15 @@ export function createSession(
     session,
 
     handleUpdate(update) {
+      // What the agent says on a quiet prompt isn't the person's to read.
+      if (
+        quiet &&
+        (update.sessionUpdate === 'agent_message_chunk' ||
+          update.sessionUpdate === 'agent_thought_chunk' ||
+          update.sessionUpdate === 'user_message_chunk')
+      ) {
+        return;
+      }
       if (update.sessionUpdate === 'agent_message_chunk') {
         addChunk('message', update);
         return;

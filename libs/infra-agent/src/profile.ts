@@ -1,5 +1,5 @@
 import {startProcess} from './connect';
-import type {Agent, AgentCommand} from './types';
+import type {Agent, AgentChannel, AgentCommand} from './types';
 
 /**
  * Everything that differs between coding agents. Each agent gets one subclass
@@ -30,6 +30,22 @@ export abstract class AgentProfile {
    */
   toolNameOf(server: string, tool: string): string {
     return `mcp__${server}__${tool}`;
+  }
+
+  /** What a session opens with in its `_meta`, which ACP leaves to each agent. */
+  sessionMeta(): Record<string, unknown> | undefined {
+    return undefined;
+  }
+
+  /**
+   * Reads what fills a session's context window, the agent's own way, as
+   * ACP has no request for it, and maps it into tukod's report. The session
+   * checks it against ContextReport, as every agent's. `null`, the default,
+   * for an agent that can't say.
+   */
+  readContext(channel: AgentChannel): Promise<unknown> {
+    void channel;
+    return Promise.resolve(null);
   }
 
   /** Starts the agent. The default runs `command()` and talks over its stdin and stdout. */

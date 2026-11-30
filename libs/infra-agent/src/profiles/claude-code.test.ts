@@ -1,5 +1,7 @@
 import {describe, expect, it} from 'vite-plus/test';
-import {ClaudeCode} from './claude-code';
+import type {AgentChannel, StopReason} from '../types';
+import {InvalidContextReportError} from '../context-report';
+import {ClaudeCode, toReport} from './claude-code';
 
 describe('ClaudeCode', () => {
   it('asks before every change', () => {
@@ -24,5 +26,189 @@ describe('ClaudeCode', () => {
     expect(claude.commandOf({title: 'Run tests', input: null})).toBe(
       'Run tests',
     );
+  });
+});
+
+/** What `/context`'s message carries as data, in Claude Code's own names. */
+const usage = {
+  model: 'claude-opus-5-5',
+  total_tokens: 538_400,
+  raw_max_tokens: 1_000_000,
+  percentage: 54,
+  categories: [
+    {name: 'System prompt', tokens: 4_100, kind: 'used'},
+    {name: 'Free space', tokens: 428_600, kind: 'free'},
+  ],
+  mcp_tools: [{name: 'mcp__tukod__finish', server_name: 'tukod', tokens: 900}],
+  memory_files: [{path: 'CLAUDE.md', type: 'Project', tokens: 1_900}],
+  agents: [{agent_type: 'reviewer', source: 'projectSettings', tokens: 70}],
+  skills: [
+    {name: 'deploy', source: 'plugin', plugin_name: 'ops', tokens: 40},
+    {name: 'notes', source: 'userSettings', tokens: 20},
+  ],
+};
+
+/** The adapter's `_claude/sdkMessage` for it: Claude Code's own message. */
+const forwarded = (sessionId: string, carries = usage) => ({
+  sessionId,
+  message: {
+    type: 'assistant',
+    message: {content: [{type: 'text', text: '## Context Usage'}]},
+    context_usage: carries,
+  },
+});
+
+describe('toReport', () => {
+  it('maps /context’s data into tukod’s report: categories as rows, its lists as detail groups', () => {
+    expect(toReport(forwarded('acp-1'), 'acp-1')).toEqual({
+      model: 'claude-opus-5-5',
+      used: 538_400,
+      size: 1_000_000,
+      rows: [
+        {name: 'System prompt', tokens: 4_100, kind: 'used'},
+        {name: 'Free space', tokens: 428_600, kind: 'free'},
+      ],
+      details: [
+        {
+          name: 'MCP tools',
+          items: [{name: 'mcp__tukod__finish', tokens: 900, from: 'tukod'}],
+        },
+        {
+          name: 'Memory files',
+          items: [{name: 'CLAUDE.md', tokens: 1_900, from: 'Project'}],
+        },
+        {
+          name: 'Custom agents',
+          items: [{name: 'reviewer', tokens: 70, from: 'projectSettings'}],
+        },
+        {
+          name: 'Skills',
+          items: [
+            // A plugin's skill comes from its plugin; any other, its source.
+            {name: 'deploy', tokens: 40, from: 'ops'},
+            {name: 'notes', tokens: 20, from: 'userSettings'},
+          ],
+        },
+      ],
+    });
+  });
+
+  it('leaves out a list with nothing in it', () => {
+    const report = toReport(
+      forwarded('acp-1', {...usage, mcp_tools: [], agents: []}),
+      'acp-1',
+    ) as {details: Array<{name: string}>};
+
+    expect(report.details.map(d => d.name)).toEqual(['Memory files', 'Skills']);
+  });
+
+  it('takes /context’s data without its lists as having none', () => {
+    const {mcp_tools, memory_files, agents, skills, ...bare} = usage;
+    void [mcp_tools, memory_files, agents, skills];
+
+    expect(
+      toReport(forwarded('acp-1', bare as typeof usage), 'acp-1'),
+    ).toMatchObject({
+      details: [],
+    });
+  });
+
+  it('refuses /context’s data not in Claude Code’s shape, naming its fields', () => {
+    const garbled = {...usage, total_tokens: 'many', mcp_tools: 'oops'};
+    const read = () =>
+      toReport(forwarded('acp-1', garbled as unknown as typeof usage), 'acp-1');
+
+    expect(read).toThrow(InvalidContextReportError);
+    expect(read).toThrow(/Claude Code's context_usage/);
+    expect(read).toThrow(/total_tokens/);
+    expect(read).toThrow(/mcp_tools/);
+  });
+
+  it('is nothing from another session’s report, or any other message', () => {
+    expect(toReport(forwarded('acp-2'), 'acp-1')).toBeNull();
+    expect(
+      toReport(
+        {sessionId: 'acp-1', message: {type: 'assistant', message: {}}},
+        'acp-1',
+      ),
+    ).toBeNull();
+    expect(toReport({sessionId: 'acp-1'}, 'acp-1')).toBeNull();
+    expect(toReport(null, 'acp-1')).toBeNull();
+  });
+});
+
+describe('ClaudeCode’s context', () => {
+  /**
+   * A channel to a session, acp-1, whose agent answers `/context` by sending
+   * these notifications as the adapter would, then ending the turn.
+   */
+  function channelSending(...notifications: unknown[]) {
+    const listeners = new Map<string, Set<(params: unknown) => void>>();
+    const quiet: string[] = [];
+    const channel: AgentChannel = {
+      sessionId: 'acp-1',
+      quietPrompt(text): Promise<StopReason> {
+        quiet.push(text);
+        for (const params of notifications) {
+          for (const listener of listeners.get('_claude/sdkMessage') ?? []) {
+            listener(params);
+          }
+        }
+        return Promise.resolve('end_turn');
+      },
+      listen(method, handler) {
+        const set = listeners.get(method) ?? new Set();
+        listeners.set(method, set);
+        set.add(handler);
+        return () => set.delete(handler);
+      },
+      request: () =>
+        Promise.reject(new Error('Claude Code has no such request.')),
+    };
+    const listening = () =>
+      [...listeners.values()].reduce((n, set) => n + set.size, 0);
+    return {channel, quiet, listening};
+  }
+
+  it('asks the adapter for Claude Code’s raw messages as each session opens', () => {
+    expect(new ClaudeCode().sessionMeta()).toEqual({
+      claudeCode: {emitRawSDKMessages: [{type: 'assistant'}]},
+    });
+  });
+
+  it('runs /context quietly and maps its own session’s report, then stops listening', async () => {
+    const {channel, quiet, listening} = channelSending(
+      {sessionId: 'acp-1', message: {type: 'assistant', message: {}}},
+      forwarded('acp-1'),
+      // Another session's, which isn't this one's to take.
+      forwarded('acp-2', {...usage, total_tokens: 1}),
+    );
+
+    const report = await new ClaudeCode().readContext(channel);
+
+    expect(quiet).toEqual(['/context']);
+    expect(report).toEqual(toReport(forwarded('acp-1'), 'acp-1'));
+    expect(report).toMatchObject({used: 538_400});
+    expect(listening()).toBe(0);
+  });
+
+  it('fails the read when its report isn’t in Claude Code’s shape, still letting go', async () => {
+    const {channel, listening} = channelSending(
+      forwarded('acp-1', {
+        ...usage,
+        raw_max_tokens: 'big',
+      } as unknown as typeof usage),
+    );
+
+    await expect(new ClaudeCode().readContext(channel)).rejects.toThrow(
+      /raw_max_tokens/,
+    );
+    expect(listening()).toBe(0);
+  });
+
+  it('is null when no report comes', async () => {
+    const {channel} = channelSending();
+
+    expect(await new ClaudeCode().readContext(channel)).toBeNull();
   });
 });

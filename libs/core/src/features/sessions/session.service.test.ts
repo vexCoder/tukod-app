@@ -6,6 +6,7 @@ import type {
   SessionRecord,
   SessionRepository,
 } from '@tukod/infra-db';
+import {SAMPLE_CONTEXT} from '@tukod/infra-agent/testing';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {ProjectNotFoundError} from '../projects/project.errors';
 import type {AgentHost} from './agent-host';
@@ -63,6 +64,9 @@ function liveMock(status: StatusUpdate = {status: 'idle', queued: []}) {
       }),
     ),
     afterTurn: vi.fn<LiveSession['afterTurn']>().mockResolvedValue(),
+    readContext: vi
+      .fn<LiveSession['readContext']>()
+      .mockResolvedValue(SAMPLE_CONTEXT),
   };
 }
 
@@ -321,6 +325,76 @@ describe('log', () => {
       new SessionNotFoundError('nope'),
     );
     expect(agentHost.liveSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('readContext', () => {
+  it("reads it through the session's live session", async () => {
+    const {service, lives} = setup();
+
+    expect(await service.readContext('s1')).toEqual(SAMPLE_CONTEXT);
+    expect(lives.get('s1')?.readContext).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a session that does not exist, and starts nothing for it', async () => {
+    const {service, agentHost} = setup();
+
+    await expect(service.readContext('nope')).rejects.toStrictEqual(
+      new SessionNotFoundError('nope'),
+    );
+    expect(agentHost.liveSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('lastContext', () => {
+  const read = (
+    sessionId: string,
+    seq: number,
+    minute: number,
+    used: number,
+  ) => ({
+    id: `e${seq}`,
+    sessionId,
+    seq,
+    createdAt: new Date(Date.UTC(2026, 10, 28, 10, minute)),
+    type: 'context',
+    data: {...SAMPLE_CONTEXT, used},
+  });
+
+  it('is the latest read in its log, and when it was', async () => {
+    const {service, events} = setup();
+    events.push(
+      read('s1', 1, 1, 1000),
+      {
+        id: 'e2',
+        sessionId: 's1',
+        seq: 2,
+        createdAt: now,
+        type: 'message',
+        data: {text: 'Hi', messageId: null},
+      },
+      read('s1', 3, 5, 2000),
+      read('s2', 1, 9, 3000),
+    );
+
+    expect(await service.lastContext('s1')).toEqual({
+      report: {...SAMPLE_CONTEXT, used: 2000},
+      at: new Date(Date.UTC(2026, 10, 28, 10, 5)),
+    });
+  });
+
+  it('is null while it was never read', async () => {
+    const {service} = setup();
+
+    expect(await service.lastContext('s1')).toBeNull();
+  });
+
+  it('refuses a session that does not exist', async () => {
+    const {service} = setup();
+
+    await expect(service.lastContext('nope')).rejects.toStrictEqual(
+      new SessionNotFoundError('nope'),
+    );
   });
 });
 

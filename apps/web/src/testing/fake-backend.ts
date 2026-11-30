@@ -4,6 +4,7 @@
 // saved answers: a test says what the agent does on its next turn.
 import type {
   BoardWorkItem,
+  ContextReport,
   Chat,
   Column,
   ColumnColor,
@@ -197,6 +198,20 @@ export class FakeBackend {
   readonly testCases: TestCase[] = [];
   readonly sessions: SessionRecord[] = [];
   readonly events: SessionEvent[] = [];
+  /** What a session's agent says fills its context; `null` as one that can't say. */
+  context: ContextReport | null = {
+    model: 'claude-opus-5-5',
+    used: 538_400,
+    size: 1_000_000,
+    rows: [
+      {name: 'System prompt', tokens: 4_100, kind: 'used'},
+      {name: 'Messages', tokens: 534_300, kind: 'used'},
+      {name: 'Free space', tokens: 428_600, kind: 'free'},
+      {name: 'Autocompact buffer', tokens: 33_000, kind: 'buffer'},
+    ],
+    details: [],
+  };
+
   /** What the window was asked to do, in order. */
   readonly windowCalls: string[] = [];
   /** What a board's check exits with and prints, by command. Any other passes. */
@@ -541,6 +556,21 @@ export class FakeBackend {
         }),
         stopAllSessions: call('sessions.stopAllSessions', () => {
           for (const session of this.sessions) this.stop(session.id);
+        }),
+        readContext: call('sessions.readContext', ({sessionId}) => {
+          this.session(sessionId);
+          // As the real one, the agent's answer is kept in the log.
+          if (this.context) this.log(sessionId, 'context', this.context);
+          return this.context;
+        }),
+        lastContext: call('sessions.lastContext', ({sessionId}) => {
+          this.session(sessionId);
+          const last = this.events.findLast(
+            e => e.sessionId === sessionId && e.type === 'context',
+          );
+          return last
+            ? {report: last.data as ContextReport, at: last.createdAt}
+            : null;
         }),
         answerPermission: call(
           'sessions.answerPermission',

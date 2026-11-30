@@ -56,7 +56,7 @@ import {
   UnknownBaseBranchError,
 } from '@tukod/core';
 import {AgentLoginRequiredError} from '@tukod/infra-agent';
-import {FakeAgent} from '@tukod/infra-agent/testing';
+import {FakeAgent, SAMPLE_CONTEXT} from '@tukod/infra-agent/testing';
 import {appRouter} from '../src/api/routers/api.router';
 import type {ApiContext, Logger} from '../src/api/trpc/trpc.context';
 
@@ -1306,6 +1306,24 @@ describe('sessions', () => {
       ['message', {text: 'You said: hello', messageId: null}],
       ['stop', {stopReason: 'end_turn'}],
     ]);
+  });
+
+  it("reads what fills a session's context, keeps it in the log, and gives the last read", async () => {
+    const {session} = await sessionOf(repo('linkhq'));
+    expect(await api.sessions.lastContext({sessionId: session.id})).toBeNull();
+
+    expect(await api.sessions.readContext({sessionId: session.id})).toEqual(
+      SAMPLE_CONTEXT,
+    );
+
+    expect(await logOf(session.id)).toEqual([['context', SAMPLE_CONTEXT]]);
+    expect(await api.sessions.lastContext({sessionId: session.id})).toEqual({
+      report: SAMPLE_CONTEXT,
+      at: now,
+    });
+    expect(
+      (await refusal(api.sessions.readContext({sessionId: 'nope'}))).code,
+    ).toBe('NOT_FOUND');
   });
 
   it('tells the agent where the person is before their text, when they have moved', async () => {

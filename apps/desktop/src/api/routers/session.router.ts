@@ -49,6 +49,21 @@ export const sessionRouter = router({
     .mutation(({ctx, input}) => ctx.sessionService.stop(input.sessionId)),
   /** Stops every session's turn, and drops everything queued. */
   stopAllSessions: procedure.mutation(({ctx}) => ctx.sessionService.stopAll()),
+  /**
+   * What fills the session's context window, row by row, read from its
+   * agent now: once its turn and the prompts before it are done, without
+   * showing it as working. The log keeps it as a `context` event. `null`
+   * from an agent that can't say.
+   */
+  readContext: procedure
+    .input(bySession)
+    .mutation(({ctx, input}) =>
+      ctx.sessionService.readContext(input.sessionId),
+    ),
+  /** The context window as it was last read, and when; `null` if it never was. */
+  lastContext: procedure
+    .input(bySession)
+    .query(({ctx, input}) => ctx.sessionService.lastContext(input.sessionId)),
   /** Answers the permission question the session's turn is waiting on. */
   answerPermission: procedure
     .input(

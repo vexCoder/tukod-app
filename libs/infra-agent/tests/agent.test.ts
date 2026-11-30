@@ -10,6 +10,7 @@ import {describe, expect, it} from 'vite-plus/test';
 import {connectAgent} from '../src/connect';
 import {
   AgentLoginRequiredError,
+  InvalidContextReportError,
   listAgents,
   startAgent,
   type PermissionRequest,
@@ -17,19 +18,74 @@ import {
   type ToolCall,
 } from '../src/index';
 import {AgentProfile} from '../src/profile';
-import type {AgentCommand} from '../src/types';
+import type {ContextReport} from '../src/context-report';
+import type {AgentChannel, AgentCommand} from '../src/types';
 
 const FILE = '/work/hello.txt';
 
+/** What the fake agent's `/context` reports, as data. */
+const CONTEXT: ContextReport = {
+  model: 'fake-model',
+  used: 30_000,
+  size: 200_000,
+  rows: [
+    {name: 'System prompt', tokens: 5_000, kind: 'used'},
+    {name: 'Messages', tokens: 25_000, kind: 'used'},
+    {name: 'Free space', tokens: 170_000, kind: 'free'},
+  ],
+  details: [
+    {
+      name: 'Memory files',
+      items: [{name: '/work/AGENTS.md', tokens: 300, from: 'Project'}],
+    },
+  ],
+};
+
+/** How a fake profile reads the context: as Claude Code does, by asking, or not at all. */
+type ContextWay = 'command' | 'request' | 'none' | 'garbled';
+
 // A profile for the in-memory fake agent. Its tools keep the command in `cmd`.
+// Its own way to read the context is one of two the agent offers: `/context`,
+// which reports it as data in `_fake/context`, or the `_fake/context` request.
 class FakeProfile extends AgentProfile {
   readonly id = 'fake';
   readonly name = 'Fake agent';
   override readonly askFirstMode: string | null;
 
-  constructor(askFirstMode: string | null = null) {
+  constructor(
+    askFirstMode: string | null = null,
+    private readonly contextWay: ContextWay = 'command',
+  ) {
     super();
     this.askFirstMode = askFirstMode;
+  }
+
+  override sessionMeta(): Record<string, unknown> {
+    return {fake: {reportContext: true}};
+  }
+
+  override async readContext(channel: AgentChannel): Promise<unknown> {
+    if (this.contextWay === 'none') return null;
+    // Mapped wrong: not in tukod's shape.
+    if (this.contextWay === 'garbled') return {used: 'lots', size: 200_000};
+    if (this.contextWay === 'request') {
+      return (await channel.request('_fake/context', {
+        sessionId: channel.sessionId,
+      })) as ContextReport;
+    }
+    let usage: ContextReport | null = null;
+    const stop = channel.listen('_fake/context', params => {
+      const report = params as {sessionId: string; usage?: ContextReport};
+      if (report.sessionId === channel.sessionId && report.usage) {
+        usage = report.usage;
+      }
+    });
+    try {
+      await channel.quietPrompt('/context');
+    } finally {
+      stop();
+    }
+    return usage;
   }
 
   command(): AgentCommand {
@@ -58,12 +114,15 @@ interface Seen {
     method: string;
     cwd: string;
     additionalDirectories?: string[];
+    meta?: unknown;
   }>;
   modes: string[];
   configs: string[];
   cancelled: string[];
   /** Each prompt as the agent got it, its parts in order. */
   prompts: unknown[];
+  /** The sessions whose context was asked for with the `_fake/context` request. */
+  contextRequests: string[];
   permissionOutcome?: string;
 }
 
@@ -87,163 +146,194 @@ const configOptions = (model = 'opus', fast = false) => [
 function fakeAgent(seen: Seen): AgentApp {
   let model = 'opus';
   let fast = false;
-  return fakeAgentApp({name: 'fake-agent'})
-    .onRequest('initialize', ({params}) => ({
-      protocolVersion: params.protocolVersion,
-      agentInfo: {name: 'fake-agent', version: '1.2.3'},
-    }))
-    .onRequest('session/new', ({params}) => {
-      seen.opened.push({
-        method: 'session/new',
-        cwd: params.cwd,
-        ...(params.additionalDirectories && {
-          additionalDirectories: params.additionalDirectories,
-        }),
-      });
-      return {sessionId: 'session-1', configOptions: configOptions()};
-    })
-    .onRequest('session/resume', ({params}) => {
-      seen.opened.push({
-        method: 'session/resume',
-        cwd: params.cwd,
-        ...(params.additionalDirectories && {
-          additionalDirectories: params.additionalDirectories,
-        }),
-      });
-      return {configOptions: configOptions()};
-    })
-    .onRequest('session/set_mode', ({params}) => {
-      seen.modes.push(params.modeId);
-      return {};
-    })
-    .onRequest('session/set_config_option', ({params}) => {
-      seen.configs.push(`${params.configId}=${String(params.value)}`);
-      if (params.configId === 'model') model = String(params.value);
-      if (params.configId === 'fast') fast = params.value === true;
-      return {configOptions: configOptions(model, fast)};
-    })
-    .onNotification('session/cancel', ({params}) => {
-      seen.cancelled.push(params.sessionId);
-    })
-    .onRequest('session/prompt', async ({params, client}) => {
-      const sessionId = params.sessionId;
-      seen.prompts.push(params.prompt);
-      // The person's text is the last part; parts before it are context.
-      const last = params.prompt.at(-1);
-      const text = last?.type === 'text' ? last.text : '';
-      if (text === 'login')
-        throw new RequestError(-32000, 'Authentication required');
+  return (
+    fakeAgentApp({name: 'fake-agent'})
+      // Another agent's own way: a request that answers with the context.
+      .onRequest(
+        '_fake/context',
+        (params: unknown) => params as {sessionId: string},
+        ({params}) => {
+          seen.contextRequests.push(params.sessionId);
+          return CONTEXT;
+        },
+      )
+      .onRequest('initialize', ({params}) => ({
+        protocolVersion: params.protocolVersion,
+        agentInfo: {name: 'fake-agent', version: '1.2.3'},
+      }))
+      .onRequest('session/new', ({params}) => {
+        seen.opened.push({
+          method: 'session/new',
+          cwd: params.cwd,
+          meta: params._meta,
+          ...(params.additionalDirectories && {
+            additionalDirectories: params.additionalDirectories,
+          }),
+        });
+        return {sessionId: 'session-1', configOptions: configOptions()};
+      })
+      .onRequest('session/resume', ({params}) => {
+        seen.opened.push({
+          method: 'session/resume',
+          cwd: params.cwd,
+          meta: params._meta,
+          ...(params.additionalDirectories && {
+            additionalDirectories: params.additionalDirectories,
+          }),
+        });
+        return {configOptions: configOptions()};
+      })
+      .onRequest('session/set_mode', ({params}) => {
+        seen.modes.push(params.modeId);
+        return {};
+      })
+      .onRequest('session/set_config_option', ({params}) => {
+        seen.configs.push(`${params.configId}=${String(params.value)}`);
+        if (params.configId === 'model') model = String(params.value);
+        if (params.configId === 'fast') fast = params.value === true;
+        return {configOptions: configOptions(model, fast)};
+      })
+      .onNotification('session/cancel', ({params}) => {
+        seen.cancelled.push(params.sessionId);
+      })
+      .onRequest('session/prompt', async ({params, client}) => {
+        const sessionId = params.sessionId;
+        seen.prompts.push(params.prompt);
+        // The person's text is the last part; parts before it are context.
+        const last = params.prompt.at(-1);
+        const text = last?.type === 'text' ? last.text : '';
+        if (text === 'login')
+          throw new RequestError(-32000, 'Authentication required');
 
-      const update = (u: SessionUpdate) =>
-        client.notify('session/update', {sessionId, update: u});
+        const update = (u: SessionUpdate) =>
+          client.notify('session/update', {sessionId, update: u});
 
-      if (text === 'think') {
-        for (const part of ['Hmm, ', 'the file is new.']) {
+        if (text === '/context') {
+          // It shows the breakdown as words, and reports it as data.
           await update({
-            sessionUpdate: 'agent_thought_chunk',
-            content: {type: 'text', text: part},
+            sessionUpdate: 'agent_message_chunk',
+            content: {
+              type: 'text',
+              text: '## Context Usage | Messages | 25k |',
+            },
           });
+          await client.notify('_fake/context', {sessionId, note: 'not this'});
+          await client.notify('_fake/context', {
+            sessionId: 'another-session',
+            usage: {...CONTEXT, used: 1},
+          });
+          await client.notify('_fake/context', {sessionId, usage: CONTEXT});
+          return {stopReason: 'end_turn'};
         }
+
+        if (text === 'think') {
+          for (const part of ['Hmm, ', 'the file is new.']) {
+            await update({
+              sessionUpdate: 'agent_thought_chunk',
+              content: {type: 'text', text: part},
+            });
+          }
+          await update({
+            sessionUpdate: 'agent_message_chunk',
+            content: {type: 'text', text: 'Creating it.'},
+          });
+          return {stopReason: 'end_turn'};
+        }
+
+        if (text === 'run') {
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId: 'call-2',
+            title: 'List files',
+            kind: 'execute',
+            status: 'completed',
+            rawInput: {cmd: 'ls -la'},
+          });
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId: 'call-3',
+            title: 'Show version',
+            kind: 'execute',
+            status: 'completed',
+            rawInput: {},
+          });
+          return {stopReason: 'end_turn'};
+        }
+
         await update({
           sessionUpdate: 'agent_message_chunk',
-          content: {type: 'text', text: 'Creating it.'},
+          content: {type: 'text', text: 'Writing '},
         });
-        return {stopReason: 'end_turn'};
-      }
-
-      if (text === 'run') {
         await update({
-          sessionUpdate: 'tool_call',
-          toolCallId: 'call-2',
-          title: 'List files',
-          kind: 'execute',
-          status: 'completed',
-          rawInput: {cmd: 'ls -la'},
+          sessionUpdate: 'agent_message_chunk',
+          content: {type: 'text', text: 'hello.txt'},
         });
         await update({
           sessionUpdate: 'tool_call',
-          toolCallId: 'call-3',
-          title: 'Show version',
-          kind: 'execute',
-          status: 'completed',
-          rawInput: {},
+          toolCallId: 'call-1',
+          name: 'Write',
+          title: 'Preparing file…',
+          kind: 'edit',
+          status: 'pending',
+        });
+        await update({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'call-1',
+          title: 'Write hello.txt',
+          rawInput: {file_path: FILE, content: 'hi'},
+          locations: [{path: FILE}],
+          content: [{type: 'diff', path: FILE, oldText: null, newText: 'hi'}],
+        });
+        const permission = await client.request('session/request_permission', {
+          sessionId,
+          toolCall: {toolCallId: 'call-1'},
+          options: [
+            {optionId: 'yes', name: 'Allow', kind: 'allow_once'},
+            {optionId: 'always', name: 'Always allow', kind: 'allow_always'},
+            {optionId: 'no', name: 'Reject', kind: 'reject_once'},
+          ],
+        });
+        seen.permissionOutcome =
+          permission.outcome.outcome === 'selected'
+            ? permission.outcome.optionId
+            : 'cancelled';
+        if (permission.outcome.outcome === 'cancelled')
+          return {stopReason: 'cancelled'};
+
+        const allowed = permission.outcome.optionId === 'yes';
+        await update({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'call-1',
+          status: allowed ? 'completed' : 'failed',
+          content: [
+            {
+              type: 'content',
+              content: {type: 'text', text: allowed ? 'Created' : 'Denied'},
+            },
+          ],
+        });
+        await update({
+          sessionUpdate: 'usage_update',
+          used: 1200,
+          size: 200000,
+          cost: {amount: 0.02, currency: 'USD'},
+        });
+        await update({
+          sessionUpdate: 'plan',
+          entries: [
+            {content: 'Write hello.txt', priority: 'high', status: 'completed'},
+          ],
+        });
+        await update({
+          sessionUpdate: 'agent_message_chunk',
+          content: {type: 'text', text: 'Done.'},
         });
         return {stopReason: 'end_turn'};
-      }
-
-      await update({
-        sessionUpdate: 'agent_message_chunk',
-        content: {type: 'text', text: 'Writing '},
-      });
-      await update({
-        sessionUpdate: 'agent_message_chunk',
-        content: {type: 'text', text: 'hello.txt'},
-      });
-      await update({
-        sessionUpdate: 'tool_call',
-        toolCallId: 'call-1',
-        name: 'Write',
-        title: 'Preparing file…',
-        kind: 'edit',
-        status: 'pending',
-      });
-      await update({
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'call-1',
-        title: 'Write hello.txt',
-        rawInput: {file_path: FILE, content: 'hi'},
-        locations: [{path: FILE}],
-        content: [{type: 'diff', path: FILE, oldText: null, newText: 'hi'}],
-      });
-      const permission = await client.request('session/request_permission', {
-        sessionId,
-        toolCall: {toolCallId: 'call-1'},
-        options: [
-          {optionId: 'yes', name: 'Allow', kind: 'allow_once'},
-          {optionId: 'always', name: 'Always allow', kind: 'allow_always'},
-          {optionId: 'no', name: 'Reject', kind: 'reject_once'},
-        ],
-      });
-      seen.permissionOutcome =
-        permission.outcome.outcome === 'selected'
-          ? permission.outcome.optionId
-          : 'cancelled';
-      if (permission.outcome.outcome === 'cancelled')
-        return {stopReason: 'cancelled'};
-
-      const allowed = permission.outcome.optionId === 'yes';
-      await update({
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'call-1',
-        status: allowed ? 'completed' : 'failed',
-        content: [
-          {
-            type: 'content',
-            content: {type: 'text', text: allowed ? 'Created' : 'Denied'},
-          },
-        ],
-      });
-      await update({
-        sessionUpdate: 'usage_update',
-        used: 1200,
-        size: 200000,
-        cost: {amount: 0.02, currency: 'USD'},
-      });
-      await update({
-        sessionUpdate: 'plan',
-        entries: [
-          {content: 'Write hello.txt', priority: 'high', status: 'completed'},
-        ],
-      });
-      await update({
-        sessionUpdate: 'agent_message_chunk',
-        content: {type: 'text', text: 'Done.'},
-      });
-      return {stopReason: 'end_turn'};
-    });
+      })
+  );
 }
 
-async function setup(options: {mode?: string} = {}) {
+async function setup(options: {mode?: string; contextWay?: ContextWay} = {}) {
   const pipes = streamPair();
   const seen: Seen = {
     opened: [],
@@ -251,14 +341,109 @@ async function setup(options: {mode?: string} = {}) {
     configs: [],
     cancelled: [],
     prompts: [],
+    contextRequests: [],
   };
   fakeAgent(seen).connect(pipes.agent);
   const agent = await connectAgent(
     pipes.client,
-    new FakeProfile(options.mode ?? null),
+    new FakeProfile(options.mode ?? null, options.contextWay ?? 'command'),
   );
   return {agent, seen};
 }
+
+describe('a session’s context', () => {
+  it('reads what fills it, quietly: only its rows are logged, as a context event', async () => {
+    const {agent, seen} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    const streamed: string[] = [];
+    session.onEvent(event => events.push(event));
+    session.onChunk(chunk => streamed.push(chunk.text));
+
+    const usage = await session.readContext();
+
+    expect(usage).toEqual(CONTEXT);
+    expect(seen.prompts).toEqual([[{type: 'text', text: '/context'}]]);
+    expect(events.map(e => e.type)).toEqual(['context']);
+    expect(events[0]?.data).toEqual(CONTEXT);
+    expect(streamed).toEqual([]);
+    await agent.close();
+  });
+
+  it('streams and logs the next turn as ever, once read', async () => {
+    const {agent} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    await session.readContext();
+    const events: SessionEvent[] = [];
+    const streamed: string[] = [];
+    session.onEvent(event => events.push(event));
+    session.onChunk(chunk => streamed.push(chunk.text));
+
+    await session.send('think');
+
+    expect(events.map(e => e.type)).toEqual([
+      'prompt',
+      'thought',
+      'message',
+      'stop',
+    ]);
+    expect(streamed).toEqual(['Hmm, ', 'the file is new.', 'Creating it.']);
+    await agent.close();
+  });
+
+  it('opens sessions with what the profile asks for in _meta', async () => {
+    const {agent, seen} = await setup();
+
+    await agent.newSession({cwd: '/work'});
+    await agent.resumeSession('session-1', {cwd: '/work'});
+
+    expect(seen.opened.map(o => o.meta)).toEqual([
+      {fake: {reportContext: true}},
+      {fake: {reportContext: true}},
+    ]);
+    await agent.close();
+  });
+
+  it('reads it however the profile does, like with an extension request', async () => {
+    const {agent, seen} = await setup({contextWay: 'request'});
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
+
+    expect(await session.readContext()).toEqual(CONTEXT);
+
+    expect(seen.contextRequests).toEqual(['session-1']);
+    expect(seen.prompts).toEqual([]);
+    expect(events.map(e => [e.type, e.data])).toEqual([['context', CONTEXT]]);
+    await agent.close();
+  });
+
+  it('refuses a report not in tukod’s shape, saying why, and logs nothing', async () => {
+    const {agent} = await setup({contextWay: 'garbled'});
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
+
+    await expect(session.readContext()).rejects.toThrow(
+      InvalidContextReportError,
+    );
+    expect(events).toEqual([]);
+    await agent.close();
+  });
+
+  it('is null from an agent that can’t say, which is never asked, and logs nothing', async () => {
+    const {agent, seen} = await setup({contextWay: 'none'});
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
+
+    expect(await session.readContext()).toBeNull();
+    expect(seen.prompts).toEqual([]);
+    expect(seen.contextRequests).toEqual([]);
+    expect(events).toEqual([]);
+    await agent.close();
+  });
+});
 
 describe('infra-agent', () => {
   it('reports who the agent is', async () => {
@@ -437,19 +622,23 @@ describe('infra-agent', () => {
     });
     await agent.resumeSession('session-1', {cwd: '/work'});
 
+    // Each also carries the profile's _meta, as the test for it checks.
+    const meta = {fake: {reportContext: true}};
     expect(seen.opened).toEqual([
-      {method: 'session/new', cwd: '/work'},
+      {method: 'session/new', cwd: '/work', meta},
       {
         method: 'session/new',
         cwd: '/work',
         additionalDirectories: ['/docs', '/shared'],
+        meta,
       },
       {
         method: 'session/resume',
         cwd: '/work',
         additionalDirectories: ['/docs'],
+        meta,
       },
-      {method: 'session/resume', cwd: '/work'},
+      {method: 'session/resume', cwd: '/work', meta},
     ]);
     await agent.close();
   });

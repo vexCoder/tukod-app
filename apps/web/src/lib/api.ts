@@ -48,6 +48,8 @@ export type SessionUpdate =
 export type SessionEvent = Extract<SessionUpdate, {type: 'event'}>['event'];
 export type SessionStatus = Extract<SessionUpdate, {type: 'status'}>['status'];
 export type TextChunk = Extract<SessionUpdate, {type: 'text'}>['chunk'];
+/** What fills a session's context window, as tukod reports it for any agent. */
+export type ContextReport = NonNullable<Outputs['sessions']['readContext']>;
 
 /** What to show when a call fails: a refusal's message says why. */
 export function messageOf(error: unknown): string {

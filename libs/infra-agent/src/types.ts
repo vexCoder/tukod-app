@@ -1,5 +1,6 @@
 import type {McpServer, SessionUpdate} from '@agentclientprotocol/sdk/unstable';
 import type {z} from 'zod';
+import type {ContextReport} from './context-report';
 
 /** An ACP update exactly as the agent sent it. The escape hatch for anything not wrapped. */
 export type RawUpdate = SessionUpdate;
@@ -64,6 +65,23 @@ export interface Usage {
   /** Size of the context window. */
   size: number;
   cost: {amount: number; currency: string} | null;
+}
+
+/**
+ * A session's line to its agent past ACP's own methods: the plain parts a
+ * profile builds an agent's own ways from, like reading its context.
+ */
+export interface AgentChannel {
+  readonly sessionId: string;
+  /**
+   * Sends a prompt whose replies are neither logged nor streamed, like a
+   * command for the agent itself. Resolves when its turn ends.
+   */
+  quietPrompt(text: string): Promise<StopReason>;
+  /** Hears each of the agent's extension notifications of `method`, until stopped. */
+  listen(method: string, handler: (params: unknown) => void): () => void;
+  /** Sends the agent an extension request, and resolves with its answer. */
+  request(method: string, params?: unknown): Promise<unknown>;
 }
 
 export interface PlanEntry {
@@ -139,7 +157,9 @@ export type SessionEvent =
     >
   | Logged<'setting', {id: string; value: string | boolean}>
   | Logged<'cancel', Record<string, never>>
-  | Logged<'stop', {stopReason: StopReason}>;
+  | Logged<'stop', {stopReason: StopReason}>
+  /** What filled the context window when it was read. */
+  | Logged<'context', ContextReport>;
 
 export type SessionEventType = SessionEvent['type'];
 
@@ -179,6 +199,12 @@ export interface Session {
     ) => PermissionDecision | Promise<PermissionDecision>,
   ): void;
   onUsage(listener: (usage: Usage) => void): Unsubscribe;
+  /**
+   * Reads what fills the context window now, row by row. Quiet: the log
+   * gets the breakdown as a `context` event, and nothing else. `null` from an
+   * agent that can't say. Don't call it while a turn runs.
+   */
+  readContext(): Promise<ContextReport | null>;
   /** The agent's own todo list, replaced whole each time. */
   onPlan(listener: (entries: PlanEntry[]) => void): Unsubscribe;
   onSettings(listener: (settings: Setting[]) => void): Unsubscribe;

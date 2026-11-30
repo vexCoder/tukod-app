@@ -24,6 +24,15 @@ interface Opened {
 
 async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
   const sessions = new Map<string, SessionController>();
+  const extensions = new Map<string, Set<(params: unknown) => void>>();
+  const listen = (method: string, handler: (params: unknown) => void) => {
+    const listeners = extensions.get(method) ?? new Set();
+    extensions.set(method, listeners);
+    listeners.add(handler);
+    return () => {
+      listeners.delete(handler);
+    };
+  };
   // Serves each session's tools over this connection (MCP-over-ACP).
   const mcp = new McpOverAcpProvider();
   const toolRegistrations: McpServerRegistration[] = [];
@@ -37,6 +46,10 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
     })
     .onNotification('session/update', ({params}) => {
       sessions.get(params.sessionId)?.handleUpdate(params.update);
+    })
+    // The agent's own notifications, past ACP's, go to whoever listens.
+    .onNotification('*', ({method, params}) => {
+      for (const listener of extensions.get(method) ?? []) listener(params);
     });
 
   const connection = app.connect(stream);
@@ -91,10 +104,12 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
       ? [...mcpServers, registration.declaration]
       : mcpServers;
 
+    const meta = profile.sessionMeta();
     let sessionId: string;
     let configOptions: SessionConfigOption[];
     if (resumeId === null) {
       const created = (await peer.request('session/new', {
+        ...(meta && {_meta: meta}),
         cwd,
         ...(additionalDirectories.length > 0 && {additionalDirectories}),
         mcpServers: servers,
@@ -109,6 +124,7 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
       configOptions = created.configOptions ?? [];
     } else {
       const resumed = (await peer.request('session/resume', {
+        ...(meta && {_meta: meta}),
         sessionId: resumeId,
         cwd,
         ...(additionalDirectories.length > 0 && {additionalDirectories}),
@@ -125,6 +141,7 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
       configOptions,
       call => profile.commandOf(call),
       new Set(tools.map(tool => profile.toolNameOf(TOOL_SERVER, tool.name))),
+      {listen, readContext: channel => profile.readContext(channel)},
     );
     sessions.set(sessionId, controller);
     if (canUseTool) controller.session.onPermission(canUseTool);

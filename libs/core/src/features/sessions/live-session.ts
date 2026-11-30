@@ -1,5 +1,6 @@
 import {
   AgentLoginRequiredError,
+  type ContextReport,
   type PermissionDecision,
   type PermissionRequest,
   type Session,
@@ -78,12 +79,20 @@ export type Watcher = (update: SessionUpdate) => void;
 /** Events after which no streamed text is in progress. */
 const DRAFT_ENDS = new Set(['message', 'thought', 'stop', 'failed']);
 
-interface Queued {
-  text: string;
-  view: string | undefined;
-  resolve: (stopReason: StopReason) => void;
-  reject: (error: unknown) => void;
-}
+/** What waits its turn: a prompt, or a read of the context window. */
+type Queued =
+  | {
+      kind: 'prompt';
+      text: string;
+      view: string | undefined;
+      resolve: (stopReason: StopReason) => void;
+      reject: (error: unknown) => void;
+    }
+  | {
+      kind: 'context';
+      resolve: (usage: ContextReport | null) => void;
+      reject: (error: unknown) => void;
+    };
 
 /**
  * One session while the app runs: its conversation with the agent, its turns
@@ -101,6 +110,8 @@ export class LiveSession {
   /** Its conversation with the agent, and the program run it is in. */
   private conversation: {session: Session; run: AgentRun} | null = null;
   private turnRunning = false;
+  /** A read of the context window runs: the agent isn't working for the person. */
+  private readingContext = false;
   private closing = false;
   private readonly queue: Queued[] = [];
   /** Permission questions waiting for a person, by tool call. */
@@ -145,8 +156,17 @@ export class LiveSession {
 
   get status(): StatusUpdate {
     const status =
-      this.asks.size > 0 ? 'waiting' : this.turnRunning ? 'working' : 'idle';
-    return {status, queued: this.queue.map(item => item.text)};
+      this.asks.size > 0
+        ? 'waiting'
+        : this.turnRunning && !this.readingContext
+          ? 'working'
+          : 'idle';
+    return {
+      status,
+      queued: this.queue.flatMap(item =>
+        item.kind === 'prompt' ? [item.text] : [],
+      ),
+    };
   }
 
   /**
@@ -162,7 +182,7 @@ export class LiveSession {
     // were called in.
     let item!: Queued;
     const done = new Promise<StopReason>((resolve, reject) => {
-      item = {text, view, resolve, reject};
+      item = {kind: 'prompt', text, view, resolve, reject};
     });
     if (whenBusy === 'interrupt' && this.turnRunning) {
       this.queue.unshift(item);
@@ -180,8 +200,22 @@ export class LiveSession {
   }
 
   /** Stops the agent's turn, and drops the prompts queued after it. */
+  /**
+   * Reads what fills the session's context window, once the turn running
+   * now and the prompts before it are done. It doesn't show the session as
+   * working, isn't among what is queued, and only a `context` event is
+   * logged. `null` from an agent that can't say.
+   */
+  readContext(): Promise<ContextReport | null> {
+    const done = new Promise<ContextReport | null>((resolve, reject) => {
+      this.queue.push({kind: 'context', resolve, reject});
+    });
+    void this.drain();
+    return done;
+  }
+
   async stop(): Promise<void> {
-    for (const item of this.queue.splice(0)) item.resolve('cancelled');
+    this.dropQueued();
     await this.stopTurn();
     this.publishStatus();
   }
@@ -241,7 +275,15 @@ export class LiveSession {
     this.closing = true;
     this.conversation = null;
     this.dropAsks();
-    for (const item of this.queue.splice(0)) item.resolve('cancelled');
+    this.dropQueued();
+  }
+
+  /** What was waiting won't run: a prompt ends cancelled, a read with nothing. */
+  private dropQueued(): void {
+    for (const item of this.queue.splice(0)) {
+      if (item.kind === 'prompt') item.resolve('cancelled');
+      else item.resolve(null);
+    }
   }
 
   /** Runs the queued prompts one turn at a time. */
@@ -252,22 +294,38 @@ export class LiveSession {
     }
     this.turnRunning = true;
     for (let next = this.queue.shift(); next; next = this.queue.shift()) {
+      this.readingContext = next.kind === 'context';
       this.publishStatus();
       try {
-        next.resolve(await this.runTurn(next.text, next.view));
+        if (next.kind === 'prompt') {
+          next.resolve(await this.runTurn(next.text, next.view));
+        } else {
+          next.resolve(await this.inConversation(s => s.readContext()));
+        }
       } catch (error) {
         next.reject(error);
       }
+      this.readingContext = false;
       for (const end of this.turnEnds.splice(0)) end();
     }
     this.turnRunning = false;
     this.publishStatus();
   }
 
-  private async runTurn(
-    text: string,
-    view: string | undefined,
-  ): Promise<StopReason> {
+  private runTurn(text: string, view: string | undefined): Promise<StopReason> {
+    return this.inConversation(async session => {
+      const context = await this.contextFor(view);
+      return session.send(text, context === undefined ? {} : {context});
+    });
+  }
+
+  /**
+   * Runs `work` on the agent's side of the session, starting the agent or
+   * the session first if they aren't running.
+   */
+  private async inConversation<T>(
+    work: (session: Session) => Promise<T>,
+  ): Promise<T> {
     const current =
       this.conversation && !this.conversation.run.hasExited
         ? this.conversation
@@ -279,8 +337,7 @@ export class LiveSession {
     const turn = (async () => {
       const session =
         current?.session ?? (await this.open(record as SessionRecord, run));
-      const context = await this.contextFor(view);
-      return session.send(text, context === undefined ? {} : {context});
+      return work(session);
     })();
     // If the program exits first, the turn is over; whatever it does after
     // that is too late to matter.

@@ -13,10 +13,42 @@ import {
   type ToolCall,
   type ToolKind,
 } from './types';
+import type {ContextReport} from './context-report';
 
 type Decide = (
   request: PermissionRequest,
 ) => PermissionDecision | Promise<PermissionDecision>;
+
+/** What a fake session's context holds, as Claude Code's `/context` reports it. */
+export const SAMPLE_CONTEXT: ContextReport = {
+  model: 'claude-opus-5-5',
+  used: 538_400,
+  size: 1_000_000,
+  rows: [
+    {name: 'System prompt', tokens: 4_100, kind: 'used'},
+    {name: 'System tools', tokens: 18_700, kind: 'used'},
+    {name: 'MCP tools', tokens: 9_200, kind: 'used'},
+    {name: 'Memory files', tokens: 1_900, kind: 'used'},
+    {name: 'Messages', tokens: 504_500, kind: 'used'},
+    {name: 'Free space', tokens: 428_600, kind: 'free'},
+    {name: 'Autocompact buffer', tokens: 33_000, kind: 'buffer'},
+    {name: 'MCP tools (deferred)', tokens: 12_000, kind: 'deferred'},
+  ],
+  details: [
+    {
+      name: 'MCP tools',
+      items: [
+        {name: 'mcp__tukod__finish_work_item', tokens: 900, from: 'tukod'},
+      ],
+    },
+    {
+      name: 'Memory files',
+      items: [
+        {name: 'W:/work/linkhq/CLAUDE.md', tokens: 1_900, from: 'Project'},
+      ],
+    },
+  ],
+};
 
 /**
  * Saved answers in place of a real agent, behaving the way infra-agent's
@@ -28,8 +60,12 @@ type Decide = (
  * - `wait` streams its reply, then keeps the turn open until `finish()` or
  *   `stop()`. A stopped turn still logs what it streamed, as the real ones do.
  * - `fail` fails the turn, and `login` fails it because the agent needs a login.
+ *
+ * `readContext()` answers with `context`, and logs it as a `context` event.
  */
 export class FakeAgent implements Agent {
+  /** What every session's `readContext()` answers; `null` as an agent that can't say. */
+  context: ContextReport | null = SAMPLE_CONTEXT;
   readonly info = {name: 'fake-agent', version: '1.0.0'};
   readonly started: Array<{
     how: 'new' | 'resume';
@@ -80,7 +116,7 @@ export class FakeAgent implements Agent {
   }
 
   private open(id: string, options: SessionOptions): FakeSession {
-    const session = FakeSession.with(id, options);
+    const session = FakeSession.with(id, options, () => this.context);
     this.sessions.push(session);
     return session;
   }
@@ -100,13 +136,34 @@ export class FakeSession implements Session {
   private readonly chunkListeners = new Set<(chunk: TextChunk) => void>();
   private turn: Turn | null = null;
 
-  constructor(readonly id: string) {}
+  /** How many times its context was read. */
+  contextReads = 0;
+
+  constructor(
+    readonly id: string,
+    private readonly context: () => ContextReport | null = () => SAMPLE_CONTEXT,
+  ) {}
 
   /** A session that asks `canUseTool` from its options, as infra-agent's do. */
-  static with(id: string, options: SessionOptions): FakeSession {
-    const session = new FakeSession(id);
+  static with(
+    id: string,
+    options: SessionOptions,
+    context?: () => ContextReport | null,
+  ): FakeSession {
+    const session = new FakeSession(id, context);
     if (options.canUseTool) session.onPermission(options.canUseTool);
     return session;
+  }
+
+  readContext(): Promise<ContextReport | null> {
+    // As infra-agent's would, it would mix with the turn's own text.
+    if (this.turn) {
+      return Promise.reject(new Error('The context was read during a turn.'));
+    }
+    this.contextReads += 1;
+    const usage = this.context();
+    if (usage) this.emit({type: 'context', at: new Date(), data: usage});
+    return Promise.resolve(usage);
   }
 
   async send(text: string, {context}: PromptOptions = {}): Promise<StopReason> {
