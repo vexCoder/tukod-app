@@ -16,7 +16,7 @@
   },
   "scripts": {
     "build": "vp pack",
-    "dev": "vp pack --watch",
+    "dev": "vp pack --watch --no-clean",
     "test": "vp test",
     "storybook": "storybook dev --port 6006",
     "build-storybook": "storybook build",
