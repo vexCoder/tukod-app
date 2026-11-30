@@ -1,0 +1,138 @@
+import {useState} from 'react';
+import {describe, expect, it, vi} from 'vite-plus/test';
+import {page} from 'vite-plus/test/browser';
+import {render} from 'vitest-browser-react';
+import {rgb, styleOf} from '../../test-utils';
+import {LockedField, TextField, type TextFieldProps} from './TextField';
+
+const ACCENT = '#6b76db';
+
+const EDGE = '#1e1f23';
+
+const FAILED = '#e5534b';
+
+/** A text field that keeps what is typed, and reports each change. */
+function Typed(
+  props: Omit<TextFieldProps, 'value' | 'onValueChange'> & {
+    start?: string;
+    onChange?: (value: string) => void;
+  },
+) {
+  const {start = '', onChange, ...rest} = props;
+  const [value, setValue] = useState(start);
+  return (
+    <TextField
+      {...rest}
+      value={value}
+      onValueChange={next => {
+        setValue(next);
+        onChange?.(next);
+      }}
+    />
+  );
+}
+
+describe('TextField', () => {
+  it('is named by its label, described by its hint, and reports what is typed', async () => {
+    const onChange = vi.fn<(value: string) => void>();
+    await render(
+      <Typed
+        label="Goal"
+        hint="Optional: what is true once it’s done."
+        onChange={onChange}
+      />,
+    );
+    const goal = page.getByRole('textbox', {name: 'Goal'});
+
+    await goal.fill('Done');
+
+    await expect.element(goal).toHaveValue('Done');
+    await expect
+      .element(goal)
+      .toHaveAccessibleDescription('Optional: what is true once it’s done.');
+    expect(onChange).toHaveBeenLastCalledWith('Done');
+  });
+
+  it('has a line under it, the accent drawn over it from the left while you type', async () => {
+    await render(<Typed label="Name" />);
+    const name = page.getByRole('textbox', {name: 'Name'});
+    const line = name
+      .element()
+      .parentElement?.querySelector('[data-focus-line]') as Element;
+
+    expect(styleOf(name.element()).borderBottomColor).toBe(rgb(EDGE));
+    expect(styleOf(line).backgroundColor).toBe(rgb(ACCENT));
+    expect(styleOf(line).transformOrigin.startsWith('0px')).toBe(true);
+    expect(styleOf(line).scale).toBe('0 1');
+    await name.click();
+
+    await expect.poll(() => styleOf(line).scale).toBe('1');
+  });
+
+  it('says why its value was refused, in red, instead of its hint', async () => {
+    await render(
+      <Typed
+        label="Folder"
+        start="W:\Projects\notes"
+        mono
+        hint="The repo's folder"
+        error="Not in a git repo"
+      />,
+    );
+    const folder = page.getByRole('textbox', {name: 'Folder'});
+
+    await expect.element(folder).toHaveAttribute('aria-invalid', 'true');
+    await expect
+      .element(folder)
+      .toHaveAccessibleDescription('Not in a git repo');
+    expect(styleOf(folder.element()).borderBottomColor).toBe(rgb(FAILED));
+    expect(styleOf(page.getByText('Not in a git repo').element()).color).toBe(
+      rgb(FAILED),
+    );
+    expect(page.getByText("The repo's folder").elements()).toEqual([]);
+  });
+
+  it('shows a path in mono, with its action beside it', async () => {
+    await render(
+      <Typed
+        label="Folder"
+        start="W:\Projects\ts\linkhq"
+        mono
+        action={<button type="button">Choose…</button>}
+      />,
+    );
+
+    const folder = page.getByRole('textbox', {name: 'Folder'});
+    expect(styleOf(folder.element()).fontFamily).toContain('Iosevka');
+    await expect
+      .element(page.getByRole('button', {name: 'Choose…'}))
+      .toBeInTheDocument();
+  });
+
+  it('takes several lines when it is long text', async () => {
+    await render(<Typed label="Description" multiline />);
+
+    const description = page.getByRole('textbox', {name: 'Description'});
+    expect(description.element().tagName).toBe('TEXTAREA');
+  });
+});
+
+describe('LockedField', () => {
+  it('shows its value, named by its label, and can’t be changed', async () => {
+    await render(
+      <LockedField
+        label="Key"
+        value="TUK"
+        mono
+        hint="Its tasks are named by it"
+      />,
+    );
+
+    const key = page.getByRole('textbox', {name: 'Key'});
+    await expect.element(key).toHaveValue('TUK');
+    await expect.element(key).toHaveAttribute('readonly');
+    await expect
+      .element(key)
+      .toHaveAccessibleDescription('Its tasks are named by it');
+  });
+});

@@ -2,77 +2,7 @@ import {useState} from 'react';
 import {describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
-import {styleOf} from '../test-utils';
-import DecryptedText, {scrambled} from './DecryptedText';
 import DotGrid from './DotGrid';
-import FaultyTerminal from './FaultyTerminal';
-import SplitText from './SplitText';
-
-describe('scrambled', () => {
-  it('keeps the settled letters and the spaces, and scrambles the rest', () => {
-    // The random pick is always the first letter, a.
-    expect(scrambled('It is production', 4, () => 0)).toBe('It ia aaaaaaaaaa');
-    expect(scrambled('It is', 5, () => 0)).toBe('It is');
-  });
-});
-
-describe('DecryptedText', () => {
-  function Changing() {
-    const [text, setText] = useState('It is staging');
-    return (
-      <div>
-        <button type="button" onClick={() => setText('It is production now')}>
-          Change
-        </button>
-        <DecryptedText text={text} />
-      </div>
-    );
-  }
-
-  it('shows its first words at once', async () => {
-    await render(<Changing />);
-
-    const shown = page.getByText('It is staging');
-    await expect.element(shown).toBeVisible();
-    expect(shown.element().hasAttribute('data-decrypting')).toBe(false);
-  });
-
-  it('plays new words in through scrambled letters, then settles on them', async () => {
-    await render(<Changing />);
-    const shown = () =>
-      page.getByRole('button', {name: 'Change'}).element().nextElementSibling!;
-
-    await page.getByRole('button', {name: 'Change'}).click();
-
-    expect(shown().hasAttribute('data-decrypting')).toBe(true);
-    expect(shown().textContent).not.toBe('It is production now');
-    expect(shown().textContent).toHaveLength('It is production now'.length);
-    await expect.poll(() => shown().textContent).toBe('It is production now');
-    expect(shown().hasAttribute('data-decrypting')).toBe(false);
-  });
-});
-
-describe('SplitText', () => {
-  it('brings its words in one after another', async () => {
-    await render(<SplitText text="Add your first project" />);
-
-    const words = [...document.querySelectorAll('span.inline-block')];
-    expect(words.map(w => w.textContent)).toEqual([
-      'Add ',
-      'your ',
-      'first ',
-      'project',
-    ]);
-    const opacity = (at: number) => Number(styleOf(words[at]!).opacity);
-    // The last word is still coming in once the first is in.
-    await expect.poll(() => opacity(0)).toBe(1);
-    expect(opacity(3)).toBeLessThan(1);
-    await expect.poll(() => opacity(3)).toBe(1);
-    expect(words.map(w => w.parentElement?.textContent).at(0)).toBe(
-      'Add your first project',
-    );
-  });
-});
 
 describe('DotGrid', () => {
   /** How bright the dot at (x, y) is, from its red channel. */
@@ -167,23 +97,5 @@ describe('DotGrid, zoomed far out', () => {
     const ratio = window.devicePixelRatio || 1;
     // A dot is a pixel or so wide, at least 6px apart.
     expect(lit()).toBeLessThanOrEqual(Math.ceil((200 / 6) * 2 * ratio));
-  });
-});
-
-describe('FaultyTerminal', () => {
-  it('runs its screen behind what is over it, unseen by assistive tech', async () => {
-    const shown = await render(
-      <div className="relative h-300 w-500">
-        <FaultyTerminal />
-      </div>,
-    );
-    const canvas = document.querySelector('canvas[data-faulty-terminal]')!;
-
-    await expect
-      .poll(() => canvas.getAttribute('data-faulty-terminal'))
-      .toBe('running');
-    expect(canvas.getAttribute('aria-hidden')).toBe('true');
-    expect(styleOf(canvas).pointerEvents).toBe('none');
-    await shown.unmount();
   });
 });

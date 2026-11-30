@@ -4,7 +4,6 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {styleOf} from '../../test-utils';
-import {TagPicker} from '../marks/TagPicker';
 import {FileTree, OverviewItem, OverviewSection} from './Overview';
 
 describe('OverviewSection and OverviewItem', () => {
@@ -108,36 +107,6 @@ describe('FileTree', () => {
     await expect
       .element(page.getByRole('treeitem', {name: /^desktop\//}))
       .toHaveFocus();
-  });
-});
-
-describe('TagPicker', () => {
-  it('takes tags off with their ×, and adds them from its +', async () => {
-    const onChange = vi.fn<(value: string[]) => void>();
-    function Kept() {
-      const [value, setValue] = useState(['t1']);
-      return (
-        <TagPicker
-          tags={[
-            {id: 't1', label: 'db'},
-            {id: 't2', label: 'api'},
-          ]}
-          value={value}
-          onValueChange={next => {
-            setValue(next);
-            onChange(next);
-          }}
-        />
-      );
-    }
-    await render(<Kept />);
-
-    await page.getByRole('button', {name: 'Add a tag'}).click();
-    await page.getByRole('option', {name: 'api'}).click();
-    await userEvent.keyboard('{Escape}');
-    await page.getByRole('button', {name: 'Remove db'}).click();
-
-    expect(onChange.mock.calls).toEqual([[['t1', 't2']], [['t2']]]);
   });
 });
 

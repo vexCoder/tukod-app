@@ -4,7 +4,7 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
-import type {ColumnColor} from '../marks/ColumnMark';
+import {type ColumnColor} from '../marks/ColumnMark';
 import {
   CanvasActions,
   ColorSwatches,
@@ -16,6 +16,7 @@ import {
 } from './Workflow';
 
 const ACCENT = '#6b76db';
+
 const AMBER = '#e4b64b';
 
 describe('ColumnCard', () => {

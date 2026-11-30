@@ -5,6 +5,7 @@ import {rgb, sameColor, styleOf} from '../../test-utils';
 import {Changes, Outcome, Properties, Property} from './WorkItemParts';
 
 const DONE = '#4cb782';
+
 const FAILED = '#e5534b';
 
 describe('Properties', () => {

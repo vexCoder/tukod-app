@@ -2,6 +2,7 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {Button} from './Button';
+import {styleOf} from '../../test-utils';
 
 describe('Button', () => {
   it('runs its action when pressed', async () => {
@@ -90,5 +91,33 @@ describe('Button', () => {
     await expect.poll(drawn).toBe(true);
     // They fade out once they have flown.
     await expect.poll(drawn, {timeout: 2000}).toBe(false);
+  });
+});
+
+describe('Button', () => {
+  it('keeps its label while its action runs, a spinner fading in after a beat', async () => {
+    let finish = () => {};
+    await render(
+      <Button
+        onClick={() =>
+          new Promise<void>(resolve => {
+            finish = resolve;
+          })
+        }
+      >
+        Save
+      </Button>,
+    );
+    const save = page.getByRole('button', {name: 'Save'});
+    const spinner = () => save.element().querySelector('svg.animate-spin');
+
+    expect(styleOf(spinner() as Element).display).toBe('none');
+    await save.click();
+
+    await expect.element(save).toHaveAttribute('data-pending');
+    expect(styleOf(spinner() as Element).display).not.toBe('none');
+    expect(styleOf(spinner() as Element).animationDelay).toContain('0.3s');
+    finish();
+    await expect.element(save).not.toHaveAttribute('data-pending');
   });
 });

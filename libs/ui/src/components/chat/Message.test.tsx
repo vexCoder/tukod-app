@@ -1,0 +1,61 @@
+import {describe, expect, it} from 'vite-plus/test';
+import {page} from 'vite-plus/test/browser';
+import {render} from 'vitest-browser-react';
+import {rgb, styleOf} from '../../test-utils';
+import {WhereTag} from '../marks/WhereTag';
+import {Message} from './Message';
+
+const YOU = '#17181b';
+
+const PURPLE = '#a784e0';
+
+describe('Message', () => {
+  it('boxes yours, on the right, with where you were', async () => {
+    await render(
+      <Message
+        kind="you"
+        author="You"
+        time="14:02"
+        where={<WhereTag on="TUK-12" place="Board" />}
+      >
+        Why does refreshing a Google token fail with 401?
+      </Message>,
+    );
+
+    const message = page.getByRole('article', {name: 'You at 14:02'});
+    await expect.element(message.getByText('on TUK-12 · Board')).toBeVisible();
+    expect(styleOf(message.element()).flexDirection).toBe('row-reverse');
+    const box = message
+      .getByText('Why does refreshing a Google token fail with 401?')
+      .element().parentElement;
+    expect(styleOf(box as Element).backgroundColor).toBe(rgb(YOU));
+    expect(
+      styleOf(
+        page
+          .getByText('Why does refreshing a Google token fail with 401?')
+          .element(),
+      ).fontSize,
+    ).toBe('14px');
+  });
+
+  it('leaves an agent’s open, another agent’s name in purple', async () => {
+    await render(
+      <div>
+        <Message kind="agent" author="Claude Code" time="14:04">
+          T1 and T2 pass.
+        </Message>
+        <Message kind="other" author="Claude Code on W1" about="Auth settings">
+          Keep that key.
+        </Message>
+      </div>,
+    );
+
+    const agent = page.getByRole('article', {name: 'Claude Code at 14:04'});
+    expect(styleOf(agent.element()).flexDirection).toBe('row');
+    const box = agent.getByText('T1 and T2 pass.').element().parentElement;
+    expect(styleOf(box as Element).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+    const other = page.getByText('Claude Code on W1', {exact: true}).element();
+    expect(styleOf(other).color).toBe(rgb(PURPLE));
+    await expect.element(page.getByText('Auth settings')).toBeVisible();
+  });
+});
