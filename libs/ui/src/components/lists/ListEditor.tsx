@@ -1,6 +1,7 @@
 import type {LucideIcon} from 'lucide-react';
 import {type FormEvent, type ReactNode, useState} from 'react';
 import {cn} from '../../utils/cn';
+import {cancelOnEscape} from '../../utils/escape';
 import {TextAction} from '../actions/TextAction';
 import {Icon} from '../base/Icon';
 
@@ -50,21 +51,20 @@ export function ListEditor({
   return (
     <form
       onSubmit={event => void submit(event)}
-      onKeyDown={event => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          onCancel();
-        }
-      }}
+      onKeyDown={cancelOnEscape(onCancel)}
       className={cn(
         'flex flex-col gap-12 bg-raised py-12 pr-20 transition duration-180 starting:opacity-0 motion-safe:starting:-translate-y-1',
         indent ? 'pl-40' : 'pl-20',
         className,
       )}
     >
-      <div className="flex items-end gap-16">
-        <Icon icon={icon} className="mb-8 text-muted" />
-        <div className="flex min-w-0 flex-1 flex-col gap-12">{children}</div>
+      {/* The icon sits beside the first row of fields, the rest under it. */}
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-16 gap-y-12">
+        <Icon
+          icon={icon}
+          className="col-start-1 row-start-1 mb-8 self-end text-muted"
+        />
+        <div className="contents *:col-start-2">{children}</div>
       </div>
       <div className="flex items-center gap-14 pl-30">
         {hint && <span className="text-caption text-faint">{hint}</span>}

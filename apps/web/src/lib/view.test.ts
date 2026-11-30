@@ -1,0 +1,42 @@
+import {describe, expect, it} from 'vite-plus/test';
+import {viewOf} from './view';
+
+describe('viewOf', () => {
+  it("names a project's pages by the route they are on", () => {
+    expect(viewOf('/projects/$projectId/tasks')).toBe(
+      "the list of the project's tasks",
+    );
+    expect(viewOf('/projects/$projectId/facts')).toBe("the project's facts");
+    expect(viewOf('/projects/$projectId/chats')).toBe(
+      "the list of the project's chats",
+    );
+  });
+
+  it("names a task's pages by its key, and a work item by its number", () => {
+    expect(
+      viewOf('/projects/$projectId/tasks/$taskId/board', {task: 'TUK-12'}),
+    ).toBe("TUK-12's board");
+    expect(
+      viewOf('/projects/$projectId/tasks/$taskId/plan', {task: 'TUK-12'}),
+    ).toBe("TUK-12's plan");
+    expect(
+      viewOf('/projects/$projectId/tasks/$taskId/items/$number', {
+        task: 'TUK-12',
+        item: 'W3',
+      }),
+    ).toBe('W3 of TUK-12');
+  });
+
+  it('says the task or work item plainly while its name is not known', () => {
+    expect(viewOf('/projects/$projectId/tasks/$taskId/board')).toBe(
+      "the task's board",
+    );
+  });
+
+  it('names nothing for a route it has no name for, or none', () => {
+    expect(viewOf('__root__')).toBeUndefined();
+    expect(viewOf('/settings')).toBeUndefined();
+    expect(viewOf('/nope')).toBeUndefined();
+    expect(viewOf(undefined)).toBeUndefined();
+  });
+});

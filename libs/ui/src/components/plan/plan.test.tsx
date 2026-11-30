@@ -267,3 +267,89 @@ describe('EditPanel', () => {
       .toBeDisabled();
   });
 });
+
+describe('MilestoneItem’s approvals', () => {
+  it('ticks its approved count, and fills the line under its head to match', async () => {
+    function Approving() {
+      const [count, setCount] = useState(1);
+      return (
+        <div>
+          <button type="button" onClick={() => setCount(3)}>
+            Approve
+          </button>
+          <MilestoneItem
+            number={1}
+            title="Sign in works"
+            approved={{count, of: 4}}
+          />
+        </div>
+      );
+    }
+    await render(<Approving />);
+    const line = () =>
+      document.querySelector<HTMLElement>('[data-approved-line]')!.style.scale;
+
+    await expect.element(page.getByText('1 of 4 approved')).toBeVisible();
+    expect(line()).toBe('0.25 1');
+    await page.getByRole('button', {name: 'Approve'}).click();
+
+    await expect.element(page.getByText('3 of 4 approved')).toBeVisible();
+    expect(line()).toBe('0.75 1');
+  });
+});
+
+describe('OpenQuestion’s own words', () => {
+  function Asking({onAnswer}: {onAnswer: (answer: QuestionAnswer) => void}) {
+    return (
+      <div className="w-400">
+        <OpenQuestion
+          number={1}
+          text="Which pages should it cover?"
+          options={[]}
+          askedBy="project chat"
+          answersTo="the project chat"
+          onAnswer={onAnswer}
+        />
+      </div>
+    );
+  }
+
+  it('grows with what is typed, a line with Shift+Enter, and answers on Enter', async () => {
+    const onAnswer = vi.fn<(answer: QuestionAnswer) => void>();
+    await render(<Asking onAnswer={onAnswer} />);
+    const box = page.getByRole('textbox', {name: 'Your own words'});
+    const height = () => box.element().getBoundingClientRect().height;
+    const one = height();
+
+    await box.click();
+    await userEvent.keyboard('The board{Shift>}{Enter}{/Shift}and the plan');
+    expect(height()).toBeGreaterThan(one);
+    expect(onAnswer).not.toHaveBeenCalled();
+    await userEvent.keyboard('{Enter}');
+
+    expect(onAnswer).toHaveBeenCalledWith({
+      chosen: [],
+      words: 'The board\nand the plan',
+    });
+  });
+
+  it('sparks from Answer as it is pressed', async () => {
+    await render(<Asking onAnswer={() => {}} />);
+
+    await page.getByRole('textbox', {name: 'Your own words'}).fill('Both');
+    const answer = page.getByRole('button', {name: 'Answer'}).element();
+    const spark = answer.querySelector<HTMLCanvasElement>(
+      'canvas[data-click-spark]',
+    );
+    expect(spark).not.toBeNull();
+    await page.getByRole('button', {name: 'Answer'}).click();
+    await expect
+      .poll(() => {
+        const {data} = spark!
+          .getContext('2d')!
+          .getImageData(0, 0, spark!.width, spark!.height);
+        return data.some((value, at) => at % 4 === 3 && value > 0);
+      })
+      .toBe(true);
+  });
+});

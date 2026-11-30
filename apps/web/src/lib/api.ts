@@ -1,0 +1,67 @@
+import {createTRPCClient, type TRPCLink} from '@trpc/client';
+import type {inferRouterOutputs} from '@trpc/server';
+import type {AppRouter} from '@tukod/desktop/api';
+import {ipcLink} from 'electron-trpc/renderer';
+import superjson from 'superjson';
+
+// Only the router's type comes from desktop, so none of its code ends up
+// here. `@tukod/desktop/api` is a path in tsconfig, not a package: desktop
+// already depends on web for its build. This is the one file that knows the
+// API runs over Electron's IPC; tests hand in their own link.
+
+export type Api = ReturnType<typeof createApi>;
+
+type Outputs = inferRouterOutputs<AppRouter>;
+export type Project = Outputs['projects']['listProjects'][number];
+export type RepoInfo = Outputs['projects']['inspectFolder'];
+export type Fact = Outputs['projects']['facts']['listFacts'][number];
+export type Tag = Outputs['projects']['tags']['listTags'][number];
+/** A saved workflow, as listed. */
+export type WorkflowSummary = Outputs['workflows']['listWorkflows'][number];
+/** A workflow whole: its columns and transitions. */
+export type Workflow = Outputs['workflows']['getWorkflow'];
+export type Column = Workflow['columns'][number];
+export type Transition = Workflow['transitions'][number];
+/** A built-in action a column or transition runs. */
+export type WorkflowAction = Column['onEnter'][number];
+/** A column's colour, by name from the palette. */
+export type ColumnColor = Column['color'];
+/** A task, named by its key, and where it is. */
+export type Task = Outputs['tasks']['listTasks'][number];
+export type TaskType = Task['type'];
+export type TaskStatus = Task['status'];
+export type Question = Outputs['tasks']['questions']['listQuestions'][number];
+export type Milestone =
+  Outputs['tasks']['milestones']['listMilestones'][number];
+export type Goal = Outputs['tasks']['goals']['listGoals'][number];
+export type WorkItem = Outputs['tasks']['workItems']['listWorkItems'][number];
+export type TestCase = Outputs['tasks']['testCases']['listTestCases'][number];
+/** A work item on its board, with the sessions its agents work in. */
+export type BoardWorkItem = Outputs['tasks']['board']['listWorkItems'][number];
+/** One of a project's chats with its agent, with what it is doing now. */
+export type Chat = Outputs['sessions']['listProjectSessions'][number];
+/** What the session stream sends: its status, saved events and live text. */
+export type SessionUpdate =
+  Outputs['sessions']['watchEvents'] extends AsyncIterable<infer Update>
+    ? Update
+    : never;
+export type SessionEvent = Extract<SessionUpdate, {type: 'event'}>['event'];
+export type SessionStatus = Extract<SessionUpdate, {type: 'status'}>['status'];
+export type TextChunk = Extract<SessionUpdate, {type: 'text'}>['chunk'];
+
+/** What to show when a call fails: a refusal's message says why. */
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** `true` inside the desktop app, where its preload exposes the API. */
+export function hasDesktopHost(): boolean {
+  return 'electronTRPC' in window;
+}
+
+/** The API over Electron's IPC, or over the link given, as tests do. */
+export function createApi(link?: TRPCLink<AppRouter>) {
+  return createTRPCClient<AppRouter>({
+    links: [link ?? ipcLink({transformer: superjson})],
+  });
+}

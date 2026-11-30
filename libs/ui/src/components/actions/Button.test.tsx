@@ -58,4 +58,37 @@ describe('Button', () => {
     finish();
     await expect.element(button).not.toHaveAttribute('data-pending');
   });
+
+  it('sparks from where it is pressed when it is the main action, and only then', async () => {
+    await render(
+      <div className="flex gap-40 p-40">
+        <Button kind="primary">Add project</Button>
+        <Button>Cancel</Button>
+      </div>,
+    );
+    const add = page.getByRole('button', {name: 'Add project'});
+    const spark = add
+      .element()
+      .querySelector<HTMLCanvasElement>('canvas[data-click-spark]');
+    /** Whether anything is drawn on the spark's canvas now. */
+    const drawn = () => {
+      const context = spark!.getContext('2d')!;
+      const {data} = context.getImageData(0, 0, spark!.width, spark!.height);
+      return data.some((value, at) => at % 4 === 3 && value > 0);
+    };
+
+    expect(spark).not.toBeNull();
+    expect(spark!.getAttribute('aria-hidden')).toBe('true');
+    expect(
+      page
+        .getByRole('button', {name: 'Cancel'})
+        .element()
+        .querySelector('canvas'),
+    ).toBeNull();
+    await add.click();
+
+    await expect.poll(drawn).toBe(true);
+    // They fade out once they have flown.
+    await expect.poll(drawn, {timeout: 2000}).toBe(false);
+  });
 });

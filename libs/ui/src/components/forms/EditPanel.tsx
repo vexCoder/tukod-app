@@ -1,6 +1,7 @@
 import {Input} from '@ui-sdk/react/input';
 import {type FormEvent, type ReactNode, useState} from 'react';
 import {cn} from '../../utils/cn';
+import {cancelOnEscape} from '../../utils/escape';
 import {TextAction} from '../actions/TextAction';
 
 export interface EditPanelProps {
@@ -47,12 +48,7 @@ export function EditPanel({
     <form
       aria-label={label}
       onSubmit={event => void submit(event)}
-      onKeyDown={event => {
-        if (event.key === 'Escape' && !event.defaultPrevented) {
-          event.preventDefault();
-          onCancel();
-        }
-      }}
+      onKeyDown={cancelOnEscape(onCancel)}
       className={cn('flex flex-col gap-12 bg-raised px-14 py-12', className)}
     >
       {children}

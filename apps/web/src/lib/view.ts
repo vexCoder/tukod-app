@@ -1,0 +1,37 @@
+// Where the person is in the app, as the project's agent is told it with
+// each message, by the route they are on.
+import type {RegisteredRouter, RouteIds} from '@tanstack/react-router';
+
+type RouteId = RouteIds<RegisteredRouter['routeTree']>;
+
+/** What a view's words name: the task and work item shown, like TUK-12 and W3. */
+export interface ViewNames {
+  task?: string;
+  item?: string;
+}
+
+/** Each route the agent is told of, as it reads. */
+const VIEWS: Partial<Record<RouteId, (names: ViewNames) => string>> = {
+  '/projects/$projectId/chats': () => "the list of the project's chats",
+  '/projects/$projectId/tasks': () => "the list of the project's tasks",
+  '/projects/$projectId/overview': () => "the project's overview",
+  '/projects/$projectId/facts': () => "the project's facts",
+  '/projects/$projectId/tags': () => "the project's tags",
+  '/projects/$projectId/folders': () => "the project's folders",
+  '/projects/$projectId/tasks/$taskId/plan': ({task}) => `${task}'s plan`,
+  '/projects/$projectId/tasks/$taskId/board': ({task}) => `${task}'s board`,
+  '/projects/$projectId/tasks/$taskId/items/$number': ({task, item}) =>
+    `${item} of ${task}`,
+};
+
+/** Where the person is, by the route they are on. `undefined` for any other. */
+export function viewOf(
+  routeId: string | undefined,
+  names: ViewNames = {},
+): string | undefined {
+  if (routeId === undefined) return undefined;
+  const view = VIEWS[routeId as RouteId];
+  if (!view) return undefined;
+  const {task = 'the task', item = 'the work item'} = names;
+  return view({task, item});
+}

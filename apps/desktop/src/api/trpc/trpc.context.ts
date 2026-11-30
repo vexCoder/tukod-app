@@ -19,6 +19,17 @@ export interface FolderPicker {
   pickFolder(): Promise<string | null>;
 }
 
+/**
+ * The app's own window, which draws its own title bar: the window bar's
+ * buttons call these.
+ */
+export interface WindowControls {
+  minimize(): void;
+  /** Maximises it, or puts it back if it is maximised. */
+  toggleMaximize(): void;
+  close(): void;
+}
+
 /** Where the API writes what happened, one line per call. */
 export interface Logger {
   info(line: string): void;
@@ -44,5 +55,6 @@ export interface ApiContext {
   boardService: BoardService;
   sessionService: SessionService;
   folderPicker: FolderPicker;
+  windowControls: WindowControls;
   logger: Logger;
 }

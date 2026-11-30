@@ -7,18 +7,29 @@ import {appRouter} from '../api/routers/api.router';
 import {consoleLogger} from './console-logger';
 import {createAppContainer} from './container';
 import {ElectronFolderPicker} from './folder-picker';
+import {ElectronWindowControls} from './window-controls';
 
 // Where tukod keeps its database. Tests point this at a temporary folder.
 const dataDir = process.env['TUKOD_DATA_DIR'];
 if (dataDir) app.setPath('userData', dataDir);
 
+/** The app's one window, while it is open. */
+let mainWindow: BrowserWindow | null = null;
+
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
+    // The UI draws its own title bar: the window bar, with its own buttons.
+    frame: false,
+    backgroundColor: '#050505',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
     },
+  });
+  mainWindow = win;
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
   });
 
   const devServerUrl = process.env['TUKOD_DEV_SERVER_URL'];
@@ -36,6 +47,7 @@ async function start(): Promise<void> {
     databasePath: join(userData, 'tukod.db'),
     worktreeRoot: join(userData, 'worktrees'),
     folderPicker: new ElectronFolderPicker(),
+    windowControls: new ElectronWindowControls(() => mainWindow),
     logger: consoleLogger,
     agentStarter: {
       agentId: 'claude-code',

@@ -1,7 +1,7 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
-import {createApi, hasDesktopHost} from './api';
-import {App} from './App';
+import {App} from './app/App';
+import {createApi, hasDesktopHost} from './lib/api';
 import './app.css';
 
 const root = document.getElementById('root');

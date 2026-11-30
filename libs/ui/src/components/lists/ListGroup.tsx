@@ -6,6 +6,7 @@ import {
 import {ChevronRight} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {Icon} from '../base/Icon';
+import {InGroup} from './in-group';
 
 export interface ListGroupProps {
   /** Before its title, like a status's icon. */
@@ -53,7 +54,7 @@ export function ListGroup({
         {note && <span className="text-small text-faint">· {note}</span>}
       </CollapsibleTrigger>
       <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
-        {children}
+        <InGroup.Provider value>{children}</InGroup.Provider>
       </CollapsiblePanel>
     </Collapsible>
   );

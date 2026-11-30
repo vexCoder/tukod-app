@@ -9,6 +9,7 @@ import {appRouter} from '../src/api/routers/api.router';
 import {createAppContainer, type Cradle} from '../src/main/container';
 
 const silent = {info: () => {}, error: () => {}};
+const windowControls = {minimize() {}, toggleMaximize() {}, close() {}};
 let agent: FakeAgent;
 const agentStarter = {
   agentId: 'fake',
@@ -50,6 +51,7 @@ describe('the app container', () => {
       databasePath: join(dir, 'tukod.db'),
       worktreeRoot: join(dir, 'worktrees'),
       folderPicker: {pickFolder: () => Promise.resolve('W:\\work\\app')},
+      windowControls,
       logger: silent,
       agentStarter,
     });
@@ -93,6 +95,7 @@ describe('the app container', () => {
       databasePath: ':memory:',
       worktreeRoot: join(dir, 'worktrees'),
       folderPicker: {pickFolder: () => Promise.resolve(null)},
+      windowControls,
       logger: silent,
       agentStarter,
     });
@@ -110,6 +113,7 @@ describe('the app container', () => {
       databasePath: join(dir, 'tukod.db'),
       worktreeRoot: join(dir, 'worktrees'),
       folderPicker: {pickFolder: () => Promise.resolve(null)},
+      windowControls,
       logger: silent,
       agentStarter,
     });
@@ -127,6 +131,7 @@ describe('the app container', () => {
       databasePath: join(dir, 'tukod.db'),
       worktreeRoot: join(dir, 'worktrees'),
       folderPicker: {pickFolder: () => Promise.resolve(null)},
+      windowControls,
       logger: silent,
       agentStarter,
     };
@@ -171,6 +176,7 @@ describe('the app container', () => {
       databasePath: join(dir, 'tukod.db'),
       worktreeRoot: join(dir, 'worktrees'),
       folderPicker: {pickFolder: () => Promise.resolve(null)},
+      windowControls,
       logger: silent,
       agentStarter,
     });

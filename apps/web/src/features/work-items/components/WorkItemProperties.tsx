@@ -1,0 +1,287 @@
+import {
+  Button,
+  ColumnMark,
+  EditPanel,
+  Flash,
+  Icon,
+  Properties,
+  Property,
+  TagPicker,
+  TextAction,
+  TextField,
+} from '@tukod/ui';
+import {
+  Bot,
+  Check,
+  Eye,
+  Milestone as MilestoneIcon,
+  Pencil,
+  Target,
+  Undo2,
+  User,
+} from 'lucide-react';
+import {useState} from 'react';
+import {
+  useGoals,
+  useMilestones,
+  useMoveWorkItem,
+  useTags,
+} from '@/features/board/api/board';
+import {movesFrom} from '@/features/board/utils/board';
+import type {OneLine} from '@/features/board/utils/one-line';
+import {
+  type BoardWorkItem,
+  messageOf,
+  type Task,
+  type Transition,
+  type Workflow,
+} from '@/lib/api';
+import {useApproval, useUpdateWorkItem} from '../api/work-items';
+import {accessPhrase, ownMovePhrase, statusPhrase} from '../utils/properties';
+
+export interface WorkItemPropertiesProps {
+  task: Task;
+  item: BoardWorkItem;
+  board: Workflow;
+  /** Its one line: what failed, what needs you, or what its agent is doing. */
+  line: OneLine | null;
+}
+
+const ACCESS_ICONS = {edit: Pencil, read: Eye, you: User} as const;
+
+/** Beside its page: where it is, where it can go, its approval, milestone, goals and tags. */
+export function WorkItemProperties({
+  task,
+  item,
+  board,
+  line,
+}: WorkItemPropertiesProps) {
+  const {data: milestones} = useMilestones(task.id);
+  const {data: goals} = useGoals(task.id);
+  const {data: tags} = useTags(task.projectId);
+  const move = useMoveWorkItem(task);
+  const {approve, unapprove} = useApproval(task);
+  const update = useUpdateWorkItem(task);
+  const [asking, setAsking] = useState<Transition | null>(null);
+  const [answer, setAnswer] = useState('');
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const column = board.columns.find(c => c.id === item.columnId);
+  const moves = movesFrom(board, item.columnId);
+  const own = ownMovePhrase(board, item.columnId);
+  const access = accessPhrase(column);
+  const milestone = milestones.find(m => m.id === item.milestoneId);
+  const itsGoals = goals.filter(g => item.goalIds.includes(g.id));
+  const approved = item.approvedAt !== null;
+  const nameOf = (id: string) =>
+    board.columns.find(c => c.id === id)?.name ?? '';
+
+  async function moveAlong(transition: Transition, form?: string) {
+    setMoveError(null);
+    try {
+      const result = await move.mutateAsync({
+        taskId: task.id,
+        number: item.number,
+        transitionId: transition.id,
+        ...(form !== undefined && {form}),
+      });
+      if (result.failure) {
+        setMoveError(
+          result.moved
+            ? `After ${transition.name}: ${result.failure.message}`
+            : `${transition.name} refused: ${result.failure.message}`,
+        );
+      }
+    } catch (e) {
+      setMoveError(messageOf(e));
+    }
+  }
+
+  return (
+    <Properties>
+      <Property label="Status">
+        <Flash value={item.columnId} className="flex items-center gap-8">
+          {column ? (
+            <ColumnMark
+              color={column.color}
+              className="shrink-0 text-body font-semibold text-fg"
+            >
+              {column.name}
+            </ColumnMark>
+          ) : (
+            <span className="text-body text-muted">In no column</span>
+          )}
+          <span className="min-w-0 text-small text-muted">
+            · {statusPhrase(line, column)}
+          </span>
+        </Flash>
+        <p className="flex items-center gap-6 text-small text-faint">
+          <Icon icon={ACCESS_ICONS[access.kind]} size={12} />
+          {access.text}
+        </p>
+      </Property>
+      <Property label="Move to">
+        {moves.length === 0 ? (
+          <p className="text-small text-faint">Nothing you move from here</p>
+        ) : (
+          <div className="flex flex-wrap gap-6">
+            {moves.map(transition => (
+              <Button
+                key={transition.id}
+                onClick={() => {
+                  if (transition.formLabel === null)
+                    return moveAlong(transition);
+                  setAnswer('');
+                  setAsking(transition);
+                }}
+              >
+                {transition.name}
+                <span className="text-small text-faint">
+                  → {nameOf(transition.toColumnId)}
+                </span>
+              </Button>
+            ))}
+          </div>
+        )}
+        {asking && (
+          <EditPanel
+            label={`Move W${item.number} along ${asking.name}`}
+            hint={`W${item.number} goes to ${nameOf(asking.toColumnId)}`}
+            confirmLabel={asking.name}
+            confirmDisabled={answer.trim() === ''}
+            onConfirm={async () => {
+              await moveAlong(asking, answer.trim());
+              setAsking(null);
+            }}
+            onCancel={() => setAsking(null)}
+          >
+            <TextField
+              label={asking.formLabel ?? ''}
+              value={answer}
+              onValueChange={setAnswer}
+              multiline
+              autoFocus
+            />
+          </EditPanel>
+        )}
+        {moveError && (
+          <p role="alert" className="text-small text-failed">
+            {moveError}
+          </p>
+        )}
+        {own && (
+          <p className="flex gap-6 text-small text-faint">
+            <Icon icon={Bot} size={12} className="mt-2" />
+            {own}
+          </p>
+        )}
+      </Property>
+      <Property label="Approval">
+        <div className="flex items-center gap-8">
+          <Flash
+            value={approved}
+            className={
+              approved
+                ? 'flex flex-1 items-center gap-6 text-body text-approved'
+                : 'flex-1 text-body text-muted'
+            }
+          >
+            {approved && (
+              <Icon
+                icon={Check}
+                className="transition-[opacity,scale] duration-180 starting:scale-50 starting:opacity-0"
+              />
+            )}
+            {approved ? 'Approved' : 'Not approved'}
+          </Flash>
+          {approved ? (
+            <TextAction
+              kind="link"
+              icon={Undo2}
+              onClick={() =>
+                unapprove
+                  .mutateAsync({taskId: task.id, number: item.number})
+                  .catch(e => setError(messageOf(e)))
+              }
+            >
+              Take back
+            </TextAction>
+          ) : (
+            <TextAction
+              kind="link"
+              icon={Check}
+              onClick={() =>
+                approve
+                  .mutateAsync({taskId: task.id, number: item.number})
+                  .catch(e => setError(messageOf(e)))
+              }
+            >
+              Approve
+            </TextAction>
+          )}
+        </div>
+      </Property>
+      <Property label="Milestone">
+        {milestone ? (
+          <>
+            <p className="flex items-center gap-8 text-body text-fg-soft">
+              <Icon icon={MilestoneIcon} className="text-muted" />
+              <span className="font-mono text-small text-faint">
+                M{milestone.number}
+              </span>
+              {milestone.title}
+            </p>
+            {milestone.description && (
+              <p className="pl-32 text-small text-faint">
+                {milestone.description}
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="text-small text-faint">In no milestone</p>
+        )}
+      </Property>
+      <Property label="Goals">
+        {itsGoals.length === 0 ? (
+          <p className="text-small text-faint">It serves no goal yet</p>
+        ) : (
+          <ul className="flex flex-col gap-8">
+            {itsGoals.map(goal => (
+              <li key={goal.id} className="flex flex-col gap-4">
+                <p className="flex items-center gap-8 text-body text-fg-soft">
+                  <Icon icon={Target} className="text-muted" />
+                  <span className="font-mono text-small text-faint">
+                    G{goal.number}
+                  </span>
+                  {goal.text}
+                </p>
+                {goal.description && (
+                  <p className="pl-32 text-small text-faint">
+                    {goal.description}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Property>
+      <Property label="Tags">
+        <TagPicker
+          tags={tags.map(tag => ({id: tag.id, label: tag.name}))}
+          value={item.tagIds}
+          onValueChange={tagIds =>
+            update
+              .mutateAsync({taskId: task.id, number: item.number, tagIds})
+              .catch(e => setError(messageOf(e)))
+          }
+        />
+      </Property>
+      {error && (
+        <p role="alert" className="text-small text-failed">
+          {error}
+        </p>
+      )}
+    </Properties>
+  );
+}

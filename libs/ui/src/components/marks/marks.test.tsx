@@ -1,3 +1,4 @@
+import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
@@ -201,5 +202,33 @@ describe('Key', () => {
     const key = page.getByText('Esc');
     expect(key.element().tagName).toBe('KBD');
     expect(styleOf(key.element()).fontFamily).toContain('Iosevka');
+  });
+});
+
+describe('Status, as only its icon', () => {
+  it('swaps in the new status’s icon, coming in from small and faint', async () => {
+    function Changing() {
+      const [status, setStatus] = useState<'planning' | 'in_progress'>(
+        'planning',
+      );
+      return (
+        <div>
+          <button type="button" onClick={() => setStatus('in_progress')}>
+            Start
+          </button>
+          <Status status={status} iconOnly />
+        </div>
+      );
+    }
+    await render(<Changing />);
+    const icon = () => document.querySelector('[data-status] svg')!;
+    const before = icon();
+
+    await page.getByRole('button', {name: 'Start'}).click();
+
+    await expect.element(page.getByLabelText('In progress')).toBeVisible();
+    expect(icon()).not.toBe(before);
+    expect(styleOf(icon()).transitionProperty).toContain('opacity');
+    expect(styleOf(icon()).transitionProperty).toContain('scale');
   });
 });

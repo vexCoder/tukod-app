@@ -50,7 +50,12 @@ import {
   InjectionMode,
   type AwilixContainer,
 } from 'awilix';
-import type {ApiContext, FolderPicker, Logger} from '../api/trpc/trpc.context';
+import type {
+  ApiContext,
+  FolderPicker,
+  Logger,
+  WindowControls,
+} from '../api/trpc/trpc.context';
 
 /**
  * Everything the app wires together, by the name each part asks for. It holds
@@ -91,6 +96,8 @@ export interface AppContainerOptions {
   worktreeRoot: string;
   /** The platform's own, like Electron's dialog. */
   folderPicker: FolderPicker;
+  /** The window's own buttons, like Electron's window. */
+  windowControls: WindowControls;
   logger: Logger;
   /** Starts the agent program that sessions run in. */
   agentStarter: AgentStarter;
@@ -105,6 +112,7 @@ export async function createAppContainer({
   databasePath,
   worktreeRoot,
   folderPicker,
+  windowControls,
   logger,
   agentStarter,
 }: AppContainerOptions): Promise<AwilixContainer<Cradle>> {
@@ -203,8 +211,9 @@ export async function createAppContainer({
       .disposer(host => host.close()),
     sessionService: asClass(SessionService).singleton(),
 
-    // Dialogs
+    // The platform's own
     folderPicker: asValue(folderPicker),
+    windowControls: asValue(windowControls),
   });
   await container.cradle.workflowService.seedDefaultWorkflow();
   await container.cradle.boardService.resumePendingMoves();

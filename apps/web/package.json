@@ -17,6 +17,8 @@
     "@tukod/ui": "workspace:*",
     "@xyflow/react": "^13.0.3",
     "electron-trpc": "^1.0.0",
+    "lucide-react": "^1.83.0",
+    "motion": "^12.43.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "superjson": "^2.2.7",

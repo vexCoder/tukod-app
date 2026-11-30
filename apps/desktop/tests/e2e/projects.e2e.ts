@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process';
-import {existsSync, mkdtempSync, rmSync} from 'node:fs';
+import {existsSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -57,7 +57,10 @@ async function launch(): Promise<Page> {
     args: [desktop],
     env,
   });
-  return app.firstWindow();
+  const page = await app.firstWindow();
+  // The design's window, so every page has room for what it shows.
+  await page.setViewportSize({width: 1440, height: 900});
+  return page;
 }
 
 /** Makes the folder picker answer with `folder` instead of opening. */
@@ -82,46 +85,95 @@ test.afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-test('adds an existing repo with another folder, and still has them after a restart', async () => {
+/** The Add project dialog. */
+const addDialog = (page: Page) =>
+  page.getByRole('dialog', {name: 'Add project'});
+
+/** Adds the repo at `folder` with Add project, and opens it. */
+async function addRepo(page: Page, folder: string): Promise<void> {
+  await pickFolder(folder);
+  await page.getByRole('button', {name: 'Add project'}).first().click();
+  await addDialog(page).getByRole('button', {name: 'Choose…'}).click();
+  await expect(addDialog(page).getByLabel('Name')).not.toHaveValue('');
+  await addDialog(page).getByRole('button', {name: 'Add project'}).click();
+  await expect(addDialog(page)).toBeHidden();
+}
+
+/** The open project's page named `name`, from its sidebar. */
+async function openPage(page: Page, name: string): Promise<void> {
+  // A page with a count, like Tasks, is named with it: `Tasks, 1`.
+  await page
+    .getByRole('navigation', {name: /pages$/})
+    .getByRole('link', {name: new RegExp(`^${name}(, \\d+)?$`)})
+    .click();
+  await expect(page.getByRole('heading', {name, exact: true})).toBeVisible();
+}
+
+/** Adds a fact from the Facts page's window bar, maybe with a tag. */
+async function addFact(
+  page: Page,
+  fact: {label: string; key: string; value: string; tag?: string},
+): Promise<void> {
+  await page.getByRole('button', {name: 'Add fact'}).click();
+  await page.getByLabel('Label').fill(fact.label);
+  await page.getByLabel('Key').fill(fact.key);
+  await page.getByLabel('Value').fill(fact.value);
+  if (fact.tag) {
+    await page.getByRole('button', {name: 'Add a tag'}).click();
+    await page.getByRole('option', {name: fact.tag}).click();
+    await page.getByLabel('Label').click();
+  }
+  await page.getByRole('button', {name: 'Add', exact: true}).click();
+  await expect(page.getByLabel('Label')).toBeHidden();
+}
+
+/** Adds a tag from the Tags page's window bar. */
+async function addTag(page: Page, name: string): Promise<void> {
+  await page.getByRole('button', {name: 'Add tag'}).click();
+  await page.getByRole('textbox', {name: 'Name'}).fill(name);
+  await page.getByRole('button', {name: 'Add', exact: true}).click();
+}
+
+test('adds an existing repo with another folder, and opens at it again after a restart', async () => {
   const folder = repo('linkhq');
   const docs = join(dir, 'docs');
   let page = await launch();
-  await expect(page.getByText('No projects yet.')).toBeVisible();
+  await expect(
+    page.getByRole('heading', {name: 'Add your first project'}),
+  ).toBeVisible();
 
   await pickFolder(folder);
-  await page.getByRole('button', {name: 'Add existing repo'}).click();
-  const form = page.getByRole('form', {name: 'Add project'});
-  await expect(form.getByLabel('Name')).toHaveValue('linkhq');
-  await expect(form.getByLabel('Base branch')).toHaveValue('dev');
+  await page.getByRole('button', {name: 'Add project'}).first().click();
+  const dialog = addDialog(page);
+  await dialog.getByRole('button', {name: 'Choose…'}).click();
+  await expect(dialog.getByLabel('Name')).toHaveValue('linkhq');
+  await expect(dialog.getByLabel('Base branch')).toHaveValue('dev');
+  await expect(dialog.getByText('Its tasks are LIN-1, LIN-2…')).toBeVisible();
   await pickFolder(docs);
-  await form.getByRole('button', {name: 'Add folder'}).click();
+  await dialog.getByRole('button', {name: 'Add folder'}).click();
   await expect(
-    form.getByRole('list', {name: 'Other folders'}).getByRole('listitem'),
+    dialog.getByRole('list', {name: 'Other folders'}).getByRole('listitem'),
   ).toContainText([docs]);
-  await form.getByRole('button', {name: 'Add', exact: true}).click();
+  await dialog.getByRole('button', {name: 'Add project'}).click();
 
-  const projects = page.getByRole('list', {name: 'Projects'});
-  await expect(projects.getByRole('listitem')).toHaveText([
-    `linkhq${folder}from dev`,
-  ]);
+  await expect(
+    page
+      .getByRole('navigation', {name: 'Projects'})
+      .getByRole('link', {name: 'linkhq'}),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('navigation', {name: 'linkhq pages'}),
+  ).toBeVisible();
 
   await quit();
   page = await launch();
   await expect(
-    page.getByRole('list', {name: 'Projects'}).getByRole('listitem'),
-  ).toHaveText([`linkhq${folder}from dev`]);
-  await page.getByRole('button', {name: 'linkhq'}).click();
-  const folders = page
-    .getByRole('region', {name: 'Folders'})
-    .getByRole('listitem');
-  await expect(folders).toHaveCount(2);
-  await expect(folders.nth(1)).toContainText(docs);
-
-  // Back to the list of projects.
-  await page.getByRole('button', {name: '← Projects'}).click();
+    page.getByRole('navigation', {name: 'linkhq pages'}),
+  ).toBeVisible();
+  await openPage(page, 'Folders');
   await expect(
-    page.getByRole('list', {name: 'Projects'}).getByRole('listitem'),
-  ).toHaveText([`linkhq${folder}from dev`]);
+    page.getByRole('list', {name: 'Other folders'}).getByRole('listitem'),
+  ).toContainText([docs]);
 });
 
 test('creates a new project as a git repo', async () => {
@@ -129,15 +181,19 @@ test('creates a new project as a git repo', async () => {
   const page = await launch();
 
   await pickFolder(folder);
-  await page.getByRole('button', {name: 'New project'}).click();
-  const form = page.getByRole('form', {name: 'New project'});
-  await expect(form.getByLabel('Name')).toHaveValue('pixel-tool');
-  await form.getByLabel('Base branch').fill('dev');
-  await form.getByRole('button', {name: 'Create'}).click();
+  await page.getByRole('button', {name: 'Add project'}).first().click();
+  const dialog = addDialog(page);
+  await dialog.getByRole('radio', {name: 'New project'}).click();
+  await dialog.getByRole('button', {name: 'Choose…'}).click();
+  await expect(dialog.getByLabel('Name')).toHaveValue('pixel-tool');
+  await dialog.getByLabel('Base branch').fill('dev');
+  await dialog.getByRole('button', {name: 'Add project'}).click();
 
   await expect(
-    page.getByRole('list', {name: 'Projects'}).getByRole('listitem'),
-  ).toHaveText([`pixel-tool${folder}from dev`]);
+    page
+      .getByRole('navigation', {name: 'Projects'})
+      .getByRole('link', {name: 'pixel-tool'}),
+  ).toBeVisible();
   expect(existsSync(join(folder, '.git'))).toBe(true);
 });
 
@@ -145,104 +201,125 @@ test('says why a folder in no repo cannot be added', async () => {
   const page = await launch();
 
   await pickFolder(dir);
-  await page.getByRole('button', {name: 'Add existing repo'}).click();
+  await page.getByRole('button', {name: 'Add project'}).first().click();
+  await addDialog(page).getByRole('button', {name: 'Choose…'}).click();
 
-  await expect(page.getByRole('alert')).toHaveText(
+  await expect(addDialog(page).getByRole('alert')).toHaveText(
     `${dir} is not in a git repo.`,
   );
-  await expect(page.getByText('No projects yet.')).toBeVisible();
+  await expect(
+    addDialog(page).getByRole('button', {name: 'Add project'}),
+  ).toBeDisabled();
 });
-
-/** Adds the repo at `folder` from the projects list, then opens it. */
-async function addAndOpen(page: Page, folder: string): Promise<void> {
-  await pickFolder(folder);
-  await page.getByRole('button', {name: 'Add existing repo'}).click();
-  await page
-    .getByRole('form', {name: 'Add project'})
-    .getByRole('button', {name: 'Add', exact: true})
-    .click();
-  await page.getByRole('button', {name: 'linkhq'}).click();
-}
 
 test("keeps a project's facts, rules among them, and tags, through a restart", async () => {
   const folder = repo('linkhq');
   let page = await launch();
-  await addAndOpen(page, folder);
+  await addRepo(page, folder);
 
-  const tagForm = page.getByRole('form', {name: 'Add tag'});
-  await tagForm.getByLabel('Name').fill('db');
-  await tagForm.getByRole('button', {name: 'Add'}).click();
-
-  const facts = page.getByRole('region', {name: 'Facts'});
-  const factForm = page.getByRole('form', {name: 'Add fact'});
-  await factForm.getByLabel('Key').fill('rule.no-xero');
-  await factForm.getByLabel('Label').fill('Never call Xero');
-  await factForm.getByLabel('Value').fill('It is production');
-  await factForm.getByRole('button', {name: 'Add'}).click();
-  // The form empties once the fact is saved; wait for that before the next.
-  await expect(facts.getByRole('listitem')).toHaveCount(1);
-
-  await factForm.getByLabel('Key').fill('folder.infra-db');
-  await factForm.getByLabel('Label').fill('libs/infra-db/');
-  await factForm.getByLabel('Value').fill('the database');
-  await factForm.getByLabel('db').check();
-  await factForm.getByRole('button', {name: 'Add'}).click();
+  await openPage(page, 'Tags');
+  await addTag(page, 'db');
+  await expect(page.getByRole('textbox', {name: 'Name'})).toBeHidden();
+  await openPage(page, 'Facts');
+  await addFact(page, {
+    label: 'Never call Xero',
+    key: 'rule.no-xero',
+    value: 'It is production',
+  });
+  await addFact(page, {
+    label: 'libs/infra-db/',
+    key: 'folder.infra-db',
+    value: 'the database',
+    tag: 'db',
+  });
 
   const shows = async (screen: Page) => {
-    const shown = screen.getByRole('region', {name: 'Facts'});
-    await expect(shown.getByRole('listitem')).toHaveCount(2);
-    const rule = shown.getByRole('list', {name: 'rule'}).getByRole('listitem');
-    await expect(rule).toHaveCount(1);
-    await expect(rule).toContainText('Never call Xero');
-    await expect(rule).toContainText('It is production');
-    await expect(rule.locator('.tags')).toHaveText('');
-    const fact = shown
-      .getByRole('list', {name: 'folder'})
-      .getByRole('listitem');
-    await expect(fact).toHaveCount(1);
-    await expect(fact).toContainText('libs/infra-db/');
-    await expect(fact).toContainText('the database');
-    await expect(fact.locator('.tags')).toHaveText('db');
-    const tag = screen
-      .getByRole('region', {name: 'Tags'})
-      .getByRole('listitem');
-    await expect(tag.locator('strong')).toHaveText(['db']);
+    const main = screen.getByRole('main');
+    await expect(main.getByRole('button', {name: 'Rules, 1'})).toBeVisible();
+    await expect(main.getByRole('button', {name: 'Folders, 1'})).toBeVisible();
+    await expect(main).toContainText('Never call XeroIt is production');
+    await expect(main).toContainText('libs/infra-db/the databasedb');
   };
   await shows(page);
 
   await quit();
   page = await launch();
-  await page.getByRole('button', {name: 'linkhq'}).click();
+  await openPage(page, 'Facts');
   await shows(page);
+  await openPage(page, 'Tags');
+  await expect(
+    page.getByRole('main').getByRole('button', {name: 'db', exact: true}),
+  ).toBeVisible();
+  await expect(page.getByLabel('1 fact', {exact: true})).toBeVisible();
 });
 
 test('says why a tag is refused, and takes a removed tag off its facts', async () => {
   const folder = repo('linkhq');
   const page = await launch();
-  await addAndOpen(page, folder);
+  await addRepo(page, folder);
+  await openPage(page, 'Tags');
+  await addTag(page, 'db');
+  await expect(page.getByRole('textbox', {name: 'Name'})).toBeHidden();
+  await openPage(page, 'Facts');
+  await addFact(page, {
+    label: 'libs/infra-db/',
+    key: 'folder.infra-db',
+    value: 'the database',
+    tag: 'db',
+  });
 
-  const tagForm = page.getByRole('form', {name: 'Add tag'});
-  await tagForm.getByLabel('Name').fill('db');
-  await tagForm.getByRole('button', {name: 'Add'}).click();
-  const factForm = page.getByRole('form', {name: 'Add fact'});
-  await factForm.getByLabel('Key').fill('folder.infra-db');
-  await factForm.getByLabel('Label').fill('libs/infra-db/');
-  await factForm.getByLabel('db').check();
-  await factForm.getByRole('button', {name: 'Add'}).click();
-
-  await tagForm.getByLabel('Name').fill('db');
-  await tagForm.getByRole('button', {name: 'Add'}).click();
+  await openPage(page, 'Tags');
+  await addTag(page, 'db');
   await expect(page.getByRole('alert')).toHaveText(
     'The project already has a tag "db".',
   );
+  await page.getByRole('button', {name: 'Cancel'}).click();
 
+  const db = page
+    .getByRole('main')
+    .getByRole('button', {name: 'db', exact: true});
+  await db.hover();
+  await page.getByRole('button', {name: 'Remove db'}).click();
   await page
-    .getByRole('region', {name: 'Tags'})
-    .getByRole('button', {name: 'Remove'})
+    .getByRole('alertdialog', {name: 'Remove db?'})
+    .getByRole('button', {name: 'Remove tag'})
     .click();
-  const fact = page.getByRole('region', {name: 'Facts'}).getByRole('listitem');
-  await expect(fact.locator('.tags')).toHaveText('');
+  await expect(db).toBeHidden();
+  await expect(page.getByRole('alertdialog')).toBeHidden();
+
+  await openPage(page, 'Facts');
+  await expect(page.getByRole('main')).toContainText(
+    'libs/infra-db/the database',
+  );
+  await expect(page.getByRole('main')).not.toContainText(
+    'libs/infra-db/the databasedb',
+  );
+});
+
+test('plans a new task in a worktree of its own, and opens its board', async () => {
+  const folder = repo('linkhq');
+  const page = await launch();
+  await addRepo(page, folder);
+  const sidebar = page.getByRole('navigation', {name: 'linkhq pages'});
+
+  await sidebar.getByRole('button', {name: 'New task'}).click();
+  const dialog = page.getByRole('dialog', {name: 'New task'});
   await expect(
-    page.getByRole('region', {name: 'Tags'}).getByRole('listitem'),
-  ).toHaveCount(0);
+    dialog.getByText('It becomes LIN-1, in its own worktree.'),
+  ).toBeVisible();
+  await dialog.getByLabel('Title').fill('Google auth');
+  await dialog.getByRole('button', {name: 'Add task'}).click();
+  await expect(dialog).toBeHidden();
+
+  await expect(sidebar).toContainText('LIN-1Google auth');
+  await sidebar.getByRole('link', {name: 'Board'}).click();
+  await expect(
+    page.getByRole('region', {name: 'Todo'}).getByText('No work items yet'),
+  ).toBeVisible();
+  await openPage(page, 'Tasks');
+  await expect(page.getByRole('main')).toContainText('LIN-1Google auth');
+  // Its worktree is where its agents will work.
+  expect(
+    readdirSync(join(dir, 'data', 'worktrees'), {recursive: true}),
+  ).toContain(join('LIN', 'LIN-1'));
 });

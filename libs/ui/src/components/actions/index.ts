@@ -5,6 +5,7 @@ export {
   type ButtonProps,
   keyClass,
 } from './Button';
+export {IconButton, type IconButtonProps} from './IconButton';
 export {
   TextAction,
   type TextActionKind,

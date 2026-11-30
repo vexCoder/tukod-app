@@ -1,4 +1,5 @@
 import {Input} from '@ui-sdk/react/input';
+import {Textarea} from '@ui-sdk/react/textarea';
 import {ArrowRight, CircleCheck, CircleHelp, Plus, X} from 'lucide-react';
 import {type FormEvent, useState} from 'react';
 import {cn} from '../../utils/cn';
@@ -131,8 +132,10 @@ export function OpenQuestion({
             onValueChange={value => setChosen([Number(value)])}
           />
         ))}
-      <Input
+      {/* It grows with what is typed. Enter answers; Shift+Enter starts a line. */}
+      <Textarea
         aria-label="Your own words"
+        rows={1}
         placeholder={
           options.length > 0
             ? 'Or answer in your own words…'
@@ -140,13 +143,19 @@ export function OpenQuestion({
         }
         value={words}
         onValueChange={next => setWords(next)}
-        className="border-b border-edge bg-transparent py-6 text-body text-fg outline-none placeholder:text-faint focus:border-accent"
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }}
+        className="field-sizing-content max-h-200 resize-none border-b border-edge bg-transparent py-6 text-body text-fg outline-none placeholder:text-faint focus:border-accent"
       />
       <div className="flex items-center gap-8">
         <span className="flex-1 text-caption text-faint">
           The answer goes to {answersTo}
         </span>
-        <TextAction type="submit" disabled={busy || empty}>
+        <TextAction type="submit" spark disabled={busy || empty}>
           Answer
         </TextAction>
       </div>

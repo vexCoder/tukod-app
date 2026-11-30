@@ -140,3 +140,105 @@ describe('TagPicker', () => {
     expect(onChange.mock.calls).toEqual([[['t1', 't2']], [['t2']]]);
   });
 });
+
+describe('OverviewSection’s count', () => {
+  it('ticks a number to its new value, and shows words as they are', async () => {
+    function Counting() {
+      const [rules, setRules] = useState(2);
+      return (
+        <div>
+          <button type="button" onClick={() => setRules(9)}>
+            More
+          </button>
+          <OverviewSection title="Rules" count={rules}>
+            <p>Never call Xero</p>
+          </OverviewSection>
+          <OverviewSection title="Questions" count="1 open · 2 answered">
+            <p>Q1</p>
+          </OverviewSection>
+        </div>
+      );
+    }
+    await render(<Counting />);
+    const count = () =>
+      page.getByRole('region', {name: 'Rules'}).getByText(/^\d+$/).element()
+        .textContent;
+
+    await expect
+      .element(
+        page
+          .getByRole('region', {name: 'Questions'})
+          .getByText('1 open · 2 answered'),
+      )
+      .toBeVisible();
+    expect(count()).toBe('2');
+    await page.getByRole('button', {name: 'More'}).click();
+
+    // It passes through the numbers between on its way, frame by frame.
+    const seen = new Set<string>();
+    const start = performance.now();
+    while (performance.now() - start < 800) {
+      seen.add(count() ?? '');
+      await new Promise(requestAnimationFrame);
+    }
+    expect([...seen].some(n => Number(n) > 2 && Number(n) < 9)).toBe(true);
+    expect(count()).toBe('9');
+  });
+});
+
+describe('FileTree’s files', () => {
+  it('shows a file with a file’s mark and nothing to open', async () => {
+    await render(
+      <FileTree
+        label="Folders"
+        defaultExpanded={['libs']}
+        nodes={[
+          {
+            id: 'libs',
+            name: 'libs/',
+            children: [
+              {id: 'libs/schema.ts', name: 'schema.ts', file: true},
+              {id: 'libs/CLAUDE.md', name: 'CLAUDE.md', file: true},
+            ],
+          },
+        ]}
+      />,
+    );
+    const row = (name: string) => page.getByRole('treeitem', {name}).element();
+
+    await expect
+      .element(page.getByRole('treeitem', {name: 'schema.ts'}))
+      .toBeVisible();
+    expect(row('schema.ts').querySelector('.lucide-file-code')).not.toBeNull();
+    expect(row('CLAUDE.md').querySelector('.lucide-file-text')).not.toBeNull();
+    expect(row('schema.ts').querySelector('.lucide-folder')).toBeNull();
+    expect(row('schema.ts').hasAttribute('aria-expanded')).toBe(false);
+    expect(row('libs/').getAttribute('aria-expanded')).toBe('true');
+  });
+});
+
+describe('OverviewItem’s Ask the chat', () => {
+  it('sparks as it drops the fact into the composer', async () => {
+    const onAsk = vi.fn<() => void>();
+    await render(
+      <OverviewItem icon={ScrollText} label="Never call Xero" onAsk={onAsk} />,
+    );
+    const ask = page.getByRole('button', {name: 'Ask the chat'});
+    const spark = ask
+      .element()
+      .querySelector<HTMLCanvasElement>('canvas[data-click-spark]');
+
+    await page.getByText('Never call Xero').hover();
+    await ask.click();
+
+    expect(onAsk).toHaveBeenCalledOnce();
+    await expect
+      .poll(() => {
+        const {data} = spark!
+          .getContext('2d')!
+          .getImageData(0, 0, spark!.width, spark!.height);
+        return data.some((value, at) => at % 4 === 3 && value > 0);
+      })
+      .toBe(true);
+  });
+});

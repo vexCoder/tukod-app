@@ -9,6 +9,7 @@ import {
 import type {ComponentProps, ReactNode} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
+import {Count} from '../marks/Count';
 import {type ChatStatus} from '../marks/Status';
 
 type Render = ComponentProps<typeof Button>['render'];
@@ -114,15 +115,28 @@ export function MilestoneItem({
       aria-label={`M${number} ${title}`}
       className={cn('flex flex-col pt-4 pb-8', className)}
     >
-      <div className="group flex items-center gap-8 py-4 hover:bg-hover">
+      <div className="group relative flex items-center gap-8 py-4 hover:bg-hover">
         <Icon icon={MilestoneIcon} className="text-muted" />
         <span className="font-mono text-small text-faint">M{number}</span>
         <h3 className="text-body font-semibold text-fg">{title}</h3>
         <span className="text-small text-faint">
-          {approved.count} of {approved.of} approved
+          <Count value={approved.count} /> of {approved.of} approved
         </span>
         <span className="flex-1" />
         <RowActions name={`M${number}`} onEdit={onEdit} onRemove={onRemove} />
+        {/* A thin line under the head fills as its work items are approved. */}
+        <span
+          aria-hidden
+          className="absolute right-0 bottom-0 left-0 h-1 bg-line"
+        >
+          <span
+            data-approved-line
+            className="block h-full origin-left bg-approved transition-[scale] duration-260 ease-out"
+            style={{
+              scale: `${approved.of === 0 ? 0 : approved.count / approved.of} 1`,
+            }}
+          />
+        </span>
       </div>
       {description && (
         <p className="pb-2 pl-20 text-small text-faint">{description}</p>

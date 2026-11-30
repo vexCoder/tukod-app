@@ -1,10 +1,12 @@
 import {Button} from '@ui-sdk/react/button';
 import type {LucideIcon} from 'lucide-react';
 import {motion} from 'motion/react';
-import type {ComponentProps, ReactNode} from 'react';
+import {type ComponentProps, type ReactNode, useContext} from 'react';
 import {cn} from '../../utils/cn';
 import {GLIDE} from '../../utils/motion';
 import {Icon} from '../base/Icon';
+import {Count} from '../marks/Count';
+import {InGroup} from './in-group';
 
 export interface ListRowProps {
   /** Before everything, like a task's status. */
@@ -50,6 +52,7 @@ export function ListRow({
   className,
 }: ListRowProps) {
   const opens = onOpen !== undefined || render !== undefined;
+  const inGroup = useContext(InGroup);
   const name = (
     <span
       className={cn(
@@ -67,7 +70,8 @@ export function ListRow({
       transition={GLIDE}
       data-open={open ? '' : undefined}
       className={cn(
-        'group relative flex h-row items-center gap-12 px-20 transition-colors duration-120 hover:bg-hover data-open:bg-hover',
+        'group relative flex h-row items-center gap-12 pr-20 transition-colors duration-120 hover:bg-hover data-open:bg-hover',
+        inGroup ? 'pl-40' : 'pl-20',
         className,
       )}
     >
@@ -112,21 +116,33 @@ export interface RowMetaProps {
   done?: boolean;
   /** What it counts, for assistive tech, like `work items`. */
   label?: string;
+  /** Its column's width in pixels, so the rows' meta lines up, right-aligned. */
+  width?: number;
 }
 
 /** One faint piece of a row's meta, like `1/6` work items or `12m`. */
-export function RowMeta({icon, children, mono, done, label}: RowMetaProps) {
+export function RowMeta({
+  icon,
+  children,
+  mono,
+  done,
+  label,
+  width,
+}: RowMetaProps) {
   return (
     <span
       aria-label={label === undefined ? undefined : `${children} ${label}`}
+      style={width === undefined ? undefined : {width}}
       className={cn(
         'flex items-center gap-6 text-small',
+        width !== undefined && 'shrink-0 justify-end',
         done ? 'text-done' : 'text-faint',
         mono && 'font-mono',
       )}
     >
       {icon && <Icon icon={icon} size={12} className="text-faint" />}
-      {children}
+      {/* A count ticks to its new number (React Bits' Count Up). */}
+      {typeof children === 'number' ? <Count value={children} /> : children}
     </span>
   );
 }

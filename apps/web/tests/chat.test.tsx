@@ -1,0 +1,225 @@
+import {describe, expect, it} from 'vite-plus/test';
+import {page, userEvent} from 'vite-plus/test/browser';
+import type {FakeBackend} from '@/testing/fake-backend';
+import {renderApp, withProject} from '@/testing/render-app';
+
+const dock = () => page.getByRole('complementary', {name: 'Chat'});
+const log = () => dock().getByRole('log');
+const composer = () => dock().getByRole('textbox', {name: 'Message'});
+
+/** The app on the project's tasks, with the chat docked. */
+async function openDock(
+  setup?: (backend: FakeBackend, projectId: string) => void,
+  {closed = false}: {closed?: boolean} = {},
+) {
+  let id = '';
+  const app = await renderApp('/', b => {
+    id = withProject(b).projectId;
+    setup?.(b, id);
+  });
+  if (closed) return {...app, projectId: id};
+  await page.getByRole('button', {name: 'Chat'}).click();
+  await expect.element(dock()).toBeVisible();
+  return {...app, projectId: id};
+}
+
+describe('the chat dock', () => {
+  it('opens from the window bar, making the project’s first chat', async () => {
+    const {backend, projectId} = await openDock();
+
+    await expect
+      .element(dock().getByRole('button', {name: /Chat 1/}))
+      .toBeVisible();
+    expect(backend.sessions).toMatchObject([{projectId, workItemId: null}]);
+    await page.getByRole('button', {name: 'Chat'}).click();
+    await expect.element(dock()).not.toBeInTheDocument();
+  });
+
+  it('sends what you type with where you are, and shows the agent’s answer and how the turn ended', async () => {
+    const {backend} = await openDock((b, projectId) => {
+      b.sessions.push({
+        id: 'chat-1',
+        projectId,
+        workItemId: null,
+        columnId: null,
+        agent: 'claude-code',
+        agentSessionId: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      b.agentWill(
+        'chat-1',
+        {
+          type: 'event',
+          event: 'tool_call',
+          data: {
+            toolCallId: 't1',
+            title: 'Read',
+            kind: 'read',
+            status: 'completed',
+            locations: [{path: 'W:\\work\\board.service.ts'}],
+          },
+        },
+        {
+          type: 'message',
+          text: 'Each column says which session its agent works in.',
+        },
+      );
+    });
+
+    await composer().fill('How does the board pick a session?');
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .element(log().getByText('How does the board pick a session?'))
+      .toBeVisible();
+    await expect.element(log().getByText('on Tasks')).toBeVisible();
+    await expect.element(log().getByText('board.service.ts')).toBeVisible();
+    await expect
+      .element(
+        log().getByText('Each column says which session its agent works in.'),
+      )
+      .toBeVisible();
+    await expect.element(log().getByText('Done')).toBeVisible();
+    await expect.element(composer()).toHaveValue('');
+    expect(
+      backend.calls.find(c => c.path === 'sessions.sendMessage')?.input,
+    ).toEqual({
+      sessionId: 'chat-1',
+      text: 'How does the board pick a session?',
+      whenBusy: 'queue',
+      view: "the list of the project's tasks",
+    });
+  });
+
+  it('sends without saying where you are once you drop the where-tag', async () => {
+    const {backend} = await openDock();
+
+    await dock().getByRole('button', {name: "Don't say where you are"}).click();
+    await composer().fill('Hello');
+    await userEvent.keyboard('{Enter}');
+
+    await expect.element(log().getByText('Hello')).toBeVisible();
+    const sent = backend.calls.find(
+      c => c.path === 'sessions.sendMessage',
+    )?.input;
+    expect(sent).not.toHaveProperty('view');
+  });
+
+  it('streams the agent’s words as they come, then keeps the whole message', async () => {
+    const {backend} = await openDock();
+    const [chat] = backend.sessions;
+    backend.agentHolds(chat!.id, {
+      type: 'text',
+      kind: 'message',
+      text: 'Each column ',
+    });
+
+    await composer().fill('Go');
+    await userEvent.keyboard('{Enter}');
+    await expect.element(log().getByText('Each column')).toBeVisible();
+
+    backend.agentDoes(chat!.id, {
+      type: 'message',
+      text: 'Each column keeps its own.',
+    });
+    backend.release(chat!.id);
+
+    await expect
+      .element(log().getByText('Each column keeps its own.'))
+      .toBeVisible();
+    expect(
+      log().getByText('Each column', {exact: true}).elements(),
+    ).toHaveLength(0);
+  });
+
+  it('shows what the agent has said so far when the dock opens partway through', async () => {
+    const {backend} = await openDock(
+      (b, projectId) => {
+        void b.api.sessions.createProjectSession({projectId}).then(chat => {
+          b.agentHolds(chat.id, {
+            type: 'text',
+            kind: 'message',
+            text: 'Halfway there',
+          });
+          void b.api.sessions.sendMessage({sessionId: chat.id, text: 'Go'});
+        });
+      },
+      {closed: true},
+    );
+
+    await page.getByRole('button', {name: 'Chat'}).click();
+
+    await expect.element(log().getByText('Halfway there')).toBeVisible();
+    backend.release(backend.sessions[0]!.id);
+  });
+
+  it('queues what you send while the agent works, and stops the turn', async () => {
+    const {backend} = await openDock();
+    const [chat] = backend.sessions;
+    backend.agentHolds(chat!.id);
+
+    await composer().fill('First');
+    await userEvent.keyboard('{Enter}');
+    await expect.element(dock().getByText('working')).toBeVisible();
+    await composer().fill('Then update the docs');
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .element(dock().getByText('Then update the docs'))
+      .toBeVisible();
+    await dock().getByRole('button', {name: 'Stop'}).click();
+
+    await expect.element(log().getByText('Stopped')).toBeVisible();
+    expect(
+      backend.calls.filter(c => c.path === 'sessions.stopSession'),
+    ).toHaveLength(1);
+  });
+
+  it('asks you before the agent runs what needs leave, and tells it your answer', async () => {
+    const {backend} = await openDock();
+    const [chat] = backend.sessions;
+    backend.agentWill(chat!.id, {
+      type: 'permission',
+      toolCallId: 't9',
+      title: 'pnpm db:migrate',
+    });
+
+    await composer().fill('Migrate');
+    await userEvent.keyboard('{Enter}');
+    await log().getByRole('button', {name: 'Allow'}).click();
+
+    await expect.element(log().getByText('Allowed')).toBeVisible();
+    expect(
+      backend.calls.find(c => c.path === 'sessions.answerPermission')?.input,
+    ).toEqual({
+      sessionId: chat!.id,
+      toolCallId: 't9',
+      decision: 'allow',
+    });
+  });
+
+  it('makes a new chat, and switches back to the one before', async () => {
+    const {backend} = await openDock();
+    const [first] = backend.sessions;
+    await composer().fill('In the first');
+    await userEvent.keyboard('{Enter}');
+    await expect.element(log().getByText('In the first')).toBeVisible();
+
+    await dock().getByRole('button', {name: 'New chat'}).click();
+    await expect
+      .element(dock().getByRole('log', {name: 'Chat 2'}))
+      .toBeVisible();
+    expect(log().getByText('In the first').elements()).toHaveLength(0);
+
+    await dock()
+      .getByRole('button', {name: /Chat 2/})
+      .click();
+    await page.getByRole('menuitemradio', {name: /Chat 1/}).click();
+    await expect.element(log().getByText('In the first')).toBeVisible();
+    expect(backend.sessions.map(s => s.id)).toEqual([
+      first!.id,
+      expect.any(String),
+    ]);
+  });
+});

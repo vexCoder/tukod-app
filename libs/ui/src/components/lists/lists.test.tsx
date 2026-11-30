@@ -8,6 +8,8 @@ import {EventLine} from './EventLine';
 import {ListEditor} from './ListEditor';
 import {ListGroup} from './ListGroup';
 import {ListRow, RowMeta} from './ListRow';
+import {TagPicker} from '../marks/TagPicker';
+import {EditPanel} from '../forms/EditPanel';
 
 const FAILED = '#e5534b';
 const NEEDS_YOU = '#e5734f';
@@ -219,8 +221,72 @@ describe('ListEditor', () => {
     await page.getByRole('textbox', {name: 'Name'}).click();
     await userEvent.keyboard('{Escape}');
 
-    expect(onCancel).toHaveBeenCalledTimes(2);
+    await expect.poll(() => onCancel.mock.calls.length).toBe(2);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('closes only a tag list with Esc, then gives up with the next', async () => {
+    const onCancel = vi.fn<() => void>();
+    function Tagging() {
+      const [tags, setTags] = useState<string[]>([]);
+      return (
+        <ListEditor
+          icon={Tag}
+          confirmLabel="Save"
+          onConfirm={() => {}}
+          onCancel={onCancel}
+        >
+          <TagPicker
+            tags={[{id: 't1', label: 'db'}]}
+            value={tags}
+            onValueChange={setTags}
+          />
+        </ListEditor>
+      );
+    }
+    await render(<Tagging />);
+
+    await page.getByRole('button', {name: 'Add a tag'}).click();
+    await expect.element(page.getByRole('option', {name: 'db'})).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+
+    await expect
+      .element(page.getByRole('option', {name: 'db'}))
+      .not.toBeInTheDocument();
+    expect(onCancel).not.toHaveBeenCalled();
+    await page.getByRole('button', {name: 'Add a tag'}).click();
+    await page.getByRole('option', {name: 'db'}).click();
+    (page.getByRole('button', {name: 'Save'}).element() as HTMLElement).focus();
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(() => onCancel.mock.calls.length).toBe(1);
+  });
+
+  it('sits its icon beside the first row of fields, the rest under it', async () => {
+    await render(
+      <ListEditor
+        icon={Tag}
+        confirmLabel="Save"
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      >
+        <input aria-label="Label" className="h-27" />
+        <input aria-label="Value" className="h-27" />
+      </ListEditor>,
+    );
+    const icon = document.querySelector('form svg')!.getBoundingClientRect();
+    const label = page
+      .getByLabelText('Label')
+      .element()
+      .getBoundingClientRect();
+    const value = page
+      .getByLabelText('Value')
+      .element()
+      .getBoundingClientRect();
+
+    expect(icon.bottom).toBeLessThanOrEqual(label.bottom);
+    expect(icon.top).toBeGreaterThanOrEqual(label.top);
+    expect(value.left).toBe(label.left);
+    expect(value.top).toBeGreaterThan(label.bottom);
   });
 
   it("won't save while it is stopped", async () => {
@@ -234,5 +300,132 @@ describe('ListEditor', () => {
       .element(page.getByRole('button', {name: 'Rename'}))
       .toBeDisabled();
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+});
+
+describe('rows in a group', () => {
+  it('line up past the band’s chevron, and stand at the edge outside one', async () => {
+    await render(
+      <div>
+        <ListGroup title="In progress" count={1}>
+          <ListRow id="TUK-12" title="Google auth" />
+        </ListGroup>
+        <ListRow id="TUK-9" title="Stop test runs" />
+      </div>,
+    );
+    const row = (title: string) =>
+      page.getByText(title).element().closest('[data-open], div.group')!;
+
+    await expect.element(page.getByText('Google auth')).toBeVisible();
+    expect(styleOf(row('Google auth')).paddingLeft).toBe('40px');
+    expect(styleOf(row('Stop test runs')).paddingLeft).toBe('20px');
+  });
+});
+
+describe('RowMeta in a column', () => {
+  it('takes its column’s width, right-aligned, so every row’s meta lines up', async () => {
+    await render(
+      <div className="flex">
+        <RowMeta width={48} label="work items">
+          1/6
+        </RowMeta>
+        <RowMeta>feat</RowMeta>
+      </div>,
+    );
+
+    /** How far the words end from their meta's right edge. */
+    const gapRight = (meta: Element) => {
+      const words = document.createRange();
+      words.selectNodeContents(meta);
+      return (
+        meta.getBoundingClientRect().right - words.getBoundingClientRect().right
+      );
+    };
+    const column = page.getByLabelText('1/6 work items').element();
+    expect(styleOf(column).width).toBe('48px');
+    expect(gapRight(column)).toBeLessThan(1);
+    // Without a column it is only as wide as its words.
+    expect(gapRight(page.getByText('feat').element())).toBeLessThan(1);
+    expect(column.getBoundingClientRect().width).toBe(48);
+  });
+});
+
+describe('a working event line', () => {
+  it('shimmers while its agent works, and only then', async () => {
+    await render(
+      <div>
+        <EventLine tone="working" of="W1">
+          Ran pnpm test
+        </EventLine>
+        <EventLine tone="quiet" of="W2">
+          Finished
+        </EventLine>
+      </div>,
+    );
+
+    await expect
+      .poll(
+        () =>
+          styleOf(page.getByText('Ran pnpm test').element()).backgroundImage,
+      )
+      .toContain('gradient');
+    expect(styleOf(page.getByText('Finished').element()).backgroundImage).toBe(
+      'none',
+    );
+  });
+});
+
+describe('EditPanel', () => {
+  it('closes only a tag list with Esc, keeping the edit open', async () => {
+    const onCancel = vi.fn<() => void>();
+    await render(
+      <EditPanel onConfirm={() => {}} onCancel={onCancel}>
+        <TagPicker
+          tags={[{id: 't1', label: 'db'}]}
+          value={[]}
+          onValueChange={() => {}}
+        />
+      </EditPanel>,
+    );
+
+    await page.getByRole('button', {name: 'Add a tag'}).click();
+    await expect.element(page.getByRole('option', {name: 'db'})).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+
+    await expect
+      .element(page.getByRole('option', {name: 'db'}))
+      .not.toBeInTheDocument();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+});
+
+describe('RowMeta’s number', () => {
+  it('ticks to its new count, as a tag’s counts do when something is tagged', async () => {
+    function Tagging() {
+      const [facts, setFacts] = useState(1);
+      return (
+        <div>
+          <button type="button" onClick={() => setFacts(8)}>
+            Tag
+          </button>
+          <RowMeta label="facts">{facts}</RowMeta>
+        </div>
+      );
+    }
+    await render(<Tagging />);
+    const shown = () => page.getByLabelText(/facts$/).element().textContent;
+
+    expect(shown()).toBe('1');
+    await page.getByRole('button', {name: 'Tag'}).click();
+    const seen = new Set<string>();
+    const start = performance.now();
+    while (performance.now() - start < 800) {
+      seen.add(shown() ?? '');
+      await new Promise(requestAnimationFrame);
+    }
+
+    expect([...seen].some(n => Number(n) > 1 && Number(n) < 8)).toBe(true);
+    expect(shown()).toBe('8');
+    await expect.element(page.getByLabelText('8 facts')).toBeVisible();
   });
 });

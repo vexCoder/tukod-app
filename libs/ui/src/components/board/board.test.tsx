@@ -13,6 +13,28 @@ const CONTROL = '#1a1b1e';
 const DASH = '#3a3b40';
 
 describe('KanbanCard', () => {
+  it('keeps inside its column while it glows, however long its words', async () => {
+    await render(
+      <div className="w-240">
+        <KanbanCard
+          number={3}
+          title="Sign in with Google"
+          description={'GoogleOAuthCallbackHandlerThatIsFarTooLongToFit'.repeat(
+            3,
+          )}
+          state="working"
+        />
+      </div>,
+    );
+
+    const column = document.querySelector('.w-240')!.getBoundingClientRect();
+    const card = document.querySelector('[data-glow]')!.getBoundingClientRect();
+    expect(card.width).toBeLessThanOrEqual(column.width);
+    await expect.element(page.getByText('W3')).toBeVisible();
+    const number = page.getByText('W3').element().getBoundingClientRect();
+    expect(number.right).toBeLessThanOrEqual(column.right);
+  });
+
   it('opens its work item from its title, with its number, counts, line and tags', async () => {
     const onOpen = vi.fn<() => void>();
     await render(

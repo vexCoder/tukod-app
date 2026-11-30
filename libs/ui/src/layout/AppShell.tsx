@@ -1,5 +1,10 @@
+import {AnimatePresence, motion} from 'motion/react';
 import type {ReactNode} from 'react';
 import {cn} from '../utils/cn';
+import {DURATION, EASE_IN, EASE_OUT} from '../utils/motion';
+
+/** The docked chat's width, as `w-dock` has it. */
+const DOCK = 360;
 
 export interface AppShellProps {
   /** The project rail, full height on the left. */
@@ -37,14 +42,27 @@ export function AppShell({
         {bar}
         <div className="flex min-h-0 flex-1">
           <main className="min-w-0 flex-1 overflow-auto">{children}</main>
-          {chat && (
-            <aside
-              aria-label="Chat"
-              className="flex w-dock shrink-0 flex-col border-l border-line"
-            >
-              {chat}
-            </aside>
-          )}
+          {/* It slides in from the right, the page making room, and out a step quicker. */}
+          <AnimatePresence initial={false}>
+            {chat && (
+              <motion.aside
+                key="chat"
+                aria-label="Chat"
+                initial={{width: 0}}
+                animate={{
+                  width: DOCK,
+                  transition: {duration: DURATION.slow, ease: EASE_OUT},
+                }}
+                exit={{
+                  width: 0,
+                  transition: {duration: DURATION.base, ease: EASE_IN},
+                }}
+                className="flex shrink-0 justify-end overflow-hidden border-l border-line"
+              >
+                <div className="flex w-dock shrink-0 flex-col">{chat}</div>
+              </motion.aside>
+            )}
+          </AnimatePresence>
         </div>
       </div>
     </div>

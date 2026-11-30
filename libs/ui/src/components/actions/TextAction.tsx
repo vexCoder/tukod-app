@@ -1,6 +1,7 @@
 import {Button} from '@ui-sdk/react/button';
 import {ArrowRight, type LucideIcon, Plus} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
+import ClickSpark from '../../bits/ClickSpark';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 
@@ -46,6 +47,8 @@ export interface TextActionProps {
   onClick?: () => unknown;
   /** Renders it as another element, like a router's link, keeping its look. */
   render?: ComponentProps<typeof Button>['render'];
+  /** Sparks when pressed, as a main action does (React Bits' Click Spark). */
+  spark?: boolean;
   className?: string;
 }
 
@@ -58,6 +61,7 @@ export function TextAction({
   disabled,
   onClick,
   render,
+  spark,
   className,
 }: TextActionProps) {
   const {icon, text, size, after} = LOOK[kind];
@@ -81,9 +85,11 @@ export function TextAction({
         'group inline-flex cursor-default items-center gap-6 border-b border-transparent pb-1 text-body outline-none transition-colors duration-120',
         'focus-visible:outline-1 focus-visible:outline-accent data-disabled:opacity-40 data-pending:opacity-70',
         text,
+        spark && 'relative',
         className,
       )}
     >
+      {spark && <ClickSpark />}
       {!after && mark}
       {children}
       {after && mark}

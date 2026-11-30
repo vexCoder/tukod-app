@@ -10,6 +10,7 @@ import {
 import {Check, ChevronDown, Milestone, Plus} from 'lucide-react';
 import {type FormEvent, useState} from 'react';
 import {cn} from '../../utils/cn';
+import {cancelOnEscape} from '../../utils/escape';
 import {TextAction} from '../actions/TextAction';
 import {Icon} from '../base/Icon';
 import {TagPicker} from '../marks/TagPicker';
@@ -92,12 +93,7 @@ export function NewCard({
     <form
       aria-label="New work item"
       onSubmit={event => void submit(event)}
-      onKeyDown={event => {
-        if (event.key === 'Escape' && !event.defaultPrevented) {
-          event.preventDefault();
-          onCancel();
-        }
-      }}
+      onKeyDown={cancelOnEscape(onCancel)}
       className={cn(
         'flex flex-col gap-10 border border-accent bg-raised px-12 py-10',
         className,

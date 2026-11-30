@@ -2,6 +2,7 @@ import type {LucideIcon} from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import type {ReactNode} from 'react';
 import {cn} from '../../utils/cn';
+import ShinyText from '../../bits/ShinyText';
 import {GLIDE} from '../../utils/motion';
 import {Icon} from '../base/Icon';
 
@@ -76,7 +77,16 @@ export function EventLine({
             />
           )}
           {of && <span className={cn('shrink-0 font-mono', mark)}>{of}</span>}
-          <span className={cn('truncate', text)}>{children}</span>
+          <span className={cn('truncate', text)}>
+            {/* React Bits' Shiny Text, while its agent works. */}
+            {tone === 'working' && typeof children === 'string' ? (
+              <ShinyText color="#5a5b61" shineColor="#c6c7cc" speed={2.5}>
+                {children}
+              </ShinyText>
+            ) : (
+              children
+            )}
+          </span>
           {code && (
             <span className={cn('truncate font-mono', mark)}>{code}</span>
           )}

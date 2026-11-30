@@ -110,6 +110,7 @@ export function TextField({
       {error && (
         <FieldError
           match
+          role="alert"
           className="flex items-center gap-6 text-small text-failed transition duration-180 starting:opacity-0 motion-safe:starting:-translate-y-1"
         >
           <Icon icon={CircleX} size={12} />

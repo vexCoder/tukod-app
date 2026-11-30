@@ -2,6 +2,7 @@
 // Tailwind from the design's tokens. The app imports `@tukod/ui/styles.css`
 // once for their styles. Presentational only: props in, callbacks out.
 export {cn} from './utils/cn';
+export {DURATION, EASE_IN, EASE_OUT, GLIDE, SPRING} from './utils/motion';
 export * from './components/base';
 export * from './components/actions';
 export * from './components/marks';
@@ -16,3 +17,14 @@ export * from './components/work-item';
 export * from './components/overview';
 export * from './components/workflow';
 export * from './layout';
+// React Bits' effects the screens place themselves.
+export {
+  default as DecryptedText,
+  type DecryptedTextProps,
+} from './bits/DecryptedText';
+export {default as DotGrid, type DotGridProps} from './bits/DotGrid';
+export {
+  default as FaultyTerminal,
+  type FaultyTerminalProps,
+} from './bits/FaultyTerminal';
+export {default as SplitText, type SplitTextProps} from './bits/SplitText';

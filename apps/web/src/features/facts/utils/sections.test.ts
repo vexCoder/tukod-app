@@ -1,0 +1,150 @@
+import {Folder, Info, Layers, List, ScrollText, Terminal} from 'lucide-react';
+import {describe, expect, it} from 'vite-plus/test';
+import type {Fact} from '@/lib/api';
+import {
+  groupFacts,
+  newFactKey,
+  refusedField,
+  sectionNamed,
+  sectionOf,
+  slugOf,
+} from './sections';
+
+const fact = (key: string): Fact => ({
+  id: key,
+  projectId: 'p1',
+  key,
+  label: key,
+  value: '',
+  tagIds: [],
+  position: 1,
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
+});
+
+describe('sectionOf', () => {
+  it('is the part of the key before the first dot, or the whole key', () => {
+    expect(sectionOf('glance.language')).toBe('glance');
+    expect(sectionOf('folder.v2.api')).toBe('folder');
+    expect(sectionOf('summary')).toBe('summary');
+  });
+});
+
+describe('sectionNamed', () => {
+  it('names the sections tukod knows, each with its icon', () => {
+    expect(sectionNamed('project')).toEqual({
+      id: 'project',
+      title: 'About',
+      icon: Info,
+    });
+    expect(sectionNamed('glance')).toEqual({
+      id: 'glance',
+      title: 'Stack',
+      icon: Layers,
+    });
+    expect(sectionNamed('rule')).toEqual({
+      id: 'rule',
+      title: 'Rules',
+      icon: ScrollText,
+    });
+    expect(sectionNamed('folder')).toEqual({
+      id: 'folder',
+      title: 'Folders',
+      icon: Folder,
+    });
+    expect(sectionNamed('command')).toEqual({
+      id: 'command',
+      title: 'Commands',
+      icon: Terminal,
+    });
+  });
+
+  it('names any other section by its id in words, with a plain icon', () => {
+    expect(sectionNamed('deploy-notes')).toEqual({
+      id: 'deploy-notes',
+      title: 'Deploy notes',
+      icon: List,
+    });
+  });
+});
+
+describe('groupFacts', () => {
+  it('puts the known sections first, in their order, then the others as they first appear', () => {
+    const facts = [
+      fact('summary'),
+      fact('command.test'),
+      fact('rule.no-xero'),
+      fact('deploy.where'),
+      fact('glance.language'),
+      fact('command.build'),
+      fact('project.about'),
+    ];
+
+    expect(
+      groupFacts(facts).map(({section, facts: inIt}) => [
+        section.id,
+        inIt.map(f => f.key),
+      ]),
+    ).toEqual([
+      ['project', ['project.about']],
+      ['glance', ['glance.language']],
+      ['rule', ['rule.no-xero']],
+      ['command', ['command.test', 'command.build']],
+      ['summary', ['summary']],
+      ['deploy', ['deploy.where']],
+    ]);
+  });
+
+  it('gives no groups for no facts', () => {
+    expect(groupFacts([])).toEqual([]);
+  });
+});
+
+describe('slugOf', () => {
+  it('is the words in lower case, joined by hyphens, with nothing else', () => {
+    expect(slugOf('Never call Xero')).toBe('never-call-xero');
+    expect(slugOf('  apps/desktop/src  ')).toBe('apps-desktop-src');
+    expect(slugOf('Café — déjà vu!')).toBe('cafe-deja-vu');
+    expect(slugOf('?!')).toBe('');
+  });
+
+  it('keeps to 48 characters, ending on no hyphen', () => {
+    expect(slugOf(`${'a'.repeat(47)} b`)).toBe('a'.repeat(47));
+  });
+});
+
+describe('newFactKey', () => {
+  it('is the section and the label as words', () => {
+    expect(newFactKey('rule', 'Never call Xero', [])).toBe(
+      'rule.never-call-xero',
+    );
+  });
+
+  it('takes the next number when another fact has the key', () => {
+    expect(
+      newFactKey('rule', 'Never call Xero', [
+        'rule.never-call-xero',
+        'rule.never-call-xero-2',
+      ]),
+    ).toBe('rule.never-call-xero-3');
+  });
+
+  it('is `fact` in the section for a label with no words', () => {
+    expect(newFactKey('command', '!!', [])).toBe('command.fact');
+  });
+});
+
+describe('refusedField', () => {
+  it('says a refused key is the key’s, and a refused label the label’s', () => {
+    expect(
+      refusedField(
+        '"Bad Key" is not a fact key. Use lower-case words, digits and hyphens, joined by dots, like glance.language.',
+      ),
+    ).toBe('key');
+    expect(refusedField('A fact needs a label.')).toBe('label');
+  });
+
+  it('is no field for any other refusal', () => {
+    expect(refusedField('There is no tag "tag-9".')).toBeNull();
+  });
+});

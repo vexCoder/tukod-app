@@ -1,6 +1,7 @@
 import {Button as Base} from '@ui-sdk/react/button';
 import {LoaderCircle, type LucideIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
+import ClickSpark from '../../bits/ClickSpark';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {Key} from '../marks/Key';
@@ -69,8 +70,14 @@ export function Button({
       disabled={disabled}
       onClick={onClick}
       aria-keyshortcuts={keyHint}
-      className={cn(buttonClass(kind), className)}
+      className={cn(
+        buttonClass(kind),
+        kind === 'primary' && 'relative',
+        className,
+      )}
     >
+      {/* React Bits' Click Spark: the main action of a place sparks when pressed. */}
+      {kind === 'primary' && <ClickSpark />}
       {icon && <Icon icon={icon} size={14} />}
       {children}
       {/* Quick actions finish before it shows, so they never flicker. */}

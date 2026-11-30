@@ -54,7 +54,14 @@ export function Status({status, iconOnly, className}: StatusProps) {
   if (iconOnly) {
     return (
       <span data-status={status} className={cn('inline-flex', className)}>
-        <Icon icon={icon} label={label} className={tone} />
+        <Icon
+          icon={icon}
+          label={label}
+          className={cn(
+            tone,
+            'transition-[opacity,scale] duration-180 starting:opacity-0 motion-safe:starting:scale-75',
+          )}
+        />
       </span>
     );
   }

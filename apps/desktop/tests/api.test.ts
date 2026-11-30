@@ -65,6 +65,8 @@ const now = new Date(Date.UTC(2026, 10, 28, 10, 0));
 let dir: string;
 let db: Database;
 let picked: string | null;
+/** What the window was asked to do, in order. */
+let windowCalls: string[];
 let agent: FakeAgent;
 let logs: Array<{level: 'info' | 'error'; line: string; error?: unknown}>;
 let api: ReturnType<typeof appRouter.createCaller>;
@@ -166,6 +168,11 @@ function contextFor(database: Database): ApiContext {
     boardService,
     sessionService,
     folderPicker: {pickFolder: () => Promise.resolve(picked)},
+    windowControls: {
+      minimize: () => void windowCalls.push('minimize'),
+      toggleMaximize: () => void windowCalls.push('toggleMaximize'),
+      close: () => void windowCalls.push('close'),
+    },
     logger,
   };
 }
@@ -253,6 +260,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'tukod-api-'));
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
   picked = null;
+  windowCalls = [];
   logs = [];
   agent = new FakeAgent();
   context = contextFor(db);
@@ -410,6 +418,22 @@ describe('dialogs', () => {
 
     picked = null;
     expect(await api.dialogs.pickFolder()).toBeNull();
+  });
+});
+
+describe('window', () => {
+  it("hands the window bar's buttons to the window, in the order pressed", async () => {
+    await api.window.minimize();
+    await api.window.toggleMaximize();
+    await api.window.toggleMaximize();
+    await api.window.close();
+
+    expect(windowCalls).toEqual([
+      'minimize',
+      'toggleMaximize',
+      'toggleMaximize',
+      'close',
+    ]);
   });
 });
 

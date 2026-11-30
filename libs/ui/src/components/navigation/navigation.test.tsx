@@ -288,6 +288,41 @@ describe('AppShell', () => {
     expect(styleOf(chat.element()).width).toBe('360px');
   });
 
+  it('slides the chat in from the right as it opens, and out as it closes', async () => {
+    function Docking() {
+      const [open, setOpen] = useState(false);
+      return (
+        <AppShell
+          rail={<Rail>{null}</Rail>}
+          bar={
+            <WindowBar
+              cells={
+                <button type="button" onClick={() => setOpen(o => !o)}>
+                  Chat
+                </button>
+              }
+            />
+          }
+          chat={open ? <p>The chat</p> : undefined}
+        >
+          <p>The page</p>
+        </AppShell>
+      );
+    }
+    await render(<Docking />);
+    const chat = page.getByRole('complementary', {name: 'Chat'});
+    const width = () => parseFloat(styleOf(chat.element()).width);
+
+    await page.getByRole('button', {name: 'Chat'}).click();
+    await expect.element(chat).toBeInTheDocument();
+    expect(width()).toBeLessThan(360);
+    await expect.poll(width).toBe(360);
+
+    await page.getByRole('button', {name: 'Chat'}).click();
+    await expect.poll(width).toBeLessThan(360);
+    await expect.element(chat).not.toBeInTheDocument();
+  });
+
   it('has no chat beside the page while it is closed', async () => {
     await render(
       <AppShell rail={<Rail>{null}</Rail>} bar={<WindowBar cells={null} />}>

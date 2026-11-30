@@ -8,6 +8,8 @@ import {
 } from '@ui-sdk/react/tree';
 import {
   ChevronRight,
+  FileCode,
+  FileText,
   Folder,
   FolderOpen,
   type LucideIcon,
@@ -17,14 +19,16 @@ import {
   X,
 } from 'lucide-react';
 import type {ReactNode} from 'react';
+import ClickSpark from '../../bits/ClickSpark';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
+import {Count} from '../marks/Count';
 import {Tag} from '../marks/Tag';
 
 export interface OverviewSectionProps {
   title: string;
-  /** How many it holds. */
-  count?: number;
+  /** How many it holds, which ticks as it changes; or a few words, like `1 open · 2 answered`. */
+  count?: number | string;
   /** Adds one, from the + at the end of its head. */
   onAdd?: () => unknown;
   children: ReactNode;
@@ -46,7 +50,10 @@ export function OverviewSection({
     >
       <div className="flex items-center gap-8">
         <h2 className="text-body font-semibold text-fg-soft">{title}</h2>
-        {count !== undefined && (
+        {typeof count === 'number' && (
+          <Count value={count} className="text-small text-faint" />
+        )}
+        {typeof count === 'string' && (
           <span className="text-small text-faint">{count}</span>
         )}
         <span className="flex-1" />
@@ -123,7 +130,12 @@ export function OverviewItem({
         <span className="flex-1" />
         <span className="flex items-center gap-10 opacity-0 transition-opacity duration-120 group-focus-within:opacity-100 group-hover:opacity-100">
           {onAsk && (
-            <Button onClick={onAsk} className={cn(action, 'text-small')}>
+            <Button
+              onClick={onAsk}
+              className={cn(action, 'relative text-small')}
+            >
+              {/* Sparks as it drops the fact into the composer (React Bits' Click Spark). */}
+              <ClickSpark />
               <Icon icon={MessageSquarePlus} size={12} />
               Ask the chat
             </Button>
@@ -163,6 +175,8 @@ export interface FileNode {
   /** What it is for, faint beside it. */
   note?: string;
   tags?: readonly string[];
+  /** It is a file, not a folder: no children, and a file's mark. */
+  file?: boolean;
   children?: readonly FileNode[];
 }
 
@@ -196,11 +210,14 @@ export function FileTree({
   );
 }
 
+/** A file whose mark is code's, like `schema.ts`; any other file gets a page's. */
+const CODE = /\.(c|m)?(j|t)sx?$|\.(json|css|html|py|rs|go|sql|sh)$/;
+
 /** The name column, narrower each level so the notes line up. */
 const NAME_WIDTH = ['w-250', 'w-232', 'w-214', 'w-196', 'w-178'];
 
 function FileRow({node, depth}: {node: FileNode; depth: number}) {
-  const branch = (node.children?.length ?? 0) > 0;
+  const branch = !node.file && (node.children?.length ?? 0) > 0;
   return (
     <TreeItem value={node.id} className="group/item">
       <TreeItemLabel className="group flex h-26 cursor-default items-center outline-none hover:bg-hover focus-visible:bg-hover">
@@ -228,11 +245,17 @@ function FileRow({node, depth}: {node: FileNode; depth: number}) {
         </span>
         <span className="flex min-w-0 items-center gap-8 pl-2">
           <span className="inline-flex text-muted">
-            <Icon icon={Folder} className="group-data-expanded:hidden" />
-            <Icon
-              icon={FolderOpen}
-              className="hidden group-data-expanded:inline"
-            />
+            {node.file ? (
+              <Icon icon={CODE.test(node.name) ? FileCode : FileText} />
+            ) : (
+              <>
+                <Icon icon={Folder} className="group-data-expanded:hidden" />
+                <Icon
+                  icon={FolderOpen}
+                  className="hidden group-data-expanded:inline"
+                />
+              </>
+            )}
           </span>
           <span
             className={cn(

@@ -108,7 +108,8 @@ export function BorderGlow({
     <div
       data-glow={motion}
       className={cn(
-        'relative isolate grid border border-transparent',
+        // One column that can shrink, so long words never push it past its parent.
+        'relative isolate grid grid-cols-[minmax(0,1fr)] border border-transparent',
         spin && 'animate-glow-spin motion-reduce:animate-none',
         className,
       )}
@@ -167,7 +168,7 @@ export function BorderGlow({
           }}
         />
       </span>
-      <div className="relative z-1 flex flex-col">{children}</div>
+      <div className="relative z-1 flex min-w-0 flex-col">{children}</div>
     </div>
   );
 }
