@@ -11,6 +11,9 @@ const DASH = '#3a3b40';
 // The design's status/needs-you.
 const NEEDS_YOU = '#e5734f';
 
+// The design's status/failed.
+const FAILED = '#e5534b';
+
 describe('KanbanCard', () => {
   it('keeps inside its column while it glows, however long its words', async () => {
     await render(
@@ -129,6 +132,56 @@ describe('KanbanCard', () => {
     await expect
       .poll(() => styleOf(card.element()).borderTopColor)
       .toBe(rgb(DASH));
+  });
+
+  it('gets a red edge and shakes once as a refused move lands it back, glowing or not', async () => {
+    await render(
+      <div>
+        <KanbanCard number={4} title="Refused" refused />
+        <KanbanCard
+          number={3}
+          title="Working refused"
+          state="working"
+          refused
+        />
+      </div>,
+    );
+
+    for (const name of ['W4 Refused', 'W3 Working refused']) {
+      const card = page.getByRole('article', {name}).element();
+      expect(styleOf(card).borderTopColor).toBe(rgb(FAILED));
+      expect(styleOf(card).animationName).toBe('shake');
+      expect(card.querySelector('[data-glow]')).toBeNull();
+    }
+  });
+
+  it('shows its ways on under its event line, pressed without opening it', async () => {
+    const onOpen = vi.fn<() => void>();
+    const onKeepGoing = vi.fn<() => void>();
+    await render(
+      <KanbanCard
+        number={3}
+        title="Review loop"
+        onOpen={onOpen}
+        event={<span>Stopped after 5 rounds</span>}
+        actions={
+          <button type="button" onClick={onKeepGoing}>
+            Keep going
+          </button>
+        }
+      />,
+    );
+
+    const event = page.getByText('Stopped after 5 rounds').element();
+    const keep = page.getByRole('button', {name: 'Keep going'});
+    expect(
+      keep.element().getBoundingClientRect().top >=
+        event.getBoundingClientRect().bottom,
+    ).toBe(true);
+    await keep.click();
+
+    expect(onKeepGoing).toHaveBeenCalledOnce();
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it('glows amber round its border while its agent works, red and still once it failed', async () => {

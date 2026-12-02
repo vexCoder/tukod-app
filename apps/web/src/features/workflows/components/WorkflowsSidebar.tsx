@@ -1,6 +1,7 @@
 import {Link, useNavigate, useParams} from '@tanstack/react-router';
 import {
   IconButton,
+  NodePalette,
   Sidebar,
   SidebarItem,
   SidebarSection,
@@ -10,17 +11,25 @@ import {
 import {Plus, SquareKanban, Workflow} from 'lucide-react';
 import {useState} from 'react';
 import {
-  useColumnCounts,
   useCreateWorkflow,
+  useNodeCounts,
+  useNodeTypes,
   useTaskBoards,
   useWorkflows,
 } from '../api/workflows';
+import {usePalette} from '../stores/palette';
+import {paletteOf} from '../utils/catalog';
 import {NameDialog} from './WorkflowDialogs';
 
-/** The workflow editor's sidebar: the saved workflows, then the active tasks' boards, each with its columns' count. */
+/**
+ * The workflow editor's sidebar (handover §6, The window): the saved
+ * workflows, then the active tasks' boards, each with its count of nodes;
+ * then the node palette, dragged onto the canvas or clicked to add.
+ */
 export function WorkflowsSidebar() {
   const {data: workflows} = useWorkflows();
-  const counts = useColumnCounts(workflows.map(w => w.id));
+  const {data: types} = useNodeTypes();
+  const counts = useNodeCounts(workflows.map(w => w.id));
   const boards = useTaskBoards();
   const {workflowId: openId} = useParams({strict: false});
   const [creating, setCreating] = useState(false);
@@ -36,39 +45,37 @@ export function WorkflowsSidebar() {
             size={16}
             label="New workflow"
             onClick={() => setCreating(true)}
-            className="size-26 hover:bg-hover"
+            className="size-28 hover:bg-hover"
           />
         }
       >
-        <SidebarSection title="Saved">
-          <SlideList>
-            {workflows.map(w => (
-              <SlideIn key={w.id}>
-                <SidebarItem
-                  icon={Workflow}
-                  label={w.name}
-                  count={counts.get(w.id)}
-                  open={w.id === openId}
-                  render={
-                    <Link
-                      to="/workflows/$workflowId"
-                      params={{workflowId: w.id}}
-                    />
-                  }
-                />
-              </SlideIn>
-            ))}
-          </SlideList>
-        </SidebarSection>
+        <SlideList>
+          {workflows.map(w => (
+            <SlideIn key={w.id}>
+              <SidebarItem
+                icon={Workflow}
+                label={w.name}
+                count={counts.get(w.id)}
+                open={w.id === openId}
+                render={
+                  <Link
+                    to="/workflows/$workflowId"
+                    params={{workflowId: w.id}}
+                  />
+                }
+              />
+            </SlideIn>
+          ))}
+        </SlideList>
         {boards.length > 0 && (
           <SidebarSection title="Task boards">
             <SlideList>
-              {boards.map(({task, workflowId, columns}) => (
+              {boards.map(({task, workflowId, nodes}) => (
                 <SlideIn key={workflowId}>
                   <SidebarItem
                     icon={SquareKanban}
                     label={`${task.key} ${task.title}`}
-                    count={columns}
+                    count={nodes}
                     open={workflowId === openId}
                     render={
                       <Link to="/workflows/$workflowId" params={{workflowId}} />
@@ -78,6 +85,12 @@ export function WorkflowsSidebar() {
               ))}
             </SlideList>
           </SidebarSection>
+        )}
+        {openId !== undefined && (
+          <NodePalette
+            groups={paletteOf(types)}
+            onAdd={type => usePalette.getState().add?.(type)}
+          />
         )}
       </Sidebar>
       {creating && (

@@ -462,8 +462,8 @@ export function ChatFeed({
               <Message
                 key={item.id}
                 kind="board"
-                author={item.column}
-                about="step instructions"
+                author={item.from}
+                about="instructions"
                 time={clockOf(item.at)}
               >
                 <Said text={item.text} />

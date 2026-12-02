@@ -36,8 +36,15 @@ export interface KanbanCardProps {
   context?: {used: number; size: number} | null;
   /** The one line that matters most: what failed, what needs you, or what it is doing. */
   event?: ReactNode;
+  /** Ways on under its event line, like Keep going and Stop here. */
+  actions?: ReactNode;
   tags?: readonly string[];
   state?: CardState;
+  /**
+   * A move of it was just refused: a red edge, and a small shake as it lands
+   * back. Give the card a new `key` for each refusal to shake it again.
+   */
+  refused?: boolean;
   /** Opens the work item. */
   onOpen?: () => unknown;
   /** Opens it as another element, like a router's link. */
@@ -56,9 +63,11 @@ export function KanbanCard({
   tests,
   diff,
   event,
+  actions,
   tags = [],
   context = null,
   state = 'idle',
+  refused = false,
   onOpen,
   render,
   className,
@@ -121,6 +130,12 @@ export function KanbanCard({
         <p className="truncate text-small text-muted">{description}</p>
       )}
       {event}
+      {actions && (
+        // Above the title's link, which covers the whole card.
+        <div className="relative flex flex-wrap items-center gap-12">
+          {actions}
+        </div>
+      )}
       {tags.length > 0 && (
         <ul aria-label="Tags" className="flex flex-wrap gap-6">
           {tags.map(tag => (
@@ -135,13 +150,17 @@ export function KanbanCard({
       )}
     </div>
   );
-  if (state === 'idle') {
+  if (state === 'idle' || refused) {
     return (
       <article
         aria-label={`W${number} ${title}`}
         data-state={state}
+        data-refused={refused ? '' : undefined}
         className={cn(
-          'relative border border-control bg-raised transition-[border-color,translate] duration-120 hover:border-dash motion-safe:hover:-translate-y-px',
+          'relative border bg-raised transition-[border-color,translate] duration-120',
+          refused
+            ? 'border-failed motion-safe:animate-shake'
+            : 'border-control hover:border-dash motion-safe:hover:-translate-y-px',
           className,
         )}
       >

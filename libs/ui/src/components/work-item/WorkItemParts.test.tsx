@@ -2,13 +2,23 @@ import {describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, sameColor, styleOf} from '../../test-utils';
-import {Changes, Outcome, Properties, Property} from './WorkItemParts';
+import {
+  Changes,
+  ItemAgent,
+  Outcome,
+  Properties,
+  Property,
+} from './WorkItemParts';
 
 const DONE = '#4cb782';
 
 const FAILED = '#e5534b';
 
 const FAINT = '#5a5b61';
+
+const MUTED = '#8a8b91';
+
+const AMBER = '#e4b64b';
 
 describe('Properties', () => {
   it('names each property, one under another', async () => {
@@ -30,6 +40,49 @@ describe('Properties', () => {
     await expect
       .element(panel.getByRole('region', {name: 'Approval'}))
       .toHaveTextContent('ApprovalNot approved');
+  });
+});
+
+describe('ItemAgent', () => {
+  it('shows an idle agent’s bot, its name, and its conversation faint under it, inset', async () => {
+    await render(
+      <ul>
+        <ItemAgent
+          name="Build"
+          working={false}
+          line="idle · its conversation since 13:40"
+        />
+      </ul>,
+    );
+    const build = page.getByRole('listitem', {name: 'Build'});
+
+    await expect
+      .element(build)
+      .toHaveTextContent('Buildidle · its conversation since 13:40');
+    const icon = build.element().querySelector('svg')!;
+    expect(icon.classList).toContain('lucide-bot');
+    expect(styleOf(icon).color).toBe(rgb(MUTED));
+    const line = build.getByText('idle · its conversation since 13:40');
+    expect(styleOf(line.element()).color).toBe(rgb(FAINT));
+    expect(styleOf(line.element()).paddingLeft).toBe('22px');
+  });
+
+  it('turns an amber loader for an agent that is working', async () => {
+    await render(
+      <ul>
+        <ItemAgent
+          name="Reviewer"
+          working
+          line="working · a new conversation since 14:09"
+        />
+      </ul>,
+    );
+    const reviewer = page.getByRole('listitem', {name: 'Reviewer'});
+
+    const loader = reviewer.getByRole('img', {name: 'working'});
+    await expect.element(loader).toBeVisible();
+    expect(styleOf(loader.element()).color).toBe(rgb(AMBER));
+    expect(loader.element().classList).toContain('animate-spin');
   });
 });
 

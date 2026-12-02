@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vite-plus/test';
-import type {SessionEvent} from '@/lib/api';
-import {oneLineOf, openQuestionsOf} from './one-line';
+import type {BoardWorkItem, SessionEvent} from '@/lib/api';
+import {itemLineOf, oneLineOf, openQuestionsOf, roundsOf} from './one-line';
 
 let seq = 0;
 
@@ -14,24 +14,17 @@ function event(type: string, data: unknown, id = `e${seq + 1}`): SessionEvent {
     createdAt: new Date(Date.UTC(2026, 10, 30, 14, 0, seq)),
     type,
     data,
+    workItemId: 'w3',
   };
 }
 
-const failedCheck = () =>
-  event('check_ran', {
-    command: 'pnpm lint',
-    folder: 'W:\\worktrees\\TUK-12',
-    exitCode: 1,
-    timedOut: false,
-    output: 'error',
-  });
-const passedCheck = () =>
-  event('check_ran', {
-    command: 'pnpm lint',
-    folder: 'W:\\worktrees\\TUK-12',
-    exitCode: 0,
-    timedOut: false,
-    output: '',
+/** The workflow refusing a drag into In progress, as the story logs it. */
+const refused = () =>
+  event('move_refused', {
+    from: 'To do',
+    to: 'In progress',
+    by: 'person',
+    message: '3 at a time',
   });
 const asked = (number: number, text: string) =>
   event('question_asked', {
@@ -49,111 +42,60 @@ describe('oneLineOf', () => {
     expect(oneLineOf({events: [], statuses: []})).toBeNull();
   });
 
-  it('says a check failed, with its command and exit code', () => {
-    const check = failedCheck();
+  it('says the workflow refused a move, where to and why (handover §6)', () => {
+    const refusal = refused();
 
-    expect(oneLineOf({events: [check], statuses: ['idle']})).toEqual({
+    expect(oneLineOf({events: [refusal], statuses: ['idle']})).toEqual({
       tone: 'failed',
-      about: 'check',
-      text: 'Check failed · pnpm lint, exit 1',
-      id: check.id,
+      about: 'refused',
+      text: 'Move to In progress refused: 3 at a time',
+      id: refusal.id,
     });
   });
 
-  it('says a check took too long', () => {
-    const check = event('check_ran', {
-      command: 'pnpm test',
-      exitCode: null,
-      timedOut: true,
-      output: '',
+  it('says a named agent got stuck, and why', () => {
+    const stuck = event('turn_stuck', {
+      agent: 'Build',
+      message: 'it ran out of room to answer',
     });
 
-    expect(oneLineOf({events: [check], statuses: ['idle']})).toMatchObject({
+    expect(oneLineOf({events: [stuck], statuses: ['idle']})).toEqual({
       tone: 'failed',
-      text: 'Check took too long · pnpm test',
+      about: 'turn',
+      text: 'Build got stuck: it ran out of room to answer',
+      id: stuck.id,
     });
   });
 
-  it('keeps the failed check over the refusal it caused', () => {
-    const check = failedCheck();
-    const events = [
-      check,
-      event('move_refused', {
-        transition: 'Finish',
-        action: 'run_check',
-        message: '`pnpm lint` failed, with exit code 1.',
-      }),
-    ];
-
-    expect(oneLineOf({events, statuses: ['idle']})).toMatchObject({
-      text: 'Check failed · pnpm lint, exit 1',
-      id: check.id,
-    });
-  });
-
-  it('says what refused a move', () => {
-    const events = [
-      event('move_refused', {
-        transition: 'Approve',
-        action: 'test_cases_passed',
-        message: 'Not passed yet: T1 (untested).',
-      }),
-    ];
-
-    expect(oneLineOf({events, statuses: ['idle']})).toMatchObject({
-      tone: 'failed',
-      about: 'move',
-      text: 'Approve refused: Not passed yet: T1 (untested).',
-    });
-  });
-
-  it('says what failed after a move, and a move that failed', () => {
-    expect(
-      oneLineOf({
-        events: [
-          event('action_failed', {
-            transition: 'Start',
-            action: 'send_prompt',
-            message: 'There is no fill-in {task.nope}.',
+  it('forgets a refusal or a stuck agent once the work item moves, or a new prompt goes out, as the board does', () => {
+    const stuck = () =>
+      event('turn_stuck', {agent: 'Build', message: 'it refused'});
+    for (const failure of [refused, stuck]) {
+      for (const after of [
+        () =>
+          event('moved', {from: 'To do', to: 'In progress', by: 'workflow'}),
+        () =>
+          event('prompt', {
+            text: 'Do W3',
+            source: {from: 'Workflow', nodeId: 'n1'},
           }),
-        ],
-        statuses: [],
-      }),
-    ).toMatchObject({
-      tone: 'failed',
-      text: 'After Start: There is no fill-in {task.nope}.',
-    });
-    expect(
-      oneLineOf({
-        events: [
-          event('move_failed', {transition: 'Finish', message: 'It is gone.'}),
-        ],
-        statuses: [],
-      }),
-    ).toMatchObject({
-      tone: 'failed',
-      text: 'Finish couldn’t move it: It is gone.',
-    });
+      ]) {
+        const line = oneLineOf({
+          events: [failure(), after()],
+          statuses: ['idle'],
+        });
+        expect(line?.tone).not.toBe('failed');
+      }
+    }
   });
 
-  it('forgets a failed check once one passes, or the work item moves or finishes again', () => {
-    for (const after of [
-      passedCheck,
-      () =>
-        event('moved', {
-          transition: 'Finish',
-          from: 'In progress',
-          to: 'Review',
-          by: 'agent',
-        }),
-      () => event('finished', {outcome: 'Fixed the lint'}),
-    ]) {
-      const line = oneLineOf({
-        events: [failedCheck(), after()],
+  it('keeps a refusal when a turn ends', () => {
+    expect(
+      oneLineOf({
+        events: [refused(), event('stop', {stopReason: 'end_turn'})],
         statuses: ['idle'],
-      });
-      expect(line?.tone).not.toBe('failed');
-    }
+      })?.tone,
+    ).toBe('failed');
   });
 
   it('says a turn failed until the next turn starts', () => {
@@ -171,15 +113,6 @@ describe('oneLineOf', () => {
         statuses: ['working'],
       })?.tone,
     ).toBe('working');
-  });
-
-  it('doesn’t forget a failed check when a turn ends', () => {
-    expect(
-      oneLineOf({
-        events: [failedCheck(), event('stop', {stopReason: 'end_turn'})],
-        statuses: ['idle'],
-      })?.tone,
-    ).toBe('failed');
   });
 
   it('says what its agent asks to run while it waits for the answer', () => {
@@ -200,14 +133,14 @@ describe('oneLineOf', () => {
   });
 
   it('puts a failure before what needs you', () => {
-    const check = failedCheck();
+    const refusal = refused();
     const ask = event('permission_asked', {
       toolCallId: 't9',
       toolCall: {id: 't9', title: 'pnpm db:migrate'},
     });
 
-    expect(oneLineOf({events: [check, ask], statuses: ['waiting']})?.id).toBe(
-      check.id,
+    expect(oneLineOf({events: [refusal, ask], statuses: ['waiting']})?.id).toBe(
+      refusal.id,
     );
   });
 
@@ -261,10 +194,10 @@ describe('oneLineOf', () => {
     ).toMatchObject({tone: 'working', text: 'Working…'});
   });
 
-  it('says its agent works on what the board told it, and nothing once it is idle', () => {
+  it('says its agent works on what the workflow told it, and nothing once it is idle', () => {
     const told = event('prompt', {
-      text: 'W3 has come into "Review".',
-      source: {column: 'Review'},
+      text: 'Do W3, "Auth settings screen".',
+      source: {from: 'Workflow', nodeId: 'n1'},
     });
 
     expect(oneLineOf({events: [told], statuses: ['working']})).toEqual({
@@ -297,9 +230,9 @@ describe('oneLineOf', () => {
 
   it('says how the board last moved it, quietly', () => {
     const moved = event('moved', {
-      transition: 'Start',
       from: 'Todo',
       to: 'In progress',
+      colors: {from: 'gray', to: 'amber'},
       by: 'person',
     });
 
@@ -309,6 +242,99 @@ describe('oneLineOf', () => {
       text: 'Moved from Todo to In progress',
       id: moved.id,
     });
+  });
+});
+
+describe('itemLineOf', () => {
+  type Board = Pick<BoardWorkItem, 'failure' | 'held' | 'sendCounts'>;
+  const at = new Date(Date.UTC(2026, 11, 2, 9, 30));
+  const calm: Board = {failure: null, held: null, sendCounts: {}};
+  const held: Board = {
+    failure: {message: 'The workflow stopped a loop. Keep going?', at},
+    held: {
+      nodeId: 'review',
+      agentId: 'build',
+      text: 'Fix what the review found',
+      at: at.toISOString(),
+    },
+    sendCounts: {review: 5},
+  };
+  const working = {
+    tone: 'working' as const,
+    about: 'tool' as const,
+    text: 'Ran',
+    code: 'pnpm test',
+    id: 'e1',
+  };
+
+  it('leads with a move just refused, over everything else', () => {
+    expect(
+      itemLineOf(held, working, {
+        text: 'Move to In progress refused: 3 at a time',
+        id: 'r1',
+      }),
+    ).toEqual({
+      tone: 'failed',
+      about: 'refused',
+      text: 'Move to In progress refused: 3 at a time',
+      id: 'r1',
+    });
+  });
+
+  it('says a stopped loop waits on you, with its rounds, over what its agent did', () => {
+    expect(itemLineOf(held, working)).toEqual({
+      tone: 'needs-you',
+      about: 'loop',
+      text: 'Stopped after 5 rounds',
+      id: `held-${at.toISOString()}`,
+    });
+  });
+
+  it('says what the board says failed when the story says nothing failed', () => {
+    const failed: Board = {
+      ...calm,
+      failure: {message: 'Build got stuck: it refused', at},
+    };
+
+    expect(itemLineOf(failed, working)).toEqual({
+      tone: 'failed',
+      about: 'move',
+      text: 'Build got stuck: it refused',
+      id: `failure-${at.getTime()}`,
+    });
+    expect(itemLineOf(failed, null)?.text).toBe('Build got stuck: it refused');
+  });
+
+  it('keeps the story’s own words for what failed', () => {
+    const line = {
+      tone: 'failed' as const,
+      about: 'refused' as const,
+      text: 'Move to In progress refused: 3 at a time',
+      id: 'e9',
+    };
+
+    expect(
+      itemLineOf({...calm, failure: {message: '3 at a time', at}}, line),
+    ).toBe(line);
+  });
+
+  it('is the story’s line when the board says nothing', () => {
+    expect(itemLineOf(calm, working)).toBe(working);
+    expect(itemLineOf(calm, null)).toBeNull();
+  });
+});
+
+describe('roundsOf', () => {
+  it('counts the sends of the node the loop was held at, and none with nothing held', () => {
+    const held = {
+      nodeId: 'review',
+      agentId: 'build',
+      text: 'Again',
+      at: '2026-12-02T09:30:00.000Z',
+    };
+
+    expect(roundsOf({held, sendCounts: {review: 5, other: 2}})).toBe(5);
+    expect(roundsOf({held: null, sendCounts: {review: 5}})).toBe(0);
   });
 });
 

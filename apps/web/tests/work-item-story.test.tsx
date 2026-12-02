@@ -36,46 +36,26 @@ async function openStory(story: (b: FakeBackend, sessionId: string) => void) {
 }
 
 describe('a work item’s story', () => {
-  it('shows what the board told its agent by the column it came from, and its moves and refusals with their columns’ colours', async () => {
-    await openStory((b, own) => {
-      b.agentDoes(own, {
-        type: 'event',
-        event: 'moved',
-        data: {
-          transition: 'Start',
-          from: 'Todo',
-          to: 'In progress',
-          colors: {from: 'gray', to: 'amber'},
-          by: 'person',
-        },
+  it('shows your drag and what the workflow sent Build, from Workflow, with the move’s columns’ colours, and a refusal', async () => {
+    await renderAppAfter(async b => {
+      const seeded = await seedTask(b);
+      await addItem(b, seeded, 'Google OAuth client');
+      const {taskId} = seeded;
+      // A drag into In progress: the default workflow sends Build its item.
+      await b.api.tasks.board.moveWorkItem({
+        taskId,
+        number: 1,
+        to: 'In progress',
       });
-      b.agentDoes(own, {
-        type: 'event',
-        event: 'prompt',
-        data: {
-          text: 'W1 has come into "In progress".',
-          source: {column: 'In progress'},
-        },
-      });
-      b.agentDoes(own, {
-        type: 'event',
-        event: 'move_refused',
-        data: {
-          transition: 'Finish',
-          from: 'In progress',
-          to: 'Review',
-          colors: {from: 'amber', to: 'indigo'},
-          action: 'test_cases_passed',
-          message: 'Not passed yet: T2 (failed).',
-        },
-      });
+      b.refusals.set(seeded.column.done, 'Not passed yet: T2 (failed).');
+      await b.api.tasks.board.moveWorkItem({taskId, number: 1, to: 'Done'});
+      return `/projects/${seeded.projectId}/tasks/${taskId}/items/1`;
     });
 
-    const told = thread().getByRole('article', {name: /^In progress at /});
+    const told = thread().getByRole('article', {name: /^Workflow at /});
     await expect.element(told).toBeVisible();
-    await expect.element(told.getByText('step instructions')).toBeVisible();
     await expect
-      .element(told.getByText('W1 has come into "In progress".'))
+      .element(told.getByText('Do W1, "Google OAuth client".'))
       .toBeVisible();
     expect(
       thread()
@@ -83,16 +63,20 @@ describe('a work item’s story', () => {
         .elements(),
     ).toEqual([]);
     await expect
-      .element(thread().getByText('Moved', {exact: true}))
+      .element(thread().getByText('You moved it', {exact: true}))
       .toBeVisible();
-    expect(marksBy('Moved')).toEqual(['gray', 'amber']);
-    expect(marksBy('Finish: Not passed yet: T2 (failed).')).toEqual([
-      'amber',
-      'indigo',
-    ]);
+    expect(marksBy('You moved it')).toEqual(['gray', 'amber']);
+    await expect
+      .element(
+        thread().getByText(
+          'Move to Done refused: Not passed yet: T2 (failed).',
+          {exact: true},
+        ),
+      )
+      .toBeVisible();
   });
 
-  it('shows what its agent changed, checked and marked: an edit’s line counts, a check’s output on demand, and each mark', async () => {
+  it('shows what its agent changed and marked: an edit’s line counts, and each mark', async () => {
     await openStory((b, own) => {
       b.agentDoes(own, {
         type: 'event',
@@ -115,17 +99,6 @@ describe('a work item’s story', () => {
       });
       b.agentDoes(own, {
         type: 'event',
-        event: 'check_ran',
-        data: {
-          command: 'pnpm lint',
-          folder: 'W:\\worktrees\\TUK-1',
-          exitCode: 1,
-          timedOut: false,
-          output: '89:5  error  Unexpected console statement',
-        },
-      });
-      b.agentDoes(own, {
-        type: 'event',
         event: 'test_marked',
         data: {number: 1, status: 'passed', note: null},
       });
@@ -139,20 +112,59 @@ describe('a work item’s story', () => {
     await expect
       .element(thread().getByLabelText('0 lines added, 1 removed'))
       .toBeVisible();
-    const check = thread().getByRole('button', {
-      name: /Check failed.*pnpm lint.*exit 1/,
-    });
-    await expect.element(check).toBeVisible();
-    await expect
-      .element(thread().getByText('89:5 error Unexpected console statement'))
-      .not.toBeInTheDocument();
-    await check.click();
-    await expect
-      .element(thread().getByText('89:5 error Unexpected console statement'))
-      .toBeVisible();
     expect(railLine('✓')?.textContent).toMatch(/^Marked T1 ✓\d\d:\d\d$/);
     expect(railLine('✗')?.textContent).toMatch(
       /^Marked T2 ✗The token shows in a log\.\d\d:\d\d$/,
     );
+  });
+});
+
+describe('a work item whose agent’s session the workflow cleared', () => {
+  /** A time as the page shows it: `14:09`. */
+  const hhmm = (at: Date) =>
+    `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  const agents = () =>
+    page
+      .getByRole('complementary', {name: 'Properties'})
+      .getByRole('region', {name: 'Agents'});
+
+  it('says so on the rail under the old conversation, shows no conversation until the next Send, then a new one', async () => {
+    let taskId = '';
+    const {backend} = await openStory((b, own) => {
+      taskId = b.sessions.find(s => s.id === own)!.taskId!;
+      b.workflowSent(taskId, 1, 'n1', 'Review W1.');
+      b.agentDoes(own, {type: 'message', text: 'Fix the redirect.'});
+      b.clearSession(taskId, 1, 'Build');
+    });
+    const clearedAt = backend.events.find(
+      e => e.type === 'session_cleared',
+    )!.createdAt;
+
+    expect(railLine("Workflow cleared Build's session")?.textContent).toBe(
+      `Workflow cleared Build's sessionthe next Send to it starts a new conversation${hhmm(clearedAt)}`,
+    );
+    await expect.element(thread().getByText('Fix the redirect.')).toBeVisible();
+    await expect
+      .element(agents().getByRole('listitem', {name: 'Build'}))
+      .toHaveTextContent(
+        `Buildno conversation · cleared at ${hhmm(clearedAt)}`,
+      );
+
+    const fresh = backend.workflowSent(taskId, 1, 'n1', 'Review W1 again.');
+
+    await expect
+      .element(agents().getByRole('listitem', {name: 'Build'}))
+      .toHaveTextContent(
+        `Buildidle · a new conversation since ${hhmm(fresh.createdAt)}`,
+      );
+    await expect
+      .element(
+        thread()
+          .getByRole('article', {name: /^Workflow at /})
+          .last(),
+      )
+      .toMatchTextContent(
+        /^WorkflowSend → Buildnew conversation\d\d:\d\dReview W1 again\.$/,
+      );
   });
 });

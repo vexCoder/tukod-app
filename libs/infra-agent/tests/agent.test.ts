@@ -50,14 +50,8 @@ type ContextWay = 'command' | 'request' | 'none' | 'garbled';
 class FakeProfile extends AgentProfile {
   readonly id = 'fake';
   readonly name = 'Fake agent';
-  override readonly askFirstMode: string | null;
-
-  constructor(
-    askFirstMode: string | null = null,
-    private readonly contextWay: ContextWay = 'command',
-  ) {
+  constructor(private readonly contextWay: ContextWay = 'command') {
     super();
-    this.askFirstMode = askFirstMode;
   }
 
   override sessionMeta(): Record<string, unknown> {
@@ -115,6 +109,8 @@ interface Seen {
     cwd: string;
     additionalDirectories?: string[];
     meta?: unknown;
+    /** For a fork: the session it came from. */
+    from?: string;
   }>;
   modes: string[];
   configs: string[];
@@ -182,6 +178,18 @@ function fakeAgent(seen: Seen): AgentApp {
           }),
         });
         return {configOptions: configOptions()};
+      })
+      .onRequest('session/fork', ({params}) => {
+        seen.opened.push({
+          method: 'session/fork',
+          cwd: params.cwd,
+          meta: params._meta,
+          from: params.sessionId,
+          ...(params.additionalDirectories && {
+            additionalDirectories: params.additionalDirectories,
+          }),
+        });
+        return {sessionId: 'session-2', configOptions: configOptions()};
       })
       .onRequest('session/set_mode', ({params}) => {
         seen.modes.push(params.modeId);
@@ -333,7 +341,7 @@ function fakeAgent(seen: Seen): AgentApp {
   );
 }
 
-async function setup(options: {mode?: string; contextWay?: ContextWay} = {}) {
+async function setup(options: {contextWay?: ContextWay} = {}) {
   const pipes = streamPair();
   const seen: Seen = {
     opened: [],
@@ -346,7 +354,7 @@ async function setup(options: {mode?: string; contextWay?: ContextWay} = {}) {
   fakeAgent(seen).connect(pipes.agent);
   const agent = await connectAgent(
     pipes.client,
-    new FakeProfile(options.mode ?? null, options.contextWay ?? 'command'),
+    new FakeProfile(options.contextWay ?? 'command'),
   );
   return {agent, seen};
 }
@@ -643,14 +651,39 @@ describe('infra-agent', () => {
     await agent.close();
   });
 
-  it('applies the session defaults and settings when a session opens', async () => {
-    const {agent, seen} = await setup({mode: 'default'});
+  it('forks a session into a new one in another folder, with its own mode', async () => {
+    const {agent, seen} = await setup();
+    const source = await agent.newSession({cwd: '/work/combined'});
+
+    const fork = await agent.forkSession(source.id, {
+      cwd: '/work/W2',
+      additionalDirectories: ['/work/combined'],
+      mode: 'plan',
+    });
+
+    expect(fork.id).toBe('session-2');
+    expect(seen.opened.at(-1)).toEqual({
+      method: 'session/fork',
+      cwd: '/work/W2',
+      meta: {fake: {reportContext: true}},
+      from: 'session-1',
+      additionalDirectories: ['/work/combined'],
+    });
+    expect(seen.modes).toEqual(['plan']);
+    await agent.close();
+  });
+
+  it('sets the mode asked for and the settings when a session opens, and no mode when none is asked for', async () => {
+    const {agent, seen} = await setup();
+    await agent.newSession({cwd: '/work'});
+    expect(seen.modes).toEqual([]);
     const session = await agent.newSession({
       cwd: '/work',
+      mode: 'auto',
       settings: {fast: true},
     });
 
-    expect(seen.modes).toEqual(['default']);
+    expect(seen.modes).toEqual(['auto']);
     expect(seen.configs).toEqual(['fast=true']);
     expect(session.settings.find(s => s.id === 'fast')?.value).toBe(true);
     await agent.close();
@@ -848,8 +881,31 @@ describe('infra-agent', () => {
 });
 
 describe('the agent list', () => {
-  it('lists the agents tukod can start', () => {
-    expect(listAgents()).toEqual([{id: 'claude-code', name: 'Claude Code'}]);
+  it('lists the agents tukod can start, with the modes, models and efforts each takes', () => {
+    expect(listAgents()).toEqual([
+      {
+        id: 'claude-code',
+        name: 'Claude Code',
+        modes: [
+          {id: 'default', name: 'Ask'},
+          {id: 'auto', name: 'Auto'},
+          {id: 'plan', name: 'Plan'},
+          {id: 'acceptEdits', name: 'Accept edits'},
+          {id: 'dontAsk', name: "Don't ask"},
+          {id: 'bypassPermissions', name: 'Bypass permissions'},
+        ],
+        models: [
+          {id: 'opus', name: 'Opus'},
+          {id: 'sonnet', name: 'Sonnet'},
+          {id: 'haiku', name: 'Haiku'},
+        ],
+        efforts: [
+          {id: 'low', name: 'Low'},
+          {id: 'medium', name: 'Medium'},
+          {id: 'high', name: 'High'},
+        ],
+      },
+    ]);
   });
 
   it('refuses an agent it does not know', async () => {

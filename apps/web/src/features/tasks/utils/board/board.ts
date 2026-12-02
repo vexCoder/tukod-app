@@ -1,16 +1,9 @@
-// The board as the person sees it: each column's cards, where a card can go
-// by hand, and which cards the window bar's filters leave.
-import type {BoardWorkItem, Column, Transition} from '@/lib/api';
+// The board as the person sees it: each column's cards, who works each
+// column, what a refused move says, and which cards the window bar's
+// filters leave. The person can drag any card to any column; the
+// workflow's Before item moved chains say which would refuse it.
+import type {BoardWorkItem, Column, Workflow} from '@/lib/api';
 import type {LineTone, OneLine} from './one-line';
-
-/** The agent the board's columns are worked by. */
-export const AGENT = 'Claude Code';
-
-/** A board: its columns, left to right, and the transitions between them. */
-export interface BoardShape {
-  columns: readonly Column[];
-  transitions: readonly Transition[];
-}
 
 /** A card's key on the board, from its work item's number. */
 export const cardKey = (number: number): string => `w${number}`;
@@ -31,25 +24,6 @@ export function cardsByColumn(
   );
 }
 
-/** The transitions the person can take out of a column. */
-export function movesFrom(
-  board: BoardShape,
-  columnId: string | null,
-): Transition[] {
-  return board.transitions.filter(
-    t => t.fromColumnId === columnId && t.trigger === 'manual',
-  );
-}
-
-/** The transition the person takes from one column to another, if any leads there. */
-export function moveBetween(
-  board: BoardShape,
-  from: string | null,
-  to: string,
-): Transition | undefined {
-  return movesFrom(board, from).find(t => t.toColumnId === to);
-}
-
 /** The first column work items start in: the first not started. */
 export function firstColumn(columns: readonly Column[]): Column | undefined {
   return columns.find(c => c.category === 'unstarted') ?? columns[0];
@@ -66,6 +40,83 @@ export function unstarted(
   return items
     .filter(i => i.columnId !== null && waiting.has(i.columnId))
     .map(i => i.number);
+}
+
+/**
+ * Who works each column, by its id: the named agent a Send tells when a
+ * work item moves into it ([On item moved] → [Column is: moving to it] →
+ * … → [Send]). The first such Send's agent, if there are several. A column
+ * no Send follows into isn't in it: its items wait for the person.
+ */
+export function workersOf(
+  board: Pick<Workflow, 'agents' | 'nodes' | 'wires'>,
+): Map<string, string> {
+  const workers = new Map<string, string>();
+  const nodes = new Map(board.nodes.map(n => [n.id, n]));
+  const after = (id: string, port?: string) =>
+    board.wires
+      .filter(
+        w => w.fromNodeId === id && (port === undefined || w.fromPort === port),
+      )
+      .map(w => w.toNodeId);
+  for (const event of board.nodes.filter(n => n.type === 'item_moved')) {
+    // Each node with the column the item is moving into, once a Column is says.
+    const queue: Array<[string, string | null]> = after(event.id).map(id => [
+      id,
+      null,
+    ]);
+    const seen = new Set<string>();
+    while (queue.length > 0) {
+      const [id, into] = queue.shift()!;
+      if (seen.has(`${id}:${into}`)) continue;
+      seen.add(`${id}:${into}`);
+      const node = nodes.get(id);
+      if (!node) continue;
+      const {columnId, which, agentId} = node.config;
+      if (
+        node.type === 'column_is' &&
+        which === 'to' &&
+        typeof columnId === 'string'
+      ) {
+        for (const next of after(id, 'true')) queue.push([next, columnId]);
+        for (const next of after(id, 'false')) queue.push([next, into]);
+        continue;
+      }
+      if (node.type === 'send' && into !== null && !workers.has(into)) {
+        const agent = board.agents.find(a => a.id === agentId);
+        if (agent) workers.set(into, agent.name);
+      }
+      for (const next of after(id)) queue.push([next, into]);
+    }
+  }
+  return workers;
+}
+
+/** What a refused move says: on the column while dragging, on its card, and in the toast. */
+export interface RefusalWords {
+  /** Under the column's cards while the card is dragged over the board. */
+  chip: string;
+  /** The card's event line once it snapped back. */
+  line: string;
+  /** The toast over the board. */
+  toast: string;
+}
+
+/**
+ * A refused move in words, from the reason its workflow gave, like
+ * `3 at a time` for W4 into In progress.
+ */
+export function refusalWords(
+  number: number,
+  column: string,
+  reason: string,
+): RefusalWords {
+  const said = reason.trim();
+  return {
+    chip: `Won’t take W${number}: ${said}`,
+    line: `Move to ${column} refused: ${said}`,
+    toast: `W${number} can’t move to ${column}: ${/[.!?]$/.test(said) ? said : `${said}.`}`,
+  };
 }
 
 /** What a card is doing, as the Status filter picks it. */

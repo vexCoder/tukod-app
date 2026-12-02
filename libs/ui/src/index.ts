@@ -16,6 +16,7 @@ export * from './components/plan';
 export * from './components/work-item';
 export * from './components/overview';
 export * from './components/workflow';
+export * from './components/diff';
 export * from './components/context';
 export * from './layout';
 // React Bits' effects the screens place themselves.

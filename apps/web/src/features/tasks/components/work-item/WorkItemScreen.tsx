@@ -1,9 +1,9 @@
 import {Link, useNavigate} from '@tanstack/react-router';
 import {
   BackButton,
-  Changes,
   EmptyLayout,
   EmptyState,
+  LoopStop,
   Outcome,
   SplitLayout,
   WindowCell,
@@ -12,26 +12,38 @@ import {FileQuestion, Play, SquareKanban} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 import {useTask} from '../../api/tasks';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {messageOf, type Task, type Workflow} from '@/lib/api';
+import {
+  type BoardWorkItem,
+  messageOf,
+  type Task,
+  type Workflow,
+} from '@/lib/api';
 import {
   useBoard,
   useBoardItems,
+  useHeldLoop,
   useWatchBoard,
   useStartWorkItems,
 } from '../../api/board';
-import {ReadOnly} from '../../hooks/read-only';
+import {useWorkItemEvents} from '../../api/work-items';
+import {lockedBy, ReadOnly} from '../../hooks/read-only';
 import {useSessionFeeds} from '../../hooks/use-session-feeds';
-import {AGENT, unstarted} from '../../utils/board/board';
-import {changesOf} from '../../utils/board/changes';
-import {oneLineOf} from '../../utils/board/one-line';
-import {logsOf, storyOf} from '../../utils/board/story';
+import type {SessionFeed} from '@/api/sessions';
+import {unstarted} from '../../utils/board/board';
+import {itemLineOf, oneLineOf, roundsOf} from '../../utils/board/one-line';
+import {mergedEvents} from '../../utils/work-item/activity';
+import {agentOf} from '../../utils/work-item/properties';
 import {TaskBanner} from '../TaskBanner';
-import {Comments} from './Comments';
+import {ItemChanges} from './ItemChanges';
 import {TestCases} from './TestCases';
+import {WorkItemActivity} from './WorkItemActivity';
 import {WorkItemHead} from './WorkItemHead';
 import {WorkItemProperties} from './WorkItemProperties';
 
-/** A work item's page, as an issue: what it is, its tests, changes and comments, and its properties. */
+/**
+ * A work item's page, as an issue: what it is, a loop the workflow stopped,
+ * its tests, changes and activity, and its properties.
+ */
 export function WorkItemScreen({
   projectId,
   taskId,
@@ -92,15 +104,12 @@ function WorkItemPage({
   board: Workflow;
   number: number;
 }) {
-  const navigate = useNavigate();
   useWatchBoard(task);
   const {data: items} = useBoardItems(task.id);
   const item = items.find(i => i.number === number);
   const {feeds, listeners} = useSessionFeeds(
     item?.sessions.map(s => s.id) ?? [],
   );
-  const start = useStartWorkItems(task);
-  const [startError, setStartError] = useState<string | null>(null);
 
   if (!item) {
     return (
@@ -117,33 +126,70 @@ function WorkItemPage({
       </>
     );
   }
+  return (
+    <>
+      {listeners}
+      <ItemPage task={task} board={board} item={item} feeds={feeds} />
+    </>
+  );
+}
 
-  const story = storyOf(logsOf(item, feeds));
-  const line = oneLineOf({
-    events: story.events,
-    statuses: item.sessions.map(s => s.status),
-  });
-  const changes = changesOf(story.events, task.worktreePath);
-  const working = item.sessions.some(s => s.status === 'working');
+function ItemPage({
+  task,
+  board,
+  item,
+  feeds,
+}: {
+  task: Task;
+  board: Workflow;
+  item: BoardWorkItem;
+  feeds: Readonly<Record<string, SessionFeed>>;
+}) {
+  const navigate = useNavigate();
+  const {data: listed} = useWorkItemEvents(task.id, item.number);
+  const start = useStartWorkItems(task);
+  const {keepGoing, stopHere} = useHeldLoop(task);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const events = mergedEvents(
+    listed,
+    item.sessions.map(s => ({
+      sessionId: s.id,
+      author: agentOf(s, board.agents),
+      events: feeds[s.id]?.events ?? [],
+      draft: feeds[s.id]?.draft ?? null,
+    })),
+  );
+  const line = itemLineOf(
+    item,
+    oneLineOf({events, statuses: item.sessions.map(s => s.status)}),
+  );
+  const finished = events.findLast(e => e.type === 'finished');
   const startable = unstarted(board.columns, [item]).length > 0;
-  // A cancelled task's work items can only be read, under its banner.
-  const cancelled = task.cancelledAt !== null;
+  // A cancelled or approved task's work items can only be read, under its banner.
+  const locked = lockedBy(task);
+  const column = board.columns.find(c => c.id === item.columnId);
+  const done = board.columns.find(c => c.category === 'done');
+  const heldBy = item.held
+    ? (board.agents.find(a => a.id === item.held?.agentId)?.name ?? 'its agent')
+    : null;
+  const which = {taskId: task.id, number: item.number};
 
   async function startIt(): Promise<void> {
-    setStartError(null);
+    setNotice(null);
     try {
       const [result] = await start.mutateAsync({
         taskId: task.id,
-        numbers: [number],
+        numbers: [item.number],
       });
-      if (result && !result.started) setStartError(result.reason);
+      if (result && !result.started) setNotice(result.reason);
     } catch (e) {
-      setStartError(messageOf(e));
+      setNotice(messageOf(e));
     }
   }
 
   return (
-    <ReadOnly value={cancelled}>
+    <ReadOnly value={locked}>
       <BackToBoard
         projectId={task.projectId}
         taskId={task.id}
@@ -152,18 +198,17 @@ function WorkItemPage({
             icon={Play}
             label="Start"
             tone="accent"
-            disabled={cancelled || !startable}
-            // A cancelled task's Start is off, and fainter than one with nothing to start.
-            {...(cancelled && {className: 'data-disabled:opacity-30'})}
+            disabled={locked !== null || !startable}
+            // A locked task's Start is off, and fainter than one with nothing to start.
+            {...(locked !== null && {className: 'data-disabled:opacity-30'})}
             onClick={startIt}
           />
         }
       />
-      {listeners}
       <SplitLayout
         banner={<TaskBanner task={task} className="px-56" />}
         label={`W${item.number} ${item.title}`}
-        notice={startError}
+        notice={notice}
         side={
           <WorkItemProperties
             task={task}
@@ -184,19 +229,37 @@ function WorkItemPage({
             })
           }
         />
-        {item.outcome && <Outcome by={AGENT}>{item.outcome}</Outcome>}
-        <TestCases taskId={task.id} number={item.number} />
-        {changes.length > 0 && (
-          <Changes
-            files={changes}
-            live={working ? AGENT : undefined}
-            open={changes.slice(0, 1).map(f => f.path)}
-          />
+        {item.held && (
+          <LoopStop
+            rounds={roundsOf(item)}
+            disabled={locked !== null}
+            note={`Keep going allows 5 more rounds. Stop here leaves W${item.number} in ${column?.name ?? 'its column'} for you${done ? `; drag it to ${done.name} when it’s good` : ''}.`}
+            onKeepGoing={() =>
+              keepGoing.mutateAsync(which).then(
+                () => setNotice(null),
+                (e: unknown) => setNotice(messageOf(e)),
+              )
+            }
+            onStopHere={() =>
+              stopHere.mutateAsync(which).then(
+                () => setNotice(null),
+                (e: unknown) => setNotice(messageOf(e)),
+              )
+            }
+          >
+            {`W${item.number} was sent to ${heldBy} ${roundsOf(item)} times without you stepping in. It’s held in ${column?.name ?? 'its column'}. Keep going?`}
+          </LoopStop>
         )}
-        <Comments
+        {item.outcome && (
+          <Outcome by={finished?.author ?? 'its agent'}>{item.outcome}</Outcome>
+        )}
+        <TestCases taskId={task.id} number={item.number} />
+        {/* Its changes, as the Changes page shows them. */}
+        <ItemChanges task={task} item={item} board={board} />
+        <WorkItemActivity
           task={task}
           item={item}
-          columns={board.columns}
+          agents={board.agents}
           feeds={feeds}
         />
       </SplitLayout>

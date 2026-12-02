@@ -1,132 +1,174 @@
 import {describe, expect, it} from 'vite-plus/test';
-import type {Column, Transition, Workflow} from '@/lib/api';
+import {agent, column, node, wire, workflow} from '../testing/fixtures';
 import {
   renamed,
+  withAgent,
+  withAgentEdit,
   withColumn,
+  withColumnAt,
   withColumnEdit,
+  withNode,
+  withNodeEdit,
+  withoutAgent,
   withoutColumn,
-  withoutTransition,
-  withTransition,
-  withTransitionEdit,
+  withoutNode,
+  withoutWire,
+  withWire,
 } from './cache';
 
-const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
-
-const column = (id: string, position: number): Column => ({
-  id,
-  workflowId: 'wf1',
-  name: id,
-  position,
-  x: position * 280,
-  y: 0,
-  kind: 'manual',
-  category: 'started',
-  color: 'gray',
-  prompt: '',
-  canEdit: false,
-  session: 'item',
-  onEnter: [],
-  onLeave: [],
-  ...stamped,
+const whole = workflow({
+  columns: [column('todo'), column('done', {category: 'done'})],
+  agents: [agent('build'), agent('review', {forkFromAgentId: 'build'})],
+  nodes: [
+    node('a', 'item_moved'),
+    node('b', 'column_is', {columnId: 'todo'}),
+    node('c', 'send'),
+  ],
+  wires: [wire('w1', 'a', 'b'), wire('w2', 'b', 'c', 'true')],
 });
 
-const transition = (id: string, from: string, to: string): Transition => ({
-  id,
-  workflowId: 'wf1',
-  fromColumnId: from,
-  toColumnId: to,
-  name: to,
-  trigger: 'manual',
-  prompt: '',
-  formLabel: 'What to fix',
-  before: [],
-  after: [],
-  ...stamped,
-});
-
-const todo = column('todo', 0);
-const doing = column('doing', 1);
-const review = column('review', 2);
-const start = transition('t1', 'todo', 'doing');
-const finish = transition('t2', 'doing', 'review');
-const back = transition('t3', 'review', 'doing');
-
-const workflow: Workflow = {
-  workflow: {id: 'wf1', name: 'Default', taskId: null, ...stamped},
-  columns: [todo, doing, review],
-  transitions: [start, finish, back],
-};
-
-describe('a cached workflow, changed as the backend changed it', () => {
-  it('takes a new name, trimmed', () => {
-    expect(renamed(workflow, '  Review heavy ').workflow.name).toBe(
+describe('the workflow', () => {
+  it('takes its new name trimmed', () => {
+    expect(renamed(whole, '  Review heavy ').workflow.name).toBe(
       'Review heavy',
     );
   });
+});
 
-  it('takes a new column at the right end, and a new transition', () => {
-    const done = column('done', 3);
-    const approve = transition('t4', 'review', 'done');
+describe('columns', () => {
+  it('puts one at a place, the others closing up, each numbered by its place', () => {
+    const three = workflow({
+      columns: [
+        column('todo', {position: 1}),
+        column('doing', {position: 2}),
+        column('done', {position: 3}),
+      ],
+    });
+    const placed = (id: string, to: number) =>
+      withColumnAt(three, id, to).columns.map(c => [c.id, c.position]);
 
-    expect(withColumn(workflow, done).columns).toEqual([
-      todo,
-      doing,
-      review,
-      done,
+    expect(placed('done', 1)).toEqual([
+      ['done', 1],
+      ['todo', 2],
+      ['doing', 3],
     ]);
-    expect(withTransition(workflow, approve).transitions).toEqual([
-      start,
-      finish,
-      back,
-      approve,
+    expect(placed('todo', 2)).toEqual([
+      ['doing', 1],
+      ['todo', 2],
+      ['done', 3],
+    ]);
+    expect(placed('todo', 9)).toEqual([
+      ['doing', 1],
+      ['done', 2],
+      ['todo', 3],
+    ]);
+    expect(placed('done', 0)).toEqual(placed('done', 1));
+    expect(withColumnAt(three, 'gone', 1)).toBe(three);
+  });
+
+  it('adds one at the right end', () => {
+    expect(withColumn(whole, column('new')).columns.map(c => c.id)).toEqual([
+      'todo',
+      'done',
+      'new',
     ]);
   });
 
-  it('changes only what a column edit gives, its name trimmed', () => {
-    const changed = withColumnEdit(workflow, 'doing', {
-      name: ' Building ',
-      color: 'amber',
-      x: undefined,
+  it('changes only what is given, the name trimmed', () => {
+    const edited = withColumnEdit(whole, 'todo', {
+      name: ' Backlog ',
+      color: undefined,
+      category: 'unstarted',
     });
 
-    expect(changed.columns).toEqual([
-      todo,
-      {...doing, name: 'Building', color: 'amber'},
-      review,
+    expect(edited.columns[0]).toMatchObject({
+      name: 'Backlog',
+      color: 'gray',
+      category: 'unstarted',
+    });
+    expect(edited.columns[1]).toBe(whole.columns[1]);
+  });
+
+  it('removes one', () => {
+    expect(withoutColumn(whole, 'todo').columns.map(c => c.id)).toEqual([
+      'done',
     ]);
-    expect(changed.transitions).toBe(workflow.transitions);
   });
+});
 
-  it('drops a column with the transitions into it and out of it', () => {
-    expect(withoutColumn(workflow, 'review')).toEqual({
-      ...workflow,
-      columns: [todo, doing],
-      transitions: [start],
-    });
-  });
-
-  it('changes only what a transition edit gives: its name trimmed, a blank form label none', () => {
-    const changed = withTransitionEdit(workflow, 't3', {
-      name: ' Send back ',
-      formLabel: '   ',
-      prompt: 'Fix it.',
-    });
-
-    expect(changed.transitions).toEqual([
-      start,
-      finish,
-      {...back, name: 'Send back', formLabel: null, prompt: 'Fix it.'},
+describe('agents', () => {
+  it('adds one at the end, and changes what is given, trimmed', () => {
+    expect(withAgent(whole, agent('new')).agents.map(a => a.id)).toEqual([
+      'build',
+      'review',
+      'new',
     ]);
     expect(
-      withTransitionEdit(workflow, 't1', {formLabel: ' Why '}).transitions[0]
-        ?.formLabel,
-    ).toBe('Why');
+      withAgentEdit(whole, 'build', {
+        name: ' Builder ',
+        instructions: ' Build it. ',
+        mode: null,
+      }).agents[0],
+    ).toMatchObject({
+      name: 'Builder',
+      instructions: 'Build it.',
+      mode: null,
+      effort: null,
+    });
   });
 
-  it('drops a transition', () => {
-    expect(withoutTransition(workflow, 't2').transitions).toEqual([
-      start,
-      back,
+  it('removes one, and those that forked from it start fresh', () => {
+    const left = withoutAgent(whole, 'build');
+
+    expect(left.agents.map(a => [a.id, a.forkFromAgentId])).toEqual([
+      ['review', null],
     ]);
+  });
+});
+
+describe('nodes', () => {
+  it('adds one', () => {
+    expect(withNode(whole, node('d', 'move')).nodes.map(n => n.id)).toEqual([
+      'a',
+      'b',
+      'c',
+      'd',
+    ]);
+  });
+
+  it('moves one, or lays settings over the ones it has', () => {
+    const moved = withNodeEdit(whole, 'b', {x: 24, y: 36});
+    expect(moved.nodes[1]).toMatchObject({
+      x: 24,
+      y: 36,
+      config: {columnId: 'todo', which: 'in'},
+    });
+
+    const set = withNodeEdit(whole, 'b', {config: {which: 'to'}, x: undefined});
+    expect(set.nodes[1]).toMatchObject({
+      x: 0,
+      y: 0,
+      config: {columnId: 'todo', which: 'to'},
+    });
+  });
+
+  it('removes one with the wires into it and out of it', () => {
+    const left = withoutNode(whole, 'b');
+
+    expect(left.nodes.map(n => n.id)).toEqual(['a', 'c']);
+    expect(left.wires).toEqual([]);
+  });
+});
+
+describe('wires', () => {
+  it('adds one, once', () => {
+    const added = withWire(whole, wire('w3', 'a', 'c'));
+
+    expect(added.wires.map(w => w.id)).toEqual(['w1', 'w2', 'w3']);
+    expect(withWire(added, wire('w3', 'a', 'c'))).toBe(added);
+  });
+
+  it('removes one', () => {
+    expect(withoutWire(whole, 'w1').wires.map(w => w.id)).toEqual(['w2']);
   });
 });

@@ -1,6 +1,6 @@
-// One work item through the query cache: its test cases, and what the person
-// changes on its page. Changes go into the board's list of work items (and
-// the plan's) at once; its approval also asks for the task's status again.
+// One work item through the query cache: its test cases, its activity, and
+// what the person changes on its page. Changes go into the board's list of
+// work items (and the plan's) at once.
 import {
   useMutation,
   useQueryClient,
@@ -67,28 +67,16 @@ export function useUpdateWorkItem(task: TaskRef) {
   );
 }
 
-/** Approves it, or takes its approval back: the task's status may follow. */
-export function useApproval(task: TaskRef) {
+/**
+ * Everything logged for the work item, from every session that worked on
+ * it, each with who it's from: a named agent's name, or `tukod` for its
+ * story. The board's stream asks for it again as things happen.
+ */
+export function useWorkItemEvents(taskId: string, number: number) {
   const trpc = useTRPC();
-  const patch = usePatchWorkItem();
-  const refresh = useRefreshTaskStatus();
-  const approve = useMutation(
-    trpc.tasks.workItems.approveWorkItem.mutationOptions({
-      onSuccess: (_, {number}) => {
-        patch(task.id, number, item => ({...item, approvedAt: new Date()}));
-        return refresh(task);
-      },
-    }),
+  return useSuspenseQuery(
+    trpc.tasks.workItems.listEvents.queryOptions({taskId, number}),
   );
-  const unapprove = useMutation(
-    trpc.tasks.workItems.unapproveWorkItem.mutationOptions({
-      onSuccess: (_, {number}) => {
-        patch(task.id, number, item => ({...item, approvedAt: null}));
-        return refresh(task);
-      },
-    }),
-  );
-  return {approve, unapprove};
 }
 
 /** Removes it from the task: from the board and the plan at once. */
@@ -114,20 +102,21 @@ export function useRemoveWorkItem(task: TaskRef) {
 }
 
 /**
- * A comment to the agent working on it now, stopping the turn it is on. A
- * session made for it joins the work item's, so its stream is heard.
+ * A comment on it: it goes in its story, and the workflow's On comment
+ * added chains get it. Its activity is asked for again, to show it.
  */
 export function useCommentOnWorkItem(task: TaskRef) {
   const trpc = useTRPC();
-  const patch = usePatchWorkItem();
+  const queryClient = useQueryClient();
   return useMutation(
     trpc.tasks.board.commentOnWorkItem.mutationOptions({
-      onSuccess: (session, {number}) =>
-        patch(task.id, number, item =>
-          item.sessions.some(s => s.id === session.id)
-            ? item
-            : {...item, sessions: [...item.sessions, session]},
-        ),
+      onSuccess: (_, {number}) =>
+        queryClient.invalidateQueries({
+          queryKey: trpc.tasks.workItems.listEvents.queryKey({
+            taskId: task.id,
+            number,
+          }),
+        }),
     }),
   );
 }

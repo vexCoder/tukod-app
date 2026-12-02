@@ -1,3 +1,4 @@
+import {useQuery} from '@tanstack/react-query';
 import {Link, useParams, useRouterState} from '@tanstack/react-router';
 import {
   ContextMenu,
@@ -8,23 +9,24 @@ import {
   SidebarTask,
 } from '@tukod/ui';
 import {
+  Folder,
+  GitCompare,
   List,
   ListChecks,
   ListOrdered,
-  MessageSquare,
   NotebookText,
   Plus,
   SquareKanban,
   Tag,
-  Folder,
 } from 'lucide-react';
 import {useProject} from '@/api/projects';
-import {useChats} from '@/api/sessions';
 import {useTasks} from '@/api/tasks';
 import {useTaskActions} from '@/features/tasks/hooks/use-task-actions';
 import type {Task} from '@/lib/api';
+import {useTRPC} from '@/lib/trpc';
 import {useDialogs} from '@/stores/dialogs';
 import {isActive} from '@/utils/task-status';
+import {changedFiles} from './changed-files';
 
 const PAGES = [
   {page: 'overview', label: 'Overview', icon: NotebookText},
@@ -33,11 +35,13 @@ const PAGES = [
   {page: 'folders', label: 'Folders', icon: Folder},
 ] as const;
 
-/** The open project's pages: its chats and tasks, its details, and its active tasks' pages. */
+/**
+ * The open project's pages: its tasks, its details, and its active tasks'
+ * pages. Its chats are in the chat's switcher.
+ */
 export function ProjectSidebar({projectId}: {projectId: string}) {
   const {data: project} = useProject(projectId);
   const {data: tasks} = useTasks(projectId);
-  const {data: chats} = useChats(projectId);
   const openNewTask = useDialogs(s => s.openNewTask);
   const routeId = useRouterState({select: s => s.matches.at(-1)?.routeId});
   const {taskId: openTaskId} = useParams({strict: false});
@@ -62,13 +66,6 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
         />
       }
     >
-      <SidebarItem
-        icon={MessageSquare}
-        label="Chats"
-        count={chats.length}
-        open={at('/projects/$projectId/chats')}
-        render={<Link to="/projects/$projectId/chats" params={{projectId}} />}
-      />
       <SidebarItem
         icon={ListChecks}
         label="Tasks"
@@ -97,13 +94,18 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
             const board =
               at('/projects/$projectId/tasks/$taskId/board', taskId) ||
               at('/projects/$projectId/tasks/$taskId/items/$number', taskId);
+            const changes = at(
+              '/projects/$projectId/tasks/$taskId/changes',
+              taskId,
+            );
             return (
               <TaskEntry
                 key={taskId}
                 task={task}
                 plan={plan}
                 board={board}
-                defaultOpen={plan || board || active.length === 1}
+                changes={changes}
+                defaultOpen={plan || board || changes || active.length === 1}
               />
             );
           })}
@@ -113,11 +115,15 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
   );
 }
 
-/** A task in the sidebar, opening to its Plan and Board; right-click for its menu. */
+/**
+ * A task in the sidebar, opening to its Plan, Board and Changes, with how
+ * many files the whole task changed; right-click for its menu.
+ */
 function TaskEntry({
   task,
   plan,
   board,
+  changes,
   defaultOpen,
 }: {
   task: Task;
@@ -125,9 +131,16 @@ function TaskEntry({
   plan: boolean;
   /** Its board, or one of its work items, is the page shown. */
   board: boolean;
+  /** Its Changes is the page shown. */
+  changes: boolean;
   defaultOpen: boolean;
 }) {
+  const trpc = useTRPC();
   const actions = useTaskActions(task);
+  const {data: diff} = useQuery(
+    trpc.tasks.taskDiff.queryOptions({id: task.id}),
+  );
+  const files = diff ? changedFiles(diff.patch) : 0;
   const params = {projectId: task.projectId, taskId: task.id};
   return (
     <>
@@ -158,6 +171,20 @@ function TaskEntry({
             render={
               <Link
                 to="/projects/$projectId/tasks/$taskId/board"
+                params={params}
+              />
+            }
+          />
+          <SidebarItem
+            nested
+            icon={GitCompare}
+            label="Changes"
+            // Nothing changed, no count.
+            {...(files > 0 && {count: files})}
+            open={changes}
+            render={
+              <Link
+                to="/projects/$projectId/tasks/$taskId/changes"
                 params={params}
               />
             }

@@ -1,4 +1,3 @@
-import {join} from 'node:path';
 import type {
   ColumnRecord,
   ProjectRecord,
@@ -10,6 +9,7 @@ import type {
   WorkItemRepository,
 } from '@tukod/infra-db';
 import type {Git} from '@tukod/infra-git';
+import type {GraphRunner} from '../boards/graph-runner';
 import type {Locks} from '../boards/locks';
 import {ProjectNotFoundError} from '../projects/project.errors';
 import type {SessionService} from '../sessions/session.service';
@@ -17,9 +17,9 @@ import type {WorkflowService} from '../workflows/workflow.service';
 import {
   BlankTaskTitleError,
   NoBaseBranchError,
-  NoWorktreeError,
   TaskNotFoundError,
 } from './task.errors';
+import type {Leftovers, WorktreeService} from './worktree.service';
 
 export interface TaskServiceDeps {
   projectRepository: ProjectRepository;
@@ -27,10 +27,17 @@ export interface TaskServiceDeps {
   workItemRepository: WorkItemRepository;
   workflowService: WorkflowService;
   sessionService: SessionService;
+  worktreeService: WorktreeService;
+  graphRunner: GraphRunner;
   git: Git;
   locks: Locks;
-  /** Where tasks' worktrees go: one folder per project key inside it. */
-  worktreeRoot: string;
+}
+
+/** How approving a task went. */
+export interface ApproveResult {
+  approved: boolean;
+  /** What would be lost: when there is some, it waits for the person to say so. */
+  leftovers: Leftovers;
 }
 
 /**
@@ -89,10 +96,11 @@ export type TaskEdit = Partial<TaskInput>;
 
 /**
  * A project's tasks: each one a dev plan, with its work items on its own
- * board. Each task has its own worktree, made with it: a copy of the
- * project's repo at the tip of the branch it starts from, on no branch, where its work
- * items' agents work. Branches, commits and merges are the agents' business;
- * the worktree goes once the task is merged, and its branches stay.
+ * board. Each task has a combined folder, made with it: a copy of the
+ * project's repo at the tip of the branch it starts from, on no branch,
+ * where its work items' changes come together and everything runs. Its
+ * folders go when the person approves it, or removes it; its branches stay.
+ * Branches, commits and merges are the agents' business.
  */
 export class TaskService {
   private readonly projectRepository: ProjectRepository;
@@ -100,9 +108,12 @@ export class TaskService {
   private readonly workItemRepository: WorkItemRepository;
   private readonly workflowService: WorkflowService;
   private readonly sessionService: SessionService;
+  private readonly worktreeService: WorktreeService;
+  private readonly graphRunner: GraphRunner;
   private readonly git: Git;
   private readonly locks: Locks;
-  private readonly worktreeRoot: string;
+  /** Tasks just told what approving them would lose, by id. */
+  private readonly toldLeftovers = new Set<string>();
 
   constructor({
     projectRepository,
@@ -110,25 +121,26 @@ export class TaskService {
     workItemRepository,
     workflowService,
     sessionService,
+    worktreeService,
+    graphRunner,
     git,
     locks,
-    worktreeRoot,
   }: TaskServiceDeps) {
     this.projectRepository = projectRepository;
     this.taskRepository = taskRepository;
     this.workItemRepository = workItemRepository;
     this.workflowService = workflowService;
     this.sessionService = sessionService;
+    this.worktreeService = worktreeService;
+    this.graphRunner = graphRunner;
     this.git = git;
     this.locks = locks;
-    this.worktreeRoot = worktreeRoot;
   }
 
   /**
-   * Makes the task, its worktree at `<worktreeRoot>/<project key>/<task key>`
-   * from the branch it is given (the project's usual one without), and its
-   * board from the workflow it picks. If the worktree can't be made, neither
-   * is the task.
+   * Makes the task, its combined folder from the branch it is given (the
+   * project's usual one without), and its board from the workflow it picks.
+   * If the folder can't be made, neither is the task.
    */
   async createTask(projectId: string, input: NewTaskInput): Promise<TaskState> {
     const title = taskTitle(input.title);
@@ -147,11 +159,16 @@ export class TaskService {
       goal: input.goal?.trim() ?? '',
       scope: input.scope?.trim() ?? '',
       type: input.type,
+      fromBranch: from,
     });
     const key = keyOf(project.key, task);
-    const worktreePath = join(this.worktreeRoot, project.key, key);
+    let worktreePath: string;
     try {
-      await this.git.addWorktree(project.path, worktreePath, from);
+      worktreePath = await this.worktreeService.makeCombined(
+        project,
+        task,
+        from,
+      );
     } catch (error) {
       await this.taskRepository.deleteTask(task.id);
       throw error;
@@ -230,48 +247,77 @@ export class TaskService {
   }
 
   /**
-   * Stops its agents' turns, removes its worktree, changes and all, and
-   * deletes it with its board, questions, milestones, goals and work items.
-   * Its branches stay. If the worktree can't be removed, the task stays.
+   * Stops its agents' turns, removes its folders, changes and all, with the
+   * snapshots its diffs came from, and deletes it with its board, questions,
+   * milestones, goals and work items. Its branches stay. If the folders
+   * can't be removed, the task stays.
    */
   async removeTask(id: string): Promise<void> {
     await this.locks.run(worktreeLock(id), async () => {
       const task = await this.taskRepository.getTask(id);
       if (task === null) throw new TaskNotFoundError(id);
       await this.stopAgents(id);
-      if (task.worktreePath !== null) {
-        const project = await this.project(task.projectId);
-        await this.git.removeWorktree(project.path, task.worktreePath);
-      }
+      await this.worktreeService.removeAll(id, {forget: true});
       await this.taskRepository.deleteTask(id);
     });
   }
 
   /**
-   * The task is merged: removes its worktree now, changes and all. Its
-   * branches stay, with their commits. Resolves with where the worktree was.
+   * The person approves the task. The workflow's End chains run, and once
+   * its agents are done, what would be lost is looked for: changes in the
+   * combined folder the project's folder doesn't have, commits no branch
+   * has, and changes in work items' folders never sent. If there is any, it
+   * isn't approved yet, and says what; approving again with `anyway`
+   * approves it all the same, without running End a second time. With
+   * `anyway` at once, End runs and nothing is looked for. Approved, its
+   * agents stop and its folders go; its snapshots stay, so its diffs still
+   * show.
    */
-  async removeWorktree(id: string): Promise<string> {
-    return this.locks.run(worktreeLock(id), async () => {
-      const task = await this.taskRepository.getTask(id);
-      if (task === null) throw new TaskNotFoundError(id);
-      const project = await this.project(task.projectId);
-      if (task.worktreePath === null) {
-        throw new NoWorktreeError(keyOf(project.key, task));
+  async approveTask(
+    id: string,
+    {anyway = false}: {anyway?: boolean} = {},
+  ): Promise<ApproveResult> {
+    const task = await this.taskRepository.getTask(id);
+    if (task === null) throw new TaskNotFoundError(id);
+    const none = {uncommitted: [], commitsOnNoBranch: 0, unsent: []};
+    if (task.approvedAt !== null) return {approved: true, leftovers: none};
+    // "Anyway" right after being told what would be lost is the same
+    // approval going on: End has run for it already.
+    const goingOn = anyway && this.toldLeftovers.has(id);
+    this.toldLeftovers.delete(id);
+    if (!goingOn) {
+      await this.graphRunner.fire(id, 'end', {item: null});
+      await this.idle(id);
+    }
+    if (!anyway) {
+      const leftovers = await this.worktreeService.leftovers(id);
+      const any =
+        leftovers.uncommitted.length > 0 ||
+        leftovers.commitsOnNoBranch > 0 ||
+        leftovers.unsent.length > 0;
+      if (any) {
+        this.toldLeftovers.add(id);
+        return {approved: false, leftovers};
       }
-      await this.git.removeWorktree(project.path, task.worktreePath);
-      await this.taskRepository.updateTask(id, {worktreePath: null});
-      return task.worktreePath;
+    }
+    await this.locks.run(worktreeLock(id), async () => {
+      await this.stopAgents(id);
+      await this.worktreeService.removeAll(id, {forget: false});
+      await this.taskRepository.updateTask(id, {approvedAt: new Date()});
     });
+    return {approved: true, leftovers: none};
   }
 
-  /** Stops the turns of the agents working on the task's work items. */
+  /** Waits until none of the task's agents is on a turn. */
+  private async idle(taskId: string): Promise<void> {
+    const sessions = await this.sessionService.listTaskSessions(taskId);
+    await Promise.all(sessions.map(s => this.sessionService.afterTurn(s.id)));
+  }
+
+  /** Stops the turns of the task's agents. */
   private async stopAgents(taskId: string): Promise<void> {
-    const items = await this.workItemRepository.listWorkItemsByTask(taskId);
-    for (const item of items) {
-      const sessions = await this.sessionService.listWorkItemSessions(item.id);
-      await Promise.all(sessions.map(s => this.sessionService.stop(s.id)));
-    }
+    const sessions = await this.sessionService.listTaskSessions(taskId);
+    await Promise.all(sessions.map(s => this.sessionService.stop(s.id)));
   }
 
   private async project(id: string): Promise<ProjectRecord> {
@@ -317,10 +363,10 @@ function taskTitle(title: string): string {
 }
 
 /**
- * Cancelled if it was dropped. Otherwise: approved once every work item is,
- * done once every one is in a done column, in progress once any is in a
- * started or done column, and planning before that. A task with no work
- * items is planning, and so is a work item in no column.
+ * Cancelled if it was dropped, approved once the person approved it.
+ * Otherwise: done once every work item is in a done column, in progress
+ * once any is in a started or done column, and planning before that. A task
+ * with no work items is planning, and so is a work item in no column.
  */
 function statusOf(
   task: TaskRecord,
@@ -328,8 +374,8 @@ function statusOf(
   columns: ColumnRecord[],
 ): TaskStatus {
   if (task.cancelledAt !== null) return 'cancelled';
+  if (task.approvedAt !== null) return 'approved';
   if (items.length === 0) return 'planning';
-  if (items.every(item => item.approvedAt !== null)) return 'approved';
   const category = new Map(columns.map(c => [c.id, c.category]));
   const categoryOf = (item: WorkItemRecord) =>
     item.columnId === null ? 'unstarted' : category.get(item.columnId);

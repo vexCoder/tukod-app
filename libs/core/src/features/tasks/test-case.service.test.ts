@@ -15,13 +15,16 @@ import {WorkItemNotFoundError} from './work-item.errors';
 
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
 
-const session = (id: string, columnId: string | null): SessionState => ({
+/** One of W1's sessions: a named agent's, or with `null`, its story. */
+const session = (id: string, agentId: string | null): SessionState => ({
   id,
   projectId: 'p1',
+  taskId: 't1',
   workItemId: 'w1',
-  columnId,
+  agentId,
   agent: 'fake',
   agentSessionId: null,
+  clearedAt: null,
   status: 'idle',
   queued: [],
   ...stamped,
@@ -97,19 +100,19 @@ function setup(sessions: SessionState[] = []) {
       .mockImplementation(workItemId =>
         Promise.resolve(made.filter(s => s.workItemId === workItemId)),
       ),
-    createWorkItemSession: vi
-      .fn<SessionService['createWorkItemSession']>()
-      .mockImplementation((_, workItemId, columnId = null) => {
+    createTaskSession: vi
+      .fn<SessionService['createTaskSession']>()
+      .mockImplementation(input => {
         const created = {
-          ...session(`s${made.length + 1}`, columnId),
-          workItemId,
+          ...session(`s${made.length + 1}`, input.agentId),
+          ...input,
         };
         made.push(created);
         return Promise.resolve(created);
       }),
     log: vi
       .fn<SessionService['log']>()
-      .mockImplementation((sessionId, type, data) =>
+      .mockImplementation((sessionId, type, data, workItemId) =>
         Promise.resolve({
           id: 'e1',
           sessionId,
@@ -117,6 +120,7 @@ function setup(sessions: SessionState[] = []) {
           createdAt: new Date(0),
           type,
           data,
+          workItemId: workItemId ?? null,
         }),
       ),
   };
@@ -226,9 +230,9 @@ describe('TestCaseService', () => {
     ]);
   });
 
-  it("logs a result in the work item's own session, not a column's", async () => {
+  it("logs a result in the work item's story, not a named agent's session", async () => {
     const {service, sessionService, testCaseRepository} = setup([
-      session('review', 'c-review'),
+      session('review', 'reviewer'),
       session('own', null),
     ]);
 
@@ -245,16 +249,16 @@ describe('TestCaseService', () => {
     expect(sessionService.log.mock.invocationCallOrder[0] ?? 0).toBeGreaterThan(
       testCaseRepository.updateTestCase.mock.invocationCallOrder[0] ?? 0,
     );
-    expect(sessionService.createWorkItemSession).not.toHaveBeenCalled();
+    expect(sessionService.createTaskSession).not.toHaveBeenCalled();
   });
 
-  it('makes the work item its own session to log a result in when it has none', async () => {
-    const {service, sessionService} = setup([session('review', 'c-review')]);
+  it('makes the work item its story, in its task, to log a result in when it has none', async () => {
+    const {service, sessionService} = setup([session('review', 'reviewer')]);
 
     await service.setTestResult('t1', 1, 1, {status: 'passed'});
 
-    expect(sessionService.createWorkItemSession.mock.calls).toEqual([
-      ['p1', 'w1'],
+    expect(sessionService.createTaskSession.mock.calls).toEqual([
+      [{projectId: 'p1', taskId: 't1', agentId: null, workItemId: 'w1'}],
     ]);
     expect(sessionService.log.mock.calls).toEqual([
       ['s2', 'test_marked', {number: 1, status: 'passed', note: null}],

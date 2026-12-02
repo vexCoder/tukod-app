@@ -72,13 +72,22 @@ async function designedPlan(backend: FakeBackend): Promise<Plan> {
   });
 
   const board = await tasks.board.getBoard({taskId});
+  // The design's board has a Review column too, between In progress and Done.
+  const review = await backend.api.workflows.columns.addColumn({
+    workflowId: board!.workflow.id,
+    name: 'Review',
+    category: 'started',
+    color: 'indigo',
+  });
+  backend.columns.find(c => c.id === review.id)!.position = 2.5;
   const column = (name: string) =>
-    board!.columns.find(c => c.name === name)!.id;
+    backend.columns.find(
+      c => c.workflowId === board!.workflow.id && c.name === name,
+    )!.id;
   backend.changeWorkItem(taskId, 1, {columnId: column('Review')});
   backend.changeWorkItem(taskId, 2, {columnId: column('In progress')});
   backend.changeWorkItem(taskId, 3, {columnId: column('In progress')});
   backend.changeWorkItem(taskId, 7, {columnId: column('Done')});
-  await tasks.workItems.approveWorkItem({taskId, number: 7});
   backend.setStatus(backend.addWorkItemSession(taskId, 1).id, 'working');
   backend.setStatus(backend.addWorkItemSession(taskId, 2).id, 'waiting');
   const w3 = backend.addWorkItemSession(taskId, 3);
@@ -115,7 +124,7 @@ async function designedPlan(backend: FakeBackend): Promise<Plan> {
     number: 3,
     answer: {options: [0], text: 'It already handles PKCE.'},
   });
-  // Q1 and Q2 were asked by W3's agent, Q3 by the project chat's.
+  // Q1 and Q2 were asked by W3's agent, Q3 by the chat's.
   const asked = (number: number) =>
     backend.questions.find(q => q.taskId === taskId && q.number === number)!;
   for (const number of [1, 2]) {
@@ -231,7 +240,7 @@ describe('reading a plan', () => {
     await expect
       .element(q3.getByText('“It already handles PKCE.”'))
       .toBeVisible();
-    await expect.element(q3.getByText('project chat')).toBeVisible();
+    await expect.element(q3.getByText(/^chat\b/)).toBeVisible();
   });
 
   it('lists the goals, each with what it means under it', async () => {
@@ -257,14 +266,14 @@ describe('reading a plan', () => {
       .toBeVisible();
   });
 
-  it('lists the milestones with their work items, how many are approved, and the work items in none', async () => {
+  it('lists the milestones with their work items, how many are done, and the work items in none', async () => {
     const {projectId, taskId} = await openPlan(designedPlan);
 
     await expect
       .element(section('Milestones').getByText('2 · 7 work items'))
       .toBeVisible();
     const m1 = section('M1 Sign-in works');
-    await expect.element(m1.getByText('0 of 4 approved')).toBeVisible();
+    await expect.element(m1.getByText('0 of 4 done')).toBeVisible();
     await expect
       .element(
         m1.getByText('The OAuth client, its callback and the users table'),
@@ -272,7 +281,7 @@ describe('reading a plan', () => {
       .toBeVisible();
     await expect
       .element(
-        section('M2 Sessions survive a restart').getByText('0 of 2 approved'),
+        section('M2 Sessions survive a restart').getByText('0 of 2 done'),
       )
       .toBeVisible();
 
@@ -285,18 +294,18 @@ describe('reading a plan', () => {
       'W3Google OAuth clientworkingIn progress',
     );
     expect(rowText('Callback route and state check')()).toBe(
-      'W4Callback route and state checkTodo',
+      'W4Callback route and state checkTo do',
     );
     expect(rowText('Add sign-out to the menu')()).toBe(
-      'W5Add sign-out to the menuTodo',
+      'W5Add sign-out to the menuTo do',
     );
     const none = section('No milestone');
     await expect
       .element(none.getByRole('link', {name: 'Spike: pick an OAuth library'}))
       .toBeVisible();
-    await expect
-      .element(none.getByRole('img', {name: 'Approved'}))
-      .toBeVisible();
+    expect(rowText('Spike: pick an OAuth library')()).toBe(
+      'W7Spike: pick an OAuth libraryDone',
+    );
     await expect
       .element(page.getByRole('link', {name: 'Auth settings screen'}))
       .toHaveAttribute(
@@ -322,7 +331,7 @@ describe('reading a plan', () => {
     backend.setStatus(w4.id, 'working');
     await expect
       .poll(rowText('Callback route and state check'))
-      .toBe('W4Callback route and state checkworkingTodo');
+      .toBe('W4Callback route and state checkworkingTo do');
 
     const board = await backend.api.tasks.board.getBoard({taskId});
     const inProgress = board!.columns.find(c => c.name === 'In progress')!;
@@ -338,7 +347,7 @@ describe('reading a plan', () => {
     backend.setStatus(w4.id, 'working');
     await expect
       .poll(rowText('Callback route and state check'))
-      .toBe('W4Callback route and state checkworkingTodo');
+      .toBe('W4Callback route and state checkworkingTo do');
 
     await backend.api.tasks.questions.askQuestion({
       taskId,
@@ -799,7 +808,7 @@ describe('milestones', () => {
       },
     ]);
     const m3 = section('M3 Sign-out everywhere');
-    await expect.element(m3.getByText('0 of 0 approved')).toBeVisible();
+    await expect.element(m3.getByText('0 of 0 done')).toBeVisible();
     await expect.element(m3.getByText('Every device, at once')).toBeVisible();
     await expect
       .element(milestones.getByText('3 · 7 work items'))
@@ -823,7 +832,7 @@ describe('milestones', () => {
     await form.getByRole('button', {name: 'Save'}).click();
 
     const m2 = section('M2 Tokens are kept');
-    await expect.element(m2.getByText('0 of 2 approved')).toBeVisible();
+    await expect.element(m2.getByText('0 of 2 done')).toBeVisible();
     await expect
       .element(m2.getByRole('link', {name: 'Store refresh tokens'}))
       .toBeVisible();
@@ -870,7 +879,7 @@ describe('work items', () => {
 
     await m2.getByRole('button', {name: 'Add work item'}).click();
     const form = page.getByRole('form', {name: 'Add W8'});
-    await expect.element(form.getByText('It starts in Todo')).toBeVisible();
+    await expect.element(form.getByText('It starts in To do')).toBeVisible();
     await expect
       .element(form.getByRole('combobox', {name: 'Milestone'}))
       .toHaveTextContent('M2 Sessions survive a restart');
@@ -895,9 +904,9 @@ describe('work items', () => {
       .element(m2.getByRole('link', {name: 'Sign-out clears the keychain'}))
       .toBeVisible();
     expect(rowText('Sign-out clears the keychain')()).toBe(
-      'W8Sign-out clears the keychainTodo',
+      'W8Sign-out clears the keychainTo do',
     );
-    await expect.element(m2.getByText('0 of 3 approved')).toBeVisible();
+    await expect.element(m2.getByText('0 of 3 done')).toBeVisible();
     await expect
       .element(section('Milestones').getByText('2 · 8 work items'))
       .toBeVisible();
@@ -941,11 +950,11 @@ describe('work items', () => {
       )
       .toBeVisible();
     await expect
-      .element(section('M1 Sign-in works').getByText('0 of 5 approved'))
+      .element(section('M1 Sign-in works').getByText('0 of 5 done'))
       .toBeVisible();
     await expect
       .element(
-        section('M2 Sessions survive a restart').getByText('0 of 1 approved'),
+        section('M2 Sessions survive a restart').getByText('0 of 1 done'),
       )
       .toBeVisible();
   });
@@ -977,7 +986,7 @@ describe('work items', () => {
     ]);
     await expect
       .element(
-        section('M2 Sessions survive a restart').getByText('0 of 1 approved'),
+        section('M2 Sessions survive a restart').getByText('0 of 1 done'),
       )
       .toBeVisible();
     await expect
@@ -986,30 +995,19 @@ describe('work items', () => {
   });
 });
 
-describe('approving work items', () => {
-  it('approves one and takes an approval back, counting them under the milestone', async () => {
-    const {backend, taskId} = await openPlan(designedPlan);
-    const m1 = section('M1 Sign-in works');
-
-    await page.getByRole('button', {name: 'Approve W4'}).click();
-
-    await expect.element(m1.getByText('1 of 4 approved')).toBeVisible();
-    await expect.element(m1.getByRole('img', {name: 'Approved'})).toBeVisible();
-    expect(callsTo(backend, 'tasks.workItems.approveWorkItem')).toEqual([
-      {taskId, number: 4},
-    ]);
-
-    await page.getByRole('button', {name: 'Unapprove W7'}).click();
+describe('approving the task', () => {
+  it('approves no work item on its own: only the task is approved', async () => {
+    await openPlan(designedPlan);
 
     await expect
-      .element(section('No milestone').getByRole('img', {name: 'Approved'}))
-      .not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.workItems.unapproveWorkItem')).toEqual([
-      {taskId, number: 7},
-    ]);
+      .element(page.getByRole('link', {name: 'Callback route and state check'}))
+      .toBeVisible();
+    expect(
+      page.getByRole('button', {name: /^(Approve|Unapprove) W/}).elements(),
+    ).toEqual([]);
   });
 
-  it('asks where the task is once its work items are all approved', async () => {
+  it('approves the task from its menu, and asks where it is: no longer active, and Approved', async () => {
     const {backend} = await openPlan(async b => {
       const at = await smallPlan(b);
       await b.api.tasks.milestones.addMilestone({
@@ -1029,18 +1027,25 @@ describe('approving work items', () => {
       .element(sidebar.getByText('Sign out everywhere'))
       .toBeVisible();
 
-    await page.getByRole('button', {name: 'Approve W1'}).click();
+    await page
+      .getByRole('main')
+      .getByRole('button', {name: /'s actions$/})
+      .click();
+    await page.getByRole('menuitem', {name: 'Approve…'}).click();
 
-    // Approved now, so no longer active.
+    // Approved now, so no longer active, and its plan says so.
     await expect
       .element(sidebar.getByText('Sign out everywhere'))
       .not.toBeInTheDocument();
-    expect(backend.calls.map(c => c.path)).toContain('tasks.getTask');
+    await expect
+      .element(page.getByRole('region', {name: 'Approved'}))
+      .toBeVisible();
+    expect(backend.calls.map(c => c.path)).toContain('tasks.approveTask');
   });
 });
 
 describe('starting the work', () => {
-  it('starts the work items still in Todo from the window bar', async () => {
+  it('starts the work items still in To do from the window bar', async () => {
     const {backend, taskId} = await openPlan(designedPlan);
 
     await page.getByRole('button', {name: 'Start'}).click();
@@ -1053,7 +1058,7 @@ describe('starting the work', () => {
       .toBe('W6Store refresh tokensIn progress');
   });
 
-  it('can’t start when nothing is left in Todo', async () => {
+  it('can’t start when nothing is left in To do', async () => {
     await openPlan(async b => {
       const at = await smallPlan(b);
       const board = await b.api.tasks.board.getBoard({taskId: at.taskId});

@@ -1,4 +1,6 @@
 import {
+  AddRow,
+  Button,
   DecryptedText,
   EmptyState,
   Icon,
@@ -10,7 +12,6 @@ import {
   SlideIn,
   SlideList,
   Tag,
-  WindowCell,
 } from '@tukod/ui';
 import {List, Pencil, Plus, X} from 'lucide-react';
 import {useState} from 'react';
@@ -18,25 +19,32 @@ import {ScreenBar} from '@/components/layout/bar-slots';
 import {type Fact, messageOf} from '@/lib/api';
 import {useFacts, useRemoveFact} from '../../api/facts';
 import {useTags} from '../../api/tags';
-import {groupFacts, type Section} from '../../utils/facts/sections';
+import {listedGroups, type Section} from '../../utils/facts/sections';
 import {CrossFade} from '../CrossFade';
 import {FactEditor} from './FactEditor';
 
-/** The project's facts, by section, each opening in place to edit. */
+/** What `adding` is while the first fact is being added. */
+const FIRST = 'first';
+
+/**
+ * The project's facts, by section, each opening in place to edit. The
+ * stack, the rules and the commands end with a row to add one there.
+ */
 export function FactsScreen({projectId}: {projectId: string}) {
   const {data: facts} = useFacts(projectId);
   const {data: tags} = useTags(projectId);
   const remove = useRemoveFact(projectId);
   /** The fact open in its editor, by id. */
   const [editing, setEditing] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  /** The section a fact is being added to, by id. */
+  const [adding, setAdding] = useState<string | null>(null);
   /** The fact last saved in an editor, by key: its value fades in as its row shows. */
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const tagName = (id: string) => tags.find(tag => tag.id === id)?.name;
 
   function edit(fact: Fact): void {
-    setAdding(false);
+    setAdding(null);
     setEditing(fact.id);
   }
 
@@ -51,22 +59,10 @@ export function FactsScreen({projectId}: {projectId: string}) {
 
   return (
     <>
-      <ScreenBar
-        cells={
-          <WindowCell
-            icon={Plus}
-            label="Add fact"
-            tone="accent"
-            onClick={() => {
-              setEditing(null);
-              setAdding(true);
-            }}
-          />
-        }
-      >
+      <ScreenBar>
         <PageTitle title="Facts" count={facts.length}>
           <span className="text-small text-faint">
-            · you and the project chat keep these
+            · you and the chat keep these
           </span>
         </PageTitle>
       </ScreenBar>
@@ -74,60 +70,90 @@ export function FactsScreen({projectId}: {projectId: string}) {
         notice={error}
         empty={
           facts.length === 0 &&
-          !adding && (
+          adding === null && (
             <EmptyState
               icon={List}
               title="No facts yet"
               ask="Look over the repo and write down what you find."
+              action={
+                <Button
+                  kind="primary"
+                  icon={Plus}
+                  onClick={() => setAdding(FIRST)}
+                >
+                  Add fact
+                </Button>
+              }
             >
-              Ask the project chat to look over the repo.
+              Ask the chat to look over the repo.
             </EmptyState>
           )
         }
       >
-        {adding && (
+        {/* The first fact, by hand: the key typed says its section. */}
+        {facts.length === 0 && adding === FIRST && (
           <FactEditor
             projectId={projectId}
             facts={facts}
             tags={tags}
-            onDone={() => setAdding(false)}
+            onDone={() => setAdding(null)}
           />
         )}
-        {groupFacts(facts).map(({section, facts: inSection}) => (
-          <ListGroup
-            key={section.id}
-            icon={<Icon icon={section.icon} className="text-muted" />}
-            title={section.title}
-            count={inSection.length}
-          >
-            <SlideList>
-              {inSection.map(fact => (
-                <SlideIn key={fact.id}>
-                  {editing === fact.id ? (
-                    <FactEditor
-                      projectId={projectId}
-                      fact={fact}
-                      facts={facts}
-                      tags={tags}
-                      indent
-                      onSaved={kept => setSaved(kept.key)}
-                      onDone={() => setEditing(null)}
-                    />
-                  ) : (
-                    <FactRow
-                      fact={fact}
-                      section={section}
-                      appear={saved === fact.key}
-                      tags={fact.tagIds.flatMap(id => tagName(id) ?? [])}
-                      onEdit={() => edit(fact)}
-                      onRemove={() => removeFact(fact)}
-                    />
-                  )}
-                </SlideIn>
-              ))}
-            </SlideList>
-          </ListGroup>
-        ))}
+        {facts.length > 0 &&
+          listedGroups(facts).map(({section, facts: inSection, add}) => (
+            <ListGroup
+              key={section.id}
+              icon={<Icon icon={section.icon} className="text-muted" />}
+              title={section.title}
+              count={inSection.length}
+            >
+              <SlideList>
+                {inSection.map(fact => (
+                  <SlideIn key={fact.id}>
+                    {editing === fact.id ? (
+                      <FactEditor
+                        projectId={projectId}
+                        fact={fact}
+                        facts={facts}
+                        tags={tags}
+                        indent
+                        onSaved={kept => setSaved(kept.key)}
+                        onDone={() => setEditing(null)}
+                      />
+                    ) : (
+                      <FactRow
+                        fact={fact}
+                        section={section}
+                        appear={saved === fact.key}
+                        tags={fact.tagIds.flatMap(id => tagName(id) ?? [])}
+                        onEdit={() => edit(fact)}
+                        onRemove={() => removeFact(fact)}
+                      />
+                    )}
+                  </SlideIn>
+                ))}
+              </SlideList>
+              {add !== undefined &&
+                (adding === section.id ? (
+                  <FactEditor
+                    projectId={projectId}
+                    section={section.id}
+                    facts={facts}
+                    tags={tags}
+                    indent
+                    onDone={() => setAdding(null)}
+                  />
+                ) : (
+                  <AddRow
+                    label={add}
+                    onAdd={() => {
+                      setEditing(null);
+                      setAdding(section.id);
+                    }}
+                  />
+                ))}
+            </ListGroup>
+          ))}
       </ListLayout>
     </>
   );

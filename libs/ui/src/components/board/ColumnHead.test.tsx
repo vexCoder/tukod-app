@@ -28,4 +28,13 @@ describe('ColumnHead', () => {
       )
       .toBeVisible();
   });
+
+  it('says only its name and count, with no icon, when nobody is known to work it', async () => {
+    await render(<ColumnHead name="Done" color="green" count={3} />);
+
+    const head = page.getByRole('heading', {name: 'Done, 3'});
+    await expect.element(head).toBeVisible();
+    expect(head.element().getAttribute('aria-label')).toBe('Done, 3');
+    expect(head.element().querySelector('svg')).toBeNull();
+  });
 });

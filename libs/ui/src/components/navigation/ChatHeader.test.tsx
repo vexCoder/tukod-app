@@ -1,44 +1,209 @@
 import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
-import {page} from 'vite-plus/test/browser';
+import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {Trash2} from 'lucide-react';
-import {type ChatChoice, ChatHeader} from './ChatHeader';
+import {box} from '../../test-layout';
+import {rgb, styleOf} from '../../test-utils';
+import {type ChatChoice, ChatHeader, type ChatHeaderProps} from './ChatHeader';
+
+const PRIMARY = '#e6e6e8';
+const SECONDARY = '#c6c7cc';
+const MUTED = '#8a8b91';
+const FAINT = '#5a5b61';
+
+// Newest activity first, as the dock lists them.
+const CHATS: ChatChoice[] = [
+  {id: 'c3', title: 'Plan the deploy', status: 'working', when: 'now'},
+  {id: 'c4', title: 'New chat', untitled: true, status: 'idle', when: '2m'},
+  {id: 'c2', title: 'Review notes', status: 'waiting', when: '3h'},
+  {id: 'c1', title: 'Fix the deploy script', status: 'idle', when: '2d'},
+];
+
+/** The head in a 360 dock, keeping the chat picked. */
+function Dock(props: Partial<ChatHeaderProps>) {
+  const [chatId, setChatId] = useState(props.chatId ?? 'c3');
+  return (
+    <div className="ml-200 w-360" data-testid="dock">
+      <ChatHeader
+        chats={CHATS}
+        onNewChat={() => {}}
+        {...props}
+        chatId={chatId}
+        onChatChange={id => {
+          setChatId(id);
+          props.onChatChange?.(id);
+        }}
+      />
+    </div>
+  );
+}
+
+const switcher = () => page.getByRole('dialog', {name: 'Chats'});
+const find = () => page.getByRole('combobox', {name: 'Find a chat'});
+const options = () =>
+  switcher()
+    .getByRole('option')
+    .elements()
+    .map(o => o.getAttribute('aria-label') ?? o.textContent);
 
 describe('ChatHeader', () => {
-  const CHATS: ChatChoice[] = [
-    {id: 'c3', title: 'Chat 3', status: 'working'},
-    {id: 'c2', title: 'Chat 2', status: 'idle'},
-  ];
-
-  it('names the chat shown, switches to another, and starts a new one', async () => {
+  it('drops the switcher from the chat’s name, and picks another chat from it', async () => {
     const onChatChange = vi.fn<(id: string) => void>();
-    const onNewChat = vi.fn<() => void>();
-    function Kept() {
-      const [chatId, setChatId] = useState('c3');
-      return (
-        <ChatHeader
-          chats={CHATS}
-          chatId={chatId}
-          onChatChange={id => {
-            setChatId(id);
-            onChatChange(id);
-          }}
-          onNewChat={onNewChat}
-        />
-      );
-    }
-    await render(<Kept />);
+    await render(<Dock onChatChange={onChatChange} />);
 
-    await page.getByRole('button', {name: 'Chat: Chat 3'}).click();
-    await page.getByRole('menuitemradio', {name: 'Chat 2, idle'}).click();
-    await expect
-      .element(page.getByRole('button', {name: 'Chat: Chat 2'}))
-      .toBeVisible();
-    await page.getByRole('button', {name: 'New chat'}).click();
+    await page.getByRole('button', {name: 'Chat: Plan the deploy'}).click();
+    await expect.element(find()).toHaveFocus();
+    await switcher()
+      .getByRole('option', {name: 'Review notes, waiting'})
+      .click();
 
     expect(onChatChange).toHaveBeenCalledWith('c2');
-    expect(onNewChat).toHaveBeenCalledOnce();
+    await expect.element(switcher()).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('button', {name: 'Chat: Review notes'}))
+      .toBeVisible();
+  });
+
+  it('lists New chat, then the chats as given, newest first, the one shown ticked', async () => {
+    await render(<Dock />);
+
+    await page.getByRole('button', {name: 'Chat: Plan the deploy'}).click();
+
+    expect(options()).toEqual([
+      'New chat',
+      'Plan the deploy, working, shown',
+      'New chat, idle',
+      'Review notes, waiting',
+      'Fix the deploy script, idle',
+    ]);
+    const shown = switcher().getByRole('option', {name: /shown/});
+    await expect.element(shown.getByRole('img', {name: 'shown'})).toBeVisible();
+    expect(
+      switcher()
+        .getByRole('option', {name: 'Review notes, waiting'})
+        .getByRole('img', {name: 'shown'})
+        .elements(),
+    ).toEqual([]);
+    await expect.element(shown).toHaveTextContent('Plan the deploynow');
+  });
+
+  it('shows the chat shown bright, others softer, and blank ones muted', async () => {
+    await render(<Dock />);
+
+    await page.getByRole('button', {name: 'Chat: Plan the deploy'}).click();
+
+    const name = (option: string) =>
+      switcher()
+        .getByRole('option', {name: option})
+        .element()
+        .querySelector('[title]')!;
+    expect(styleOf(name('Plan the deploy, working, shown')).color).toBe(
+      rgb(PRIMARY),
+    );
+    expect(styleOf(name('Review notes, waiting')).color).toBe(rgb(SECONDARY));
+    expect(styleOf(name('New chat, idle')).color).toBe(rgb(MUTED));
+    expect(
+      styleOf(switcher().getByText('3h', {exact: true}).element()).color,
+    ).toBe(rgb(FAINT));
+  });
+
+  it('finds chats by any part of their name, keeping New chat', async () => {
+    await render(<Dock />);
+
+    await page.getByRole('button', {name: 'Chat: Plan the deploy'}).click();
+    await find().fill('DEPLOY');
+    await expect
+      .poll(options)
+      .toEqual([
+        'New chat',
+        'Plan the deploy, working, shown',
+        'Fix the deploy script, idle',
+      ]);
+    await find().fill('notes');
+
+    await expect.poll(options).toEqual(['New chat', 'Review notes, waiting']);
+  });
+
+  it('moves with ↑ and ↓, opens with Enter, and closes with Esc', async () => {
+    const onChatChange = vi.fn<(id: string) => void>();
+    await render(<Dock onChatChange={onChatChange} />);
+    const name = page.getByRole('button', {name: /^Chat: /});
+
+    await name.click();
+    await expect.element(find()).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowUp}{Enter}');
+    expect(onChatChange).toHaveBeenLastCalledWith('c4');
+    await expect.element(switcher()).not.toBeInTheDocument();
+
+    await name.click();
+    await find().fill('notes');
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(switcher()).not.toBeInTheDocument();
+    expect(onChatChange).toHaveBeenCalledOnce();
+  });
+
+  it('starts a new chat from the switcher’s New chat, as from the head’s +', async () => {
+    const onNewChat = vi.fn<() => void>();
+    const onChatChange = vi.fn<(id: string) => void>();
+    await render(<Dock onNewChat={onNewChat} onChatChange={onChatChange} />);
+
+    await page.getByRole('button', {name: 'Chat: Plan the deploy'}).click();
+    await switcher()
+      .getByRole('option', {name: 'New chat', exact: true})
+      .click();
+    await expect.element(switcher()).not.toBeInTheDocument();
+    await page.getByRole('button', {name: 'New chat', exact: true}).click();
+
+    expect(onNewChat).toHaveBeenCalledTimes(2);
+    expect(onChatChange).not.toHaveBeenCalled();
+  });
+
+  it('drops 8 in from the dock’s left edge, 4 under the head, 16 narrower than the dock', async () => {
+    await render(<Dock />);
+
+    await page.getByRole('button', {name: 'Chat: Plan the deploy'}).click();
+
+    const dock = box(page.getByTestId('dock').element());
+    const head = box(page.getByRole('banner').element());
+    const list = () => box(switcher().element());
+    // Once it has scaled out.
+    await expect.poll(() => list().width).toBe(344);
+    expect(list().left - dock.left).toBe(8);
+    expect(list().top - head.bottom).toBe(4);
+  });
+
+  it('swaps a lit row’s time for its …, whose menu acts on that chat and leaves the shown one', async () => {
+    const onDelete = vi.fn<(id: string) => void>();
+    const onChatChange = vi.fn<(id: string) => void>();
+    await render(
+      <Dock
+        onChatChange={onChatChange}
+        chatActions={chat => [
+          {
+            label: 'Delete chat…',
+            icon: Trash2,
+            danger: true,
+            onSelect: () => onDelete(chat.id),
+          },
+        ]}
+      />,
+    );
+    await page.getByRole('button', {name: 'Chat: Plan the deploy'}).click();
+    const row = switcher().getByRole('option', {name: 'Review notes, waiting'});
+    const more = row.getByRole('button', {name: 'Review notes’s actions'});
+
+    await expect.element(row.getByText('3h')).toBeVisible();
+    await row.hover();
+    await expect.element(row.getByText('3h')).not.toBeVisible();
+    await expect.element(more).toBeVisible();
+    expect(box(more.element()).width).toBe(22);
+    await more.click();
+    await page.getByRole('menuitem', {name: 'Delete chat…'}).click();
+
+    expect(onDelete).toHaveBeenCalledWith('c2');
+    expect(onChatChange).not.toHaveBeenCalled();
   });
 
   it('shows how full the chat’s context is, just before New chat', async () => {
@@ -69,7 +234,7 @@ describe('ChatHeader', () => {
         onNewChat={() => {}}
         actions={[
           {
-            label: 'Delete chat…',
+            label: 'Delete this chat…',
             icon: Trash2,
             danger: true,
             onSelect: onDelete,
@@ -84,7 +249,7 @@ describe('ChatHeader', () => {
       add.element().getBoundingClientRect().left,
     );
     await more.click();
-    await page.getByRole('menuitem', {name: 'Delete chat…'}).click();
+    await page.getByRole('menuitem', {name: 'Delete this chat…'}).click();
 
     expect(onDelete).toHaveBeenCalledOnce();
   });
@@ -102,6 +267,6 @@ describe('ChatHeader', () => {
     expect(
       getComputedStyle(page.getByText('New chat', {exact: true}).element())
         .color,
-    ).toBe('rgb(138, 139, 145)');
+    ).toBe(rgb(MUTED));
   });
 });

@@ -141,7 +141,7 @@ describe('ChatFeed', () => {
       .toBeVisible();
   });
 
-  it('shows what the board told the agent by its column, as step instructions, in open text', async () => {
+  it('shows what the workflow told the agent as from the workflow, in open text', async () => {
     await render(
       <ChatFeed
         items={[
@@ -149,18 +149,18 @@ describe('ChatFeed', () => {
             kind: 'board',
             id: 'b1',
             text: 'W1 has come into "In progress".\n\nBuild it.',
-            column: 'In progress',
+            from: 'Workflow',
             at: AT,
           },
         ]}
       />,
     );
 
-    const told = page.getByRole('article', {name: 'In progress at 14:07'});
+    const told = page.getByRole('article', {name: 'Workflow at 14:07'});
     await expect.element(told).toBeVisible();
-    await expect.element(told.getByText('step instructions')).toBeVisible();
+    await expect.element(told.getByText('instructions')).toBeVisible();
     await expect
-      .element(told.getByRole('img', {name: 'In progress'}))
+      .element(told.getByRole('img', {name: 'Workflow'}))
       .toHaveAttribute('data-kind', 'board');
     await expect
       .element(told.getByText('W1 has come into "In progress". Build it.'))

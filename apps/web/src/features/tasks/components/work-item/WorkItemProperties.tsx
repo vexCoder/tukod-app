@@ -1,33 +1,22 @@
 import {
   Button,
   ColumnMark,
-  EditPanel,
   Flash,
   Icon,
+  ItemAgent,
   Properties,
   Property,
   TagPicker,
   Tag,
-  TextAction,
-  TextField,
 } from '@tukod/ui';
-import {
-  Bot,
-  Check,
-  Eye,
-  Milestone as MilestoneIcon,
-  Pencil,
-  Target,
-  Undo2,
-  User,
-} from 'lucide-react';
+import {Bot, FolderX, Milestone as MilestoneIcon, Target} from 'lucide-react';
 import {useState} from 'react';
+import {clockOf} from '@/components/chat-feed/ChatFeed';
 import {
   type BoardWorkItem,
   messageOf,
   type SessionEvent,
   type Task,
-  type Transition,
   type Workflow,
 } from '@/lib/api';
 import {
@@ -37,15 +26,12 @@ import {
   usePatchWorkItem,
   useTags,
 } from '../../api/board';
-import {useApproval, useUpdateWorkItem} from '../../api/work-items';
-import {movesFrom} from '../../utils/board/board';
+import {useUpdateWorkItem, useWorkItemEvents} from '../../api/work-items';
+import {refusalWords, workersOf} from '../../utils/board/board';
 import type {OneLine} from '../../utils/board/one-line';
-import {
-  accessPhrase,
-  ownMovePhrase,
-  statusPhrase,
-} from '../../utils/work-item/properties';
-import {useReadOnly} from '../../hooks/read-only';
+import {agentRows} from '../../utils/work-item/agents';
+import {agentOf, statusPhrase} from '../../utils/work-item/properties';
+import {useLockedBy} from '../../hooks/read-only';
 import {WorkItemContext} from './WorkItemContext';
 
 export interface WorkItemPropertiesProps {
@@ -58,9 +44,11 @@ export interface WorkItemPropertiesProps {
   feeds?: Readonly<Record<string, {events: readonly SessionEvent[]}>>;
 }
 
-const ACCESS_ICONS = {edit: Pencil, read: Eye, you: User} as const;
-
-/** Beside its page: where it is, where it can go, its approval, milestone, goals and tags. */
+/**
+ * Beside its page: where it is and who works it, its named agents and their
+ * conversations, its folder, its agents' context, where it can go, its
+ * milestone, goals and tags.
+ */
 export function WorkItemProperties({
   task,
   item,
@@ -71,41 +59,37 @@ export function WorkItemProperties({
   const {data: milestones} = useMilestones(task.id);
   const {data: goals} = useGoals(task.id);
   const {data: tags} = useTags(task.projectId);
+  const {data: events} = useWorkItemEvents(task.id, item.number);
   const move = useMoveWorkItem(task);
-  const {approve, unapprove} = useApproval(task);
   const update = useUpdateWorkItem(task);
   const patch = usePatchWorkItem();
-  const [asking, setAsking] = useState<Transition | null>(null);
-  const [answer, setAnswer] = useState('');
   const [moveError, setMoveError] = useState<string | null>(null);
-  const readOnly = useReadOnly();
+  const locked = useLockedBy();
+  const readOnly = locked !== null;
   const [error, setError] = useState<string | null>(null);
 
   const column = board.columns.find(c => c.id === item.columnId);
-  const moves = movesFrom(board, item.columnId);
-  const own = ownMovePhrase(board, item.columnId);
-  const access = accessPhrase(column);
+  const worker =
+    item.columnId === null
+      ? null
+      : (workersOf(board).get(item.columnId) ?? null);
+  const busy = item.sessions.find(s => s.status === 'working');
+  const working = busy ? agentOf(busy, board.agents) : null;
+  const others = board.columns.filter(c => c.id !== item.columnId);
+  const agents = agentRows(board.agents, item.sessions, events, clockOf);
   const milestone = milestones.find(m => m.id === item.milestoneId);
   const itsGoals = goals.filter(g => item.goalIds.includes(g.id));
-  const approved = item.approvedAt !== null;
-  const nameOf = (id: string) =>
-    board.columns.find(c => c.id === id)?.name ?? '';
 
-  async function moveAlong(transition: Transition, form?: string) {
+  async function moveTo(to: (typeof board.columns)[number]) {
     setMoveError(null);
     try {
       const result = await move.mutateAsync({
         taskId: task.id,
         number: item.number,
-        transitionId: transition.id,
-        ...(form !== undefined && {form}),
+        to: to.id,
       });
-      if (result.failure) {
-        setMoveError(
-          result.moved
-            ? `After ${transition.name}: ${result.failure.message}`
-            : `${transition.name} refused: ${result.failure.message}`,
-        );
+      if (!result.moved && result.refusal !== null) {
+        setMoveError(refusalWords(item.number, to.name, result.refusal).line);
       }
     } catch (e) {
       setMoveError(messageOf(e));
@@ -127,119 +111,61 @@ export function WorkItemProperties({
             <span className="text-body text-muted">In no column</span>
           )}
           <span className="min-w-0 text-small text-muted">
-            · {statusPhrase(line, column)}
+            · {statusPhrase(line, {working, worker})}
           </span>
         </Flash>
-        <p className="flex items-center gap-6 text-small text-faint">
-          <Icon icon={ACCESS_ICONS[access.kind]} size={12} />
-          {access.text}
-        </p>
+        {worker !== null && (
+          <p className="flex items-center gap-6 text-small text-faint">
+            <Icon icon={Bot} size={12} />
+            {column?.name} sends it to {worker}
+          </p>
+        )}
       </Property>
-      <WorkItemContext item={item} columns={board.columns} feeds={feeds} />
+      {agents.length > 0 && (
+        <Property label="Agents">
+          <ul className="flex flex-col gap-10">
+            {agents.map(agent => (
+              <ItemAgent key={agent.name} {...agent} />
+            ))}
+          </ul>
+        </Property>
+      )}
+      <Property label="Folder">
+        {item.worktreePath !== null ? (
+          <p className="font-mono text-small break-all text-muted">
+            {item.worktreePath}
+          </p>
+        ) : (
+          <p className="flex items-center gap-6 text-small text-faint">
+            <Icon icon={FolderX} size={12} />
+            {locked === 'approved'
+              ? 'Gone: the task was approved'
+              : 'Not made yet'}
+          </p>
+        )}
+      </Property>
+      <WorkItemContext item={item} agents={board.agents} feeds={feeds} />
       <Property label="Move to">
         {readOnly ? (
           <p className="text-small text-faint">
-            Nothing moves while the task is cancelled
+            {locked === 'approved'
+              ? 'Nothing moves once the task is approved'
+              : 'Nothing moves while the task is cancelled'}
           </p>
-        ) : moves.length === 0 ? (
-          <p className="text-small text-faint">Nothing you move from here</p>
         ) : (
           <div className="flex flex-wrap gap-6">
-            {moves.map(transition => (
-              <Button
-                key={transition.id}
-                onClick={() => {
-                  if (transition.formLabel === null)
-                    return moveAlong(transition);
-                  setAnswer('');
-                  setAsking(transition);
-                }}
-              >
-                {transition.name}
-                <span className="text-small text-faint">
-                  → {nameOf(transition.toColumnId)}
-                </span>
+            {others.map(to => (
+              <Button key={to.id} onClick={() => moveTo(to)}>
+                <ColumnMark color={to.color}>{to.name}</ColumnMark>
               </Button>
             ))}
           </div>
-        )}
-        {asking && (
-          <EditPanel
-            label={`Move W${item.number} along ${asking.name}`}
-            hint={`W${item.number} goes to ${nameOf(asking.toColumnId)}`}
-            confirmLabel={asking.name}
-            confirmDisabled={answer.trim() === ''}
-            onConfirm={async () => {
-              await moveAlong(asking, answer.trim());
-              setAsking(null);
-            }}
-            onCancel={() => setAsking(null)}
-          >
-            <TextField
-              label={asking.formLabel ?? ''}
-              value={answer}
-              onValueChange={setAnswer}
-              multiline
-              autoFocus
-            />
-          </EditPanel>
         )}
         {moveError && (
           <p role="alert" className="text-small text-failed">
             {moveError}
           </p>
         )}
-        {own && !readOnly && (
-          <p className="flex gap-6 text-small text-faint">
-            <Icon icon={Bot} size={12} className="mt-2" />
-            {own}
-          </p>
-        )}
-      </Property>
-      <Property label="Approval">
-        <div className="flex items-center gap-8">
-          <Flash
-            value={approved}
-            className={
-              approved
-                ? 'flex flex-1 items-center gap-6 text-body text-approved'
-                : 'flex-1 text-body text-muted'
-            }
-          >
-            {approved && (
-              <Icon
-                icon={Check}
-                className="transition-[opacity,scale] duration-180 starting:scale-50 starting:opacity-0"
-              />
-            )}
-            {approved ? 'Approved' : 'Not approved'}
-          </Flash>
-          {readOnly ? null : approved ? (
-            <TextAction
-              kind="link"
-              icon={Undo2}
-              onClick={() =>
-                unapprove
-                  .mutateAsync({taskId: task.id, number: item.number})
-                  .catch(e => setError(messageOf(e)))
-              }
-            >
-              Take back
-            </TextAction>
-          ) : (
-            <TextAction
-              kind="link"
-              icon={Check}
-              onClick={() =>
-                approve
-                  .mutateAsync({taskId: task.id, number: item.number})
-                  .catch(e => setError(messageOf(e)))
-              }
-            >
-              Approve
-            </TextAction>
-          )}
-        </div>
       </Property>
       <Property label="Milestone">
         {milestone ? (

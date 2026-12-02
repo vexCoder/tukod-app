@@ -118,35 +118,6 @@ export interface TagRepository {
   deleteTag(id: string): Promise<boolean>;
 }
 
-/**
- * A ready-made step tukod runs at a point of a workflow, for the work item
- * moving. An action does its one job and fails with the reason when it
- * can't; setting a workflow up so they make sense is the workflow's job.
- * Git is the agents' business, not tukod's. Text in an action can use
- * fill-ins, like `{task.key}`.
- */
-export type WorkflowAction =
-  /** Approves the work item. */
-  | {type: 'approve'}
-  /** Gives the work item's agent this prompt. */
-  | {type: 'send_prompt'; text: string}
-  // Gates: each says yes or no, and a no is the failure.
-  /** Runs the command in the task's worktree; exit code 0 passes. `null` runs nothing, and passes. */
-  | {type: 'run_check'; command: string | null}
-  /** Passes when every one of the work item's test cases is marked passed. */
-  | {type: 'test_cases_passed'}
-  /** Passes when every question the work item's agent asked is answered. */
-  | {type: 'questions_answered'};
-
-/**
- * Which session a column's agent works in: the work item's own, one the
- * column keeps for the work item, or a new one each time it comes in.
- */
-export type ColumnSession = 'item' | 'column' | 'each_time';
-
-/** Who works a column: an agent, with its prompt, or the person. */
-export type ColumnKind = 'agent' | 'manual';
-
 /** What a column means for its work items: not started, started, or done. */
 export type ColumnCategory = 'unstarted' | 'started' | 'done';
 
@@ -164,20 +135,17 @@ export type ColumnColor =
   | 'pink';
 
 /**
- * What moves a work item along a transition: the person, its agent saying
- * it's done, or tukod, as soon as the work item arrives in the column.
- */
-export type TransitionTrigger = 'manual' | 'agent_finished' | 'auto';
-
-/**
- * Columns and the transitions between them. A saved workflow is a template
- * to start boards from; a task's board is its own copy of one.
+ * A workflow: its columns, its named agents, and the graph of nodes that
+ * says what happens to a work item. A saved workflow is a template to start
+ * boards from; a task's board is its own copy of one.
  */
 export interface WorkflowRecord extends Timestamps {
   id: string;
   name: string;
   /** The task whose board it is. `null` for a saved workflow. */
   taskId: string | null;
+  /** The workflow it was copied from, if it was: a board's saved workflow. */
+  copiedFromId: string | null;
 }
 
 export type NewWorkflow = Pick<WorkflowRecord, 'name' | 'taskId'>;
@@ -191,23 +159,10 @@ export interface ColumnRecord extends Timestamps {
   name: string;
   /** Its place on the board, left to right: 1, 2, 3, … */
   position: number;
-  /** Where it sits on the canvas. */
-  x: number;
-  y: number;
-  kind: ColumnKind;
+  /** Not started (new work items land in the first such), started, or done. */
   category: ColumnCategory;
   /** How it shows: on the board, in the workflow editor, and on its work items. */
   color: ColumnColor;
-  /** The job its agent does while a work item is in it. */
-  prompt: string;
-  /** Whether its agent may edit code and run commands, or only read. */
-  canEdit: boolean;
-  /** Which session its agent works in. */
-  session: ColumnSession;
-  /** Run when a work item arrives. */
-  onEnter: WorkflowAction[];
-  /** Run when a work item leaves. */
-  onLeave: WorkflowAction[];
 }
 
 export type NewColumn = Omit<
@@ -227,57 +182,149 @@ export interface ColumnRepository {
   listColumnsByWorkflow(workflowId: string): Promise<ColumnRecord[]>;
   /** `false` if there is no such column. */
   updateColumn(id: string, changes: ColumnChanges): Promise<boolean>;
-  /** Its transitions go with it. It can't go while work items are in it. */
+  /**
+   * Puts it at this place, 1 to the number of columns, the others closing up
+   * around it, in one step. Past either end, it goes to that end. `false` if
+   * there is no such column.
+   */
+  moveColumn(id: string, to: number): Promise<boolean>;
+  /** It can't go while work items are in it. */
   deleteColumn(id: string): Promise<boolean>;
 }
 
-/** A way from one column to another, one way only. */
-export interface TransitionRecord extends Timestamps {
+/**
+ * Whose session a named agent keeps: one per work item, working in the work
+ * item's own folder, or one for the whole task, working in its combined
+ * folder.
+ */
+export type AgentScope = 'item' | 'task';
+
+/**
+ * One of a workflow's named agents, like Build or Reviewer: which agent runs
+ * it and how, and what its role is. It's only a definition: its session
+ * starts the first time something is sent to it.
+ */
+export interface WorkflowAgentRecord extends Timestamps {
   id: string;
   workflowId: string;
-  fromColumnId: string;
-  toColumnId: string;
   name: string;
-  trigger: TransitionTrigger;
-  /** What the agent is told when a work item moves along it. */
-  prompt: string;
-  /** What to ask the person on the move. `null` asks nothing. */
-  formLabel: string | null;
-  /** Run before the move. A failing check stops it. */
-  before: WorkflowAction[];
-  /** Run after the move. */
-  after: WorkflowAction[];
+  /** Its place in the workflow's list: 1, 2, 3, … */
+  position: number;
+  /** The agent profile that runs it, like `claude-code`. */
+  agent: string;
+  /** The agent's mode, like `auto`. `null` leaves the agent's own default. */
+  mode: string | null;
+  /** The agent's model. `null` leaves the agent's own default. */
+  model: string | null;
+  /** How hard it thinks. `null` leaves the agent's own default. */
+  effort: string | null;
+  scope: AgentScope;
+  /** Its role, added to what every agent is told. */
+  instructions: string;
+  /** The named agent whose conversation its session starts from, if any. */
+  forkFromAgentId: string | null;
 }
 
-export type NewTransition = Omit<TransitionRecord, 'id' | keyof Timestamps>;
-
-export type TransitionChanges = Partial<
-  Omit<NewTransition, 'workflowId' | 'fromColumnId' | 'toColumnId'>
+export type NewWorkflowAgent = Omit<
+  WorkflowAgentRecord,
+  'id' | 'position' | keyof Timestamps
 >;
 
-export interface TransitionRepository {
-  /** At most one from a column to another, each way. */
-  createTransition(transition: NewTransition): Promise<TransitionRecord>;
-  getTransition(id: string): Promise<TransitionRecord | null>;
-  /** In the order they were made, even within one moment. */
-  listTransitionsByWorkflow(workflowId: string): Promise<TransitionRecord[]>;
-  /** `false` if there is no such transition. */
-  updateTransition(id: string, changes: TransitionChanges): Promise<boolean>;
-  deleteTransition(id: string): Promise<boolean>;
+export type WorkflowAgentChanges = Partial<
+  Omit<NewWorkflowAgent, 'workflowId'> & Pick<WorkflowAgentRecord, 'position'>
+>;
+
+export interface WorkflowAgentRepository {
+  /** Adds it at the end of its workflow's list, in one step. */
+  createAgent(agent: NewWorkflowAgent): Promise<WorkflowAgentRecord>;
+  getAgent(id: string): Promise<WorkflowAgentRecord | null>;
+  /** In the list's order. */
+  listAgentsByWorkflow(workflowId: string): Promise<WorkflowAgentRecord[]>;
+  /** `false` if there is no such agent. */
+  updateAgent(id: string, changes: WorkflowAgentChanges): Promise<boolean>;
+  /** Agents that forked from it start fresh instead. */
+  deleteAgent(id: string): Promise<boolean>;
+}
+
+/** What a node of a workflow's graph is: an event, a condition or an action. */
+export type NodeKind = 'event' | 'condition' | 'action';
+
+/**
+ * A node's way out: a condition has `true` and `false`; everything else has
+ * `out`.
+ */
+export type NodePort = 'out' | 'true' | 'false';
+
+/**
+ * One small panel of a workflow's graph. Its `type` says which event,
+ * condition or action it is, and `config` holds its settings; ids of the
+ * workflow's columns and agents in it are kept under `columnId` and
+ * `agentId`.
+ */
+export interface WorkflowNodeRecord extends Timestamps {
+  id: string;
+  workflowId: string;
+  kind: NodeKind;
+  type: string;
+  config: Record<string, unknown>;
+  /** Where it sits on the canvas. */
+  x: number;
+  y: number;
+}
+
+export type NewWorkflowNode = Omit<WorkflowNodeRecord, 'id' | keyof Timestamps>;
+
+export type WorkflowNodeChanges = Partial<
+  Pick<WorkflowNodeRecord, 'config' | 'x' | 'y'>
+>;
+
+export interface WorkflowNodeRepository {
+  createNode(node: NewWorkflowNode): Promise<WorkflowNodeRecord>;
+  getNode(id: string): Promise<WorkflowNodeRecord | null>;
+  /** In the order they were made. */
+  listNodesByWorkflow(workflowId: string): Promise<WorkflowNodeRecord[]>;
+  /** `false` if there is no such node. */
+  updateNode(id: string, changes: WorkflowNodeChanges): Promise<boolean>;
+  /** Its wires go with it. */
+  deleteNode(id: string): Promise<boolean>;
+}
+
+/** An arrow from one node's way out to another node. It carries the work item. */
+export interface WireRecord extends Timestamps {
+  id: string;
+  workflowId: string;
+  fromNodeId: string;
+  fromPort: NodePort;
+  toNodeId: string;
+}
+
+export type NewWire = Omit<WireRecord, 'id' | keyof Timestamps>;
+
+export interface WireRepository {
+  /** At most one between the same way out and node. */
+  createWire(wire: NewWire): Promise<WireRecord>;
+  /** In the order they were made. */
+  listWiresByWorkflow(workflowId: string): Promise<WireRecord[]>;
+  /** `false` if there is no such wire. */
+  deleteWire(id: string): Promise<boolean>;
 }
 
 /**
- * A workflow's columns and transitions, to make one whole. Transitions name
- * their columns by `ref`, since the columns have no ids yet.
+ * A workflow's columns, agents, nodes and wires, to make one whole. They
+ * name each other by `ref`, since none has an id yet: a wire its nodes, an
+ * agent the agent it forks from, and a node's `config` its columns and
+ * agents under `columnId` and `agentId`.
  */
 export interface WorkflowShape {
   columns: Array<Omit<NewColumn, 'workflowId'> & {ref: string}>;
-  transitions: Array<
-    Omit<NewTransition, 'workflowId' | 'fromColumnId' | 'toColumnId'> & {
-      from: string;
-      to: string;
+  agents: Array<
+    Omit<NewWorkflowAgent, 'workflowId' | 'forkFromAgentId'> & {
+      ref: string;
+      forkFrom: string | null;
     }
   >;
+  nodes: Array<Omit<NewWorkflowNode, 'workflowId'> & {ref: string}>;
+  wires: Array<{from: string; port: NodePort; to: string}>;
 }
 
 export interface WorkflowRepository {
@@ -289,10 +336,15 @@ export interface WorkflowRepository {
   listWorkflows(): Promise<WorkflowRecord[]>;
   /** `false` if there is no such workflow. */
   updateWorkflow(id: string, changes: WorkflowChanges): Promise<boolean>;
-  /** Its columns and transitions go with it. */
+  /** Its columns, agents, nodes and wires go with it. */
   deleteWorkflow(id: string): Promise<boolean>;
-  /** A new workflow with copies of this one's columns and transitions, in one step. */
+  /**
+   * A new workflow with copies of this one's columns, agents, nodes and
+   * wires, in one step. It is copied from this one.
+   */
   copyWorkflow(id: string, copy: NewWorkflow): Promise<WorkflowRecord>;
+  /** How many tasks' boards were copied from it. */
+  countBoardsFrom(id: string): Promise<number>;
   /**
    * Makes a saved workflow of this shape, unless there are saved ones
    * already, in one step. `null` if there were.
@@ -322,21 +374,33 @@ export interface TaskRecord extends Timestamps {
   /** When it was dropped. `null` while it isn't. */
   cancelledAt: Date | null;
   /**
-   * Its worktree, where its work items' agents work: a copy of the repo made
-   * when the task was, until it is merged. `null` once it is gone.
+   * Its combined folder: a copy of the repo made when the task was, on no
+   * branch, where everything runs and its work items' changes come together.
+   * `null` once it is gone.
    */
   worktreePath: string | null;
+  /** When the person approved it. `null` until they do. */
+  approvedAt: Date | null;
+  /** The branch its combined folder was made from. `null` if not known. */
+  fromBranch: string | null;
 }
 
 export type NewTask = Pick<
   TaskRecord,
   'projectId' | 'title' | 'goal' | 'scope' | 'type'
->;
+> &
+  Partial<Pick<TaskRecord, 'fromBranch'>>;
 
 export type TaskChanges = Partial<
   Pick<
     TaskRecord,
-    'title' | 'goal' | 'scope' | 'type' | 'cancelledAt' | 'worktreePath'
+    | 'title'
+    | 'goal'
+    | 'scope'
+    | 'type'
+    | 'cancelledAt'
+    | 'worktreePath'
+    | 'approvedAt'
   >
 >;
 
@@ -499,16 +563,26 @@ export interface WorkItemRecord extends Timestamps {
   goalIds: string[];
   /** The project's tags it is about, in the order given. */
   tagIds: string[];
-  /** When it was approved. `null` until it is. */
-  approvedAt: Date | null;
   /** What its agent said it did, for the work items after it. */
   outcome: string | null;
+  /** Its own folder, where its agents change code. `null` once it is gone. */
+  worktreePath: string | null;
   /**
-   * The transition it is to move along once its agent's turn ends, after it
-   * said it was done and its checks passed. Kept, so a restart still moves
-   * it.
+   * How many times each Send node of the workflow sent for it since the
+   * person last stepped in, by node. Past five, a loop is stopped.
    */
-  pendingTransitionId: string | null;
+  sendCounts: Record<string, number>;
+  /** The send a stopped loop held back, waiting for the person. */
+  heldSend: HeldSend | null;
+}
+
+/** A send the workflow held back: a loop went round too often on its own. */
+export interface HeldSend {
+  nodeId: string;
+  agentId: string;
+  text: string;
+  /** When it was held. */
+  at: string;
 }
 
 export type NewWorkItem = Pick<
@@ -524,7 +598,7 @@ export type NewWorkItem = Pick<
 
 export type WorkItemChanges = Partial<
   Omit<NewWorkItem, 'taskId'> &
-    Pick<WorkItemRecord, 'approvedAt' | 'outcome' | 'pendingTransitionId'>
+    Pick<WorkItemRecord, 'outcome' | 'worktreePath' | 'sendCounts' | 'heldSend'>
 >;
 
 /** Whether a test case passed when last checked. */
@@ -576,45 +650,62 @@ export interface WorkItemRepository {
   ): Promise<WorkItemRecord | null>;
   /** By number. */
   listWorkItemsByTask(taskId: string): Promise<WorkItemRecord[]>;
-  /** Every work item waiting to move along a transition, in the order they were made. */
-  listWorkItemsWithPendingMoves(): Promise<WorkItemRecord[]>;
   /** Links given are replaced whole. `false` if there is no such work item. */
   updateWorkItem(id: string, changes: WorkItemChanges): Promise<boolean>;
   deleteWorkItem(id: string): Promise<boolean>;
 }
 
-/** A conversation with an agent, kept across restarts. */
+/**
+ * A conversation with an agent, kept across restarts: one of a project's
+ * chats, or a session of one of a task's named agents.
+ */
 export interface SessionRecord extends Timestamps {
   id: string;
   projectId: string;
-  /** The work item it works on. `null` for one of the project's chats. */
-  workItemId: string | null;
+  /** The task it belongs to. `null` for one of the project's chats. */
+  taskId: string | null;
   /**
-   * The column it belongs to, for a work item's session a column keeps or
-   * starts. `null` for the work item's own session.
+   * The work item it is tied to: its named agent keeps one per work item.
+   * `null` for a chat, or a named agent that keeps one for the whole task.
    */
-  columnId: string | null;
+  workItemId: string | null;
+  /** The task's named agent it is a session of. `null` for a chat. */
+  agentId: string | null;
   /** The agent profile, like `claude-code`. */
   agent: string;
   /** The agent's own id for it, to resume it. `null` until it first starts. */
   agentSessionId: string | null;
+  /**
+   * When the workflow cleared it: from then on it is no longer its agent's
+   * session, and the agent starts a new one. `null` while it isn't.
+   */
+  clearedAt: Date | null;
 }
 
-export type NewSession = Pick<
-  SessionRecord,
-  'projectId' | 'workItemId' | 'agent'
-> &
-  Partial<Pick<SessionRecord, 'columnId'>>;
+export type NewSession = Pick<SessionRecord, 'projectId' | 'agent'> &
+  Partial<Pick<SessionRecord, 'taskId' | 'workItemId' | 'agentId'>>;
 
-export type SessionChanges = Pick<SessionRecord, 'agentSessionId'>;
+export type SessionChanges = Partial<
+  Pick<SessionRecord, 'agentSessionId' | 'clearedAt'>
+>;
 
 export interface SessionRepository {
   createSession(session: NewSession): Promise<SessionRecord>;
   getSession(id: string): Promise<SessionRecord | null>;
-  /** The project's chats, not its work items' sessions, in the order they were made. */
+  /** The project's chats, not its tasks' sessions, in the order they were made. */
   listSessionsByProject(projectId: string): Promise<SessionRecord[]>;
-  /** The work item's sessions, in the order they were made. */
+  /** The task's sessions, in the order they were made. */
+  listSessionsByTask(taskId: string): Promise<SessionRecord[]>;
+  /** The sessions tied to the work item, in the order they were made. */
   listSessionsByWorkItem(workItemId: string): Promise<SessionRecord[]>;
+  /**
+   * The named agent's session for the work item, or, with `null`, for the
+   * whole task. `null` if it has none yet.
+   */
+  findAgentSession(
+    agentId: string,
+    workItemId: string | null,
+  ): Promise<SessionRecord | null>;
   /** `false` if there is no such session. */
   updateSession(id: string, changes: SessionChanges): Promise<boolean>;
   /**
@@ -634,9 +725,18 @@ export interface SessionEventRecord {
   createdAt: Date;
   type: string;
   data: unknown;
+  /**
+   * The work item its turn was for. `null` for a chat's, or one that was for
+   * no work item.
+   */
+  workItemId: string | null;
 }
 
-export type NewSessionEvent = Omit<SessionEventRecord, 'id' | 'seq'>;
+export type NewSessionEvent = Omit<
+  SessionEventRecord,
+  'id' | 'seq' | 'workItemId'
+> &
+  Partial<Pick<SessionEventRecord, 'workItemId'>>;
 
 export interface SessionEventRepository {
   /** Adds the event at the end of its session's log. */
@@ -646,6 +746,11 @@ export interface SessionEventRepository {
     sessionId: string,
     afterSeq?: number,
   ): Promise<SessionEventRecord[]>;
+  /**
+   * Every event for the work item, from all the sessions that worked on it,
+   * in the order they happened.
+   */
+  listEventsByWorkItem(workItemId: string): Promise<SessionEventRecord[]>;
   /**
    * The session's latest event of one of these types, by its place in the
    * log, read without the rest of it. `null` if it has none.
@@ -668,7 +773,9 @@ export interface Database {
   readonly tags: TagRepository;
   readonly workflows: WorkflowRepository;
   readonly columns: ColumnRepository;
-  readonly transitions: TransitionRepository;
+  readonly workflowAgents: WorkflowAgentRepository;
+  readonly workflowNodes: WorkflowNodeRepository;
+  readonly wires: WireRepository;
   readonly tasks: TaskRepository;
   readonly questions: QuestionRepository;
   readonly milestones: MilestoneRepository;

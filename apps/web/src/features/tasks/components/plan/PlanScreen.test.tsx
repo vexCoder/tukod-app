@@ -34,7 +34,7 @@ async function openPlan(
   return {...mounted, ...at};
 }
 
-/** Two work items in Todo, and one in Done. */
+/** Two work items in To do, and one in Done. */
 async function threeItems(backend: FakeBackend, {taskId}: At) {
   const {workItems} = backend.api.tasks;
   await workItems.addWorkItem({taskId, title: 'Users table'});
@@ -46,15 +46,12 @@ async function threeItems(backend: FakeBackend, {taskId}: At) {
   });
 }
 
-/** The task's way out of Todo, as its board has it. */
-function wayOutOfTodo(backend: FakeBackend, taskId: string) {
+/** The task's board's column named `name`, by id. */
+function columnOf(backend: FakeBackend, taskId: string, name: string) {
   const board = backend.workflows.find(w => w.taskId === taskId)!;
-  const todo = backend.columns.find(
-    c => c.workflowId === board.id && c.name === 'Todo',
-  )!;
-  return backend.transitions.find(
-    t => t.fromColumnId === todo.id && t.trigger === 'manual',
-  )!;
+  return backend.columns.find(
+    c => c.workflowId === board.id && c.name === name,
+  )!.id;
 }
 
 const start = () =>
@@ -115,19 +112,30 @@ describe('PlanScreen', () => {
   });
 
   it('says why work items didn’t start, on the plan', async () => {
-    const {backend} = await openPlan(async (b, at) => {
+    await openPlan(async (b, at) => {
       await threeItems(b, at);
-      wayOutOfTodo(b, at.taskId).formLabel = 'Why now';
+      b.refusals.set(columnOf(b, at.taskId, 'In progress'), '3 at a time.');
     });
-    const way = wayOutOfTodo(backend, backend.tasks[0]!.id).name;
 
     await start().click();
 
     await expect
       .element(page.getByRole('alert'))
+      .toHaveTextContent('3 at a time. 3 at a time.');
+  });
+
+  it('starts nothing once the task is approved, and says it is', async () => {
+    await openPlan(async (b, at) => {
+      await threeItems(b, at);
+      await b.api.tasks.approveTask({id: at.taskId});
+    });
+
+    await expect
+      .element(page.getByRole('region', {name: 'Approved'}))
       .toHaveTextContent(
-        `"${way}" needs "Why now" filled in. "${way}" needs "Why now" filled in.`,
+        'Approved a moment ago.Its folders are gone; its branches stay.',
       );
+    await expect.element(start()).toBeDisabled();
   });
 
   it('says why a start is refused, and clears it once a start goes through', async () => {
@@ -150,14 +158,13 @@ describe('PlanScreen', () => {
 
   it('keeps its work items current as the board tells of changes', async () => {
     const {backend, taskId} = await openPlan(threeItems);
-    await expect.poll(rowText('Users table')).toBe('W1Users tableTodo');
+    await expect.poll(rowText('Users table')).toBe('W1Users tableTo do');
 
-    const board = await backend.api.tasks.board.getBoard({taskId});
     backend.changeWorkItem(taskId, 1, {
-      columnId: board!.columns.find(c => c.name === 'Review')!.id,
+      columnId: columnOf(backend, taskId, 'In progress'),
     });
 
-    await expect.poll(rowText('Users table')).toBe('W1Users tableReview');
+    await expect.poll(rowText('Users table')).toBe('W1Users tableIn progress');
     expect(callsTo(backend, 'tasks.board.watchBoard')).toEqual([{taskId}]);
   });
 });

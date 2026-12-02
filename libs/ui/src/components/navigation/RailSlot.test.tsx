@@ -1,6 +1,6 @@
-import {Settings} from 'lucide-react';
+import {Pencil, Settings, Trash2} from 'lucide-react';
 import {describe, expect, it, vi} from 'vite-plus/test';
-import {page} from 'vite-plus/test/browser';
+import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
 import {Rail} from '../../layout/Rail';
@@ -16,6 +16,10 @@ const WORKING = '#e4b64b';
 const NEEDS_YOU = '#e5734f';
 
 const HOVER = '#ffffff0f';
+
+const CHIP = '#1e1f23';
+
+const CONTROL_LINE = '#4a4b52';
 
 describe('RailProject', () => {
   it('is its project’s key on a round badge, named by the project', async () => {
@@ -91,6 +95,72 @@ describe('RailProject', () => {
     await expect
       .element(page.getByRole('link', {name: 'tukod'}))
       .toHaveAttribute('href', '#/projects/p1');
+  });
+});
+
+describe('RailProject’s menu', () => {
+  function Projects({onRemove}: {onRemove: () => void}) {
+    return (
+      <Rail>
+        <RailProject projectKey="TUK" name="tukod" open />
+        <RailProject
+          projectKey="LHQ"
+          name="linkhq"
+          actions={[
+            {label: 'Edit project', icon: Pencil, onSelect: () => {}},
+            {
+              label: 'Remove project…',
+              icon: Trash2,
+              danger: true,
+              onSelect: onRemove,
+            },
+          ]}
+        />
+      </Rail>
+    );
+  }
+
+  it('opens on a right-click, 4 right of the rail and level with the badge, and runs what is chosen', async () => {
+    const onRemove = vi.fn<() => void>();
+    await render(<Projects onRemove={onRemove} />);
+    const rail = page.getByRole('navigation', {name: 'Projects'}).element();
+    const badge = page.getByText('LHQ').element();
+
+    await page.getByRole('button', {name: 'linkhq'}).click({button: 'right'});
+    const menu = page.getByRole('menu');
+    await expect.element(menu).toBeVisible();
+    // Once it has scaled out.
+    await expect
+      .poll(() => menu.element().getBoundingClientRect().width)
+      .toBe(208);
+    const at = menu.element().getBoundingClientRect();
+    expect(at.left).toBe(rail.getBoundingClientRect().right + 4);
+    expect(at.top).toBe(badge.getBoundingClientRect().top);
+    await page.getByRole('menuitem', {name: 'Remove project…'}).click();
+
+    expect(onRemove).toHaveBeenCalledOnce();
+  });
+
+  it('turns its badge into a chip ringed in the control line while its menu is open', async () => {
+    await render(<Projects onRemove={() => {}} />);
+    const badge = page.getByText('LHQ').element();
+
+    await page.getByRole('button', {name: 'linkhq'}).click({button: 'right'});
+    await expect.element(page.getByRole('menu')).toBeVisible();
+
+    expect(styleOf(badge).backgroundColor).toBe(rgb(CHIP));
+    expect(styleOf(badge).borderTopColor).toBe(rgb(CONTROL_LINE));
+    await userEvent.keyboard('{Escape}');
+    await expect.element(page.getByRole('menu')).not.toBeInTheDocument();
+    expect(styleOf(badge).backgroundColor).toBe(rgb(RAISED));
+  });
+
+  it('has no menu without actions', async () => {
+    await render(<Projects onRemove={() => {}} />);
+
+    await page.getByRole('button', {name: 'tukod'}).click({button: 'right'});
+
+    await expect.element(page.getByRole('menu')).not.toBeInTheDocument();
   });
 });
 

@@ -44,7 +44,7 @@ const nothing = {
   sessionLine: null,
   failure: null,
   questions: [],
-  awaitingOk: 0,
+  waitsForOk: false,
 };
 
 describe('taskLine', () => {
@@ -55,7 +55,7 @@ describe('taskLine', () => {
         sessionLine: failed,
         failure: refused,
         questions: [question(1, 'Which pages?')],
-        awaitingOk: 2,
+        waitsForOk: true,
       }),
     ).toEqual({...failed, of: 'W1'});
   });
@@ -74,7 +74,7 @@ describe('taskLine', () => {
         sessionLine: asks,
         failure: refused,
         questions: [question(1, 'Which pages?')],
-        awaitingOk: 1,
+        waitsForOk: true,
       }),
     ).toEqual(line);
     expect(
@@ -120,7 +120,7 @@ describe('taskLine', () => {
           question(1, 'Done already?', true),
           question(2, 'Which pages should it cover?'),
         ],
-        awaitingOk: 1,
+        waitsForOk: true,
       }),
     ).toEqual({
       tone: 'needs-you',
@@ -131,15 +131,12 @@ describe('taskLine', () => {
     });
   });
 
-  it('says how many work items wait for your OK', () => {
-    expect(taskLine({...nothing, awaitingOk: 3})).toEqual({
+  it('says a done task waits for your OK, once every work item is done', () => {
+    expect(taskLine({...nothing, waitsForOk: true})).toEqual({
       tone: 'needs-you',
       mark: 'approve',
-      text: '3 work items wait for your OK',
-      id: 'approve-3',
-    });
-    expect(taskLine({...nothing, awaitingOk: 1})).toMatchObject({
-      text: '1 work item waits for your OK',
+      text: 'Every work item is done · waits for your OK',
+      id: 'approve',
     });
   });
 

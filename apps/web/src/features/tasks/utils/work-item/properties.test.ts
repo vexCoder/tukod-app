@@ -1,29 +1,32 @@
 import {describe, expect, it} from 'vite-plus/test';
-import type {Transition} from '@/lib/api';
-import {
-  accessPhrase,
-  ownMovePhrase,
-  sessionName,
-  statusPhrase,
-} from './properties';
+import {agentOf, contextWho, statusPhrase} from './properties';
 
 const line = {about: 'note' as const, id: 'x'};
+const nobody = {working: null, worker: null};
+const AGENTS = [
+  {id: 'a1', name: 'Build'},
+  {id: 'a2', name: 'Reviewer'},
+];
 
 describe('statusPhrase', () => {
   it('says what failed', () => {
     expect(
       statusPhrase(
-        {...line, tone: 'failed', text: 'Check failed · pnpm lint, exit 1'},
-        {kind: 'agent'},
+        {
+          ...line,
+          tone: 'failed',
+          text: 'Move to In progress refused: 3 at a time',
+        },
+        {working: null, worker: 'Build'},
       ),
-    ).toBe('Check failed · pnpm lint, exit 1');
+    ).toBe('Move to In progress refused: 3 at a time');
   });
 
   it('says what needs you, with its question’s number or its command', () => {
     expect(
       statusPhrase(
         {...line, tone: 'needs-you', of: 'Q2', text: 'Which scopes?'},
-        {kind: 'agent'},
+        nobody,
       ),
     ).toBe('Q2 Which scopes?');
     expect(
@@ -34,139 +37,53 @@ describe('statusPhrase', () => {
           text: 'Asks to run',
           code: 'pnpm db:migrate',
         },
-        {kind: 'agent'},
+        nobody,
       ),
     ).toBe('Asks to run pnpm db:migrate');
   });
 
-  it('says its agent is working, or idle, or that it waits for you in your column', () => {
-    expect(
-      statusPhrase({...line, tone: 'working', text: 'Ran'}, {kind: 'agent'}),
-    ).toBe('Claude Code is working');
-    expect(
-      statusPhrase({...line, tone: 'quiet', text: 'Done'}, {kind: 'agent'}),
-    ).toBe('Claude Code is idle');
-    expect(statusPhrase(null, {kind: 'manual'})).toBe('Waits for you');
-  });
-});
+  it('names the agent working now, else the one its column sends to', () => {
+    const working = {...line, tone: 'working' as const, text: 'Ran'};
 
-describe('accessPhrase', () => {
-  it('says whether its agent can change code there, or only read, or that you work it', () => {
-    expect(accessPhrase({kind: 'agent', canEdit: true})).toEqual({
-      kind: 'edit',
-      text: 'Claude Code can change code here',
-    });
-    expect(accessPhrase({kind: 'agent', canEdit: false})).toEqual({
-      kind: 'read',
-      text: 'Claude Code can only read here',
-    });
-    expect(accessPhrase({kind: 'manual', canEdit: false})).toEqual({
-      kind: 'you',
-      text: 'You work it here',
-    });
-  });
-});
-
-const stamps = {createdAt: new Date(0), updatedAt: new Date(0)};
-
-function transition(
-  from: string,
-  to: string,
-  trigger: Transition['trigger'],
-  before: Transition['before'] = [],
-): Transition {
-  return {
-    id: `${from}-${to}`,
-    workflowId: 'board',
-    fromColumnId: from,
-    toColumnId: to,
-    name: `${from} to ${to}`,
-    trigger,
-    prompt: '',
-    formLabel: null,
-    before,
-    after: [],
-    ...stamps,
-  };
-}
-
-const columns = [
-  {id: 'doing', name: 'In progress'},
-  {id: 'review', name: 'Review'},
-  {id: 'merged', name: 'Merged'},
-] as Parameters<typeof ownMovePhrase>[0]['columns'];
-
-describe('ownMovePhrase', () => {
-  it('says where it goes once its agent finishes and its checks pass', () => {
-    expect(
-      ownMovePhrase(
-        {
-          columns,
-          transitions: [
-            transition('doing', 'review', 'agent_finished', [
-              {type: 'run_check', command: 'pnpm lint'},
-            ]),
-          ],
-        },
-        'doing',
-      ),
-    ).toBe(
-      'Goes to Review by itself when Claude Code finishes and pnpm lint passes.',
+    expect(statusPhrase(working, {working: 'Reviewer', worker: 'Build'})).toBe(
+      'Reviewer is working',
     );
-  });
-
-  it('names every gate, and none when there are none', () => {
-    expect(
-      ownMovePhrase(
-        {
-          columns,
-          transitions: [
-            transition('doing', 'review', 'agent_finished', [
-              {type: 'run_check', command: 'pnpm lint'},
-              {type: 'run_check', command: null},
-              {type: 'test_cases_passed'},
-              {type: 'questions_answered'},
-            ]),
-          ],
-        },
-        'doing',
-      ),
-    ).toBe(
-      'Goes to Review by itself when Claude Code finishes, pnpm lint passes, its test cases pass and its questions are answered.',
+    expect(statusPhrase(working, {working: null, worker: 'Build'})).toBe(
+      'Build is working',
     );
-    expect(
-      ownMovePhrase(
-        {
-          columns,
-          transitions: [transition('doing', 'review', 'agent_finished')],
-        },
-        'doing',
-      ),
-    ).toBe('Goes to Review by itself when Claude Code finishes.');
+    expect(statusPhrase(working, nobody)).toBe('Its agent is working');
   });
 
-  it('says where it goes at once, along an automatic transition', () => {
+  it('says its column’s agent is idle, or that it waits for you where no agent is sent', () => {
     expect(
-      ownMovePhrase(
-        {columns, transitions: [transition('review', 'merged', 'auto')]},
-        'review',
+      statusPhrase(
+        {...line, tone: 'quiet', text: 'Done'},
+        {working: null, worker: 'Build'},
       ),
-    ).toBe('Goes on to Merged by itself.');
-  });
-
-  it('says nothing where only the person moves it', () => {
-    expect(
-      ownMovePhrase(
-        {columns, transitions: [transition('review', 'merged', 'manual')]},
-        'review',
-      ),
-    ).toBeNull();
+    ).toBe('Build is idle');
+    expect(statusPhrase(null, nobody)).toBe('Waits for you');
   });
 });
 
-describe('sessionName', () => {
-  it('names a work item’s own session, and the ones its columns keep', () => {
-    expect(sessionName({columnId: null}, columns)).toBe('Its own session');
-    expect(sessionName({columnId: 'review'}, columns)).toBe('Review’s session');
+describe('agentOf', () => {
+  it('names the named agent a session belongs to, or says Agent for one the board no longer has', () => {
+    expect(agentOf({agentId: 'a2'}, AGENTS)).toBe('Reviewer');
+    expect(agentOf({agentId: 'gone'}, AGENTS)).toBe('Agent');
+    expect(agentOf({agentId: null}, AGENTS)).toBe('Agent');
+  });
+});
+
+describe('contextWho', () => {
+  it('says whose context it is: the coding agent on the work item, with its named agent first for the entry', () => {
+    expect(
+      contextWho({agentId: 'a1', agent: 'claude-code'}, AGENTS, 3),
+    ).toEqual({entry: 'Build · Claude Code on W3', head: 'Claude Code on W3'});
+  });
+
+  it('keeps the profile’s own id for a coding agent tukod doesn’t know', () => {
+    expect(contextWho({agentId: 'a2', agent: 'gemini'}, AGENTS, 1)).toEqual({
+      entry: 'Reviewer · gemini on W1',
+      head: 'gemini on W1',
+    });
   });
 });

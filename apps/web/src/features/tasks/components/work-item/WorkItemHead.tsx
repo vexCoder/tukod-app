@@ -10,7 +10,6 @@ import {useState} from 'react';
 import {type BoardWorkItem, messageOf, type Task} from '@/lib/api';
 import {useRemoveWorkItem, useUpdateWorkItem} from '../../api/work-items';
 import {useReadOnly} from '../../hooks/read-only';
-import {AGENT} from '../../utils/board/board';
 
 export interface WorkItemHeadProps {
   task: Task;
@@ -59,7 +58,7 @@ export function WorkItemHead({task, item, onRemoved}: WorkItemHeadProps) {
       {editing ? (
         <EditPanel
           label={`Edit W${item.number}`}
-          hint={`${AGENT} reads the new description on its next turn`}
+          hint="Its agents read the new description on their next turn"
           onConfirm={save}
           onCancel={() => setEditing(false)}
           confirmDisabled={title.trim() === ''}

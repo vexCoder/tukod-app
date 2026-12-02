@@ -31,6 +31,11 @@ export interface TextFieldProps {
   mono?: boolean;
   /** Takes several lines, like a description. */
   multiline?: boolean;
+  /**
+   * Several lines in a sunken box with a border, as an agent's role, rather
+   * than over a line. Only with `multiline`.
+   */
+  boxed?: boolean;
   /** Beside the field, like Choose… for a folder. */
   action?: ReactNode;
   name?: string;
@@ -55,6 +60,7 @@ export function TextField({
   error,
   mono,
   multiline,
+  boxed,
   action,
   name,
   required,
@@ -62,8 +68,12 @@ export function TextField({
   autoFocus,
   className,
 }: TextFieldProps) {
+  const box = Boolean(multiline && boxed);
   const control = cn(
-    'w-full min-w-0 border-b bg-transparent pt-4 pb-6 text-fg outline-none placeholder:text-faint',
+    'w-full min-w-0 text-fg outline-none placeholder:text-faint',
+    box
+      ? 'field-sizing-content min-h-60 border bg-sunken px-12 py-10 leading-[1.5] transition-colors duration-120 focus:border-accent'
+      : 'border-b bg-transparent pt-4 pb-6',
     valueClass(mono),
     error ? 'border-failed motion-safe:animate-shake' : 'border-edge',
   );
@@ -99,14 +109,16 @@ export function TextField({
             <Input {...props} className={cn(control, 'peer')} />
           )}
           {/* The accent line, drawn from the left while you type. */}
-          <span
-            aria-hidden
-            data-focus-line
-            className={cn(
-              'pointer-events-none absolute right-0 bottom-0 left-0 h-1 origin-left scale-x-0 bg-accent transition-[scale] duration-120',
-              !error && 'peer-focus:scale-x-100',
-            )}
-          />
+          {!box && (
+            <span
+              aria-hidden
+              data-focus-line
+              className={cn(
+                'pointer-events-none absolute right-0 bottom-0 left-0 h-1 origin-left scale-x-0 bg-accent transition-[scale] duration-120',
+                !error && 'peer-focus:scale-x-100',
+              )}
+            />
+          )}
         </div>
         {action}
       </div>

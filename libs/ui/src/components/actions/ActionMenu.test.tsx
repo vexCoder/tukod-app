@@ -1,6 +1,7 @@
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {CircleX, Pencil, Trash2} from 'lucide-react';
+import {useState} from 'react';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
 import {ContextMenu, type MenuAction, MoreMenu} from './ActionMenu';
@@ -37,6 +38,16 @@ describe('MoreMenu', () => {
     expect(box(more().element()).width).toBe(28);
     expect(box(more().element()).height).toBe(28);
     expect(styleOf(more().element()).color).toBe(rgb(MUTED));
+  });
+
+  it('is 22 square with a 14 …, small, as on a dropdown’s row', async () => {
+    await render(<MoreMenu label="TUK-12's actions" actions={[]} small />);
+
+    expect(box(more().element()).width).toBe(22);
+    expect(box(more().element()).height).toBe(22);
+    expect(more().element().querySelector('svg')?.getAttribute('width')).toBe(
+      '14',
+    );
   });
 
   it('fills while hovered, and brightens its … too while its menu is open', async () => {
@@ -145,6 +156,42 @@ describe('ContextMenu', () => {
     await page.getByRole('menuitem', {name: 'Remove task…'}).click();
 
     expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it('opens beside the element it is given, not at the pointer, open while it shows', async () => {
+    const {list} = actions();
+    function Beside() {
+      const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+      return (
+        <div className="mt-40 ml-40 flex">
+          <span ref={setAnchor} className="w-100">
+            Anchor
+          </span>
+          <ContextMenu
+            actions={list}
+            anchor={anchor}
+            side="right"
+            align="start"
+            sideOffset={4}
+            className="ml-100"
+          >
+            <span>TUK-12</span>
+          </ContextMenu>
+        </div>
+      );
+    }
+    await render(<Beside />);
+    const held = page.getByText('TUK-12').element().parentElement!;
+
+    await page.getByText('TUK-12').click({button: 'right'});
+    const menu = page.getByRole('menu');
+    await expect.element(menu).toBeVisible();
+    await expect.poll(() => box(menu.element()).width).toBe(208);
+
+    const anchor = box(page.getByText('Anchor').element());
+    expect(box(menu.element()).left).toBe(anchor.right + 4);
+    expect(box(menu.element()).top).toBe(anchor.top);
+    expect(held.hasAttribute('data-open')).toBe(true);
   });
 
   it('opens from the keyboard, with Shift+F10 on what it holds', async () => {

@@ -242,7 +242,7 @@ describe('feedOf', () => {
         'prompt',
         {
           text: 'W1 has come into "In progress".\n\nBuild it.',
-          source: {column: 'In progress'},
+          source: {nodeId: 'do-it', from: 'Workflow'},
         },
         5,
       ),
@@ -262,7 +262,7 @@ describe('feedOf', () => {
         kind: 'board',
         id: items[1]?.id,
         text: 'W1 has come into "In progress".\n\nBuild it.',
-        column: 'In progress',
+        from: 'Workflow',
         at: new Date(Date.UTC(2026, 10, 30, 14, 7, 5)),
       },
       {
@@ -345,15 +345,13 @@ describe('feedOf', () => {
         by: 'person',
       }),
       ev('move_refused', {
-        transition: 'Finish',
         from: 'In progress',
         to: 'Review',
         colors: {from: 'amber', to: 'nope'},
-        action: 'test_cases_passed',
-        message: 'Not passed yet: T2 (failed).',
+        by: 'person',
+        message: 'Its tests come first.',
       }),
       ev('moved', {transition: 'Old', from: 'A', to: 'B', by: 'auto'}),
-      ev('action_failed', {transition: 'Start', message: 'Q1 is open.'}),
     ]);
 
     expect(items).toMatchObject([
@@ -373,7 +371,7 @@ describe('feedOf', () => {
           {
             kind: 'note',
             tone: 'failed',
-            text: 'Finish: Not passed yet: T2 (failed).',
+            text: 'Move to Review refused: Its tests come first.',
             shows: {
               kind: 'move',
               from: {name: 'In progress', color: 'amber'},
@@ -389,16 +387,9 @@ describe('feedOf', () => {
               to: {name: 'B', color: null},
             },
           },
-          {kind: 'note', tone: 'failed', text: 'Start: Q1 is open.'},
         ],
       },
     ]);
-    const [run] = items;
-    expect(
-      run?.kind === 'activity' && run.items[3]?.kind === 'note'
-        ? run.items[3].shows
-        : 'missing',
-    ).toBeUndefined();
   });
 
   it('keeps what a check printed, and how it ended', () => {

@@ -10,15 +10,15 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  AgentScope,
   ColumnCategory,
   ColumnColor,
-  ColumnSession,
-  ColumnKind,
+  HeldSend,
+  NodeKind,
+  NodePort,
   QuestionOption,
   TaskType,
   TestStatus,
-  TransitionTrigger,
-  WorkflowAction,
 } from '../../types';
 
 const time = (name: string) => integer(name, {mode: 'timestamp_ms'});
@@ -107,10 +107,6 @@ export const factTags = sqliteTable(
   t => [primaryKey({columns: [t.factId, t.tagId]})],
 );
 
-/** Actions are only ever read whole, so a list of them is kept as one value. */
-const actions = (name: string) =>
-  text(name, {mode: 'json'}).$type<WorkflowAction[]>().notNull();
-
 /**
  * Saved workflows, and tasks' boards: each board is a task's own copy of a
  * saved workflow.
@@ -121,6 +117,8 @@ export const workflows = sqliteTable(
     id: text('id').primaryKey(),
     name: text('name').notNull(),
     taskId: text('task_id').references(() => tasks.id, {onDelete: 'cascade'}),
+    // No foreign key: a copy stays when what it was copied from goes.
+    copiedFromId: text('copied_from_id'),
     ...stamps(),
   },
   t => [uniqueIndex('workflows_task').on(t.taskId)],
@@ -136,45 +134,75 @@ export const columns = sqliteTable(
       .references(() => workflows.id, {onDelete: 'cascade'}),
     name: text('name').notNull(),
     position: integer('position').notNull(),
-    x: real('x').notNull(),
-    y: real('y').notNull(),
-    kind: text('kind').$type<ColumnKind>().notNull(),
     category: text('category').$type<ColumnCategory>().notNull(),
     color: text('color').$type<ColumnColor>().notNull(),
-    prompt: text('prompt').notNull(),
-    canEdit: integer('can_edit', {mode: 'boolean'}).notNull(),
-    session: text('session').$type<ColumnSession>().notNull(),
-    onEnter: actions('on_enter'),
-    onLeave: actions('on_leave'),
     ...stamps(),
   },
   t => [uniqueIndex('workflow_columns_position').on(t.workflowId, t.position)],
 );
 
-/** A workflow's transitions: one way each, at most one per pair of columns. */
-export const transitions = sqliteTable(
-  'workflow_transitions',
+/** A workflow's named agents, in its list's order by `position`. */
+export const workflowAgents = sqliteTable(
+  'workflow_agents',
   {
     id: text('id').primaryKey(),
     workflowId: text('workflow_id')
       .notNull()
       .references(() => workflows.id, {onDelete: 'cascade'}),
-    fromColumnId: text('from_column_id')
-      .notNull()
-      .references(() => columns.id, {onDelete: 'cascade'}),
-    toColumnId: text('to_column_id')
-      .notNull()
-      .references(() => columns.id, {onDelete: 'cascade'}),
     name: text('name').notNull(),
-    trigger: text('trigger').$type<TransitionTrigger>().notNull(),
-    prompt: text('prompt').notNull(),
-    formLabel: text('form_label'),
-    before: actions('before'),
-    after: actions('after'),
+    position: integer('position').notNull(),
+    agent: text('agent').notNull(),
+    mode: text('mode'),
+    model: text('model'),
+    effort: text('effort'),
+    scope: text('scope').$type<AgentScope>().notNull(),
+    instructions: text('instructions').notNull(),
+    forkFromAgentId: text('fork_from_agent_id'),
+    ...stamps(),
+  },
+  t => [uniqueIndex('workflow_agents_position').on(t.workflowId, t.position)],
+);
+
+/** A workflow's graph: its nodes. */
+export const workflowNodes = sqliteTable(
+  'workflow_nodes',
+  {
+    id: text('id').primaryKey(),
+    workflowId: text('workflow_id')
+      .notNull()
+      .references(() => workflows.id, {onDelete: 'cascade'}),
+    kind: text('kind').$type<NodeKind>().notNull(),
+    type: text('type').notNull(),
+    /** Only ever read whole, so it is kept as one value. */
+    config: text('config', {mode: 'json'})
+      .$type<Record<string, unknown>>()
+      .notNull(),
+    x: real('x').notNull(),
+    y: real('y').notNull(),
+    ...stamps(),
+  },
+  t => [index('workflow_nodes_workflow').on(t.workflowId)],
+);
+
+/** A workflow's graph: the wires between its nodes. */
+export const wires = sqliteTable(
+  'workflow_wires',
+  {
+    id: text('id').primaryKey(),
+    workflowId: text('workflow_id')
+      .notNull()
+      .references(() => workflows.id, {onDelete: 'cascade'}),
+    fromNodeId: text('from_node_id')
+      .notNull()
+      .references(() => workflowNodes.id, {onDelete: 'cascade'}),
+    fromPort: text('from_port').$type<NodePort>().notNull(),
+    toNodeId: text('to_node_id')
+      .notNull()
+      .references(() => workflowNodes.id, {onDelete: 'cascade'}),
     ...stamps(),
   },
   t => [
-    uniqueIndex('workflow_transitions_pair').on(t.fromColumnId, t.toColumnId),
+    uniqueIndex('workflow_wires_link').on(t.fromNodeId, t.fromPort, t.toNodeId),
   ],
 );
 
@@ -193,6 +221,8 @@ export const tasks = sqliteTable(
     type: text('type').$type<TaskType>().notNull(),
     cancelledAt: time('cancelled_at'),
     worktreePath: text('worktree_path'),
+    approvedAt: time('approved_at'),
+    fromBranch: text('from_branch'),
     ...stamps(),
   },
   t => [
@@ -284,12 +314,12 @@ export const workItems = sqliteTable(
     milestoneId: text('milestone_id').references(() => milestones.id, {
       onDelete: 'set null',
     }),
-    approvedAt: time('approved_at'),
     outcome: text('outcome'),
-    pendingTransitionId: text('pending_transition_id').references(
-      () => transitions.id,
-      {onDelete: 'set null'},
-    ),
+    worktreePath: text('worktree_path'),
+    sendCounts: text('send_counts', {mode: 'json'})
+      .$type<Record<string, number>>()
+      .notNull(),
+    heldSend: text('held_send', {mode: 'json'}).$type<HeldSend | null>(),
     ...stamps(),
   },
   t => [uniqueIndex('work_items_task_number').on(t.taskId, t.number)],
@@ -351,19 +381,23 @@ export const sessions = sqliteTable(
     projectId: text('project_id')
       .notNull()
       .references(() => projects.id, {onDelete: 'cascade'}),
+    taskId: text('task_id').references(() => tasks.id, {onDelete: 'cascade'}),
     workItemId: text('work_item_id').references(() => workItems.id, {
       onDelete: 'cascade',
     }),
-    columnId: text('column_id').references(() => columns.id, {
+    agentId: text('agent_id').references(() => workflowAgents.id, {
       onDelete: 'set null',
     }),
     agent: text('agent').notNull(),
     agentSessionId: text('agent_session_id'),
+    clearedAt: time('cleared_at'),
     ...stamps(),
   },
   t => [
     index('sessions_project').on(t.projectId, t.createdAt),
+    index('sessions_task').on(t.taskId, t.createdAt),
     index('sessions_work_item').on(t.workItemId, t.createdAt),
+    index('sessions_agent').on(t.agentId, t.workItemId),
   ],
 );
 
@@ -379,6 +413,12 @@ export const sessionEvents = sqliteTable(
     createdAt: time('created_at').notNull(),
     type: text('type').notNull(),
     data: text('data', {mode: 'json'}).notNull(),
+    workItemId: text('work_item_id').references(() => workItems.id, {
+      onDelete: 'set null',
+    }),
   },
-  t => [uniqueIndex('session_events_seq').on(t.sessionId, t.seq)],
+  t => [
+    uniqueIndex('session_events_seq').on(t.sessionId, t.seq),
+    index('session_events_work_item').on(t.workItemId, t.createdAt),
+  ],
 );

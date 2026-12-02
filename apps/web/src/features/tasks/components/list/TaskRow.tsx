@@ -72,7 +72,7 @@ export function TaskWatch({
             sessionLine,
             failure: firstFailure(items),
             questions,
-            awaitingOk: progress?.awaitingOk ?? 0,
+            waitsForOk: task.status === 'done',
           })
         : null,
     at: lastChange(task, items ?? [], questions ?? []),

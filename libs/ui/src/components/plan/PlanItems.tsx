@@ -1,12 +1,5 @@
 import {Button} from '@ui-sdk/react/button';
-import {
-  BadgeCheck,
-  BadgeX,
-  Milestone as MilestoneIcon,
-  Pencil,
-  Target,
-  X,
-} from 'lucide-react';
+import {Milestone as MilestoneIcon, Pencil, Target, X} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
@@ -102,8 +95,8 @@ interface NumberedMilestone {
   number: number;
   title: string;
   description?: string;
-  /** How many of its work items are approved, of how many. */
-  approved: {count: number; of: number};
+  /** How many of its work items are done, of how many. */
+  done: {count: number; of: number};
   onEdit?: () => unknown;
   onRemove?: () => unknown;
 }
@@ -140,7 +133,7 @@ export function MilestoneItem(props: MilestoneItemProps) {
       </section>
     );
   }
-  const {number, title, description, approved, onEdit, onRemove} = props;
+  const {number, title, description, done, onEdit, onRemove} = props;
   return (
     <section
       aria-label={`M${number} ${title}`}
@@ -151,20 +144,20 @@ export function MilestoneItem(props: MilestoneItemProps) {
         <span className="font-mono text-small text-faint">M{number}</span>
         <h3 className="text-body font-semibold text-fg">{title}</h3>
         <span className="text-small text-faint">
-          <Count value={approved.count} /> of {approved.of} approved
+          <Count value={done.count} /> of {done.of} done
         </span>
         <span className="flex-1" />
         <RowActions name={`M${number}`} onEdit={onEdit} onRemove={onRemove} />
-        {/* A thin line under the head fills as its work items are approved. */}
+        {/* A thin line under the head fills as its work items are done. */}
         <span
           aria-hidden
           className="absolute right-0 bottom-0 left-0 h-1 bg-line"
         >
           <span
-            data-approved-line
-            className="block h-full origin-left bg-approved transition-[scale] duration-260 ease-out"
+            data-done-line
+            className="block h-full origin-left bg-done transition-[scale] duration-260 ease-out"
             style={{
-              scale: `${approved.of === 0 ? 0 : approved.count / approved.of} 1`,
+              scale: `${done.of === 0 ? 0 : done.count / done.of} 1`,
             }}
           />
         </span>
@@ -194,9 +187,6 @@ export interface PlanWorkItemProps {
   column: {name: string; color: ColumnColor};
   /** Its column counts as done: its title goes muted. */
   done?: boolean;
-  approved?: boolean;
-  /** Approves it, or takes the approval back, from its row. */
-  onApprovedChange?: (approved: boolean) => unknown;
   onEdit?: () => unknown;
   onRemove?: () => unknown;
   onOpen?: () => unknown;
@@ -207,8 +197,8 @@ export interface PlanWorkItemProps {
 
 /**
  * A work item under its milestone: its number and title, what its agent is
- * doing, its tests, its column, and whether it is approved. Approving it,
- * editing and removing it show while it is hovered.
+ * doing, its tests and its column. Editing and removing it show while it is
+ * hovered.
  */
 export function PlanWorkItem({
   number,
@@ -217,8 +207,6 @@ export function PlanWorkItem({
   tests,
   column,
   done,
-  approved,
-  onApprovedChange,
   onEdit,
   onRemove,
   onOpen,
@@ -267,22 +255,7 @@ export function PlanWorkItem({
       <ColumnMark color={column.color} className="w-96 shrink-0">
         <span className="truncate">{column.name}</span>
       </ColumnMark>
-      <span className="flex size-16 shrink-0 items-center justify-center">
-        {approved && (
-          <Icon icon={BadgeCheck} label="Approved" className="text-approved" />
-        )}
-      </span>
-      <RowActions name={name} onEdit={onEdit} onRemove={onRemove}>
-        {onApprovedChange && (
-          <Button
-            aria-label={approved ? `Unapprove ${name}` : `Approve ${name}`}
-            onClick={() => onApprovedChange(!approved)}
-            className={ACTION}
-          >
-            <Icon icon={approved ? BadgeX : BadgeCheck} />
-          </Button>
-        )}
-      </RowActions>
+      <RowActions name={name} onEdit={onEdit} onRemove={onRemove} />
     </div>
   );
 }

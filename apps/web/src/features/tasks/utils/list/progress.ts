@@ -10,16 +10,14 @@ import type {
 } from '@/lib/api';
 
 export interface Progress {
-  /** Work items in a done column, or approved. */
+  /** Work items in a done column. */
   done: number;
   total: number;
-  /** Done, but not yet approved: they wait for the person's OK. */
-  awaitingOk: number;
 }
 
-type Item = Pick<WorkItem, 'columnId' | 'approvedAt'>;
+type Item = Pick<WorkItem, 'columnId'>;
 
-/** How many of the work items are done, and how many of those wait to be approved. */
+/** How many of the work items are in a done column, of how many. */
 export function progressOf(
   items: readonly Item[],
   columns: ReadonlyArray<Pick<Column, 'id' | 'category'>>,
@@ -27,21 +25,19 @@ export function progressOf(
   const doneColumns = new Set(
     columns.filter(c => c.category === 'done').map(c => c.id),
   );
-  const inDone = (item: Item) =>
-    item.columnId !== null && doneColumns.has(item.columnId);
   return {
-    done: items.filter(item => item.approvedAt !== null || inDone(item)).length,
+    done: items.filter(
+      item => item.columnId !== null && doneColumns.has(item.columnId),
+    ).length,
     total: items.length,
-    awaitingOk: items.filter(item => item.approvedAt === null && inDone(item))
-      .length,
   };
 }
 
-type Placed = Pick<WorkItem, 'id' | 'columnId' | 'approvedAt'>;
+type Placed = Pick<WorkItem, 'id' | 'columnId'>;
 
 /**
- * Whether a work item came or went, moved column, or was approved or not:
- * what the task's status follows from.
+ * Whether a work item came or went, or moved column: what the task's
+ * status follows from, until the task itself is approved.
  */
 export function movedOn(
   before: readonly Placed[],
@@ -50,11 +46,7 @@ export function movedOn(
   if (before.length !== after.length) return true;
   return after.some(item => {
     const was = before.find(b => b.id === item.id);
-    return (
-      was === undefined ||
-      was.columnId !== item.columnId ||
-      was.approvedAt?.getTime() !== item.approvedAt?.getTime()
-    );
+    return was === undefined || was.columnId !== item.columnId;
   });
 }
 

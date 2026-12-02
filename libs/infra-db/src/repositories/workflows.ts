@@ -1,16 +1,25 @@
 import {randomUUID} from 'node:crypto';
-import {asc, eq, isNull, sql} from 'drizzle-orm';
+import {and, asc, count, eq, isNotNull, isNull, sql} from 'drizzle-orm';
 import type {Db} from '../adapters/sqlite/connection';
 import type {
   ColumnRecord,
   NewWorkflow,
-  TransitionRecord,
+  WireRecord,
+  WorkflowAgentRecord,
   WorkflowChanges,
+  WorkflowNodeRecord,
   WorkflowRecord,
   WorkflowRepository,
   WorkflowShape,
 } from '../types';
 import type {RepositoryContext} from './context';
+
+/** The keys of a node's config that hold the ids of its workflow's things. */
+const REF_KEYS = {
+  columnId: 'column',
+  fromColumnId: 'column',
+  agentId: 'agent',
+} as const;
 
 export class DrizzleWorkflowRepository implements WorkflowRepository {
   constructor(private readonly ctx: RepositoryContext) {}
@@ -66,7 +75,7 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
 
   async deleteWorkflow(id: string): Promise<boolean> {
     const {workflows} = this.ctx.tables;
-    // Its columns and transitions go with it, by their foreign keys.
+    // Its columns, agents, nodes and wires go with it, by their foreign keys.
     const deleted = await this.ctx.transaction(db =>
       db
         .delete(workflows)
@@ -77,44 +86,60 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
   }
 
   copyWorkflow(id: string, copy: NewWorkflow): Promise<WorkflowRecord> {
-    const {columns, transitions} = this.ctx.tables;
+    const {columns, workflowAgents, workflowNodes, wires} = this.ctx.tables;
     return this.ctx.transaction(async db => {
-      const from = await db
+      const cols = await db
         .select()
         .from(columns)
         .where(eq(columns.workflowId, id))
         .orderBy(asc(columns.position));
-      const ways = await db
+      const agents = await db
         .select()
-        .from(transitions)
-        .where(eq(transitions.workflowId, id))
-        .orderBy(asc(transitions.createdAt), sql`rowid`);
-      // The copy's columns are named by the old ids, so its transitions can
-      // find them.
-      return this.write(db, copy, {
-        columns: from.map(column => ({
+        .from(workflowAgents)
+        .where(eq(workflowAgents.workflowId, id))
+        .orderBy(asc(workflowAgents.position));
+      const nodes = await db
+        .select()
+        .from(workflowNodes)
+        .where(eq(workflowNodes.workflowId, id))
+        .orderBy(asc(workflowNodes.createdAt), sql`rowid`);
+      const links = await db
+        .select()
+        .from(wires)
+        .where(eq(wires.workflowId, id))
+        .orderBy(asc(wires.createdAt), sql`rowid`);
+      // The copy's parts are named by the old ids, so they can find each
+      // other.
+      return this.write(db, copy, id, {
+        columns: cols.map(column => ({
           ref: column.id,
           name: column.name,
-          x: column.x,
-          y: column.y,
-          kind: column.kind,
           category: column.category,
           color: column.color,
-          prompt: column.prompt,
-          canEdit: column.canEdit,
-          session: column.session,
-          onEnter: column.onEnter,
-          onLeave: column.onLeave,
         })),
-        transitions: ways.map(way => ({
-          from: way.fromColumnId,
-          to: way.toColumnId,
-          name: way.name,
-          trigger: way.trigger,
-          prompt: way.prompt,
-          formLabel: way.formLabel,
-          before: way.before,
-          after: way.after,
+        agents: agents.map(agent => ({
+          ref: agent.id,
+          name: agent.name,
+          agent: agent.agent,
+          mode: agent.mode,
+          model: agent.model,
+          effort: agent.effort,
+          scope: agent.scope,
+          instructions: agent.instructions,
+          forkFrom: agent.forkFromAgentId,
+        })),
+        nodes: nodes.map(node => ({
+          ref: node.id,
+          kind: node.kind,
+          type: node.type,
+          config: node.config,
+          x: node.x,
+          y: node.y,
+        })),
+        wires: links.map(wire => ({
+          from: wire.fromNodeId,
+          port: wire.fromPort,
+          to: wire.toNodeId,
         })),
       });
     });
@@ -133,7 +158,7 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
         .where(isNull(workflows.taskId))
         .limit(1);
       if (saved) return null;
-      return this.write(db, {name, taskId: null}, shape);
+      return this.write(db, {name, taskId: null}, null, shape);
     });
   }
 
@@ -141,52 +166,122 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
   private async write(
     db: Db,
     workflow: NewWorkflow,
+    copiedFromId: string | null,
     shape: WorkflowShape,
   ): Promise<WorkflowRecord> {
-    const {workflows, columns, transitions} = this.ctx.tables;
-    const record = this.record(workflow);
+    const {workflows, columns, workflowAgents, workflowNodes, wires} =
+      this.ctx.tables;
+    const record = {...this.record(workflow), copiedFromId};
+    const at = record.createdAt;
     await db.insert(workflows).values(record);
-    const ids = new Map<string, string>();
-    const made: ColumnRecord[] = shape.columns.map(({ref, ...column}, at) => {
-      const id = randomUUID();
-      ids.set(ref, id);
-      return {
+
+    const ids = {
+      column: new Map(shape.columns.map(c => [c.ref, randomUUID()])),
+      agent: new Map(shape.agents.map(a => [a.ref, randomUUID()])),
+      node: new Map(shape.nodes.map(n => [n.ref, randomUUID()])),
+    };
+
+    const madeColumns: ColumnRecord[] = shape.columns.map(
+      ({ref, ...column}, index) => ({
         ...column,
-        id,
+        id: idOf(ids.column, ref, 'column'),
         workflowId: record.id,
-        position: at + 1,
-        createdAt: record.createdAt,
-        updatedAt: record.createdAt,
-      };
-    });
-    if (made.length > 0) await db.insert(columns).values(made);
-    const ways: TransitionRecord[] = shape.transitions.map(
-      ({from, to, ...way}) => ({
-        ...way,
-        id: randomUUID(),
-        workflowId: record.id,
-        fromColumnId: columnOf(ids, from),
-        toColumnId: columnOf(ids, to),
-        createdAt: record.createdAt,
-        updatedAt: record.createdAt,
+        position: index + 1,
+        createdAt: at,
+        updatedAt: at,
       }),
     );
-    if (ways.length > 0) await db.insert(transitions).values(ways);
+    if (madeColumns.length > 0) await db.insert(columns).values(madeColumns);
+
+    const madeAgents: WorkflowAgentRecord[] = shape.agents.map(
+      ({ref, forkFrom, ...agent}, index) => ({
+        ...agent,
+        id: idOf(ids.agent, ref, 'agent'),
+        workflowId: record.id,
+        position: index + 1,
+        forkFromAgentId:
+          forkFrom === null ? null : idOf(ids.agent, forkFrom, 'agent'),
+        createdAt: at,
+        updatedAt: at,
+      }),
+    );
+    if (madeAgents.length > 0) {
+      await db.insert(workflowAgents).values(madeAgents);
+    }
+
+    const madeNodes: WorkflowNodeRecord[] = shape.nodes.map(
+      ({ref, config, ...node}) => ({
+        ...node,
+        id: idOf(ids.node, ref, 'node'),
+        workflowId: record.id,
+        config: remap(config, ids),
+        createdAt: at,
+        updatedAt: at,
+      }),
+    );
+    if (madeNodes.length > 0) await db.insert(workflowNodes).values(madeNodes);
+
+    const madeWires: WireRecord[] = shape.wires.map(wire => ({
+      id: randomUUID(),
+      workflowId: record.id,
+      fromNodeId: idOf(ids.node, wire.from, 'node'),
+      fromPort: wire.port,
+      toNodeId: idOf(ids.node, wire.to, 'node'),
+      createdAt: at,
+      updatedAt: at,
+    }));
+    if (madeWires.length > 0) await db.insert(wires).values(madeWires);
     return record;
+  }
+
+  async countBoardsFrom(id: string): Promise<number> {
+    const {workflows} = this.ctx.tables;
+    const [row] = await this.ctx.db
+      .select({count: count()})
+      .from(workflows)
+      .where(and(eq(workflows.copiedFromId, id), isNotNull(workflows.taskId)));
+    return row?.count ?? 0;
   }
 
   private record(workflow: NewWorkflow): WorkflowRecord {
     const now = new Date();
-    return {id: randomUUID(), ...workflow, createdAt: now, updatedAt: now};
+    return {
+      id: randomUUID(),
+      ...workflow,
+      copiedFromId: null,
+      createdAt: now,
+      updatedAt: now,
+    };
   }
 }
 
-function columnOf(ids: Map<string, string>, ref: string): string {
+function idOf(
+  ids: Map<string, string>,
+  ref: string,
+  what: 'column' | 'agent' | 'node',
+): string {
   const id = ids.get(ref);
   if (id === undefined) {
     throw new Error(
-      `A transition points at a column "${ref}" it doesn't have.`,
+      `The workflow points at a ${what} "${ref}" it doesn't have.`,
     );
   }
   return id;
+}
+
+/**
+ * A node's config with the columns and agents it names given their new ids.
+ * One that names something the workflow doesn't have keeps the name, which
+ * matches nothing.
+ */
+function remap(
+  config: Record<string, unknown>,
+  ids: {column: Map<string, string>; agent: Map<string, string>},
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {...config};
+  for (const [key, kind] of Object.entries(REF_KEYS)) {
+    const value = out[key];
+    if (typeof value === 'string') out[key] = ids[kind].get(value) ?? value;
+  }
+  return out;
 }

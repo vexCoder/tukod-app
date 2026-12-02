@@ -1,6 +1,6 @@
 // Projects through the query cache: adding one from a repo or making a new
-// repo, changing its name or folders, picking a folder, and what a folder
-// is. The list and one project, which other domains read too, are in
+// repo, changing its name or folders, removing one, picking a folder, and
+// what a folder is. The list and one project, which other domains read too, are in
 // `@/api/projects`.
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import type {Project} from '@/lib/api';
@@ -75,4 +75,13 @@ export function useUpdateProject() {
 export function usePickFolder() {
   const trpc = useTRPC();
   return useMutation(trpc.dialogs.pickFolder.mutationOptions());
+}
+
+/**
+ * Removes a project: its tasks, with their folders, its chats, facts and
+ * tags go; its repo stays. Its caches are left to whoever moves away from it.
+ */
+export function useRemoveProject() {
+  const trpc = useTRPC();
+  return useMutation(trpc.projects.removeProject.mutationOptions());
 }

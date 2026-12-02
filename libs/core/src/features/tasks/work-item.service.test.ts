@@ -14,7 +14,9 @@ import type {
 } from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import type {BoardEvents} from '../boards/board-events';
+import type {GraphRunner} from '../boards/graph-runner';
 import {TagNotFoundError} from '../projects/tag.errors';
+import type {SessionService, SessionState} from '../sessions/session.service';
 import type {WorkflowService} from '../workflows/workflow.service';
 import {GoalNotFoundError} from './goal.errors';
 import {MilestoneNotFoundError} from './milestone.errors';
@@ -24,6 +26,7 @@ import {
   WorkItemNotFoundError,
 } from './work-item.errors';
 import {WorkItemService} from './work-item.service';
+import type {WorktreeService} from './worktree.service';
 
 const now = new Date(Date.UTC(2026, 10, 28, 12, 0));
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
@@ -37,7 +40,9 @@ const task: TaskRecord = {
   scope: '',
   type: 'feat',
   cancelledAt: null,
-  worktreePath: '/wt/TUK-1',
+  worktreePath: '/wt/TUK-1/combined',
+  approvedAt: null,
+  fromBranch: 'dev',
   ...stamped,
 };
 
@@ -50,16 +55,8 @@ const column = (
   workflowId: 'board',
   name: id,
   position,
-  x: 0,
-  y: 0,
-  kind: 'manual',
   category,
   color: 'gray',
-  prompt: '',
-  canEdit: false,
-  session: 'item',
-  onEnter: [],
-  onLeave: [],
   ...stamped,
 });
 
@@ -97,12 +94,38 @@ const tags: TagRecord[] = [
   {id: 'theirs', projectId: 'p2', name: 'db', ...stamped},
 ];
 
+/** A session of one of t1's named agents, for a work item, busy on a turn. */
+const session = (id: string, workItemId: string): SessionState => ({
+  id,
+  projectId: 'p1',
+  taskId: 't1',
+  workItemId,
+  agentId: 'build',
+  agent: 'fake',
+  agentSessionId: null,
+  clearedAt: null,
+  status: 'working',
+  queued: [],
+  ...stamped,
+});
+
+/** Where the worktree service makes a work item's folder. */
+const folderOf = (number: number) => `/wt/TUK-1/W${number}`;
+
 /**
  * Mocks that answer the way the real ones do: `t1` is the only task, on a
- * board of `board`, with M1, G1 and G2. Board events
- * are only noted.
+ * board of `board`, with M1, G1 and G2, and `sessions` are its agents'. The
+ * worktree service makes each work item's folder, unless the task has no
+ * combined folder, and saves where it is. Board events are only noted, and
+ * the graph runner runs no chains.
  */
-function setup(board: ColumnRecord[] = columns) {
+function setup(
+  board: ColumnRecord[] = columns,
+  {
+    sessions = [],
+    combined = true,
+  }: {sessions?: SessionState[]; combined?: boolean} = {},
+) {
   let items: WorkItemRecord[] = [];
   const byNumber =
     <T extends {taskId: string; number: number}>(list: T[]) =>
@@ -123,14 +146,20 @@ function setup(board: ColumnRecord[] = columns) {
           id: `w${items.length + 1}`,
           ...input,
           number: items.length + 1,
-          approvedAt: null,
           outcome: null,
-          pendingTransitionId: null,
+          worktreePath: null,
+          sendCounts: {},
+          heldSend: null,
           ...stamped,
         };
         items.push(created);
         return Promise.resolve(created);
       }),
+    getWorkItem: vi
+      .fn<WorkItemRepository['getWorkItem']>()
+      .mockImplementation(id =>
+        Promise.resolve(items.find(i => i.id === id) ?? null),
+      ),
     getWorkItemByNumber: vi
       .fn<WorkItemRepository['getWorkItemByNumber']>()
       .mockImplementation((taskId, number) => byNumber(items)(taskId, number)),
@@ -177,6 +206,40 @@ function setup(board: ColumnRecord[] = columns) {
       ),
   };
   const boardEvents = {changed: vi.fn<BoardEvents['changed']>()};
+  const worktreeService = {
+    // Like the real one: the folder is saved on the work item, and none is
+    // made for a task without a combined folder.
+    makeItemFolder: vi
+      .fn<WorktreeService['makeItemFolder']>()
+      .mockImplementation(itemId => {
+        const made = items.find(i => i.id === itemId);
+        if (!combined || !made) return Promise.resolve(null);
+        const path = folderOf(made.number);
+        items = items.map(i =>
+          i.id === itemId ? {...i, worktreePath: path} : i,
+        );
+        return Promise.resolve(path);
+      }),
+    removeItemFolder: vi
+      .fn<WorktreeService['removeItemFolder']>()
+      .mockImplementation(itemId => {
+        items = items.map(i =>
+          i.id === itemId ? {...i, worktreePath: null} : i,
+        );
+        return Promise.resolve();
+      }),
+  };
+  const sessionService = {
+    listWorkItemSessions: vi
+      .fn<SessionService['listWorkItemSessions']>()
+      .mockImplementation(workItemId =>
+        Promise.resolve(sessions.filter(s => s.workItemId === workItemId)),
+      ),
+    stop: vi.fn<SessionService['stop']>().mockResolvedValue(),
+  };
+  const graphRunner = {
+    fire: vi.fn<GraphRunner['fire']>().mockResolvedValue(),
+  };
   // WorkItemService only uses these methods, so only those are mocked.
   const service = new WorkItemService({
     taskRepository: taskRepository as unknown as TaskRepository,
@@ -186,12 +249,18 @@ function setup(board: ColumnRecord[] = columns) {
     goalRepository: goalRepository as unknown as GoalRepository,
     tagRepository: tagRepository as unknown as TagRepository,
     boardEvents: boardEvents as unknown as BoardEvents,
+    worktreeService: worktreeService as unknown as WorktreeService,
+    sessionService: sessionService as unknown as SessionService,
+    graphRunner: graphRunner as unknown as GraphRunner,
   });
   return {
     service,
     workItemRepository,
     workflowService,
     boardEvents,
+    worktreeService,
+    sessionService,
+    graphRunner,
     items: () => items,
   };
 }
@@ -291,10 +360,96 @@ describe('addWorkItem', () => {
     );
     expect(workItemRepository.createWorkItem).not.toHaveBeenCalled();
   });
+
+  it('makes its own folder once it is saved, and then runs the On item created chains with it', async () => {
+    const {service, workItemRepository, worktreeService, graphRunner, items} =
+      setup();
+
+    const made = await service.addWorkItem('t1', {title: 'Schema'});
+
+    const expected: WorkItemRecord = {
+      id: 'w1',
+      taskId: 't1',
+      number: 1,
+      title: 'Schema',
+      description: '',
+      columnId: 'todo',
+      milestoneId: null,
+      goalIds: [],
+      tagIds: [],
+      outcome: null,
+      worktreePath: folderOf(1),
+      sendCounts: {},
+      heldSend: null,
+      ...stamped,
+    };
+    expect(made).toEqual(expected);
+    expect(items()).toEqual([expected]);
+    expect(worktreeService.makeItemFolder.mock.calls).toEqual([['w1']]);
+    expect(graphRunner.fire.mock.calls).toEqual([
+      ['t1', 'item_created', {item: expected}],
+    ]);
+    const order = (mock: {mock: {invocationCallOrder: number[]}}) =>
+      mock.mock.invocationCallOrder[0] ?? Number.NaN;
+    expect(order(workItemRepository.createWorkItem)).toBeLessThan(
+      order(worktreeService.makeItemFolder),
+    );
+    expect(order(worktreeService.makeItemFolder)).toBeLessThan(
+      order(graphRunner.fire),
+    );
+  });
+
+  it('has no folder in a task without a combined folder, and still runs the On item created chains', async () => {
+    const {service, graphRunner} = setup(columns, {combined: false});
+
+    const made = await service.addWorkItem('t1', {title: 'Schema'});
+
+    expect(made.worktreePath).toBeNull();
+    expect(graphRunner.fire.mock.calls).toEqual([
+      ['t1', 'item_created', {item: made}],
+    ]);
+  });
+
+  it('makes no folder and runs no chains for one it refuses', async () => {
+    const {service, worktreeService, graphRunner} = setup();
+
+    await expect(service.addWorkItem('t1', {title: ' '})).rejects.toStrictEqual(
+      new BlankWorkItemTitleError(),
+    );
+    await expect(
+      service.addWorkItem('t1', {title: 'x', goals: [9]}),
+    ).rejects.toStrictEqual(new GoalNotFoundError(9));
+
+    expect(worktreeService.makeItemFolder).not.toHaveBeenCalled();
+    expect(graphRunner.fire).not.toHaveBeenCalled();
+  });
+});
+
+describe('getWorkItem', () => {
+  it("gives the task's work item by number, or refuses a number it lacks", async () => {
+    const {service, items} = setup();
+    await service.addWorkItem('t1', {title: 'Schema'});
+
+    expect(await service.getWorkItem('t1', 1)).toEqual(items()[0]);
+    await expect(service.getWorkItem('t1', 2)).rejects.toStrictEqual(
+      new WorkItemNotFoundError(2),
+    );
+    await expect(service.getWorkItem('t2', 1)).rejects.toStrictEqual(
+      new WorkItemNotFoundError(1),
+    );
+  });
+
+  it('gives a work item by its id, or null once it is gone', async () => {
+    const {service, items} = setup();
+    await service.addWorkItem('t1', {title: 'Schema'});
+
+    expect(await service.getWorkItemById('w1')).toEqual(items()[0]);
+    expect(await service.getWorkItemById('w9')).toBeNull();
+  });
 });
 
 describe("the task's board", () => {
-  it('hears of each work item added, changed, approved, unapproved or removed, after it is saved', async () => {
+  it('hears of each work item added, changed or removed, after it is saved', async () => {
     const {service, boardEvents, workItemRepository} = setup();
     const told = () => boardEvents.changed.mock.calls.length;
 
@@ -306,27 +461,19 @@ describe("the task's board", () => {
     ).toBe(true);
     await service.updateWorkItem('t1', 1, {title: 'Tables'});
     expect(told()).toBe(2);
-    await service.approveWorkItem('t1', 1);
-    expect(told()).toBe(3);
-    await service.unapproveWorkItem('t1', 1);
-    expect(told()).toBe(4);
     await service.removeWorkItem('t1', 1);
-    expect(boardEvents.changed.mock.calls).toEqual([
-      ['t1'],
-      ['t1'],
-      ['t1'],
-      ['t1'],
-      ['t1'],
-    ]);
+    expect(boardEvents.changed.mock.calls).toEqual([['t1'], ['t1'], ['t1']]);
+    expect(
+      (workItemRepository.deleteWorkItem.mock.invocationCallOrder[0] ?? 0) <
+        (boardEvents.changed.mock.invocationCallOrder[2] ?? 0),
+    ).toBe(true);
   });
 
-  it('hears nothing of what is refused, or of an approval kept', async () => {
+  it('hears nothing of what is refused', async () => {
     const {service, boardEvents} = setup();
     await service.addWorkItem('t1', {title: 'Schema'});
-    await service.approveWorkItem('t1', 1);
     boardEvents.changed.mockClear();
 
-    await service.approveWorkItem('t1', 1);
     await expect(service.addWorkItem('t1', {title: ' '})).rejects.toStrictEqual(
       new BlankWorkItemTitleError(),
     );
@@ -379,34 +526,54 @@ describe('updateWorkItem', () => {
   });
 });
 
-describe('approval and removal', () => {
-  it('approves now, keeps the first approval, and takes it back', async () => {
-    const {service, items, workItemRepository} = setup();
-    await service.addWorkItem('t1', {title: 'Schema'});
-
-    await service.approveWorkItem('t1', 1);
-    vi.setSystemTime(new Date(now.getTime() + 60_000));
-    await service.approveWorkItem('t1', 1);
-    expect(items()[0]?.approvedAt).toEqual(now);
-    expect(workItemRepository.updateWorkItem).toHaveBeenCalledOnce();
-
-    await service.unapproveWorkItem('t1', 1);
-    expect(items()[0]?.approvedAt).toBeNull();
-  });
-
-  it('removes a work item by number', async () => {
-    const {service, workItemRepository} = setup();
+describe('removeWorkItem', () => {
+  it('stops its agents, takes what it sent back out of the combined folder with its folder, and then deletes it', async () => {
+    const {
+      service,
+      workItemRepository,
+      worktreeService,
+      sessionService,
+      items,
+    } = setup(columns, {
+      sessions: [session('s1', 'w1'), session('s2', 'w1'), session('s3', 'w2')],
+    });
     await service.addWorkItem('t1', {title: 'Schema'});
     await service.addWorkItem('t1', {title: 'Service'});
 
     await service.removeWorkItem('t1', 1);
 
-    expect(workItemRepository.deleteWorkItem).toHaveBeenCalledWith('w1');
-    expect((await service.listWorkItems('t1')).map(i => i.title)).toEqual([
-      'Service',
+    expect(sessionService.stop.mock.calls.map(([id]) => id).sort()).toEqual([
+      's1',
+      's2',
     ]);
+    expect(worktreeService.removeItemFolder.mock.calls).toEqual([
+      ['w1', {takeOut: true}],
+    ]);
+    expect(workItemRepository.deleteWorkItem.mock.calls).toEqual([['w1']]);
+    const order = (mock: {mock: {invocationCallOrder: number[]}}) =>
+      mock.mock.invocationCallOrder[0] ?? Number.NaN;
+    expect(order(sessionService.stop)).toBeLessThan(
+      order(worktreeService.removeItemFolder),
+    );
+    expect(order(worktreeService.removeItemFolder)).toBeLessThan(
+      order(workItemRepository.deleteWorkItem),
+    );
+    expect(items().map(i => i.title)).toEqual(['Service']);
+  });
+
+  it('refuses a number the task lacks, stopping and removing nothing', async () => {
+    const {service, worktreeService, sessionService} = setup(columns, {
+      sessions: [session('s1', 'w1')],
+    });
+    await service.addWorkItem('t1', {title: 'Schema'});
+    await service.removeWorkItem('t1', 1);
+    sessionService.stop.mockClear();
+    worktreeService.removeItemFolder.mockClear();
+
     await expect(service.removeWorkItem('t1', 1)).rejects.toStrictEqual(
       new WorkItemNotFoundError(1),
     );
+    expect(sessionService.stop).not.toHaveBeenCalled();
+    expect(worktreeService.removeItemFolder).not.toHaveBeenCalled();
   });
 });

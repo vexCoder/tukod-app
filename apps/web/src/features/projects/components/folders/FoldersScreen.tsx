@@ -1,4 +1,5 @@
 import {
+  AddRow,
   GLIDE,
   Icon,
   IconButton,
@@ -10,7 +11,6 @@ import {
   SPRING,
   TextAction,
   TextField,
-  WindowCell,
 } from '@tukod/ui';
 import {
   Folder,
@@ -18,7 +18,6 @@ import {
   FolderOpen,
   FolderPlus,
   GripVertical,
-  Plus,
   X,
 } from 'lucide-react';
 import {AnimatePresence, Reorder, useDragControls} from 'motion/react';
@@ -31,7 +30,10 @@ import {useSetFolders} from '../../api/folders';
 import {folderRefusal} from '../../utils/folders/adding';
 import {movedFolder, withFolder, withoutFolder} from '../../utils/list/folders';
 
-/** Where the project's agents work: its repo, then its other folders, in order. */
+/**
+ * Where the project's agents work: its repo, then its other folders, in
+ * order, which end with a row to add one.
+ */
 export function FoldersScreen({projectId}: {projectId: string}) {
   const {data: project} = useProject(projectId);
   // The project's layout shows that it is gone.
@@ -79,16 +81,7 @@ function Folders({project}: {project: Project}) {
 
   return (
     <>
-      <ScreenBar
-        cells={
-          <WindowCell
-            icon={Plus}
-            label="Add folder"
-            tone="accent"
-            onClick={() => setAdding(true)}
-          />
-        }
-      >
+      <ScreenBar>
         <PageTitle title="Folders" count={1 + project.folders.length}>
           <span className="text-small text-faint">
             · where Claude Code works
@@ -148,12 +141,15 @@ function Folders({project}: {project: Project}) {
               None yet. Claude Code works only in the repo.
             </p>
           )}
-          {adding && (
+          {/* A new folder goes last, where it is added. */}
+          {adding ? (
             <AddFolder
               project={project}
               onAdd={next => setFolders(next)}
               onDone={() => setAdding(false)}
             />
+          ) : (
+            <AddRow label="Add folder" onAdd={() => setAdding(true)} />
           )}
         </ListGroup>
       </ListLayout>

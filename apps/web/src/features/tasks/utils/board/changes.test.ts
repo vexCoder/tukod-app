@@ -13,6 +13,7 @@ function event(type: string, data: unknown): SessionEvent {
     createdAt: new Date(Date.UTC(2026, 10, 30, 14, 0, seq)),
     type,
     data,
+    workItemId: 'item-1',
   };
 }
 

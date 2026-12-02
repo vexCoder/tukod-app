@@ -31,6 +31,8 @@ export interface SelectProps {
    * head, like All sessions ▾. Its label names it for screen readers.
    */
   quiet?: boolean;
+  /** Nothing is picked and something must be: its underline turns red. */
+  invalid?: boolean;
   name?: string;
   className?: string;
 }
@@ -44,6 +46,7 @@ export function Select({
   hint,
   placeholder = 'Pick one',
   quiet,
+  invalid,
   name,
   className,
 }: SelectProps) {
@@ -66,7 +69,10 @@ export function Select({
             'flex cursor-default items-center text-left outline-none',
             quiet
               ? 'gap-6 self-end text-small text-muted transition-colors duration-120 hover:text-fg-soft focus-visible:text-fg data-open:text-fg-soft'
-              : 'w-full gap-8 border-b border-edge pt-4 pb-6 text-body text-fg focus-visible:border-accent data-open:border-accent',
+              : cn(
+                  'w-full gap-8 border-b pt-4 pb-6 text-body text-fg focus-visible:border-accent data-open:border-accent',
+                  invalid ? 'border-failed' : 'border-edge',
+                ),
           )}
         >
           {picked?.before}

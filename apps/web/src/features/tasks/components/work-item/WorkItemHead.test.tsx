@@ -82,7 +82,7 @@ describe('WorkItemHead', () => {
     await expect
       .element(
         form().getByText(
-          'Claude Code reads the new description on its next turn',
+          'Its agents read the new description on their next turn',
         ),
       )
       .toBeVisible();

@@ -12,6 +12,8 @@ const EDGE = '#1e1f23';
 
 const FAILED = '#e5534b';
 
+const SUNKEN = '#070708';
+
 /** A text field that keeps what is typed, and reports each change. */
 function Typed(
   props: Omit<TextFieldProps, 'value' | 'onValueChange'> & {
@@ -134,6 +136,33 @@ describe('TextField', () => {
 
     const description = page.getByRole('textbox', {name: 'Description'});
     expect(description.element().tagName).toBe('TEXTAREA');
+  });
+
+  it('sits in a sunken box with a border when boxed, with no line under it', async () => {
+    await render(
+      <Typed
+        label="Role"
+        multiline
+        boxed
+        hint="What Build is for, in its own words."
+      />,
+    );
+
+    const role = page.getByRole('textbox', {name: 'Role'});
+    const look = styleOf(role.element());
+    expect(look.backgroundColor).toBe(rgb(SUNKEN));
+    expect(look.borderTopWidth).toBe('1px');
+    expect(look.borderTopColor).toBe(rgb(EDGE));
+    expect(look.borderLeftWidth).toBe('1px');
+    expect(look.paddingTop).toBe('10px');
+    expect(look.paddingLeft).toBe('12px');
+    expect(look.lineHeight).toBe('19.5px');
+    expect(
+      role.element().parentElement!.querySelector('[data-focus-line]'),
+    ).toBeNull();
+    await expect
+      .element(role)
+      .toHaveAccessibleDescription('What Build is for, in its own words.');
   });
 });
 

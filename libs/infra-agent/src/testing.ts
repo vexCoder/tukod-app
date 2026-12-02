@@ -68,9 +68,11 @@ export class FakeAgent implements Agent {
   context: ContextReport | null = SAMPLE_CONTEXT;
   readonly info = {name: 'fake-agent', version: '1.0.0'};
   readonly started: Array<{
-    how: 'new' | 'resume';
+    how: 'new' | 'resume' | 'fork';
     id: string;
     options: SessionOptions;
+    /** The session a fork started from. */
+    forkedFrom?: string;
   }> = [];
   /** The ids `resumeSession` still knows. */
   readonly known = new Set<string>();
@@ -95,6 +97,20 @@ export class FakeAgent implements Agent {
       );
     }
     this.started.push({how: 'resume', id, options});
+    return Promise.resolve(this.open(id, options));
+  }
+
+  /** Forks a session it knows; `started` says where the fork came from. */
+  forkSession(fromId: string, options: SessionOptions): Promise<Session> {
+    if (!this.known.has(fromId)) {
+      return Promise.reject(
+        new Error(`No conversation found with session ID: ${fromId}`),
+      );
+    }
+    this.count += 1;
+    const id = `acp-${this.count}`;
+    this.known.add(id);
+    this.started.push({how: 'fork', id, options, forkedFrom: fromId});
     return Promise.resolve(this.open(id, options));
   }
 

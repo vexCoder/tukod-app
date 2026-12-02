@@ -21,22 +21,66 @@ import type {
   TaskStatus,
   TestCase,
   TextChunk,
-  Transition,
+  ApproveResult,
+  FolderDiff,
+  NodePort,
+  NodeTypeInfo,
+  Wire,
   Workflow,
-  WorkflowSummary,
+  WorkflowAgent,
+  WorkflowNode,
+  WorkflowProblem,
   WorkItem,
+  WorkItemEvent,
+  CodingAgent,
+  SendPreview,
 } from '@/lib/api';
 import type {ApiImplementation, Emit} from './fake-link';
 
 type TaskRecord = Omit<Task, 'key' | 'status'>;
+
+/** The commit every fake task and work item starts at. */
+export const FAKE_BASE = '3f9c2a1e8b7d6c5f4a3b2c1d0e9f8a7b6c5d4e3f';
+
+/** The coding agents, as the real list gives them. */
+const CODING_AGENTS: CodingAgent[] = [
+  {
+    id: 'claude-code',
+    name: 'Claude Code',
+    modes: [
+      {id: 'default', name: 'Ask'},
+      {id: 'auto', name: 'Auto'},
+      {id: 'plan', name: 'Plan'},
+      {id: 'acceptEdits', name: 'Accept edits'},
+      {id: 'dontAsk', name: "Don't ask"},
+      {id: 'bypassPermissions', name: 'Bypass permissions'},
+    ],
+    models: [
+      {id: 'opus', name: 'Opus'},
+      {id: 'sonnet', name: 'Sonnet'},
+      {id: 'haiku', name: 'Haiku'},
+    ],
+    efforts: [
+      {id: 'low', name: 'Low'},
+      {id: 'medium', name: 'Medium'},
+      {id: 'high', name: 'High'},
+    ],
+  },
+];
 type SessionRecord = Omit<Chat, 'status' | 'queued' | 'title'>;
 
 /**
- * The events of a work item's story its failure is read from, as the real
- * board reads it: the latest refusal or failed action, unless a move came
- * after it. The board's watchers hear of each.
+ * The events a work item's failure is read from, as the real board reads
+ * them: the latest refusal, stuck turn or stopped loop, unless a move or a
+ * prompt came after it. The board's watchers hear of each.
  */
-const FAILURE_EVENTS = ['move_refused', 'action_failed', 'moved'];
+const FAILURE_EVENTS = [
+  'move_refused',
+  'turn_stuck',
+  'loop_stopped',
+  'moved',
+  'prompt',
+];
 
 /** What the agent does on a turn, one step at a time. */
 export type AgentStep =
@@ -56,105 +100,358 @@ interface Turn {
   held: boolean;
 }
 
-/** The workflow tukod saves first, as the real one seeds it. */
+/** The workflow tukod saves first, as the real one seeds it: To do, In progress, Done. */
 export const DEFAULT_COLUMNS: Array<
-  Pick<
-    Column,
-    | 'name'
-    | 'kind'
-    | 'category'
-    | 'color'
-    | 'prompt'
-    | 'canEdit'
-    | 'session'
-    | 'x'
-    | 'y'
+  Pick<Column, 'name' | 'category' | 'color'>
+> = [
+  {name: 'To do', category: 'unstarted', color: 'gray'},
+  {name: 'In progress', category: 'started', color: 'amber'},
+  {name: 'Done', category: 'done', color: 'green'},
+];
+
+/** Its one named agent. */
+export const DEFAULT_AGENTS: Array<
+  Omit<
+    WorkflowAgent,
+    'id' | 'workflowId' | 'position' | 'createdAt' | 'updatedAt'
   >
 > = [
   {
-    name: 'Todo',
-    x: 0,
-    y: 0,
-    kind: 'manual',
-    category: 'unstarted',
-    color: 'gray',
-    prompt: '',
-    canEdit: false,
-    session: 'item',
-  },
-  {
-    name: 'In progress',
-    x: 280,
-    y: 0,
-    kind: 'agent',
-    category: 'started',
-    color: 'amber',
-    prompt: 'Do this work item.',
-    canEdit: true,
-    session: 'item',
-  },
-  {
-    name: 'Review',
-    x: 560,
-    y: 0,
-    kind: 'agent',
-    category: 'started',
-    color: 'indigo',
-    prompt: 'Review this work item.',
-    canEdit: false,
-    session: 'column',
-  },
-  {
-    name: 'Done',
-    x: 840,
-    y: 0,
-    kind: 'manual',
-    category: 'done',
-    color: 'green',
-    prompt: '',
-    canEdit: false,
-    session: 'item',
+    name: 'Build',
+    agent: 'claude-code',
+    mode: 'auto',
+    model: null,
+    effort: null,
+    scope: 'item',
+    instructions:
+      "You build work items: make the change, run its tests in the combined folder, and fix what fails until they pass. Follow the project's rules.",
+    forkFromAgentId: null,
   },
 ];
 
-const DEFAULT_TRANSITIONS: Array<
-  Pick<Transition, 'name' | 'trigger' | 'prompt' | 'formLabel'> & {
-    from: number;
-    to: number;
-  }
+/**
+ * Its graph, as the real default's: config names columns by their index in
+ * DEFAULT_COLUMNS (`col:1`) and agents by theirs (`agent:0`), made ids when
+ * seeded.
+ */
+export const DEFAULT_NODES: Array<
+  Pick<WorkflowNode, 'kind' | 'type' | 'config' | 'x' | 'y'> & {ref: string}
 > = [
   {
-    from: 0,
-    to: 1,
-    name: 'Start',
-    trigger: 'manual',
-    prompt: '',
-    formLabel: null,
+    ref: 'start',
+    kind: 'event',
+    type: 'start',
+    config: {columnId: 'col:0'},
+    x: 0,
+    y: 0,
   },
   {
-    from: 1,
-    to: 2,
-    name: 'Finish',
-    trigger: 'agent_finished',
-    prompt: '',
-    formLabel: null,
+    ref: 'start-move',
+    kind: 'action',
+    type: 'move',
+    config: {
+      columnId: 'col:1',
+      target: 'this',
+      fromColumnId: null,
+      number: null,
+    },
+    x: 260,
+    y: 0,
+  },
+  {ref: 'moved', kind: 'event', type: 'item_moved', config: {}, x: 0, y: 140},
+  {
+    ref: 'into-doing',
+    kind: 'condition',
+    type: 'column_is',
+    config: {columnId: 'col:1', which: 'to'},
+    x: 260,
+    y: 140,
   },
   {
-    from: 2,
-    to: 3,
-    name: 'Approve',
-    trigger: 'manual',
-    prompt: '',
-    formLabel: null,
+    ref: 'do-it',
+    kind: 'action',
+    type: 'send',
+    config: {
+      agentId: 'agent:0',
+      text: '{project}\n\n{rules}\n\n{task}\n\n{item}\n\nDo W{item.number}, "{item.title}": make the change in your folder, send it to the combined folder, run the tests there and fix what fails until they pass, and mark each of its test cases with set_test_result. End your turn once it is done.',
+    },
+    x: 520,
+    y: 140,
   },
   {
-    from: 2,
-    to: 1,
-    name: 'Changes requested',
-    trigger: 'manual',
-    prompt: 'Fix what the review found.',
-    formLabel: 'What to fix',
+    ref: 'finished',
+    kind: 'event',
+    type: 'session_finished',
+    config: {agentId: null},
+    x: 0,
+    y: 280,
   },
+  {
+    ref: 'in-doing',
+    kind: 'condition',
+    type: 'column_is',
+    config: {columnId: 'col:1', which: 'in'},
+    x: 260,
+    y: 280,
+  },
+  {
+    ref: 'to-done',
+    kind: 'action',
+    type: 'move',
+    config: {
+      columnId: 'col:2',
+      target: 'this',
+      fromColumnId: null,
+      number: null,
+    },
+    x: 520,
+    y: 280,
+  },
+  {
+    ref: 'moved-done',
+    kind: 'event',
+    type: 'item_moved',
+    config: {},
+    x: 0,
+    y: 420,
+  },
+  {
+    ref: 'into-done',
+    kind: 'condition',
+    type: 'column_is',
+    config: {columnId: 'col:2', which: 'to'},
+    x: 260,
+    y: 420,
+  },
+  {
+    ref: 'hand-over',
+    kind: 'action',
+    type: 'send',
+    config: {
+      agentId: 'agent:0',
+      text: "W{item.number} is done. Hand over its changes the way the project's rules say. If they don't say how, leave them in the combined folder: the person takes them from there.",
+    },
+    x: 520,
+    y: 420,
+  },
+  {
+    ref: 'commented',
+    kind: 'event',
+    type: 'comment_added',
+    config: {},
+    x: 0,
+    y: 560,
+  },
+  {
+    ref: 'pass-comment',
+    kind: 'action',
+    type: 'send',
+    config: {
+      agentId: 'agent:0',
+      text: 'The person commented on W{item.number}: {comment}',
+    },
+    x: 260,
+    y: 560,
+  },
+  {ref: 'end', kind: 'event', type: 'end', config: {}, x: 0, y: 700},
+];
+
+export const DEFAULT_WIRES: Array<{from: string; port: NodePort; to: string}> =
+  [
+    {from: 'start', port: 'out', to: 'start-move'},
+    {from: 'moved', port: 'out', to: 'into-doing'},
+    {from: 'into-doing', port: 'true', to: 'do-it'},
+    {from: 'finished', port: 'out', to: 'in-doing'},
+    {from: 'in-doing', port: 'true', to: 'to-done'},
+    {from: 'moved-done', port: 'out', to: 'into-done'},
+    {from: 'into-done', port: 'true', to: 'hand-over'},
+    {from: 'commented', port: 'out', to: 'pass-comment'},
+  ];
+
+const event = (
+  type: string,
+  label: string,
+  description: string,
+  blanks: string[] = [],
+  defaults: Record<string, unknown> = {},
+  fixed = false,
+): NodeTypeInfo =>
+  ({
+    type,
+    kind: 'event',
+    label,
+    description,
+    ports: ['out'],
+    defaults,
+    fixed,
+    blanks,
+  }) as NodeTypeInfo;
+const condition = (
+  type: string,
+  label: string,
+  description: string,
+  defaults: Record<string, unknown>,
+): NodeTypeInfo =>
+  ({
+    type,
+    kind: 'condition',
+    label,
+    description,
+    ports: ['true', 'false'],
+    defaults,
+    fixed: false,
+    blanks: [],
+  }) as NodeTypeInfo;
+const action = (
+  type: string,
+  label: string,
+  description: string,
+  defaults: Record<string, unknown>,
+  ports: NodePort[] = ['out'],
+): NodeTypeInfo =>
+  ({
+    type,
+    kind: 'action',
+    label,
+    description,
+    ports,
+    defaults,
+    fixed: false,
+    blanks: [],
+  }) as NodeTypeInfo;
+
+/** Every kind of node, as the real catalog has them, in its order. */
+export const NODE_TYPES: NodeTypeInfo[] = [
+  event(
+    'start',
+    'Start',
+    'You press Start: once for each work item in the column it watches.',
+    [],
+    {columnId: null},
+    true,
+  ),
+  event(
+    'item_created',
+    'On item created',
+    'A work item is made, with its task or added later.',
+  ),
+  event(
+    'before_item_moved',
+    'Before item moved',
+    'A work item is about to move, by a drag or a Move. Its chain may only check conditions and refuse.',
+    ['from', 'to', 'by'],
+  ),
+  event('item_moved', 'On item moved', 'A work item moved to another column.', [
+    'from',
+    'to',
+    'by',
+  ]),
+  event(
+    'session_finished',
+    'On session finished',
+    "A named agent's turn ended normally, with nothing waiting on the person.",
+    ['reply', 'note', 'agent'],
+    {agentId: null},
+  ),
+  event(
+    'session_stuck',
+    'On session stuck',
+    "A named agent's turn ended with an error, a refusal or a limit.",
+    ['reason', 'agent'],
+    {agentId: null},
+  ),
+  event(
+    'question_asked',
+    'On question asked',
+    'A named agent asked the person something.',
+    ['question', 'agent'],
+    {agentId: null},
+  ),
+  event(
+    'comment_added',
+    'On comment added',
+    'The person commented on a work item.',
+    ['comment'],
+  ),
+  event(
+    'start_requested',
+    'On start requested',
+    "An agent asked for another work item to be started. It's that work item that comes out.",
+    ['by'],
+  ),
+  event(
+    'end',
+    'End',
+    'The person approves the task, before its folders go. No work item comes out.',
+    [],
+    {},
+    true,
+  ),
+  condition(
+    'column_is',
+    'Column is',
+    'Where the work item is, or is moving from or to.',
+    {columnId: null, which: 'in'},
+  ),
+  condition(
+    'moved_by',
+    'Moved by',
+    'Who moved it: the person, the workflow, or an agent.',
+    {by: 'person'},
+  ),
+  condition('agent_is', 'Agent is', 'Which named agent the event came from.', {
+    agentId: null,
+  }),
+  condition(
+    'item_is',
+    'Item is',
+    'What its agents are doing: working, idle, waiting on the person, or stuck.',
+    {state: 'idle'},
+  ),
+  condition(
+    'test_cases_pass',
+    'Test cases pass',
+    'Its test cases are marked passed: all of them, or at least some.',
+    {atLeast: null},
+  ),
+  condition('has_tag', 'Has tag', 'It is about this tag.', {tag: ''}),
+  condition(
+    'touches_files',
+    'Touches files',
+    'Its changes touch files like this, such as src/db/**.',
+    {pattern: ''},
+  ),
+  condition(
+    'column_has_room',
+    'Column has room',
+    'Fewer work items than this are in a column: a cap on how many run at once.',
+    {columnId: null, max: 3},
+  ),
+  action(
+    'send',
+    'Send',
+    'Tells one of the named agents something about the work item.',
+    {agentId: null, text: ''},
+  ),
+  action(
+    'move',
+    'Move',
+    'Moves a work item to a column: this one, the next one waiting in a column, or one by number.',
+    {columnId: null, target: 'this', fromColumnId: null, number: null},
+  ),
+  action(
+    'refuse',
+    'Refuse',
+    'Stops the move about to happen, saying why. Only after Before item moved.',
+    {reason: ''},
+    [],
+  ),
+  action(
+    'clear_session',
+    'Clear session',
+    "Ends a named agent's conversation for the work item, or its whole-task one, so the next Send to it starts a new one.",
+    {agentId: null},
+  ),
 ];
 
 /** The last part of a path, on Windows or anywhere else. */
@@ -175,8 +472,8 @@ function statusOf(
   columns: Column[],
 ): TaskStatus {
   if (task.cancelledAt !== null) return 'cancelled';
+  if (task.approvedAt !== null) return 'approved';
   if (items.length === 0) return 'planning';
-  if (items.every(item => item.approvedAt !== null)) return 'approved';
   const category = (item: WorkItem) =>
     columns.find(c => c.id === item.columnId)?.category ?? null;
   if (items.every(item => category(item) === 'done')) return 'done';
@@ -196,7 +493,22 @@ export class FakeBackend {
   readonly tags: Tag[] = [];
   readonly workflows: Array<Workflow['workflow']> = [];
   readonly columns: Column[] = [];
-  readonly transitions: Transition[] = [];
+  readonly agents: WorkflowAgent[] = [];
+  readonly nodes: WorkflowNode[] = [];
+  readonly wires: Wire[] = [];
+  /**
+   * What a Before item moved chain says to a work item moving into a column,
+   * by column id: a reason refuses it. Set by a test.
+   */
+  readonly refusals = new Map<string, string>();
+  /** Diffs from folders' snapshots, by `task:<id>` or `item:<id>`. Set by a test. */
+  readonly diffs = new Map<string, FolderDiff>();
+  /** What approving a task finds would be lost. Set by a test. */
+  leftovers: ApproveResult['leftovers'] = {
+    uncommitted: [],
+    commitsOnNoBranch: 0,
+    unsent: [],
+  };
   readonly tasks: TaskRecord[] = [];
   readonly questions: Question[] = [];
   readonly milestones: Milestone[] = [];
@@ -278,35 +590,63 @@ export class FakeBackend {
     return project;
   }
 
-  /** A saved workflow with the default columns and transitions. */
+  /** A saved workflow with the default columns, agent and graph. */
   seedWorkflow(name: string, taskId: string | null = null): Workflow {
-    const workflow = {id: this.id('workflow'), name, taskId, ...this.stamps()};
+    const workflow = {
+      id: this.id('workflow'),
+      name,
+      taskId,
+      copiedFromId: null,
+      ...this.stamps(),
+    };
     this.workflows.push(workflow);
-    const columns = DEFAULT_COLUMNS.map((column, position) => {
+    const refs = new Map<string, string>();
+    DEFAULT_COLUMNS.forEach((column, position) => {
       const made: Column = {
         id: this.id('column'),
         workflowId: workflow.id,
-        position,
-        onEnter: [],
-        onLeave: [],
+        position: position + 1,
         ...column,
         ...this.stamps(),
       };
+      refs.set(`col:${position}`, made.id);
       this.columns.push(made);
-      return made;
     });
-    for (const t of DEFAULT_TRANSITIONS) {
-      this.transitions.push({
-        id: this.id('transition'),
+    DEFAULT_AGENTS.forEach((agent, position) => {
+      const made: WorkflowAgent = {
+        id: this.id('agent'),
         workflowId: workflow.id,
-        fromColumnId: columns[t.from]!.id,
-        toColumnId: columns[t.to]!.id,
-        name: t.name,
-        trigger: t.trigger,
-        prompt: t.prompt,
-        formLabel: t.formLabel,
-        before: [],
-        after: [],
+        position: position + 1,
+        ...agent,
+        ...this.stamps(),
+      };
+      refs.set(`agent:${position}`, made.id);
+      this.agents.push(made);
+    });
+    const nodeIds = new Map<string, string>();
+    for (const {ref, ...node} of DEFAULT_NODES) {
+      const config = {...node.config};
+      for (const key of ['columnId', 'fromColumnId', 'agentId']) {
+        const value = config[key];
+        if (typeof value === 'string') config[key] = refs.get(value) ?? value;
+      }
+      const made: WorkflowNode = {
+        id: this.id('node'),
+        workflowId: workflow.id,
+        ...node,
+        config,
+        ...this.stamps(),
+      };
+      nodeIds.set(ref, made.id);
+      this.nodes.push(made);
+    }
+    for (const wire of DEFAULT_WIRES) {
+      this.wires.push({
+        id: this.id('wire'),
+        workflowId: workflow.id,
+        fromNodeId: nodeIds.get(wire.from)!,
+        fromPort: wire.port,
+        toNodeId: nodeIds.get(wire.to)!,
         ...this.stamps(),
       });
     }
@@ -345,17 +685,56 @@ export class FakeBackend {
     this.boardChanged(taskId);
   }
 
-  /** A session a work item's agent works in, as starting it makes one. */
-  addWorkItemSession(taskId: string, number: number): Chat {
+  /**
+   * What a folder's snapshots now say changed, as `git diff` prints it: the
+   * task's combined folder's with `'task'`, or work item `number`'s own.
+   * `live` while the folder is still there. The board isn't told: what
+   * made the change, like an agent's turn, does that.
+   */
+  setDiff(
+    taskId: string,
+    of: 'task' | number,
+    patch: string,
+    live = true,
+    binaries: FolderDiff['binaries'] = [],
+  ): void {
+    const task = this.task(taskId);
+    const key =
+      of === 'task'
+        ? `task:${task.id}`
+        : `item:${this.workItem(taskId, of).id}`;
+    this.diffs.set(key, {
+      patch,
+      live,
+      base: {
+        branch: of === 'task' ? task.fromBranch : null,
+        commit: FAKE_BASE,
+      },
+      binaries,
+    });
+  }
+
+  /**
+   * A named agent's session for a work item, as the workflow's first Send
+   * to it makes one: Build's unless another of the board's agents is named.
+   */
+  addWorkItemSession(
+    taskId: string,
+    number: number,
+    agentName = 'Build',
+  ): Chat {
     const item = this.workItem(taskId, number);
     const task = this.task(taskId);
+    const agent = this.boardOf(taskId)?.agents.find(a => a.name === agentName);
     const session: SessionRecord = {
       id: this.id('session'),
       projectId: task.projectId,
+      taskId,
       workItemId: item.id,
-      columnId: null,
+      agentId: agent?.id ?? null,
       agent: 'claude-code',
       agentSessionId: null,
+      clearedAt: null,
       ...this.stamps(),
     };
     this.sessions.push(session);
@@ -372,10 +751,86 @@ export class FakeBackend {
     this.status.set(sessionId, {status, queued});
     this.emitSession(sessionId, {type: 'status', status, queued});
     const session = this.session(sessionId);
-    if (session.workItemId !== null) {
-      const item = this.workItems.find(w => w.id === session.workItemId);
-      if (item) this.boardChanged(item.taskId);
-    }
+    if (session.taskId !== null) this.boardChanged(session.taskId);
+  }
+
+  /**
+   * What the runner logs in a work item's story when an event's chain ran
+   * for it: the event, and the nodes it went through in order.
+   */
+  workflowRan(
+    taskId: string,
+    number: number,
+    event: string,
+    nodeIds: string[],
+  ): void {
+    const item = this.workItem(taskId, number);
+    this.log(this.storyOf(item), 'workflow_ran', {event, nodes: nodeIds});
+  }
+
+  /** A Send of the board told one of the work item's named agents something, as the runner does. */
+  workflowSent(
+    taskId: string,
+    number: number,
+    nodeId: string,
+    text: string,
+    agentName = 'Build',
+  ): Chat {
+    const item = this.workItem(taskId, number);
+    const agent = this.boardOf(taskId)?.agents.find(a => a.name === agentName);
+    // A cleared session is over: the next Send starts a new one.
+    const session =
+      this.sessions.find(
+        s =>
+          s.workItemId === item.id &&
+          s.agentId === (agent?.id ?? null) &&
+          s.clearedAt === null,
+      ) ?? this.addWorkItemSession(taskId, number, agentName);
+    this.log(session.id, 'prompt', {text, source: {from: 'Workflow', nodeId}});
+    return this.chatOf(this.session(session.id));
+  }
+
+  /**
+   * A Clear session of the board ended a named agent's conversation for the
+   * work item, as the runner does: the session is cleared, so the board no
+   * longer shows it, and the item's story says so. Nothing if it has none.
+   */
+  clearSession(taskId: string, number: number, agentName = 'Build'): void {
+    const item = this.workItem(taskId, number);
+    const agent = this.boardOf(taskId)?.agents.find(a => a.name === agentName);
+    const session = this.sessions.find(
+      s =>
+        s.workItemId === item.id &&
+        s.agentId === (agent?.id ?? null) &&
+        s.clearedAt === null,
+    );
+    if (!session) return;
+    session.clearedAt = new Date();
+    this.log(this.storyOf(item), 'session_cleared', {agent: agentName});
+    this.boardChanged(taskId);
+  }
+
+  /**
+   * A loop the runner stopped at a Send after its rounds, holding back what
+   * it would have sent, as the real one does.
+   */
+  stopLoop(taskId: string, number: number, nodeId: string, rounds = 5): void {
+    const item = this.workItem(taskId, number);
+    const node = this.nodes.find(n => n.id === nodeId);
+    const agentId =
+      typeof node?.config.agentId === 'string' ? node.config.agentId : '';
+    const agent = this.agents.find(a => a.id === agentId);
+    item.heldSend = {
+      nodeId,
+      agentId,
+      text: typeof node?.config.text === 'string' ? node.config.text : '',
+      at: new Date().toISOString(),
+    };
+    this.log(this.storyOf(item), 'loop_stopped', {
+      agent: agent?.name ?? '',
+      rounds,
+    });
+    this.boardChanged(taskId);
   }
 
   // The API.
@@ -454,6 +909,16 @@ export class FakeBackend {
           }
           if (edit.folders !== undefined) project.folders = [...edit.folders];
           project.updatedAt = new Date();
+        }),
+        removeProject: call('projects.removeProject', ({id}) => {
+          this.project(id);
+          for (const task of this.tasks.filter(t => t.projectId === id)) {
+            this.remove(this.tasks, task);
+          }
+          for (const session of this.sessions.filter(s => s.projectId === id)) {
+            this.remove(this.sessions, session);
+          }
+          this.remove(this.projects, this.project(id));
         }),
         facts: {
           listFacts: call('projects.facts.listFacts', ({projectId}) => {
@@ -682,7 +1147,9 @@ export class FakeBackend {
             scope: input.scope?.trim() ?? '',
             type: input.type,
             cancelledAt: null,
-            worktreePath: `W:\\worktrees\\${project.key}-${number}`,
+            worktreePath: `W:\\worktrees\\${project.key}\\${project.key}-${number}\\combined`,
+            approvedAt: null,
+            fromBranch: input.from?.trim() || project.baseBranch,
             ...this.stamps(),
           };
           this.tasks.push(task);
@@ -711,6 +1178,37 @@ export class FakeBackend {
           this.tasks.splice(
             this.tasks.findIndex(t => t.id === id),
             1,
+          );
+        }),
+        approveTask: call('tasks.approveTask', ({id, anyway}) => {
+          const task = this.task(id);
+          const none = {uncommitted: [], commitsOnNoBranch: 0, unsent: []};
+          if (task.approvedAt !== null)
+            return {approved: true, leftovers: none};
+          const {uncommitted, commitsOnNoBranch, unsent} = this.leftovers;
+          const any =
+            uncommitted.length > 0 ||
+            commitsOnNoBranch > 0 ||
+            unsent.length > 0;
+          if (any && !anyway) {
+            return {
+              approved: false,
+              leftovers: structuredClone(this.leftovers),
+            };
+          }
+          task.approvedAt = new Date();
+          task.worktreePath = null;
+          return {approved: true, leftovers: none};
+        }),
+        taskDiff: call('tasks.taskDiff', ({id}) => {
+          const task = this.task(id);
+          return (
+            this.diffs.get(`task:${id}`) ?? {
+              patch: '',
+              live: true,
+              base: {branch: task.fromBranch, commit: FAKE_BASE},
+              binaries: [],
+            }
           );
         }),
         questions: {
@@ -918,9 +1416,10 @@ export class FakeBackend {
                 milestoneId: this.milestoneId(taskId, input.milestone),
                 goalIds: this.goalIds(taskId, input.goals),
                 tagIds: input.tagIds ?? [],
-                approvedAt: null,
                 outcome: null,
-                pendingTransitionId: null,
+                worktreePath: null,
+                sendCounts: {},
+                heldSend: null,
                 ...this.stamps(),
               };
               this.workItems.push(item);
@@ -949,20 +1448,21 @@ export class FakeBackend {
               this.boardChanged(taskId);
             },
           ),
-          approveWorkItem: call(
-            'tasks.workItems.approveWorkItem',
-            ({taskId, number}) => {
-              this.workItem(taskId, number).approvedAt = new Date();
-              this.boardChanged(taskId);
-            },
-          ),
-          unapproveWorkItem: call(
-            'tasks.workItems.unapproveWorkItem',
-            ({taskId, number}) => {
-              this.workItem(taskId, number).approvedAt = null;
-              this.boardChanged(taskId);
-            },
-          ),
+          itemDiff: call('tasks.workItems.itemDiff', ({taskId, number}) => {
+            const item = this.workItem(taskId, number);
+            return (
+              this.diffs.get(`item:${item.id}`) ?? {
+                patch: '',
+                live: true,
+                base: {branch: null, commit: FAKE_BASE},
+                binaries: [],
+              }
+            );
+          }),
+          listEvents: call('tasks.workItems.listEvents', ({taskId, number}) => {
+            const item = this.workItem(taskId, number);
+            return this.eventsOf(item);
+          }),
           removeWorkItem: call(
             'tasks.workItems.removeWorkItem',
             ({taskId, number}) => {
@@ -1045,81 +1545,57 @@ export class FakeBackend {
           },
           moveWorkItem: call(
             'tasks.board.moveWorkItem',
-            ({taskId, number, transitionId, form}) => {
+            ({taskId, number, to}) => {
               const item = this.workItem(taskId, number);
-              const transition = this.transitions.find(
-                t => t.id === transitionId,
+              const board = this.boardOf(taskId);
+              const wanted = to.trim().toLowerCase();
+              const column = board?.columns.find(
+                c => c.id === to || c.name.toLowerCase() === wanted,
               );
-              if (!transition) {
+              if (!board || !column) {
                 throw new Error(
-                  `The workflow has no transition "${transitionId}".`,
+                  `W${number} can't go to "${to.trim()}": the board has no such column. Its columns are: ${(board?.columns ?? []).map(c => c.name).join(', ')}.`,
                 );
               }
-              if (transition.trigger !== 'manual') {
-                throw new Error(
-                  `"${transition.name}" isn't a manual transition: it is followed when its time comes.`,
-                );
-              }
-              if (transition.fromColumnId !== item.columnId) {
-                throw new Error(
-                  `W${number} isn't in the column "${transition.name}" leaves from.`,
-                );
-              }
-              if (transition.formLabel !== null && !form?.trim()) {
-                throw new Error(`Fill in "${transition.formLabel}" first.`);
-              }
-              const refusal = this.refusalOf(item, transition);
-              if (refusal) {
-                return {
-                  moved: false,
-                  columnId: item.columnId,
-                  failure: refusal,
-                };
-              }
-              item.updatedAt = new Date();
-              this.moveAlong(item, transition);
-              return {moved: true, columnId: item.columnId, failure: null};
+              item.sendCounts = {};
+              return this.move(item, column, 'person');
             },
           ),
+          moveChecks: call('tasks.board.moveChecks', ({taskId, number}) => {
+            const item = this.workItem(taskId, number);
+            const out: Record<string, string | null> = {};
+            for (const column of this.boardOf(taskId)?.columns ?? []) {
+              out[column.id] =
+                column.id === item.columnId
+                  ? null
+                  : (this.refusals.get(column.id) ?? null);
+            }
+            return out;
+          }),
           startWorkItems: call(
             'tasks.board.startWorkItems',
             ({taskId, numbers}) =>
+              // As the default workflow's Start: from the first not-started
+              // column into the first started one.
               [...new Set(numbers)].map(number => {
                 const item = this.workItem(taskId, number);
-                const result = (reason: string | null, started = false) => ({
-                  number,
-                  started,
-                  reason,
-                });
-                // As the real one: along the way out that leads to a started column.
-                const from = this.columns.find(c => c.id === item.columnId);
-                if (!from) return result('It is in no column.');
-                if (from.category !== 'unstarted') {
-                  return result(`It is in "${from.name}" already.`);
-                }
-                const ways = this.transitions.filter(
-                  t => t.fromColumnId === from.id && t.trigger === 'manual',
+                const board = this.boardOf(taskId);
+                const watched = board?.columns.find(
+                  c => c.category === 'unstarted',
                 );
-                const start =
-                  ways.find(
-                    t =>
-                      this.columns.find(c => c.id === t.toColumnId)
-                        ?.category === 'started',
-                  ) ?? ways[0];
-                if (!start) {
-                  return result(
-                    `No transition the person can take leads out of "${from.name}".`,
-                  );
+                const into = board?.columns.find(c => c.category === 'started');
+                if (!into || item.columnId !== watched?.id) {
+                  return {
+                    number,
+                    started: false,
+                    reason: 'Nothing in the workflow moved it.',
+                  };
                 }
-                if (start.formLabel !== null) {
-                  return result(
-                    `"${start.name}" needs "${start.formLabel}" filled in.`,
-                  );
-                }
-                const refusal = this.refusalOf(item, start);
-                if (refusal) return result(refusal.message);
-                this.moveAlong(item, start);
-                return result(null, true);
+                item.sendCounts = {};
+                const moved = this.move(item, into, 'workflow');
+                return moved.moved
+                  ? {number, started: true, reason: null}
+                  : {number, started: false, reason: moved.refusal};
               }),
           ),
           commentOnWorkItem: call(
@@ -1129,17 +1605,34 @@ export class FakeBackend {
               const said = text.trim();
               if (said === '')
                 throw new Error('A comment needs something to say.');
-              const session =
-                this.sessions.filter(s => s.workItemId === item.id).at(-1) ??
-                this.addWorkItemSession(taskId, number);
-              void this.send({
-                sessionId: session.id,
-                text: said,
-                whenBusy: 'interrupt',
-              });
-              return this.chatOf(this.session(session.id));
+              item.sendCounts = {};
+              this.log(this.storyOf(item), 'comment', {text: said});
+              this.boardChanged(taskId);
             },
           ),
+          keepGoing: call('tasks.board.keepGoing', ({taskId, number}) => {
+            const item = this.workItem(taskId, number);
+            const held = item.heldSend;
+            if (held === null) return;
+            item.heldSend = null;
+            item.sendCounts = {[held.nodeId]: 1};
+            const session =
+              this.sessions.find(
+                s => s.workItemId === item.id && s.agentId === held.agentId,
+              ) ?? this.addWorkItemSession(taskId, number);
+            this.log(session.id, 'prompt', {
+              text: held.text,
+              source: {from: 'Workflow', nodeId: held.nodeId},
+            });
+            this.boardChanged(taskId);
+          }),
+          stopHere: call('tasks.board.stopHere', ({taskId, number}) => {
+            const item = this.workItem(taskId, number);
+            if (item.heldSend === null) return;
+            item.heldSend = null;
+            item.sendCounts = {};
+            this.boardChanged(taskId);
+          }),
           saveAsWorkflow: call(
             'tasks.board.saveAsWorkflow',
             ({taskId, name}) => {
@@ -1158,23 +1651,65 @@ export class FakeBackend {
         },
       },
       workflows: {
-        listWorkflows: call(
-          'workflows.listWorkflows',
-          () =>
-            this.workflows.filter(w => w.taskId === null) as WorkflowSummary[],
+        listWorkflows: call('workflows.listWorkflows', () =>
+          this.workflows
+            .filter(w => w.taskId === null)
+            .map(w => ({
+              ...w,
+              usedBy: this.workflows.filter(
+                b => b.copiedFromId === w.id && b.taskId !== null,
+              ).length,
+            })),
+        ),
+        duplicateWorkflow: call('workflows.duplicateWorkflow', ({id, name}) => {
+          const {workflow} = this.workflowOf(id);
+          if (name !== undefined && name.trim() === '') {
+            throw new Error('A workflow needs a name.');
+          }
+          return this.copyWorkflow(
+            id,
+            null,
+            name?.trim() ?? `${workflow.name} copy`,
+          ).workflow;
+        }),
+        codingAgents: call('workflows.codingAgents', () => CODING_AGENTS),
+        previewSend: call(
+          'workflows.previewSend',
+          ({workflowId, nodeId, number}) =>
+            this.previewSend(workflowId, nodeId, number),
         ),
         getWorkflow: call('workflows.getWorkflow', ({id}) =>
           this.workflowOf(id),
         ),
+        problems: call('workflows.problems', ({id}) =>
+          this.problemsOf(this.workflowOf(id)),
+        ),
+        nodeTypes: call('workflows.nodeTypes', () => NODE_TYPES),
         createWorkflow: call('workflows.createWorkflow', ({name}) => {
           if (name.trim() === '') throw new Error('A workflow needs a name.');
           const workflow = {
             id: this.id('workflow'),
             name: name.trim(),
             taskId: null,
+            copiedFromId: null,
             ...this.stamps(),
           };
           this.workflows.push(workflow);
+          for (const [type, y] of [
+            ['start', 0],
+            ['end', 280],
+          ] as const) {
+            this.nodes.push({
+              id: this.id('node'),
+              workflowId: workflow.id,
+              kind: 'event',
+              type,
+              config: type === 'start' ? {columnId: null} : {},
+              x: 0,
+              y,
+              ...this.stamps(),
+            });
+          }
           return workflow;
         }),
         renameWorkflow: call('workflows.renameWorkflow', ({id, name}) => {
@@ -1182,14 +1717,12 @@ export class FakeBackend {
           this.workflowOf(id).workflow.name = name.trim();
         }),
         removeWorkflow: call('workflows.removeWorkflow', ({id}) => {
-          const {workflow, columns, transitions} = this.workflowOf(id);
+          const {workflow} = this.workflowOf(id);
           // A board goes only with its task.
           if (workflow.taskId !== null) {
             throw new Error(`There is no workflow "${id}".`);
           }
-          this.remove(this.workflows, workflow);
-          for (const c of columns) this.remove(this.columns, c);
-          for (const t of transitions) this.remove(this.transitions, t);
+          this.dropWorkflow(id);
         }),
         columns: {
           addColumn: call(
@@ -1201,18 +1734,9 @@ export class FakeBackend {
               const column: Column = {
                 id: this.id('column'),
                 workflowId,
-                position: columns.length,
-                x: Math.max(-280, ...columns.map(c => c.x)) + 280,
-                y: 0,
-                kind: 'manual',
-                category: 'started',
-                color: 'gray' as ColumnColor,
-                prompt: '',
-                canEdit: false,
-                session: 'item',
-                onEnter: [],
-                onLeave: [],
-                ...input,
+                position: Math.max(0, ...columns.map(c => c.position)) + 1,
+                category: input.category ?? 'started',
+                color: input.color ?? ('gray' as ColumnColor),
                 name: input.name.trim(),
                 ...this.stamps(),
               };
@@ -1237,6 +1761,19 @@ export class FakeBackend {
               );
             },
           ),
+          moveColumn: call('workflows.columns.moveColumn', ({id, to}) => {
+            const column = this.columns.find(c => c.id === id);
+            if (!column) throw new Error(`The workflow has no column "${id}".`);
+            const order = this.columns
+              .filter(c => c.workflowId === column.workflowId && c.id !== id)
+              .sort((a, b) => a.position - b.position);
+            const at = Math.min(Math.max(to, 1), order.length + 1) - 1;
+            order.splice(at, 0, column);
+            order.forEach((c, index) => {
+              c.position = index + 1;
+            });
+            column.updatedAt = new Date();
+          }),
           removeColumn: call('workflows.columns.removeColumn', ({id}) => {
             const column = this.columns.find(c => c.id === id);
             if (!column) throw new Error(`The workflow has no column "${id}".`);
@@ -1246,90 +1783,162 @@ export class FakeBackend {
               );
             }
             this.remove(this.columns, column);
-            for (const t of this.transitions.filter(
-              t => t.fromColumnId === id || t.toColumnId === id,
-            )) {
-              this.remove(this.transitions, t);
+          }),
+        },
+        agents: {
+          addAgent: call(
+            'workflows.agents.addAgent',
+            ({workflowId, ...input}) => {
+              const {agents} = this.workflowOf(workflowId);
+              if (input.name.trim() === '')
+                throw new Error('An agent needs a name.');
+              const agent: WorkflowAgent = {
+                id: this.id('agent'),
+                workflowId,
+                position: Math.max(0, ...agents.map(a => a.position)) + 1,
+                name: input.name.trim(),
+                agent: input.agent ?? 'claude-code',
+                mode:
+                  input.mode === undefined
+                    ? 'auto'
+                    : input.mode?.trim() || null,
+                model: input.model?.trim() || null,
+                effort: input.effort?.trim() || null,
+                scope: input.scope ?? 'item',
+                instructions: input.instructions?.trim() ?? '',
+                forkFromAgentId: input.forkFromAgentId ?? null,
+                ...this.stamps(),
+              };
+              this.agents.push(agent);
+              return agent;
+            },
+          ),
+          updateAgent: call('workflows.agents.updateAgent', ({id, ...edit}) => {
+            const agent = this.agents.find(a => a.id === id);
+            if (!agent) throw new Error(`The workflow has no agent "${id}".`);
+            if (edit.name !== undefined && edit.name.trim() === '') {
+              throw new Error('An agent needs a name.');
+            }
+            Object.assign(
+              agent,
+              edit,
+              edit.name !== undefined && {name: edit.name.trim()},
+              edit.mode !== undefined && {mode: edit.mode?.trim() || null},
+              edit.model !== undefined && {model: edit.model?.trim() || null},
+              edit.effort !== undefined && {
+                effort: edit.effort?.trim() || null,
+              },
+              edit.instructions !== undefined && {
+                instructions: edit.instructions.trim(),
+              },
+              {updatedAt: new Date()},
+            );
+          }),
+          removeAgent: call('workflows.agents.removeAgent', ({id}) => {
+            const agent = this.agents.find(a => a.id === id);
+            if (!agent) throw new Error(`The workflow has no agent "${id}".`);
+            this.remove(this.agents, agent);
+            for (const other of this.agents) {
+              if (other.forkFromAgentId === id) other.forkFromAgentId = null;
             }
           }),
         },
-        transitions: {
-          addTransition: call(
-            'workflows.transitions.addTransition',
-            ({workflowId, fromColumnId, toColumnId, ...input}) => {
-              if (fromColumnId === toColumnId) {
-                throw new Error(
-                  "A transition can't lead back into the column it leaves.",
-                );
-              }
-              const {columns} = this.workflowOf(workflowId);
-              const from = columns.find(c => c.id === fromColumnId);
-              const to = columns.find(c => c.id === toColumnId);
-              if (!from)
-                throw new Error(
-                  `The workflow has no column "${fromColumnId}".`,
-                );
-              if (!to)
-                throw new Error(`The workflow has no column "${toColumnId}".`);
-              if (
-                this.transitions.some(
-                  t =>
-                    t.fromColumnId === fromColumnId &&
-                    t.toColumnId === toColumnId,
-                )
-              ) {
-                throw new Error(
-                  `There is already a transition from "${from.name}" to "${to.name}".`,
-                );
-              }
-              const transition: Transition = {
-                id: this.id('transition'),
-                workflowId,
-                fromColumnId,
-                toColumnId,
-                trigger: 'manual',
-                prompt: '',
-                formLabel: null,
-                before: [],
-                after: [],
-                ...input,
-                // Named after the column it leads to, unless named.
-                name: input.name?.trim() || to.name,
-                ...this.stamps(),
-              };
-              this.transitions.push(transition);
-              return transition;
-            },
-          ),
-          updateTransition: call(
-            'workflows.transitions.updateTransition',
-            ({id, ...edit}) => {
-              const transition = this.transitions.find(t => t.id === id);
-              if (!transition) {
-                throw new Error(`The workflow has no transition "${id}".`);
-              }
-              // A blank name, or form label, is none.
-              Object.assign(
-                transition,
-                edit,
-                edit.name !== undefined && {name: edit.name.trim()},
-                edit.formLabel !== undefined && {
-                  formLabel: edit.formLabel?.trim() || null,
-                },
-                {updatedAt: new Date()},
+        nodes: {
+          addNode: call('workflows.nodes.addNode', ({workflowId, ...input}) => {
+            this.workflowOf(workflowId);
+            const info = NODE_TYPES.find(t => t.type === input.type);
+            if (!info) throw new Error(`There is no node "${input.type}".`);
+            if (info.fixed) {
+              throw new Error(
+                `"${info.label}" is always on the canvas, once: it can't be added or removed.`,
               );
-            },
-          ),
-          removeTransition: call(
-            'workflows.transitions.removeTransition',
-            ({id}) => {
-              const transition = this.transitions.find(t => t.id === id);
-              if (!transition) {
-                throw new Error(`The workflow has no transition "${id}".`);
-              }
-              this.remove(this.transitions, transition);
-            },
-          ),
+            }
+            const node: WorkflowNode = {
+              id: this.id('node'),
+              workflowId,
+              kind: info.kind,
+              type: info.type,
+              config: {...info.defaults, ...input.config},
+              x: input.x,
+              y: input.y,
+              ...this.stamps(),
+            };
+            this.nodes.push(node);
+            return node;
+          }),
+          updateNode: call('workflows.nodes.updateNode', ({id, ...edit}) => {
+            const node = this.nodes.find(n => n.id === id);
+            if (!node) throw new Error(`The workflow has no node "${id}".`);
+            if (edit.x !== undefined) node.x = edit.x;
+            if (edit.y !== undefined) node.y = edit.y;
+            if (edit.config !== undefined) {
+              node.config = {...node.config, ...edit.config};
+            }
+            node.updatedAt = new Date();
+          }),
+          removeNode: call('workflows.nodes.removeNode', ({id}) => {
+            const node = this.nodes.find(n => n.id === id);
+            if (!node) throw new Error(`The workflow has no node "${id}".`);
+            const info = NODE_TYPES.find(t => t.type === node.type);
+            if (info?.fixed) {
+              throw new Error(
+                `"${info.label}" is always on the canvas, once: it can't be added or removed.`,
+              );
+            }
+            this.remove(this.nodes, node);
+            for (const wire of this.wires.filter(
+              w => w.fromNodeId === id || w.toNodeId === id,
+            )) {
+              this.remove(this.wires, wire);
+            }
+          }),
+        },
+        wires: {
+          addWire: call('workflows.wires.addWire', ({workflowId, ...input}) => {
+            const {nodes, wires} = this.workflowOf(workflowId);
+            const from = nodes.find(n => n.id === input.fromNodeId);
+            if (!from)
+              throw new Error(
+                `The workflow has no node "${input.fromNodeId}".`,
+              );
+            const to = nodes.find(n => n.id === input.toNodeId);
+            if (!to)
+              throw new Error(`The workflow has no node "${input.toNodeId}".`);
+            if (from.id === to.id) {
+              throw new Error("A node can't be wired to itself.");
+            }
+            if (to.kind === 'event') {
+              throw new Error(
+                'Nothing is wired into an event: it starts a chain.',
+              );
+            }
+            const info = NODE_TYPES.find(t => t.type === from.type);
+            if (!info?.ports.includes(input.fromPort)) {
+              throw new Error(
+                `${info?.label ?? from.type} has no way out called "${input.fromPort}".`,
+              );
+            }
+            const same = wires.find(
+              w =>
+                w.fromNodeId === from.id &&
+                w.fromPort === input.fromPort &&
+                w.toNodeId === to.id,
+            );
+            if (same) return same;
+            const wire: Wire = {
+              id: this.id('wire'),
+              workflowId,
+              ...input,
+              ...this.stamps(),
+            };
+            this.wires.push(wire);
+            return wire;
+          }),
+          removeWire: call('workflows.wires.removeWire', ({id}) => {
+            const wire = this.wires.find(w => w.id === id);
+            if (!wire) throw new Error(`The workflow has no wire "${id}".`);
+            this.remove(this.wires, wire);
+          }),
         },
       },
     };
@@ -1495,7 +2104,11 @@ export class FakeBackend {
       columns: this.columns
         .filter(c => c.workflowId === id)
         .sort((a, b) => a.position - b.position),
-      transitions: this.transitions.filter(t => t.workflowId === id),
+      agents: this.agents
+        .filter(a => a.workflowId === id)
+        .sort((a, b) => a.position - b.position),
+      nodes: this.nodes.filter(n => n.workflowId === id),
+      wires: this.wires.filter(w => w.workflowId === id),
     };
   }
 
@@ -1504,6 +2117,65 @@ export class FakeBackend {
     return board ? this.workflowOf(board.id) : null;
   }
 
+  private dropWorkflow(id: string): void {
+    const {workflow, columns, agents, nodes, wires} = this.workflowOf(id);
+    this.remove(this.workflows, workflow);
+    for (const c of columns) this.remove(this.columns, c);
+    for (const a of agents) this.remove(this.agents, a);
+    for (const n of nodes) this.remove(this.nodes, n);
+    for (const w of wires) this.remove(this.wires, w);
+  }
+
+  /**
+   * What a Send tells its agent, shaped as the real preview: what only a
+   * task's work item can say, then its role, then the message.
+   */
+  private previewSend(
+    workflowId: string,
+    nodeId: string,
+    number?: number,
+  ): SendPreview {
+    const whole = this.workflowOf(workflowId);
+    const node = whole.nodes.find(n => n.id === nodeId);
+    if (node?.type !== 'send') {
+      throw new Error(`The workflow has no node "${nodeId}".`);
+    }
+    const agent = whole.agents.find(a => a.id === node.config.agentId);
+    const template =
+      typeof node.config.text === 'string' ? node.config.text : '';
+    const role = agent?.instructions
+      ? `## Your role as ${agent.name}\n${agent.instructions}`
+      : '';
+    const taskId = whole.workflow.taskId;
+    if (!agent || taskId === null || number === undefined) {
+      return {tukod: null, agent: role, message: template};
+    }
+    const task = this.task(taskId);
+    const item = this.workItem(taskId, number);
+    const key = this.stateOf(task).key;
+    const project = this.projects.find(p => p.id === task.projectId);
+    // The context blocks, shaped as the real ones begin.
+    const filled = template
+      .replaceAll('{project}', `# Project: ${project?.name ?? ''}`)
+      .replaceAll('{rules}', `# Rules of ${project?.name ?? ''}`)
+      .replaceAll('{task}', `# Task ${key}: ${task.title}`)
+      .replaceAll('{item}', `# W${item.number} of ${key}\nTitle: ${item.title}`)
+      .replaceAll('{item.number}', String(item.number))
+      .replaceAll('{item.title}', item.title)
+      .replaceAll('{task.key}', key)
+      .replaceAll('{task.title}', task.title);
+    return {
+      tukod: `You are ${agent.name}, an agent in tukod, on ${key}.`,
+      // Its session starts with its role only.
+      agent: role,
+      message:
+        agent.scope === 'task'
+          ? `About W${item.number}, "${item.title}":\n\n${filled}`
+          : filled,
+    };
+  }
+
+  /** A copy of a workflow whole, its parts pointing at the copied ones. */
   private copyWorkflow(
     fromId: string,
     taskId: string | null,
@@ -1514,6 +2186,7 @@ export class FakeBackend {
       id: this.id('workflow'),
       name: name ?? from.workflow.name,
       taskId,
+      copiedFromId: fromId,
       ...this.stamps(),
     };
     this.workflows.push(workflow);
@@ -1528,108 +2201,260 @@ export class FakeBackend {
         ...this.stamps(),
       });
     }
-    for (const t of from.transitions) {
-      this.transitions.push({
-        ...t,
-        id: this.id('transition'),
+    for (const agent of from.agents) {
+      const id = this.id('agent');
+      ids.set(agent.id, id);
+      this.agents.push({
+        ...agent,
+        id,
         workflowId: workflow.id,
-        fromColumnId: ids.get(t.fromColumnId)!,
-        toColumnId: ids.get(t.toColumnId)!,
+        ...this.stamps(),
+      });
+    }
+    for (const agent of this.agents.filter(a => a.workflowId === workflow.id)) {
+      if (agent.forkFromAgentId !== null) {
+        agent.forkFromAgentId = ids.get(agent.forkFromAgentId) ?? null;
+      }
+    }
+    for (const node of from.nodes) {
+      const id = this.id('node');
+      ids.set(node.id, id);
+      const config = {...node.config};
+      for (const key of ['columnId', 'fromColumnId', 'agentId']) {
+        const value = config[key];
+        if (typeof value === 'string') config[key] = ids.get(value) ?? value;
+      }
+      this.nodes.push({
+        ...node,
+        id,
+        workflowId: workflow.id,
+        config,
+        ...this.stamps(),
+      });
+    }
+    for (const wire of from.wires) {
+      this.wires.push({
+        ...wire,
+        id: this.id('wire'),
+        workflowId: workflow.id,
+        fromNodeId: ids.get(wire.fromNodeId)!,
+        toNodeId: ids.get(wire.toNodeId)!,
         ...this.stamps(),
       });
     }
     return this.workflowOf(workflow.id);
   }
 
+  /** What is wrong with a workflow, as the real check finds it, errors first. */
+  private problemsOf({
+    columns,
+    agents,
+    nodes,
+    wires,
+  }: Workflow): WorkflowProblem[] {
+    const problems: WorkflowProblem[] = [];
+    if (!columns.some(c => c.category === 'unstarted')) {
+      problems.push({
+        level: 'error',
+        message: 'No column for new work items.',
+        fix: 'Mark a column "Not started": new work items land in the first one.',
+      });
+    }
+    if (!columns.some(c => c.category === 'done')) {
+      problems.push({
+        level: 'error',
+        message: 'No done column.',
+        fix: 'Mark a column "Done", so work items and the task can finish.',
+      });
+    }
+    const next = (id: string) =>
+      wires.filter(w => w.fromNodeId === id).map(w => w.toNodeId);
+    const reached = new Set<string>();
+    const queue = nodes
+      .filter(n => n.kind === 'event' && n.type !== 'before_item_moved')
+      .flatMap(n => next(n.id));
+    while (queue.length > 0) {
+      const id = queue.shift()!;
+      if (reached.has(id)) continue;
+      reached.add(id);
+      queue.push(...next(id));
+    }
+    if (
+      ![...reached].some(id => nodes.find(n => n.id === id)?.type === 'send')
+    ) {
+      problems.push({
+        level: 'error',
+        message:
+          'No agent is ever sent anything, so nothing happens to work items.',
+        fix: 'Wire an event, like On item moved, through to a Send.',
+      });
+    }
+    for (const node of nodes) {
+      const agentId = node.config.agentId;
+      if (
+        (node.type === 'send' ||
+          node.type === 'agent_is' ||
+          node.type === 'clear_session') &&
+        (typeof agentId !== 'string' || !agents.some(a => a.id === agentId))
+      ) {
+        problems.push({
+          level: 'error',
+          message: `${NODE_TYPES.find(t => t.type === node.type)?.label ?? node.type} has no agent.`,
+          fix: 'Pick one of the named agents.',
+          nodeId: node.id,
+        });
+      }
+      if (node.kind !== 'event' && !wires.some(w => w.toNodeId === node.id)) {
+        problems.push({
+          level: 'warning',
+          message: `${NODE_TYPES.find(t => t.type === node.type)?.label ?? node.type} isn't wired to anything before it, so it never runs.`,
+          fix: 'Wire it after an event, or remove it.',
+          nodeId: node.id,
+        });
+      }
+    }
+    return problems.sort((a, b) =>
+      a.level === b.level ? 0 : a.level === 'error' ? -1 : 1,
+    );
+  }
+
   private boardItems(taskId: string): BoardWorkItem[] {
     return this.byTask(this.workItems, taskId).map(item => {
-      const sessions = this.sessions.filter(s => s.workItemId === item.id);
+      // A cleared session is no longer its agent's.
+      const sessions = this.sessions.filter(
+        s =>
+          s.workItemId === item.id &&
+          s.agentId !== null &&
+          s.clearedAt === null,
+      );
       const cases = this.testCases.filter(t => t.workItemId === item.id);
       return {
         ...item,
         sessions: sessions.map(s => this.chatOf(s)),
-        failure: this.failureOf(sessions),
+        failure: this.failureOf(item),
         tests: {
           passed: cases.filter(t => t.status === 'passed').length,
           total: cases.length,
         },
+        held: item.heldSend,
       };
     });
   }
 
   /**
-   * What went wrong with a work item's last move, as the real board reads
-   * it from its own session's log. `null` without a session of its own.
+   * What last went wrong with a work item, as the real board reads it: a
+   * held loop, or the latest refusal, stuck turn or stopped loop, unless a
+   * move or a prompt came after it.
    */
-  private failureOf(
-    sessions: readonly SessionRecord[],
-  ): BoardWorkItem['failure'] {
-    const own = sessions.find(s => s.columnId === null);
-    const last = own
-      ? this.events.findLast(
-          e => e.sessionId === own.id && FAILURE_EVENTS.includes(e.type),
-        )
-      : undefined;
-    if (last === undefined || last.type === 'moved') return null;
-    const {message} = (last.data ?? {}) as {message?: unknown};
+  private failureOf(item: WorkItem): BoardWorkItem['failure'] {
+    if (item.heldSend !== null) {
+      return {
+        message: 'The workflow stopped a loop. Keep going?',
+        at: new Date(item.heldSend.at),
+      };
+    }
+    const last = this.events.findLast(
+      e => e.workItemId === item.id && FAILURE_EVENTS.includes(e.type),
+    );
+    if (last === undefined || last.type === 'moved' || last.type === 'prompt') {
+      return null;
+    }
+    const {message, to} = (last.data ?? {}) as {
+      message?: unknown;
+      to?: unknown;
+    };
+    const said =
+      typeof message === 'string' ? message : 'The workflow stopped a loop.';
     return {
-      message: typeof message === 'string' ? message : '',
+      message:
+        last.type === 'move_refused' && typeof to === 'string'
+          ? `Move to ${to} refused: ${said}`
+          : said,
       at: last.createdAt,
     };
   }
 
-  /**
-   * Moves the work item along the transition once nothing refused it, as the
-   * real board does: it logs the move in the work item's own session, made
-   * if it has none, and a column an agent works sends that agent the
-   * column's prompt, in the session the column says: the work item's own,
-   * one the column keeps for it, or a new one each time. Its agent's turn
-   * isn't run.
-   */
-  private moveAlong(item: WorkItem, transition: Transition): void {
-    const from = this.columns.find(c => c.id === transition.fromColumnId);
-    const to = this.columns.find(c => c.id === transition.toColumnId);
-    item.columnId = transition.toColumnId;
-    const own =
-      this.sessions.find(s => s.workItemId === item.id && s.columnId === null)
-        ?.id ?? this.addWorkItemSession(item.taskId, item.number).id;
-    if (from && to) {
-      this.log(own, 'moved', {
-        transition: transition.name,
-        from: from.name,
-        to: to.name,
-        colors: {from: from.color, to: to.color},
-        by: 'person',
-      });
-    }
-    if (to?.kind === 'agent') {
-      this.log(this.columnSession(item, to, own), 'prompt', {
-        text: to.prompt,
-        source: {column: to.name},
-      });
-    }
-    this.boardChanged(item.taskId);
-  }
-
-  /** The session a column's agent works the work item in, made if needed. */
-  private columnSession(item: WorkItem, column: Column, own: string): string {
-    if (column.session === 'item') return own;
-    const kept = this.sessions.findLast(
-      s => s.workItemId === item.id && s.columnId === column.id,
+  /** The work item's story: where the board logs what happens to it. */
+  private storyOf(item: WorkItem): string {
+    const story = this.sessions.find(
+      s => s.workItemId === item.id && s.agentId === null,
     );
-    if (column.session === 'column' && kept) return kept.id;
+    if (story) return story.id;
     const task = this.task(item.taskId);
     const session: SessionRecord = {
       id: this.id('session'),
       projectId: task.projectId,
+      taskId: task.id,
       workItemId: item.id,
-      columnId: column.id,
+      agentId: null,
       agent: 'claude-code',
       agentSessionId: null,
+      clearedAt: null,
       ...this.stamps(),
     };
     this.sessions.push(session);
     return session.id;
+  }
+
+  /** Everything logged for a work item, each with who it's from. */
+  private eventsOf(item: WorkItem): WorkItemEvent[] {
+    return this.events
+      .filter(e => e.workItemId === item.id)
+      .map(e => {
+        const session = this.sessions.find(s => s.id === e.sessionId);
+        const agent = this.agents.find(a => a.id === session?.agentId);
+        return {...e, author: agent?.name ?? 'tukod'};
+      });
+  }
+
+  /**
+   * Moves the work item to the column unless the test's refusal for that
+   * column says no, as the real board does: the move or refusal goes in its
+   * story, and moving into the first started column sends Build its prompt,
+   * as the default workflow does. Its agent's turn isn't run.
+   */
+  private move(
+    item: WorkItem,
+    to: Column,
+    by: 'person' | 'workflow' | 'agent',
+  ): {moved: boolean; columnId: string | null; refusal: string | null} {
+    if (item.columnId === to.id) {
+      return {moved: false, columnId: item.columnId, refusal: null};
+    }
+    const from = this.columns.find(c => c.id === item.columnId);
+    const refusal = this.refusals.get(to.id) ?? null;
+    const story = this.storyOf(item);
+    if (refusal !== null) {
+      this.log(story, 'move_refused', {
+        from: from?.name ?? null,
+        to: to.name,
+        by,
+        message: refusal,
+      });
+      this.boardChanged(item.taskId);
+      return {moved: false, columnId: item.columnId, refusal};
+    }
+    item.columnId = to.id;
+    item.updatedAt = new Date();
+    this.log(story, 'moved', {
+      from: from?.name ?? null,
+      to: to.name,
+      colors: {from: from?.color ?? null, to: to.color},
+      by,
+    });
+    const board = this.boardOf(item.taskId);
+    if (board?.columns.find(c => c.category === 'started')?.id === to.id) {
+      const build =
+        this.sessions.find(
+          s => s.workItemId === item.id && s.agentId === board.agents[0]?.id,
+        )?.id ?? this.addWorkItemSession(item.taskId, item.number).id;
+      this.log(build, 'prompt', {
+        text: `Do W${item.number}, "${item.title}".`,
+        source: {from: 'Workflow'},
+      });
+    }
+    this.boardChanged(item.taskId);
+    return {moved: true, columnId: to.id, refusal: null};
   }
 
   private boardChanged(taskId: string): void {
@@ -1637,89 +2462,6 @@ export class FakeBackend {
     if (!watchers || watchers.size === 0) return;
     const items = this.boardItems(taskId);
     for (const emit of watchers) emit(items);
-  }
-
-  /**
-   * What refuses a move along the transition, as the real board's checks do:
-   * its `before` gates and its column's `onLeave` ones, in order, the first
-   * that fails refusing it. Checks and the refusal go in the work item's own
-   * session. Checks exit as `checkResults` says.
-   */
-  private refusalOf(item: WorkItem, transition: Transition) {
-    const from = this.columns.find(c => c.id === transition.fromColumnId);
-    let story: string | null = null;
-    const storyId = () =>
-      (story ??=
-        this.sessions.find(s => s.workItemId === item.id && s.columnId === null)
-          ?.id ?? this.addWorkItemSession(item.taskId, item.number).id);
-    for (const action of [...transition.before, ...(from?.onLeave ?? [])]) {
-      let failure: {
-        action: 'run_check' | 'test_cases_passed' | 'questions_answered';
-        message: string;
-        check?: {
-          command: string;
-          folder: string;
-          exitCode: number | null;
-          timedOut: boolean;
-          output: string;
-        };
-      } | null = null;
-      if (action.type === 'run_check' && action.command?.trim()) {
-        const command = action.command.trim();
-        const {exitCode, output} = this.checkResults.get(command) ?? {
-          exitCode: 0,
-          output: '',
-        };
-        const check = {
-          command,
-          folder: this.task(item.taskId).worktreePath ?? '',
-          exitCode,
-          timedOut: false,
-          output,
-        };
-        this.log(storyId(), 'check_ran', check);
-        if (exitCode !== 0) {
-          failure = {
-            action: 'run_check',
-            message: `\`${command}\` failed, with exit code ${exitCode}.`,
-            check,
-          };
-        }
-      } else if (action.type === 'test_cases_passed') {
-        const open = this.testCases
-          .filter(t => t.workItemId === item.id && t.status !== 'passed')
-          .sort((a, b) => a.number - b.number);
-        if (open.length > 0) {
-          failure = {
-            action: 'test_cases_passed',
-            message: `Not passed yet: ${open.map(c => `T${c.number} (${c.status})`).join(', ')}.`,
-          };
-        }
-      } else if (action.type === 'questions_answered') {
-        const open = this.questions
-          .filter(q => q.workItemId === item.id && q.answeredAt === null)
-          .map(q => q.number);
-        if (open.length > 0) {
-          failure = {
-            action: 'questions_answered',
-            message: `Not answered yet: ${open.map(n => `Q${n}`).join(', ')}.`,
-          };
-        }
-      }
-      if (failure) {
-        const to = this.columns.find(c => c.id === transition.toColumnId);
-        this.log(storyId(), 'move_refused', {
-          transition: transition.name,
-          from: from?.name ?? '',
-          to: to?.name ?? '',
-          colors: {from: from?.color ?? 'gray', to: to?.color ?? 'gray'},
-          action: failure.action,
-          message: failure.message,
-        });
-        return failure;
-      }
-    }
-    return null;
   }
 
   // Sessions.
@@ -1753,7 +2495,7 @@ export class FakeBackend {
   private chatsOf(projectId: string): Chat[] {
     this.project(projectId);
     return this.sessions
-      .filter(s => s.projectId === projectId && s.workItemId === null)
+      .filter(s => s.projectId === projectId && s.taskId === null)
       .map(s => this.chatOf(s));
   }
 
@@ -1762,10 +2504,12 @@ export class FakeBackend {
     const session: SessionRecord = {
       id: this.id('session'),
       projectId,
+      taskId: null,
       workItemId: null,
-      columnId: null,
+      agentId: null,
       agent: 'claude-code',
       agentSessionId: null,
+      clearedAt: null,
       ...this.stamps(),
     };
     this.sessions.push(session);
@@ -1787,6 +2531,8 @@ export class FakeBackend {
       createdAt: new Date(),
       type,
       data,
+      workItemId:
+        this.sessions.find(s => s.id === sessionId)?.workItemId ?? null,
     } as SessionEvent;
     this.events.push(event);
     // These end the text streamed so far, as the real log's do.
@@ -1797,8 +2543,7 @@ export class FakeBackend {
     // The board shows what refused or failed a move, until a move after it.
     if (FAILURE_EVENTS.includes(type)) {
       const session = this.sessions.find(s => s.id === sessionId);
-      const item = this.workItems.find(w => w.id === session?.workItemId);
-      if (item) this.boardChanged(item.taskId);
+      if (session?.taskId) this.boardChanged(session.taskId);
     }
     return event;
   }

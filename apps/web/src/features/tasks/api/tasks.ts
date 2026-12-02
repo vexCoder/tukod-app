@@ -1,7 +1,8 @@
 // Tasks through the query cache: one task, making, changing, cancelling,
-// restoring and removing one, which update the project's list and the task
-// at once, asking again where one is, and watching a task's progress. A
-// project's list, which other domains read too, is in `@/api/tasks`.
+// restoring, approving and removing one, which update the project's list and
+// the task at once, asking again where one is, and watching a task's
+// progress. A project's list, which other domains read too, is in
+// `@/api/tasks`.
 import {
   useMutation,
   useQuery,
@@ -61,6 +62,38 @@ export function useRestoreTask(task: Pick<Task, 'id' | 'projectId'>) {
   const refresh = useRefreshTask(task);
   return useMutation(
     trpc.tasks.restoreTask.mutationOptions({onSuccess: refresh}),
+  );
+}
+
+/**
+ * Approves the task: its End chains run, and its folders are deleted. Unless
+ * `anyway`, what that would lose refuses it and comes back to be shown.
+ * Approved, the task and its work items are asked for again, as its status
+ * and folders changed.
+ */
+export function useApproveTask(task: Pick<Task, 'id' | 'projectId'>) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const refresh = useRefreshTask(task);
+  return useMutation(
+    trpc.tasks.approveTask.mutationOptions({
+      onSuccess: result => {
+        if (!result.approved) return;
+        return Promise.all([
+          refresh(),
+          queryClient.invalidateQueries({
+            queryKey: trpc.tasks.board.listWorkItems.queryKey({
+              taskId: task.id,
+            }),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: trpc.tasks.workItems.listWorkItems.queryKey({
+              taskId: task.id,
+            }),
+          }),
+        ]);
+      },
+    }),
   );
 }
 

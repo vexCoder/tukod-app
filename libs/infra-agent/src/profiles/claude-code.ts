@@ -112,9 +112,26 @@ export function toReport(params: unknown, sessionId: string): unknown {
 export class ClaudeCode extends AgentProfile {
   readonly id = 'claude-code';
   readonly name = 'Claude Code';
-  /** Claude Code's Manual mode: every edit and command goes to `onPermission` first. */
-  override readonly askFirstMode = 'default';
-
+  // The modes its ACP adapter takes; Ask is Claude Code's own default.
+  override readonly modes = [
+    {id: 'default', name: 'Ask'},
+    {id: 'auto', name: 'Auto'},
+    {id: 'plan', name: 'Plan'},
+    {id: 'acceptEdits', name: 'Accept edits'},
+    {id: 'dontAsk', name: "Don't ask"},
+    {id: 'bypassPermissions', name: 'Bypass permissions'},
+  ];
+  // Claude Code takes these names for its newest of each.
+  override readonly models = [
+    {id: 'opus', name: 'Opus'},
+    {id: 'sonnet', name: 'Sonnet'},
+    {id: 'haiku', name: 'Haiku'},
+  ];
+  override readonly efforts = [
+    {id: 'low', name: 'Low'},
+    {id: 'medium', name: 'Medium'},
+    {id: 'high', name: 'High'},
+  ];
   constructor(private readonly options: {env?: NodeJS.ProcessEnv} = {}) {
     super();
   }

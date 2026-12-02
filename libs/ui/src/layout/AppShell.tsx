@@ -9,6 +9,9 @@ export const DOCK = {default: 360, min: 320, max: 640} as const;
 /** The page always keeps at least this much beside the chat. */
 const PAGE_MIN = 480;
 
+/** The dock's left border, its divider: the chat lays out inside it. */
+const DIVIDER = 1;
+
 export interface AppShellProps {
   /** The project rail, full height on the left. */
   rail: ReactNode;
@@ -71,8 +74,9 @@ export function AppShell({
                   width: 0,
                   transition: {duration: DURATION.base, ease: EASE_IN},
                 }}
-                className="relative flex shrink-0 justify-end border-l border-line"
+                className="relative flex shrink-0 border-l border-line"
               >
+                {/* Its edge sits over the divider, outside what clips. */}
                 {onChatWidthChange && (
                   <DockEdge
                     width={chatWidth}
@@ -81,11 +85,15 @@ export function AppShell({
                     onWidthChange={onChatWidthChange}
                   />
                 )}
-                <div
-                  className="flex shrink-0 flex-col overflow-hidden"
-                  style={{width: chatWidth}}
-                >
-                  {chat}
+                {/* Inside the divider, the chat keeps its whole width while
+                    the dock slides, cropped from its left, never squeezed. */}
+                <div className="flex min-w-0 flex-1 justify-end overflow-hidden">
+                  <div
+                    className="flex shrink-0 flex-col overflow-hidden"
+                    style={{width: chatWidth - DIVIDER}}
+                  >
+                    {chat}
+                  </div>
                 </div>
               </motion.aside>
             )}

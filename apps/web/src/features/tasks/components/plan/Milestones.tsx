@@ -19,10 +19,8 @@ import {
 import {useBoard, useBoardItems, useMilestones} from '../../api/board';
 import {
   useAddMilestone,
-  useApproveWorkItem,
   useRemoveMilestone,
   useRemoveWorkItem,
-  useUnapproveWorkItem,
   useUpdateMilestone,
 } from '../../api/plan';
 import {
@@ -40,6 +38,7 @@ import {WorkItemEditor} from './WorkItemEditor';
 export function Milestones({task}: {task: Task}) {
   const {data: milestones} = useMilestones(task.id);
   const {data: items} = useBoardItems(task.id);
+  const {data: board} = useBoard(task.id);
   const [adding, setAdding] = useState(false);
   return (
     <OverviewSection
@@ -49,11 +48,13 @@ export function Milestones({task}: {task: Task}) {
       addOnHover
     >
       <SlideList>
-        {groupByMilestone(milestones, items).map(group => (
-          <SlideIn key={group.milestone?.id ?? 'none'}>
-            <MilestoneGroupItem task={task} group={group} />
-          </SlideIn>
-        ))}
+        {groupByMilestone(milestones, items, board?.columns ?? []).map(
+          group => (
+            <SlideIn key={group.milestone?.id ?? 'none'}>
+              <MilestoneGroupItem task={task} group={group} />
+            </SlideIn>
+          ),
+        )}
         {adding ? (
           <SlideIn key="adding" className="flex flex-col gap-6">
             <MilestoneEditor
@@ -85,7 +86,7 @@ function MilestoneGroupItem({
   task: Task;
   group: MilestoneGroup;
 }) {
-  const {milestone, approved} = group;
+  const {milestone, done} = group;
   const remove = useRemoveMilestone(task.id);
   const readOnly = useReadOnly();
   const [editing, setEditing] = useState(false);
@@ -117,13 +118,13 @@ function MilestoneGroupItem({
           {items}
         </div>
       ) : (
-        // Motion: as items are approved, MilestoneItem ticks its approved
-        // count and fills the line under its head to match (slow).
+        // Motion: as items are done, MilestoneItem ticks its done count and
+        // fills the line under its head to match (slow).
         <MilestoneItem
           number={milestone.number}
           title={milestone.title}
           description={milestone.description}
-          approved={approved}
+          done={done}
           {...(!readOnly && {
             onEdit: () => {
               setRefusal(null);
@@ -239,13 +240,11 @@ function WorkItems({
 
 /**
  * A work item under its milestone, opening its page: what its agent is
- * doing, its tests and its column; approving it, editing and removing it
- * show while it is hovered.
+ * doing, its tests and its column; editing and removing it show while it
+ * is hovered.
  */
 function WorkItemRow({task, item}: {task: Task; item: BoardWorkItem}) {
   const {data: board} = useBoard(task.id);
-  const approve = useApproveWorkItem(task);
-  const unapprove = useUnapproveWorkItem(task);
   const remove = useRemoveWorkItem(task);
   const readOnly = useReadOnly();
   const [editing, setEditing] = useState(false);
@@ -279,12 +278,7 @@ function WorkItemRow({task, item}: {task: Task; item: BoardWorkItem}) {
             color: column?.color ?? 'gray',
           }}
           done={column?.category === 'done'}
-          approved={item.approvedAt !== null}
           {...(!readOnly && {
-            onApprovedChange: (on: boolean) =>
-              (on ? approve : unapprove)
-                .mutateAsync(which)
-                .then(() => setRefusal(null), refused),
             onEdit: () => {
               setRefusal(null);
               setEditing(true);

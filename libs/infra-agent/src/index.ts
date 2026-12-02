@@ -11,6 +11,7 @@ export type {
 export type {
   Agent,
   AgentChannel,
+  AgentChoice,
   AgentInfo,
   AgentTool,
   AgentSummary,

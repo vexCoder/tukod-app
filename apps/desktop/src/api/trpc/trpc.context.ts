@@ -1,4 +1,5 @@
 import type {
+  AgentSessionService,
   BoardService,
   FactService,
   GoalService,
@@ -11,6 +12,7 @@ import type {
   TestCaseService,
   WorkflowService,
   WorkItemService,
+  WorktreeService,
 } from '@tukod/core';
 
 /** Asks the person for a folder. Each platform brings its own, like Electron's dialog. */
@@ -54,6 +56,8 @@ export interface ApiContext {
   testCaseService: TestCaseService;
   boardService: BoardService;
   sessionService: SessionService;
+  worktreeService: WorktreeService;
+  agentSessionService: AgentSessionService;
   folderPicker: FolderPicker;
   windowControls: WindowControls;
   logger: Logger;

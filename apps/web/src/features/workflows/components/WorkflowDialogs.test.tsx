@@ -134,7 +134,7 @@ describe('RemoveWorkflowDialog', () => {
     await expect
       .element(asking)
       .toHaveAccessibleDescription(
-        'Its columns and transitions go with it. Task boards made from it keep their own copies.',
+        'Its columns, agents and nodes go with it. Task boards made from it keep their own copies.',
       );
     await expect
       .element(asking.getByRole('button', {name: 'Remove workflow'}))

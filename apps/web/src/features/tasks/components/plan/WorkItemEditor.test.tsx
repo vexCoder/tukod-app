@@ -70,7 +70,7 @@ describe('WorkItemEditor, adding', () => {
     });
 
     const add = form('Add W4');
-    await expect.element(add.getByText('It starts in Todo')).toBeVisible();
+    await expect.element(add.getByText('It starts in To do')).toBeVisible();
     await expect.element(add.getByLabelText('Title')).toHaveFocus();
     await expect.element(add.getByRole('button', {name: 'Add'})).toBeDisabled();
     await expect.element(milestone()).toHaveTextContent('No milestone');
@@ -83,12 +83,12 @@ describe('WorkItemEditor, adding', () => {
         backend.columns.find(
           c => c.workflowId === board!.workflow.id && c.name === name,
         )!;
-      column('Todo').category = 'started';
-      column('Review').category = 'unstarted';
+      column('To do').category = 'started';
+      column('In progress').category = 'unstarted';
     });
 
     await expect
-      .element(form('Add W1').getByText('It starts in Review'))
+      .element(form('Add W1').getByText('It starts in In progress'))
       .toBeVisible();
   });
 

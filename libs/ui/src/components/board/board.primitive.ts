@@ -1,6 +1,6 @@
 // The board's behaviour: cards move between columns by drag or keyboard,
-// only into a column a transition leads to. UI SDK's transfer does the
-// moving, the dragged copy, the announcements and the edge scrolling.
+// into any column that takes them. UI SDK's transfer does the moving, the
+// dragged copy, the announcements and the edge scrolling.
 import {
   type ChangeDetails,
   createChange,
@@ -31,7 +31,7 @@ export interface BoardOptions {
   defaultValue?: BoardColumns;
   /** A card moved. With `value`, keep the move or leave `value` to undo it. */
   onValueChange?: (value: BoardColumns, details: BoardChangeDetails) => void;
-  /** Whether a card can move into a column, like along a transition. */
+  /** Whether a card can move into a column. Every column takes it without. */
   canMove?: (card: string, column: string) => boolean;
   /** The columns from left to right, for the keyboard. */
   order?: string[];
@@ -102,8 +102,17 @@ export const board = definePrimitive({
     return {transfer};
   },
   slots: slot => ({
-    root: slot<object, {columns: BoardColumns}>({
-      state: (state, part) => ({columns: part.api.transfer.lists(state)}),
+    root: slot<
+      object,
+      {columns: BoardColumns; moving: {key: string; from: string} | null}
+    >({
+      state: (state, part) => ({
+        columns: part.api.transfer.lists(state),
+        // The card picked up, by pointer or by keys, and the column it left.
+        moving: state.moving
+          ? {key: state.moving.key, from: state.moving.from}
+          : null,
+      }),
       attrs: () => ({'aria-roledescription': 'board'}),
     }),
     column: slot<{value: string}>({

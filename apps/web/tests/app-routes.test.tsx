@@ -8,7 +8,9 @@ describe('the workflows with none saved', () => {
     await renderApp('/workflows', b => {
       b.workflows.splice(0);
       b.columns.splice(0);
-      b.transitions.splice(0);
+      b.agents.splice(0);
+      b.nodes.splice(0);
+      b.wires.splice(0);
     });
 
     await expect

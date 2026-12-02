@@ -136,6 +136,8 @@ function repoWithUser(name: string): string {
   const folder = repo(name, ['dev']);
   run(folder, 'config', 'user.name', 'Test');
   run(folder, 'config', 'user.email', 'test@example.com');
+  // Files keep their line endings, whatever this machine's git does.
+  run(folder, 'config', 'core.autocrlf', 'false');
   return folder;
 }
 
@@ -189,5 +191,233 @@ describe('worktrees', () => {
       Error,
     );
     expect(existsSync(path)).toBe(false);
+  });
+});
+
+describe('item worktrees', () => {
+  it('leaves big files out of a worktree, keeping the rest and the repo whole', async () => {
+    const folder = repoWithUser('app');
+    mkdirSync(join(folder, 'media'));
+    mkdirSync(join(folder, 'src'));
+    writeFileSync(join(folder, 'media', 'clip [1].bin'), Buffer.alloc(5000));
+    writeFileSync(join(folder, 'src', 'a.ts'), 'one');
+    commit(folder, 'Add files');
+    const path = join(dir, 'worktrees', 'APP', 'APP-1', 'W1');
+
+    const big = await git.filesOver(folder, 'HEAD', 1000);
+    await git.addWorktree(folder, path, 'HEAD', {leaveOut: big});
+
+    expect(big).toEqual(['media/clip [1].bin']);
+    expect(existsSync(join(path, 'media', 'clip [1].bin'))).toBe(false);
+    expect(readFileSync(join(path, 'src', 'a.ts'), 'utf8')).toBe('one');
+    expect(await git.changedPaths(path)).toEqual([]);
+    // The folder it came from keeps everything, and no sparse checkout.
+    expect(existsSync(join(folder, 'media', 'clip [1].bin'))).toBe(true);
+    expect(() => out(folder, 'config', '--get', 'core.sparseCheckout')).toThrow(
+      /Command failed/,
+    );
+  });
+
+  it("lists the repo's ignored .env files, not ones inside ignored folders", async () => {
+    const folder = repoWithUser('app');
+    writeFileSync(
+      join(folder, '.gitignore'),
+      '.env*\nnode_modules/\n!.env.example\n',
+    );
+    writeFileSync(join(folder, '.env.example'), 'KEY=');
+    commit(folder, 'Ignore env');
+    mkdirSync(join(folder, 'apps', 'web'), {recursive: true});
+    mkdirSync(join(folder, 'node_modules', 'x'), {recursive: true});
+    writeFileSync(join(folder, '.env'), 'KEY=1');
+    writeFileSync(join(folder, 'apps', 'web', '.env.local'), 'KEY=2');
+    writeFileSync(join(folder, 'node_modules', 'x', '.env'), 'KEY=3');
+    writeFileSync(join(folder, 'notes.txt'), 'not ignored');
+
+    expect((await git.ignoredEnvFiles(folder)).sort()).toEqual([
+      '.env',
+      'apps/web/.env.local',
+    ]);
+  });
+});
+
+describe('snapshots', () => {
+  it('saves the folder as it is under a ref, on no branch, changing nothing in it', async () => {
+    const folder = repoWithUser('app');
+    writeFileSync(join(folder, 'a.txt'), 'one');
+    writeFileSync(join(folder, 'gone.txt'), 'bye');
+    commit(folder, 'Add a');
+    writeFileSync(join(folder, 'a.txt'), 'two');
+    writeFileSync(join(folder, 'new.txt'), 'new');
+    rmSync(join(folder, 'gone.txt'));
+    const before = out(folder, 'status', '--porcelain');
+
+    const snap = await git.snapshot(folder, 'refs/tukod/APP-1/W1/snap/1');
+
+    expect(await git.resolveRef(folder, 'refs/tukod/APP-1/W1/snap/1')).toBe(
+      snap,
+    );
+    expect(out(folder, 'show', `${snap}:a.txt`)).toBe('two');
+    expect(out(folder, 'show', `${snap}:new.txt`)).toBe('new');
+    expect(() => out(folder, 'show', `${snap}:gone.txt`)).toThrow(
+      /Command failed/,
+    );
+    expect(out(folder, 'rev-parse', `${snap}^`)).toBe(
+      out(folder, 'rev-parse', 'HEAD'),
+    );
+    expect(out(folder, 'status', '--porcelain')).toBe(before);
+    expect(await git.branchesContaining(folder, snap)).toEqual([]);
+  });
+
+  it('keeps the files a sparse checkout leaves out as they are', async () => {
+    const folder = repoWithUser('app');
+    writeFileSync(join(folder, 'big.bin'), Buffer.alloc(5000));
+    writeFileSync(join(folder, 'a.txt'), 'one');
+    commit(folder, 'Add files');
+    const path = join(dir, 'W1');
+    await git.addWorktree(folder, path, 'HEAD', {leaveOut: ['big.bin']});
+    writeFileSync(join(path, 'a.txt'), 'two');
+
+    const snap = await git.snapshot(path, 'refs/tukod/APP-1/W1/snap/1');
+
+    expect(await git.changedBetween(folder, 'HEAD', snap)).toEqual(['a.txt']);
+  });
+
+  it('lists and deletes refs under a prefix, leaving the rest', async () => {
+    const folder = repoWithUser('app');
+    await git.snapshot(folder, 'refs/tukod/APP-1/W1/snap/1');
+    await git.snapshot(folder, 'refs/tukod/APP-1/W2/snap/1');
+    await git.snapshot(folder, 'refs/tukod/APP-2/W1/snap/1');
+
+    expect(await git.listRefs(folder, 'refs/tukod/APP-1/')).toEqual([
+      'refs/tukod/APP-1/W1/snap/1',
+      'refs/tukod/APP-1/W2/snap/1',
+    ]);
+    await git.deleteRefs(folder, 'refs/tukod/APP-1/');
+    expect(await git.listRefs(folder, 'refs/tukod/')).toEqual([
+      'refs/tukod/APP-2/W1/snap/1',
+    ]);
+    expect(
+      await git.resolveRef(folder, 'refs/tukod/APP-1/W1/snap/1'),
+    ).toBeNull();
+  });
+});
+
+describe('patches', () => {
+  it('diffs two commits, or a commit and the folder now', async () => {
+    const folder = repoWithUser('app');
+    writeFileSync(join(folder, 'a.txt'), 'one\n');
+    commit(folder, 'Add a');
+    writeFileSync(join(folder, 'a.txt'), 'two\n');
+    const snap = await git.snapshot(folder, 'refs/tukod/x');
+
+    const between = await git.diff(folder, 'HEAD', snap);
+    const now = await git.diff(folder, 'HEAD');
+
+    expect(between).toContain('-one\n+two');
+    expect(between).toContain('a/a.txt');
+    expect(now).toBe(between);
+  });
+
+  it('gives the sizes of the binary files that changed, before and after, none for one that was not there', async () => {
+    const folder = repoWithUser('app');
+    writeFileSync(join(folder, 'logo.png'), Buffer.alloc(300, 0));
+    writeFileSync(join(folder, 'old.bin'), Buffer.alloc(40, 0));
+    writeFileSync(join(folder, 'notes.txt'), 'one\n');
+    commit(folder, 'Start');
+    writeFileSync(join(folder, 'logo.png'), Buffer.alloc(512, 0));
+    writeFileSync(join(folder, 'new.bin'), Buffer.alloc(20, 0));
+    rmSync(join(folder, 'old.bin'));
+    writeFileSync(join(folder, 'notes.txt'), 'two\n');
+    const snap = await git.snapshot(folder, 'refs/tukod/x');
+
+    expect(await git.binarySizes(folder, 'HEAD', snap)).toEqual([
+      {path: 'logo.png', before: 300, after: 512},
+      {path: 'new.bin', before: null, after: 20},
+      {path: 'old.bin', before: 40, after: null},
+    ]);
+    expect(await git.binarySizes(folder, snap, snap)).toEqual([]);
+  });
+
+  it("applies an item's change to another folder, and takes it back out", async () => {
+    const folder = repoWithUser('app');
+    writeFileSync(join(folder, 'a.txt'), 'one\n');
+    commit(folder, 'Add a');
+    const base = await git.head(folder);
+    const item = join(dir, 'W1');
+    const combined = join(dir, 'combined');
+    await git.addWorktree(folder, item, base);
+    await git.addWorktree(folder, combined, base);
+    writeFileSync(join(item, 'a.txt'), 'two\n');
+    writeFileSync(join(item, 'b.bin'), Buffer.from([0, 1, 2, 255]));
+    const sent = await git.snapshot(item, 'refs/tukod/W1/sent');
+
+    const patch = await git.patch(folder, base, sent);
+    const applied = await git.apply(combined, patch);
+
+    expect(applied).toEqual({ok: true, conflicts: [], message: null});
+    expect(readFileSync(join(combined, 'a.txt'), 'utf8')).toBe('two\n');
+    expect([...readFileSync(join(combined, 'b.bin'))]).toEqual([0, 1, 2, 255]);
+    // The index is as it was: nothing is staged.
+    expect(out(combined, 'diff', '--cached', '--name-only')).toBe('');
+
+    const back = await git.apply(combined, patch, {reverse: true});
+    expect(back.ok).toBe(true);
+    expect(readFileSync(join(combined, 'a.txt'), 'utf8')).toBe('one\n');
+    expect(existsSync(join(combined, 'b.bin'))).toBe(false);
+  });
+
+  it('merges a change three ways when the folder moved on, and says where it conflicts', async () => {
+    const folder = repoWithUser('app');
+    writeFileSync(join(folder, 'a.txt'), 'one\ntwo\nthree\nfour\nfive\nsix\n');
+    writeFileSync(join(folder, 'c.txt'), 'same\n');
+    commit(folder, 'Add files');
+    const base = await git.head(folder);
+    const item = join(dir, 'W1');
+    const combined = join(dir, 'combined');
+    await git.addWorktree(folder, item, base);
+    await git.addWorktree(folder, combined, base);
+    writeFileSync(join(item, 'a.txt'), 'ONE\ntwo\nthree\nfour\nfive\nsix\n');
+    writeFileSync(join(item, 'c.txt'), 'mine\n');
+    const sent = await git.snapshot(item, 'refs/tukod/W1/sent');
+    // Another item changed the end of a.txt and all of c.txt meanwhile.
+    writeFileSync(
+      join(combined, 'a.txt'),
+      'one\ntwo\nthree\nfour\nfive\nSIX\n',
+    );
+    writeFileSync(join(combined, 'c.txt'), 'theirs\n');
+
+    const result = await git.apply(
+      combined,
+      await git.patch(folder, base, sent),
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.conflicts).toEqual(['c.txt']);
+    expect(readFileSync(join(combined, 'a.txt'), 'utf8')).toBe(
+      'ONE\ntwo\nthree\nfour\nfive\nSIX\n',
+    );
+    expect(readFileSync(join(combined, 'c.txt'), 'utf8')).toContain('<<<<<<<');
+    expect(out(combined, 'diff', '--cached', '--name-only')).toBe('');
+  });
+
+  it('lists what differs from HEAD in a folder: changed, new and deleted', async () => {
+    const folder = repoWithUser('app');
+    writeFileSync(join(folder, 'a.txt'), 'one');
+    writeFileSync(join(folder, 'gone.txt'), 'bye');
+    commit(folder, 'Add files');
+    writeFileSync(join(folder, 'a.txt'), 'two');
+    mkdirSync(join(folder, 'src'));
+    writeFileSync(join(folder, 'src', 'new file.ts'), 'x');
+    rmSync(join(folder, 'gone.txt'));
+
+    expect(
+      (await git.changedPaths(folder)).sort((a, b) =>
+        a.path.localeCompare(b.path),
+      ),
+    ).toEqual([
+      {path: 'a.txt', status: ' M'},
+      {path: 'gone.txt', status: ' D'},
+      {path: 'src/new file.ts', status: '??'},
+    ]);
   });
 });

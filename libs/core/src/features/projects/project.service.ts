@@ -1,10 +1,5 @@
 import {basename, resolve} from 'node:path';
-import type {
-  PermissionDecision,
-  PermissionRequest,
-  SessionOptions,
-  ToolKind,
-} from '@tukod/infra-agent';
+import type {SessionOptions} from '@tukod/infra-agent';
 import type {
   FactRecord,
   ProjectRecord,
@@ -13,6 +8,8 @@ import type {
 } from '@tukod/infra-db';
 import type {Git} from '@tukod/infra-git';
 import {boardTools} from '../boards/board.tools';
+import {chatInstructions} from '../prompts/built-in';
+import type {SessionService} from '../sessions/session.service';
 import {taskTools, type TaskToolServices} from '../tasks/task.tools';
 import type {FactService} from './fact.service';
 import {
@@ -36,6 +33,7 @@ export interface ProjectServiceDeps extends Omit<
   git: Git;
   factService: FactService;
   tagService: TagService;
+  sessionService: SessionService;
 }
 
 /** A folder's repo, as seen before it's added. */
@@ -74,6 +72,7 @@ export class ProjectService {
   private readonly git: Git;
   private readonly factService: FactService;
   private readonly tagService: TagService;
+  private readonly sessionService: SessionService;
   /** What the session's task tools work through. */
   private readonly taskToolServices: TaskToolServices;
 
@@ -90,8 +89,10 @@ export class ProjectService {
     workflowService,
     testCaseService,
     boardService,
+    sessionService,
   }: ProjectServiceDeps) {
     this.projectRepository = projectRepository;
+    this.sessionService = sessionService;
     this.git = git;
     this.factService = factService;
     this.tagService = tagService;
@@ -204,14 +205,18 @@ export class ProjectService {
   }
 
   /**
-   * Forgets the project, once each of its tasks is removed the way removing
-   * a task does it: its agents stopped, and its worktree removed. Its folder,
-   * repo and branches are left as they are. If a task can't be removed, the
-   * project stays, with the tasks not removed yet.
+   * Forgets the project: its chats are stopped and removed, then each of
+   * its tasks is removed the way removing a task does it, its agents
+   * stopped and its folders deleted. Its folder, repo and branches are left
+   * as they are. If a task can't be removed, the project stays, with the
+   * tasks not removed yet.
    */
   async removeProject(id: string): Promise<void> {
     if ((await this.projectRepository.getProject(id)) === null) {
       throw new ProjectNotFoundError(id);
+    }
+    for (const chat of await this.sessionService.listProjectSessions(id)) {
+      await this.sessionService.removeProjectSession(chat.id);
     }
     const {taskService} = this.taskToolServices;
     for (const task of await taskService.listTasks(id)) {
@@ -235,9 +240,30 @@ export class ProjectService {
   }
 
   /**
-   * How the project's chats start: in the project's folder, told its
-   * details, reading and running single git commands only, and keeping the
-   * details and tasks with its tools.
+   * The project's details and its rules as text apart, for the `{project}`
+   * and `{rules}` blanks a Send fills.
+   */
+  async describeProjectParts(
+    projectId: string,
+  ): Promise<{project: string; rules: string}> {
+    const project = await this.projectRepository.getProject(projectId);
+    if (project === null) throw new ProjectNotFoundError(projectId);
+    const parts = detailsParts({
+      project,
+      facts: await this.factService.listFacts(projectId),
+      tags: await this.tagService.listTags(projectId),
+    });
+    return {
+      project: [...parts.header, '', ...parts.facts].join('\n'),
+      rules: [`# Rules of ${project.name}`, ...parts.rules].join('\n'),
+    };
+  }
+
+  /**
+   * How the project's chats start: in the project's folder, told what tukod
+   * tells every chat and the project's details, with the tools to keep the
+   * details and plan and run tasks. It runs in whatever mode the person
+   * picks; tukod answers nothing for them.
    */
   async sessionOptions(
     projectId: string,
@@ -252,14 +278,8 @@ export class ProjectService {
       systemPrompt: {
         mode: 'append',
         text: [
-          `You are the project assistant in tukod for "${project.name}".`,
-          "You can read the project's code, but you can't change it: edits are refused, and so are commands other than git.",
-          'You can run git commands, one at a time: a single git command, with no chaining, pipes, redirects or substitutions. When the person asks, make branches and merge them the way they say.',
-          "Keep the project's details current with your tukod tools: its facts (summary, language, commands, folders, rules and so on) and its tags.",
-          "Plan the project's work as tasks with your tukod tools. A task is a dev plan: its goal and scope, questions for the person to answer, milestones, goals, and work items done in order, each with its test cases.",
-          'Each task has a board its work items move along; get_board shows it. When the person says to start work items, start them with start_work_items: each gets its own agent, and they work at the same time.',
-          'When the person asks, move work items along the board with move_work_item, and add their comments to work items with comment_on_work_item.',
-          "Each task has its own worktree, a copy of the repo its work items' agents work in; get_task shows where. Once a task's work is merged, call task_merged to remove it.",
+          chatInstructions(project.name),
+          '',
           'Below are the details as they were when this session started. Call get_project_details to see them as they are now.',
           '',
           await this.describeProject(projectId),
@@ -277,7 +297,6 @@ export class ProjectService {
         ...taskTools(this.taskToolServices, projectId, sessionId),
         ...boardTools(this.taskToolServices, projectId),
       ],
-      canUseTool: readOnlyOrGit,
     };
   }
 
@@ -342,43 +361,6 @@ function projectName(name: string): string {
   return trimmed;
 }
 
-/** What reading needs, and nothing that changes the repo or the machine. */
-const READING: ReadonlySet<ToolKind> = new Set([
-  'read',
-  'search',
-  'think',
-  'fetch',
-]);
-
-/**
- * Lets the agent read, and refuses edits, deletes, moves, commands and
- * anything else. The project's own tools are allowed before this is asked.
- */
-export function readOnly({toolCall}: PermissionRequest): PermissionDecision {
-  return READING.has(toolCall.kind) ? 'allow' : 'reject';
-}
-
-/**
- * What chains, pipes or redirects commands, or runs one inside another: on
- * Windows' shell and on POSIX ones.
- */
-const NOT_ONE_COMMAND = /[;&|<>`\r\n]|\$\(/;
-
-/**
- * Lets the agent read, and run one git command at a time: nothing chained,
- * piped, redirected or substituted. Everything else is refused.
- */
-export function readOnlyOrGit(request: PermissionRequest): PermissionDecision {
-  const {kind, command} = request.toolCall;
-  if (kind === 'execute' && command !== null) {
-    const line = command.trim();
-    return /^git(\s|$)/.test(line) && !NOT_ONE_COMMAND.test(line)
-      ? 'allow'
-      : 'reject';
-  }
-  return readOnly(request);
-}
-
 /** Which section a fact is in: its key, up to the first dot. */
 const sectionOf = (key: string) => key.split('.')[0] ?? key;
 
@@ -387,7 +369,20 @@ const sectionOf = (key: string) => key.split('.')[0] ?? key;
  * follow first, then the other facts by section, then the tags. Facts keep
  * their order.
  */
-function detailsText({
+function detailsText(details: {
+  project: ProjectRecord;
+  facts: FactRecord[];
+  tags: TagRecord[];
+}): string {
+  const {header, rules, facts} = detailsParts(details);
+  return [...header, '', '## Rules', ...rules, '', ...facts].join('\n');
+}
+
+/**
+ * The project's details in parts: its name and folders, its rules, and its
+ * other facts by section with its tags.
+ */
+function detailsParts({
   project,
   facts,
   tags,
@@ -395,13 +390,13 @@ function detailsText({
   project: ProjectRecord;
   facts: FactRecord[];
   tags: TagRecord[];
-}): string {
+}): {header: string[]; rules: string[]; facts: string[]} {
   const tagName = new Map(tags.map(tag => [tag.id, tag.name]));
   const tagged = (fact: FactRecord) => {
     const names = fact.tagIds.flatMap(id => tagName.get(id) ?? []);
     return names.length > 0 ? ` [${names.join(', ')}]` : '';
   };
-  const lines = [
+  const header = [
     `# Project: ${project.name}`,
     `Folder: ${project.path}`,
     ...(project.folders.length > 0
@@ -410,14 +405,14 @@ function detailsText({
     `Tasks start from the branch the project's rules name, given to create_task; without one, from ${project.baseBranch}.`,
   ];
 
-  const rules = facts.filter(fact => sectionOf(fact.key) === 'rule');
-  lines.push('', '## Rules');
-  if (rules.length === 0) lines.push('None yet.');
-  else lines.push('Every agent working on this project must follow these.');
+  const rules: string[] = [];
+  const ruleFacts = facts.filter(fact => sectionOf(fact.key) === 'rule');
+  if (ruleFacts.length === 0) rules.push('None yet.');
+  else rules.push('Every agent working on this project must follow these.');
   // A rule's label is its short name; its value says it in full, then why.
-  for (const rule of rules) {
+  for (const rule of ruleFacts) {
     const said = rule.value ? `: ${rule.value}` : '';
-    lines.push(`- ${rule.label}${said}${tagged(rule)} (key: ${rule.key})`);
+    rules.push(`- ${rule.label}${said}${tagged(rule)} (key: ${rule.key})`);
   }
 
   const sections = new Map<string, string[]>();
@@ -427,15 +422,12 @@ function detailsText({
     const line = `- ${fact.label}: ${fact.value}${tagged(fact)} (key: ${fact.key})`;
     sections.set(section, [...(sections.get(section) ?? []), line]);
   }
-  lines.push('', '## Facts');
-  if (sections.size === 0) lines.push('None yet.');
+  const rest = ['## Facts'];
+  if (sections.size === 0) rest.push('None yet.');
   for (const [section, sectionLines] of sections) {
-    lines.push(`### ${section}`, ...sectionLines);
+    rest.push(`### ${section}`, ...sectionLines);
   }
-
-  lines.push('', '## Tags');
-  lines.push(
-    tags.length === 0 ? 'None yet.' : tags.map(t => t.name).join(', '),
-  );
-  return lines.join('\n');
+  rest.push('', '## Tags');
+  rest.push(tags.length === 0 ? 'None yet.' : tags.map(t => t.name).join(', '));
+  return {header, rules, facts: rest};
 }

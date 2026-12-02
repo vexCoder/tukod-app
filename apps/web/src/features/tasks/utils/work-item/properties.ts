@@ -1,14 +1,22 @@
-// What a work item's properties say in words: where it is and what its
-// agent is doing, what its agent may do there, how it moves on by itself,
-// and its sessions' names.
-import type {Chat, Column} from '@/lib/api';
-import {AGENT, type BoardShape} from '../board/board';
+// What a work item's properties say in words: where it is and who is doing
+// what, and whose each of its sessions is. Its sessions belong to the
+// task's named agents, like Build; a column only says who works it.
+import type {Chat, WorkflowAgent} from '@/lib/api';
+import {agentName} from '@/utils/context/who';
 import type {OneLine} from '../board/one-line';
+
+/** Who is doing what on it: the named agent working now, and the one its column sends to. */
+export interface Workers {
+  /** The named agent on a turn for it now, like `Build`. */
+  working: string | null;
+  /** The named agent its column sends to as it comes in, if any. */
+  worker: string | null;
+}
 
 /** What it is doing, after its column's name: what failed, needs you, or who works it. */
 export function statusPhrase(
   line: OneLine | null,
-  column: Pick<Column, 'kind'> | undefined,
+  {working, worker}: Workers,
 ): string {
   switch (line?.tone) {
     case 'failed':
@@ -16,83 +24,31 @@ export function statusPhrase(
     case 'needs-you':
       return [line.of, line.text, line.code].filter(Boolean).join(' ');
     case 'working':
-      return `${AGENT} is working`;
+      return `${working ?? worker ?? 'Its agent'} is working`;
     default:
-      return column?.kind === 'agent' ? `${AGENT} is idle` : 'Waits for you';
+      return worker === null ? 'Waits for you' : `${worker} is idle`;
   }
 }
 
-/** What may happen to the code while it is in the column. */
-export function accessPhrase(
-  column: Pick<Column, 'kind' | 'canEdit'> | undefined,
-): {kind: 'edit' | 'read' | 'you'; text: string} {
-  if (column?.kind !== 'agent') {
-    return {kind: 'you', text: 'You work it here'};
-  }
-  return column.canEdit
-    ? {kind: 'edit', text: `${AGENT} can change code here`}
-    : {kind: 'read', text: `${AGENT} can only read here`};
-}
-
-/** The checks a transition's `before` gates, as words. */
-function gatesOf(
-  actions: BoardShape['transitions'][number]['before'],
-): string[] {
-  return actions.flatMap(action => {
-    switch (action.type) {
-      case 'run_check':
-        return action.command?.trim()
-          ? [`${action.command.trim()} passes`]
-          : [];
-      case 'test_cases_passed':
-        return ['its test cases pass'];
-      case 'questions_answered':
-        return ['its questions are answered'];
-      default:
-        return [];
-    }
-  });
-}
-
-/** Joins `a`, `a and b`, `a, b and c`. */
-function and(parts: readonly string[]): string {
-  if (parts.length <= 1) return parts.join('');
-  return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+/** The named agent a session belongs to, like `Build`: `Agent` when the board no longer has it. */
+export function agentOf(
+  session: Pick<Chat, 'agentId'>,
+  agents: ReadonlyArray<Pick<WorkflowAgent, 'id' | 'name'>>,
+): string {
+  return agents.find(a => a.id === session.agentId)?.name ?? 'Agent';
 }
 
 /**
- * How it moves on from its column without the person, if it does: when its
- * agent finishes and its checks pass, or at once.
+ * Whose context a work item's session holds: its coding agent on the work
+ * item, like `Claude Code on W3`, as its breakdown's head says it; and with
+ * its named agent first, like `Build · Claude Code on W3`, as its entry in
+ * the properties says it.
  */
-export function ownMovePhrase(
-  board: {
-    columns: ReadonlyArray<Pick<Column, 'id' | 'name'>>;
-    transitions: BoardShape['transitions'];
-  },
-  columnId: string | null,
-): string | null {
-  const out = board.transitions.filter(t => t.fromColumnId === columnId);
-  const nameOf = (id: string) =>
-    board.columns.find(c => c.id === id)?.name ?? 'its column';
-  const auto = out.find(t => t.trigger === 'auto');
-  if (auto) {
-    const gates = gatesOf(auto.before);
-    return `Goes on to ${nameOf(auto.toColumnId)} by itself${gates.length > 0 ? ` once ${and(gates)}` : ''}.`;
-  }
-  const finished = out.find(t => t.trigger === 'agent_finished');
-  if (!finished) return null;
-  return `Goes to ${nameOf(finished.toColumnId)} by itself when ${and([
-    `${AGENT} finishes`,
-    ...gatesOf(finished.before),
-  ])}.`;
-}
-
-/** A session's name among a work item's: its own, or the column's that keeps it. */
-export function sessionName(
-  session: Pick<Chat, 'columnId'>,
-  columns: ReadonlyArray<Pick<Column, 'id' | 'name'>>,
-): string {
-  if (session.columnId === null) return 'Its own session';
-  const column = columns.find(c => c.id === session.columnId);
-  return `${column?.name ?? 'A column'}’s session`;
+export function contextWho(
+  session: Pick<Chat, 'agentId' | 'agent'>,
+  agents: ReadonlyArray<Pick<WorkflowAgent, 'id' | 'name'>>,
+  number: number,
+): {entry: string; head: string} {
+  const head = `${agentName(session.agent)} on W${number}`;
+  return {entry: `${agentOf(session, agents)} · ${head}`, head};
 }

@@ -7,12 +7,13 @@ import type {Database} from '@tukod/infra-db';
 import {Git} from '@tukod/infra-git';
 import {Shell} from '@tukod/infra-shell';
 import {
-  ActionService,
   AgentHost,
+  AgentSessionService,
   BoardEvents,
   BoardService,
   FactService,
   GoalService,
+  GraphRunner,
   type LiveSession,
   Locks,
   MilestoneService,
@@ -25,17 +26,33 @@ import {
   TestCaseService,
   WorkflowService,
   WorkItemService,
-  WorkItemSessionService,
+  WorktreeService,
 } from '../src/index';
 
 export interface ServicesOptions {
   /** The agent program sessions run in. Defaults to a fake one. */
   agent?: Agent;
   /**
-   * Where tasks' worktrees go. Defaults to one in the system's temp folder;
+   * Where tasks' folders go. Defaults to one in the system's temp folder;
    * a test that makes tasks gives its own.
    */
   worktreeRoot?: string;
+}
+
+/**
+ * Stands in for a service made later: calls go to it once it's made. The
+ * services ask each other things only once they work, as the container's
+ * do.
+ */
+function later<T extends object>(get: () => T | null): T {
+  return new Proxy({} as T, {
+    get(_, key) {
+      const target = get();
+      if (target === null) throw new Error(`Not made yet: ${String(key)}`);
+      const value = Reflect.get(target, key) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
 }
 
 export function servicesFor(
@@ -52,7 +69,9 @@ export function servicesFor(
     tagRepository: db.tags,
     workflowRepository: db.workflows,
     columnRepository: db.columns,
-    transitionRepository: db.transitions,
+    workflowAgentRepository: db.workflowAgents,
+    workflowNodeRepository: db.workflowNodes,
+    wireRepository: db.wires,
     taskRepository: db.tasks,
     questionRepository: db.questions,
     milestoneRepository: db.milestones,
@@ -66,55 +85,69 @@ export function servicesFor(
   const shell = new Shell();
   const locks = new Locks();
   const boardEvents = new BoardEvents();
+
+  let projectService: ProjectService | null = null;
+  let agentSessionService: AgentSessionService | null = null;
+  let graphRunner: GraphRunner | null = null;
+  let boardService: BoardService | null = null;
+  let taskService: TaskService | null = null;
+  const lazy = {
+    projectService: later(() => projectService),
+    agentSessionService: later(() => agentSessionService),
+    graphRunner: later(() => graphRunner),
+    boardService: later(() => boardService),
+    taskService: later(() => taskService),
+  };
+
   const factService = new FactService(repositories);
   const tagService = new TagService(repositories);
   const workflowService = new WorkflowService(repositories);
   const milestoneService = new MilestoneService(repositories);
   const goalService = new GoalService(repositories);
-  const workItemService = new WorkItemService({
+  const worktreeService = new WorktreeService({
     ...repositories,
-    workflowService,
-    boardEvents,
+    git,
+    shell,
+    locks,
+    worktreeRoot,
   });
   const agentHost = new AgentHost<LiveSession>({
     agentStarter: {agentId: 'fake', start: () => Promise.resolve(agent)},
   });
-  // Made below; sessions ask for them only once they start.
-  let projectService: ProjectService | null = null;
-  let workItemSessionService: WorkItemSessionService | null = null;
   const sessionService = new SessionService({
     ...repositories,
     sessionScopes: sessionScopes(() => ({
-      projectService: projectService as ProjectService,
-      workItemSessionService: workItemSessionService as WorkItemSessionService,
+      projectService: lazy.projectService,
+      agentSessionService: lazy.agentSessionService,
     })),
     agentHost,
+  });
+  const workItemService = new WorkItemService({
+    ...repositories,
+    workflowService,
+    boardEvents,
+    worktreeService,
+    sessionService,
+    graphRunner: lazy.graphRunner,
   });
   const questionService = new QuestionService({
     ...repositories,
     sessionService,
+    graphRunner: lazy.graphRunner,
   });
   const testCaseService = new TestCaseService({
     ...repositories,
     sessionService,
     boardEvents,
   });
-  const taskService = new TaskService({
+  taskService = new TaskService({
     ...repositories,
     workflowService,
     sessionService,
+    worktreeService,
+    graphRunner: lazy.graphRunner,
     git,
     locks,
-    worktreeRoot,
-  });
-  const actionService = new ActionService({...repositories, shell});
-  const boardService = new BoardService({
-    ...repositories,
-    workflowService,
-    actionService,
-    sessionService,
-    locks,
-    boardEvents,
   });
   const textServices = {
     questionService,
@@ -125,6 +158,24 @@ export function servicesFor(
     testCaseService,
     tagService,
   };
+  graphRunner = new GraphRunner({
+    ...repositories,
+    taskService,
+    workflowService,
+    sessionService,
+    agentSessionService: lazy.agentSessionService,
+    worktreeService,
+    boardEvents,
+    locks,
+  });
+  boardService = new BoardService({
+    ...repositories,
+    workflowService,
+    sessionService,
+    agentSessionService: lazy.agentSessionService,
+    graphRunner,
+    boardEvents,
+  });
   projectService = new ProjectService({
     ...repositories,
     ...textServices,
@@ -132,15 +183,19 @@ export function servicesFor(
     factService,
     taskService,
     boardService,
+    sessionService,
   });
-  workItemSessionService = new WorkItemSessionService({
+  agentSessionService = new AgentSessionService({
     ...repositories,
     ...textServices,
     projectService,
     taskService,
     sessionService,
+    worktreeService,
     boardService,
+    graphRunner,
   });
+  const stopListening = graphRunner.listen();
   return {
     projectService,
     factService,
@@ -153,10 +208,12 @@ export function servicesFor(
     workItemService,
     testCaseService,
     sessionService,
-    actionService,
     boardService,
-    workItemSessionService,
+    agentSessionService,
+    graphRunner,
+    worktreeService,
     agentHost,
     boardEvents,
+    stopListening,
   };
 }

@@ -5,6 +5,7 @@ import {page, userEvent} from 'vite-plus/test/browser';
 import {useChatDock} from '@/stores/chat-dock';
 import {useDialogs} from '@/stores/dialogs';
 import {usePlaces} from '@/stores/places';
+import {useProjectEditor} from '@/stores/project-editor';
 import '@/app.css';
 
 declare global {
@@ -12,10 +13,14 @@ declare global {
 }
 globalThis.__UI_SDK_STRICT__ = true;
 
+// Each store as it is made, before it loads what was saved. Test files run
+// side by side and share localStorage, so what a store loaded when this file
+// started may be another file's.
 const initial = {
-  chatDock: useChatDock.getState(),
-  dialogs: useDialogs.getState(),
-  places: usePlaces.getState(),
+  chatDock: useChatDock.getInitialState(),
+  dialogs: useDialogs.getInitialState(),
+  places: usePlaces.getInitialState(),
+  projectEditor: useProjectEditor.getInitialState(),
 };
 
 beforeEach(async () => {
@@ -23,6 +28,7 @@ beforeEach(async () => {
   useChatDock.setState(initial.chatDock, true);
   useDialogs.setState(initial.dialogs, true);
   usePlaces.setState(initial.places, true);
+  useProjectEditor.setState(initial.projectEditor, true);
   // A click leaves the pointer where the next test renders, hovering it.
   const html = document.documentElement;
   await userEvent.hover(page.elementLocator(html), {

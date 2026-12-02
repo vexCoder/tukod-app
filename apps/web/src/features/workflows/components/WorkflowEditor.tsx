@@ -2,173 +2,327 @@ import {useNavigate} from '@tanstack/react-router';
 import {
   CanvasActions,
   CanvasLayout,
-  ColumnMark,
   DURATION,
+  EditorTabs,
+  FollowPicker,
   Icon,
-  Inspector,
+  NodeInspector,
   PageTitle,
+  ValidityChip,
 } from '@tukod/ui';
 import {ReactFlowProvider} from '@xyflow/react';
 import {MousePointerClick} from 'lucide-react';
 import {motion} from 'motion/react';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {messageOf, type Workflow} from '@/lib/api';
 import {
-  useAddColumn,
-  useAddTransition,
+  type BoardWorkItem,
+  messageOf,
+  type NodeTypeInfo,
+  type Workflow,
+} from '@/lib/api';
+import {
+  useAddNode,
+  useAddWire,
+  useBoardItems,
   useBoardTask,
+  useCodingAgents,
+  useDuplicateWorkflow,
   useForgetWorkflow,
-  useRemoveColumn,
-  useRemoveTransition,
+  useItemEvents,
+  useLoopAnswer,
+  useNodeTypes,
+  useProblems,
+  useRemoveNode,
+  useRemoveWire,
   useRemoveWorkflow,
   useRenameWorkflow,
   useSaveBoardAsWorkflow,
-  useUpdateColumn,
-  useUpdateTransition,
+  useUpdateNode,
+  useWatchBoardItems,
   useWorkflow,
+  useWorkflows,
 } from '../api/workflows';
-import {nextSpot, type Picked, type Point} from '../utils/canvas';
-import {CanvasContext} from './canvas-context';
+import {usePalette} from '../stores/palette';
+import {workflowLine} from '../utils/bar';
+import {
+  descriptionOf,
+  iconOf,
+  infoOf,
+  labelOf,
+  paletteOf,
+} from '../utils/catalog';
+import type {Point} from '../utils/geometry';
+import type {Follow} from '../utils/graph';
+import {errorCount} from '../utils/problems';
+import {followOf} from '../utils/run';
 import {CanvasZoom} from './CanvasZoom';
-import {ColumnFields} from './ColumnFields';
-import {TRIGGER_ICONS} from './TransitionEdge';
-import {TransitionFields, TransitionRoute} from './TransitionFields';
-import {WorkflowCanvas} from './WorkflowCanvas';
+import {
+  type Connection,
+  type Picked,
+  WorkflowCanvas,
+} from './canvas/WorkflowCanvas';
+import {NodeFields} from './inspector/NodeFields';
+import {AgentsTab} from './lists/AgentsTab';
+import {ColumnsTab} from './lists/ColumnsTab';
+import {ProblemsSide, RunSide} from './RunSide';
 import {NameDialog, RemoveWorkflowDialog} from './WorkflowDialogs';
 
-/** What a new column is called until it is named. */
-const NEW_COLUMN = 'New column';
+/** The editor's views, in the window bar. */
+export type EditorTab = 'canvas' | 'columns' | 'agents';
 
-/** A saved workflow or a task's board: its canvas, and the inspector for what is picked on it. */
-export function WorkflowEditor({workflowId}: {workflowId: string}) {
+const TABS: ReadonlyArray<{value: EditorTab; label: string}> = [
+  {value: 'canvas', label: 'Canvas'},
+  {value: 'columns', label: 'Columns'},
+  {value: 'agents', label: 'Agents'},
+];
+
+export interface WorkflowEditorProps {
+  workflowId: string;
+  /** The work item followed on a task's board, by number. */
+  follow?: number | null;
+  onFollow?: (number: number | null) => void;
+}
+
+/**
+ * A saved workflow or a task's board (handover §6): its graph on a canvas,
+ * its columns and its named agents, each a tab; the inspector for the node
+ * picked, what is wrong with it, or a followed work item's run.
+ */
+export function WorkflowEditor({
+  workflowId,
+  follow = null,
+  onFollow,
+}: WorkflowEditorProps) {
   const {data: whole} = useWorkflow(workflowId);
+  const {data: types} = useNodeTypes();
+  // The Send inspector and the Agents tab name things in the coding agents' words.
+  useCodingAgents();
   // Another workflow starts with nothing picked, at its own fit.
-  return <Editor key={workflowId} whole={whole} />;
+  return (
+    <ReactFlowProvider key={workflowId}>
+      <Editor
+        whole={whole}
+        types={types}
+        follow={follow}
+        onFollow={onFollow ?? (() => {})}
+      />
+    </ReactFlowProvider>
+  );
 }
 
 type Asking = 'rename' | 'remove' | 'save' | null;
 
-function Editor({whole}: {whole: Workflow}) {
-  const {workflow, columns, transitions} = whole;
-  const board = workflow.taskId !== null;
+interface EditorProps {
+  whole: Workflow;
+  types: readonly NodeTypeInfo[];
+  follow: number | null;
+  onFollow: (number: number | null) => void;
+}
+
+function Editor({whole, types, follow: followed, onFollow}: EditorProps) {
+  const {workflow} = whole;
+  const taskId = workflow.taskId;
+  const [tab, setTab] = useState<EditorTab>('canvas');
   const [picked, setPicked] = useState<Picked>(null);
-  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
-  const [freshColumn, setFreshColumn] = useState<string | null>(null);
+  const [showProblems, setShowProblems] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [removeError, setRemoveError] = useState<string | null>(null);
-  const [nameError, setNameError] = useState<string | null>(null);
   const [asking, setAsking] = useState<Asking>(null);
-  const addColumn = useAddColumn(workflow);
-  const updateColumn = useUpdateColumn(workflow);
-  const removeColumn = useRemoveColumn(workflow);
-  const addTransition = useAddTransition(workflow);
-  const removeTransition = useRemoveTransition(workflow);
-  const updateTransition = useUpdateTransition(workflow);
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  const [focus, setFocus] = useState<{id: string; seq: number} | null>(null);
+  const centre = useRef<(() => Point) | null>(null);
+  const {data: problems = []} = useProblems(workflow.id);
+  const addNode = useAddNode(workflow);
+  const updateNode = useUpdateNode(workflow);
+  const removeNode = useRemoveNode(workflow);
+  const addWire = useAddWire(workflow);
+  const removeWire = useRemoveWire(workflow);
+  const groups = paletteOf(types);
 
-  const column =
-    picked?.kind === 'column'
-      ? columns.find(c => c.id === picked.id)
-      : undefined;
-  const transition =
-    picked?.kind === 'transition'
-      ? transitions.find(t => t.id === picked.id)
-      : undefined;
-
-  const pick = setPicked;
-  // A refusal to remove or rename one thing isn't about the next one picked.
-  const pickedId = picked?.id;
-  useEffect(() => {
-    setRemoveError(null);
-    setNameError(null);
-  }, [pickedId]);
+  // Following a work item on a task's board.
+  useWatchBoardItems(taskId);
+  const {data: items = []} = useBoardItems(taskId);
+  const item = items.find(i => i.number === followed);
+  const {data: events} = useItemEvents(taskId, item ? item.number : null);
+  const follow: Follow | null =
+    item && events ? followOf(item, events, whole) : null;
+  const navigate = useNavigate();
+  const duplicate = useDuplicateWorkflow();
 
   /** Runs a change made on the canvas, saying why if it is refused. */
   async function attempt(work: () => Promise<unknown>): Promise<void> {
-    setError(null);
+    setNotice(null);
     try {
       await work();
     } catch (e) {
-      setError(messageOf(e));
+      setNotice(messageOf(e));
     }
   }
+
+  function add(type: string, at: Point): void {
+    void attempt(async () => {
+      const made = await addNode.mutateAsync({
+        workflowId: workflow.id,
+        type,
+        ...at,
+      });
+      setTab('canvas');
+      setShowProblems(false);
+      setPicked({kind: 'node', id: made.id});
+    });
+  }
+
+  const addAtCentre = (type: string) =>
+    add(type, centre.current?.() ?? {x: 0, y: 0});
+  // The sidebar's palette adds to this workflow while it is open.
+  const setPaletteAdd = usePalette(s => s.setAdd);
+  const addRef = useRef(addAtCentre);
+  addRef.current = addAtCentre;
+  useEffect(() => {
+    setPaletteAdd(type => addRef.current(type));
+    return () => setPaletteAdd(null);
+  }, [setPaletteAdd]);
 
   function move(id: string, at: Point): void {
-    const was = columns.find(c => c.id === id);
-    if (!was || (was.x === at.x && was.y === at.y)) return;
-    void attempt(() => updateColumn.mutateAsync({id, x: at.x, y: at.y}));
+    void attempt(() => updateNode.mutateAsync({id, ...at}));
   }
 
-  function connect(from: string, to: string): void {
+  function connect({from, port, to}: Connection): void {
     void attempt(async () => {
-      const made = await addTransition.mutateAsync({
+      const made = await addWire.mutateAsync({
         workflowId: workflow.id,
-        fromColumnId: from,
-        toColumnId: to,
+        fromNodeId: from,
+        fromPort: port,
+        toNodeId: to,
       });
       setFresh(was => new Set([...was, made.id]));
-      pick({kind: 'transition', id: made.id});
     });
   }
 
-  function addOne(): Promise<void> {
-    return attempt(async () => {
-      const made = await addColumn.mutateAsync({
-        workflowId: workflow.id,
-        name: NEW_COLUMN,
-        ...nextSpot(columns),
-      });
-      setFreshColumn(made.id);
-      pick({kind: 'column', id: made.id});
+  function remove(what: NonNullable<Picked>): void {
+    void attempt(async () => {
+      if (what.kind === 'node') await removeNode.mutateAsync({id: what.id});
+      else await removeWire.mutateAsync({id: what.id});
+      setPicked(null);
     });
   }
 
-  /** Renames what is picked, saying why under its name if that is refused. */
-  async function rename(name: string): Promise<void> {
-    setNameError(null);
-    try {
-      if (column) await updateColumn.mutateAsync({id: column.id, name});
-      if (transition) {
-        await updateTransition.mutateAsync({id: transition.id, name});
-      }
-    } catch (e) {
-      setNameError(messageOf(e));
-    }
+  const node =
+    picked?.kind === 'node'
+      ? whole.nodes.find(n => n.id === picked.id)
+      : undefined;
+  const info = node && infoOf(types, node.type);
+
+  function pick(next: Picked): void {
+    setPicked(next);
+    if (next) setShowProblems(false);
   }
 
-  async function remove(): Promise<void> {
-    setRemoveError(null);
-    try {
-      if (column) await removeColumn.mutateAsync({id: column.id});
-      if (transition) await removeTransition.mutateAsync({id: transition.id});
-      pick(null);
-    } catch (e) {
-      setRemoveError(messageOf(e));
-    }
+  let side = null;
+  if (node) {
+    side = (
+      <NodeInspector
+        // Each pick starts afresh, cross-fading in.
+        key={node.id}
+        kind={node.kind}
+        icon={iconOf(node.type, node.kind)}
+        title={labelOf(node, types)}
+        description={descriptionOf(types, node.type)}
+        {...(!info?.fixed && {
+          onRemove: () => remove({kind: 'node', id: node.id}),
+        })}
+      >
+        <motion.div
+          initial={{opacity: 0}}
+          animate={{opacity: 1}}
+          transition={{duration: DURATION.fast}}
+          className="flex flex-col gap-20"
+        >
+          <NodeFields
+            node={node}
+            whole={whole}
+            types={types}
+            follow={item ? item.number : null}
+            onConfig={config =>
+              attempt(() => updateNode.mutateAsync({id: node.id, config}))
+            }
+          />
+        </motion.div>
+      </NodeInspector>
+    );
+  } else if (showProblems) {
+    side = (
+      <ProblemsSide
+        whole={whole}
+        problems={problems}
+        onOpenColumns={() => {
+          setShowProblems(false);
+          setTab('columns');
+        }}
+        onShowNode={id => {
+          setTab('canvas');
+          setPicked({kind: 'node', id});
+          setShowProblems(false);
+          setFocus(f => ({id, seq: (f?.seq ?? 0) + 1}));
+        }}
+      />
+    );
+  } else if (item && events && follow && taskId) {
+    side = (
+      <FollowedRun
+        taskId={taskId}
+        whole={whole}
+        types={types}
+        item={item}
+        events={events}
+        follow={follow}
+        others={items.map(i => i.number)}
+        onRefused={setNotice}
+      />
+    );
   }
 
   return (
-    <ReactFlowProvider>
-      <CanvasContext.Provider value={{pick}}>
-        <EditorBar whole={whole} />
+    <>
+      <EditorBar
+        whole={whole}
+        tab={tab}
+        onTab={setTab}
+        items={items}
+        follow={followed}
+        onFollow={onFollow}
+      />
+      {tab === 'canvas' && (
         <CanvasLayout
           label="Canvas"
           topLeft={
-            board ? (
-              // A board can't be renamed or removed: it goes with its task.
-              // It can be saved as a workflow of its own.
+            workflow.taskId === null ? (
               <CanvasActions
-                board
-                onAddColumn={addOne}
-                onSaveAs={() => setAsking('save')}
+                groups={groups}
+                onAddNode={addAtCentre}
+                onRename={() => setAsking('rename')}
+                onDuplicate={() =>
+                  attempt(async () => {
+                    const made = await duplicate.mutateAsync({
+                      id: workflow.id,
+                    });
+                    await navigate({
+                      to: '/workflows/$workflowId',
+                      params: {workflowId: made.id},
+                    });
+                  })
+                }
+                onRemove={() => setAsking('remove')}
                 faded={busy}
               />
             ) : (
+              // A board goes with its task: it is saved as a workflow of its own.
               <CanvasActions
-                onAddColumn={addOne}
-                onRename={() => setAsking('rename')}
-                onRemove={() => setAsking('remove')}
+                board
+                groups={groups}
+                onAddNode={addAtCentre}
+                onSaveAs={() => setAsking('save')}
                 faded={busy}
               />
             )
@@ -176,103 +330,118 @@ function Editor({whole}: {whole: Workflow}) {
           hint={
             <p className="flex items-center gap-6 text-small text-faint">
               <Icon icon={MousePointerClick} size={12} />
-              Drag from a handle to another column to add a transition
+              Drag from a way out onto another node to wire them
             </p>
           }
-          notice={error}
+          notice={notice}
           bottomRight={<CanvasZoom />}
-          side={
-            (column || transition) && (
-              <Inspector
-                // Each pick starts afresh: its name as saved, the cursor in a
-                // column just added.
-                key={picked?.id}
-                title={column?.name ?? transition?.name ?? ''}
-                onRename={rename}
-                renameError={nameError}
-                autoFocusTitle={
-                  column !== undefined && column.id === freshColumn
-                }
-                mark={
-                  column ? (
-                    <ColumnMark color={column.color} />
-                  ) : transition ? (
-                    <Icon
-                      icon={TRIGGER_ICONS[transition.trigger]}
-                      size={16}
-                      className="text-muted"
-                    />
-                  ) : null
-                }
-                subtitle={
-                  transition && (
-                    <TransitionRoute transition={transition} whole={whole} />
-                  )
-                }
-                onRemove={remove}
-              >
-                {/* What is in it cross-fades between picks. */}
-                <motion.div
-                  key={picked?.id}
-                  initial={{opacity: 0}}
-                  animate={{opacity: 1}}
-                  transition={{duration: DURATION.base}}
-                  className="flex flex-col gap-20"
-                >
-                  {removeError && (
-                    <p role="alert" className="text-small text-failed">
-                      {removeError}
-                    </p>
-                  )}
-                  {column && (
-                    <ColumnFields column={column} whole={whole} onPick={pick} />
-                  )}
-                  {transition && (
-                    <TransitionFields transition={transition} whole={whole} />
-                  )}
-                </motion.div>
-              </Inspector>
-            )
-          }
+          side={side}
         >
           <WorkflowCanvas
             whole={whole}
+            types={types}
+            problems={problems}
+            follow={follow}
             picked={picked}
             onPick={pick}
             fresh={fresh}
             onMove={move}
             onConnect={connect}
+            onDrop={add}
+            onRemove={remove}
             onBusyChange={setBusy}
+            centre={centre}
+            focus={focus}
           />
+          <div className="absolute top-16 right-16 z-10">
+            <ValidityChip
+              problems={errorCount(problems)}
+              open={showProblems && !node}
+              onToggle={() => {
+                const opening = !showProblems || node !== undefined;
+                setPicked(null);
+                setShowProblems(opening);
+              }}
+            />
+          </div>
         </CanvasLayout>
-        <WorkflowAsks
-          whole={whole}
-          asking={asking}
-          onClose={() => setAsking(null)}
-        />
-      </CanvasContext.Provider>
-    </ReactFlowProvider>
+      )}
+      {tab === 'columns' && <ColumnsTab whole={whole} />}
+      {tab === 'agents' && (
+        <AgentsTab whole={whole} follow={item ? item.number : null} />
+      )}
+      <WorkflowAsks
+        whole={whole}
+        asking={asking}
+        onClose={() => setAsking(null)}
+      />
+    </>
   );
 }
 
-/** The window bar: the workflow's name and what it is, or the task a board is for. */
-function EditorBar({whole: {workflow}}: {whole: Workflow}) {
-  const {data: task} = useBoardTask(workflow.taskId);
-  if (workflow.taskId === null) {
-    return (
-      <ScreenBar>
-        <PageTitle title={workflow.name}>
-          <span className="text-small text-faint">saved workflow</span>
-        </PageTitle>
-      </ScreenBar>
+/** A followed item's run, asking whether its stopped loop goes on. */
+function FollowedRun({
+  taskId,
+  onRefused,
+  ...run
+}: Omit<Parameters<typeof RunSide>[0], 'onKeepGoing' | 'onStopHere'> & {
+  taskId: string;
+  onRefused: (message: string) => void;
+}) {
+  const {keepGoing, stopHere} = useLoopAnswer(taskId);
+  const answer = (mutate: typeof keepGoing.mutateAsync) => () =>
+    mutate({taskId, number: run.item.number}).catch(e =>
+      onRefused(messageOf(e)),
     );
-  }
   return (
-    <ScreenBar>
-      <PageTitle title={task ? `${task.key} ${task.title}` : workflow.name}>
+    <RunSide
+      {...run}
+      onKeepGoing={answer(keepGoing.mutateAsync)}
+      onStopHere={answer(stopHere.mutateAsync)}
+    />
+  );
+}
+
+/** The window bar: the workflow's name and what it is, its tabs, and on a board, the work item followed. */
+function EditorBar({
+  whole: {workflow},
+  tab,
+  onTab,
+  items,
+  follow,
+  onFollow,
+}: {
+  whole: Workflow;
+  tab: EditorTab;
+  onTab: (tab: EditorTab) => void;
+  items: readonly BoardWorkItem[];
+  follow: number | null;
+  onFollow: (number: number | null) => void;
+}) {
+  const {data: task} = useBoardTask(workflow.taskId);
+  const {data: saved} = useWorkflows();
+  const board = workflow.taskId !== null;
+  return (
+    <ScreenBar
+      cells={
+        board ? (
+          <div className="flex items-center pr-12">
+            <FollowPicker
+              items={items.map(i => ({number: i.number, title: i.title}))}
+              value={follow}
+              onValueChange={onFollow}
+            />
+          </div>
+        ) : undefined
+      }
+    >
+      <PageTitle
+        title={board && task ? `${task.key} ${task.title}` : workflow.name}
+      >
         <span className="text-small text-faint">
-          this task’s board, copied from {workflow.name}
+          {workflowLine(workflow, saved)}
         </span>
+        <EditorTabs tabs={TABS} value={tab} onValueChange={onTab} />
       </PageTitle>
     </ScreenBar>
   );

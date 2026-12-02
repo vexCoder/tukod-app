@@ -20,7 +20,7 @@ import {usePlaces} from '@/stores/places';
 import {AppFrame} from './layout/AppFrame';
 import {
   BoardRoute,
-  ChatsRoute,
+  ChangesRoute,
   FactsRoute,
   FirstLaunchRoute,
   FoldersRoute,
@@ -93,12 +93,6 @@ const projectIndexRoute = createRoute({
   beforeLoad: ({params}) => {
     throw redirect({to: '/projects/$projectId/tasks', params});
   },
-});
-
-const chatsRoute = createRoute({
-  getParentRoute: () => projectRoute,
-  path: 'chats',
-  component: ChatsRoute,
 });
 
 const tasksRoute = createRoute({
@@ -252,6 +246,29 @@ const boardRoute = createRoute({
   component: BoardRoute,
 });
 
+/**
+ * The task's Changes: its work items beside the picked one's diff. `item`
+ * picks a work item by number; without it, the whole task.
+ */
+const changesRoute = createRoute({
+  getParentRoute: () => taskRoute,
+  path: 'changes',
+  validateSearch: (search: Record<string, unknown>): {item?: number} => {
+    const item = Number(search.item);
+    return Number.isInteger(item) && item > 0 ? {item} : {};
+  },
+  loader: ({context: {queryClient, trpc}, params: {taskId}}) =>
+    Promise.all([
+      queryClient.ensureQueryData(
+        trpc.tasks.board.getBoard.queryOptions({taskId}),
+      ),
+      queryClient.ensureQueryData(
+        trpc.tasks.board.listWorkItems.queryOptions({taskId}),
+      ),
+    ]),
+  component: ChangesRoute,
+});
+
 const workItemRoute = createRoute({
   getParentRoute: () => taskRoute,
   path: 'items/$number',
@@ -294,6 +311,7 @@ const workflowsRoute = createRoute({
   loader: ({context: {queryClient, trpc}}) =>
     Promise.all([
       queryClient.ensureQueryData(trpc.workflows.listWorkflows.queryOptions()),
+      queryClient.ensureQueryData(trpc.workflows.nodeTypes.queryOptions()),
       queryClient.ensureQueryData(trpc.projects.listProjects.queryOptions()),
     ]),
   component: WorkflowsLayout,
@@ -319,6 +337,11 @@ const workflowsIndexRoute = createRoute({
 const workflowRoute = createRoute({
   getParentRoute: () => workflowsRoute,
   path: '$workflowId',
+  // On a task's board, `follow` lights up a work item's run, by number.
+  validateSearch: (search: Record<string, unknown>): {follow?: number} => {
+    const follow = Number(search.follow);
+    return Number.isInteger(follow) && follow > 0 ? {follow} : {};
+  },
   // A task's board is named by its task.
   loader: async ({context: {queryClient, trpc}, params: {workflowId}}) => {
     const {workflow} = await queryClient.ensureQueryData(
@@ -364,7 +387,6 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   projectRoute.addChildren([
     projectIndexRoute,
-    chatsRoute,
     tasksRoute,
     overviewRoute,
     factsRoute,
@@ -374,6 +396,7 @@ const routeTree = rootRoute.addChildren([
       taskIndexRoute,
       planRoute,
       boardRoute,
+      changesRoute,
       workItemRoute,
     ]),
   ]),

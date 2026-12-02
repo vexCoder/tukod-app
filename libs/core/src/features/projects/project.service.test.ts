@@ -1,5 +1,4 @@
 import {resolve} from 'node:path';
-import type {ToolCall} from '@tukod/infra-agent';
 import type {
   FactRecord,
   ProjectRecord,
@@ -22,6 +21,7 @@ import type {FactService} from './fact.service';
 import {ProjectService} from './project.service';
 import type {TagService} from './tag.service';
 import type {BoardService} from '../boards/board.service';
+import {chatInstructions} from '../prompts/built-in';
 import type {
   GoalService,
   MilestoneService,
@@ -30,6 +30,7 @@ import type {
   TestCaseService,
   WorkItemService,
 } from '../tasks';
+import type {SessionService} from '../sessions/session.service';
 import type {WorkflowService} from '../workflows/workflow.service';
 
 const now = new Date(Date.UTC(2026, 10, 28, 10, 0));
@@ -89,6 +90,15 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     listTasks: vi.fn<TaskService['listTasks']>().mockResolvedValue([]),
     removeTask: vi.fn<TaskService['removeTask']>().mockResolvedValue(),
   };
+  // No project has chats until a test says so.
+  const sessionService = {
+    listProjectSessions: vi
+      .fn<SessionService['listProjectSessions']>()
+      .mockResolvedValue([]),
+    removeProjectSession: vi
+      .fn<SessionService['removeProjectSession']>()
+      .mockResolvedValue(),
+  };
   // ProjectService only uses these methods, so only those are mocked.
   const service = new ProjectService({
     git: git as unknown as Git,
@@ -96,6 +106,7 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     factService: factService as unknown as FactService,
     tagService: tagService as unknown as TagService,
     taskService: taskService as unknown as TaskService,
+    sessionService: sessionService as unknown as SessionService,
     // Only the session's task tools use these, and nothing here runs them.
     questionService: {} as QuestionService,
     milestoneService: {} as MilestoneService,
@@ -113,7 +124,15 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     git.currentBranch.mockResolvedValue(on ?? null);
   };
 
-  return {git, projectRepository, factService, taskService, service, repoAt};
+  return {
+    git,
+    projectRepository,
+    factService,
+    taskService,
+    sessionService,
+    service,
+    repoAt,
+  };
 }
 
 const linkhq: ProjectRecord = {
@@ -513,13 +532,27 @@ describe('remove', () => {
       ReturnType<TaskService['listTasks']>
     >[number];
 
-  it('removes each of its tasks, then the project', async () => {
-    const {projectRepository, taskService, service} = setup();
+  it('stops and removes its chats, then each of its tasks, then the project', async () => {
+    const {projectRepository, taskService, sessionService, service} = setup();
     projectRepository.getProject.mockResolvedValue(tukod);
     taskService.listTasks.mockResolvedValue([task('t1'), task('t2')]);
+    sessionService.listProjectSessions.mockResolvedValue([
+      {id: 'c1'},
+      {id: 'c2'},
+    ] as Awaited<ReturnType<SessionService['listProjectSessions']>>);
 
     await service.removeProject('p1');
 
+    expect(sessionService.listProjectSessions).toHaveBeenCalledWith('p1');
+    expect(sessionService.removeProjectSession.mock.calls).toEqual([
+      ['c1'],
+      ['c2'],
+    ]);
+    expect(
+      Math.max(...sessionService.removeProjectSession.mock.invocationCallOrder),
+    ).toBeLessThan(
+      Math.min(...taskService.removeTask.mock.invocationCallOrder),
+    );
     expect(taskService.listTasks).toHaveBeenCalledWith('p1');
     expect(taskService.removeTask.mock.calls).toEqual([['t1'], ['t2']]);
     expect(projectRepository.deleteProject).toHaveBeenCalledWith('p1');
@@ -545,11 +578,12 @@ describe('remove', () => {
   });
 
   it('refuses a project that does not exist, touching nothing', async () => {
-    const {projectRepository, taskService, service} = setup();
+    const {projectRepository, taskService, sessionService, service} = setup();
 
     await expect(service.removeProject('nope')).rejects.toStrictEqual(
       new ProjectNotFoundError('nope'),
     );
+    expect(sessionService.removeProjectSession).not.toHaveBeenCalled();
     expect(taskService.listTasks).not.toHaveBeenCalled();
     expect(projectRepository.deleteProject).not.toHaveBeenCalled();
   });
@@ -668,11 +702,51 @@ describe('describeProject', () => {
     await expect(service.describeProject('nope')).rejects.toStrictEqual(
       new ProjectNotFoundError('nope'),
     );
+    await expect(service.describeProjectParts('nope')).rejects.toStrictEqual(
+      new ProjectNotFoundError('nope'),
+    );
+  });
+
+  it('gives the project and its rules apart, for the blanks a Send fills', async () => {
+    const {service, projectRepository} = setup(tukodFacts, tukodTags);
+    projectRepository.getProject.mockResolvedValue(tukod);
+
+    expect(await service.describeProjectParts('p1')).toEqual({
+      project: [
+        '# Project: tukod',
+        'Folder: W:\\work\\tukod',
+        "Tasks start from the branch the project's rules name, given to create_task; without one, from dev.",
+        '',
+        '## Facts',
+        '### summary',
+        '- Summary: Wraps agents (key: summary)',
+        '### glance',
+        '- Language: TypeScript (key: glance.language)',
+        '- Platform: Electron (key: glance.platform)',
+        '### folder',
+        '- libs/infra-db/: the database [db] (key: folder.infra-db)',
+        '- ui/: the UI (key: folder.ui)',
+        '',
+        '## Tags',
+        'db',
+      ].join('\n'),
+      rules: [
+        '# Rules of tukod',
+        'Every agent working on this project must follow these.',
+        '- Never call Xero: It is production [db] (key: rule.no-xero)',
+        '- Keep tests out of git (key: rule.no-tests-in-git)',
+      ].join('\n'),
+    });
+    const bare = setup();
+    bare.projectRepository.getProject.mockResolvedValue(tukod);
+    expect((await bare.service.describeProjectParts('p1')).rules).toBe(
+      '# Rules of tukod\nNone yet.',
+    );
   });
 });
 
 describe('sessionOptions', () => {
-  it("runs in the project's folder, told its details after what it may do", async () => {
+  it("runs in the project's folder, told what tukod tells every chat first and its details last", async () => {
     const {service, projectRepository} = setup(tukodFacts, tukodTags);
     projectRepository.getProject.mockResolvedValue(tukod);
 
@@ -681,19 +755,17 @@ describe('sessionOptions', () => {
     expect(options.cwd).toBe('W:\\work\\tukod');
     expect(options.systemPrompt?.mode).toBe('append');
     const text = options.systemPrompt?.text ?? '';
-    expect(
-      text.startsWith('You are the project assistant in tukod for "tukod".'),
-    ).toBe(true);
-    expect(text).toContain(
-      "you can't change it: edits are refused, and so are commands other than git.",
-    );
-    expect(text).toContain(
-      'You can run git commands, one at a time: a single git command, with no chaining, pipes, redirects or substitutions.',
-    );
-    expect(text).toContain(
-      "Once a task's work is merged, call task_merged to remove it.",
-    );
+    expect(text.startsWith(`${chatInstructions('tukod')}\n`)).toBe(true);
     expect(text.endsWith(await service.describeProject('p1'))).toBe(true);
+  });
+
+  it('answers nothing for the person: the agent runs in the mode they pick', async () => {
+    const {service, projectRepository} = setup();
+    projectRepository.getProject.mockResolvedValue(tukod);
+
+    const options = await service.sessionOptions('p1');
+
+    expect(options).not.toHaveProperty('canUseTool');
   });
 
   it('may also work in its other folders, and is told them', async () => {
@@ -727,7 +799,7 @@ describe('sessionOptions', () => {
       'get_task',
       'create_task',
       'update_task',
-      'task_merged',
+      'approve_task',
       'ask_question',
       'remove_question',
       'add_milestone',
@@ -745,64 +817,6 @@ describe('sessionOptions', () => {
       'move_work_item',
       'comment_on_work_item',
     ]);
-  });
-
-  it('lets the agent read, and refuses anything else that changes things', async () => {
-    const {service, projectRepository} = setup();
-    projectRepository.getProject.mockResolvedValue(tukod);
-    const {canUseTool} = await service.sessionOptions('p1');
-    const ask = (kind: string) =>
-      canUseTool?.({toolCall: {kind, command: null} as unknown as ToolCall});
-
-    for (const kind of ['read', 'search', 'think', 'fetch']) {
-      expect(ask(kind)).toBe('allow');
-    }
-    for (const kind of [
-      'edit',
-      'delete',
-      'move',
-      'execute',
-      'switch_mode',
-      'other',
-    ]) {
-      expect(ask(kind)).toBe('reject');
-    }
-  });
-
-  it('lets the agent run one git command at a time, and nothing else', async () => {
-    const {service, projectRepository} = setup();
-    projectRepository.getProject.mockResolvedValue(tukod);
-    const {canUseTool} = await service.sessionOptions('p1');
-    const run = (command: string) =>
-      canUseTool?.({
-        toolCall: {kind: 'execute', command} as unknown as ToolCall,
-      });
-
-    for (const command of [
-      'git status',
-      '  git merge --no-ff feat/0001-google-auth  ',
-      'git log --oneline -5 ^dev',
-      'git',
-    ]) {
-      expect(run(command)).toBe('allow');
-    }
-    for (const command of [
-      'npm test',
-      'gitk',
-      'cd app && git status',
-      'git status; rm -rf .',
-      'git status & del a.txt',
-      'git log | head',
-      'git status || exit',
-      'git diff > a.patch',
-      'git apply < a.patch',
-      'git commit -m `whoami`',
-      'git commit -m $(whoami)',
-      'git status\nrm -rf .',
-      'git status\r\ndel a.txt',
-    ]) {
-      expect(run(command)).toBe('reject');
-    }
   });
 
   it('refuses a project that does not exist', async () => {

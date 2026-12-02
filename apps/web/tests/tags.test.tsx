@@ -84,13 +84,13 @@ describe('the tags page', () => {
     await openTags(someTags);
 
     await expect
-      .element(page.getByText('· you and the project chat keep these'))
+      .element(page.getByText('· you and the chat keep these'))
       .toBeVisible();
     expect(names()).toEqual(['api', 'auth', 'db', 'ui']);
     await expect
       .element(page.getByRole('main'))
       .toHaveTextContent(
-        'apiNever call Xero · src/api/routers22auth01dbOne migration until the first release10ui00',
+        'apiNever call Xero · src/api/routers22auth01dbOne migration until the first release10ui00Add tag',
       );
     await expect.element(page.getByLabelText('2 facts')).toBeVisible();
     await expect.element(page.getByLabelText('2 work items')).toBeVisible();

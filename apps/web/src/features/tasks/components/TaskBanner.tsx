@@ -1,15 +1,23 @@
-import {CancelledBanner, DURATION, EASE_IN, EASE_OUT} from '@tukod/ui';
+import {
+  ApprovedBanner,
+  CancelledBanner,
+  DURATION,
+  EASE_IN,
+  EASE_OUT,
+} from '@tukod/ui';
 import {AnimatePresence, motion} from 'motion/react';
 import {useNow} from '@/hooks/use-now';
 import type {Task} from '@/lib/api';
 import {spanOf} from '@/utils/age';
 import {useTaskActions} from '../hooks/use-task-actions';
+import {lockedBy} from '../hooks/read-only';
 
 /**
- * Across the top of a cancelled task's plan or board: how long ago it was
- * cancelled, what was kept, and Restore or Remove…. As the task is
- * cancelled it slides down; as it is restored it folds up (base). Nothing
- * while the task is open.
+ * Across the top of a cancelled or approved task's pages, which can only be
+ * read. Cancelled: how long ago, what was kept, and Restore or Remove….
+ * Approved: how long ago, and that its folders are gone. As it comes it
+ * slides down; as it goes it folds up (base). Nothing while the task is
+ * open.
  */
 export function TaskBanner({
   task,
@@ -21,12 +29,13 @@ export function TaskBanner({
 }) {
   const actions = useTaskActions(task);
   const now = useNow();
+  const locked = lockedBy(task);
   return (
     <>
       <AnimatePresence initial={false}>
-        {task.cancelledAt !== null && (
+        {locked !== null && (
           <motion.div
-            key="cancelled"
+            key={locked}
             initial={{height: 0}}
             animate={{
               height: 'auto',
@@ -38,12 +47,21 @@ export function TaskBanner({
             }}
             className="shrink-0 overflow-hidden"
           >
-            <CancelledBanner
-              ago={spanOf(task.cancelledAt, now)}
-              onRestore={actions.restore}
-              onRemove={actions.askRemove}
-              className={className}
-            />
+            {task.cancelledAt !== null ? (
+              <CancelledBanner
+                ago={spanOf(task.cancelledAt, now)}
+                onRestore={actions.restore}
+                onRemove={actions.askRemove}
+                className={className}
+              />
+            ) : (
+              task.approvedAt !== null && (
+                <ApprovedBanner
+                  ago={spanOf(task.approvedAt, now)}
+                  className={className}
+                />
+              )
+            )}
           </motion.div>
         )}
       </AnimatePresence>

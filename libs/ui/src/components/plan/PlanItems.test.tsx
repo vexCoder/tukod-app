@@ -60,21 +60,20 @@ describe('GoalItem and MilestoneItem', () => {
     expect(onRemove).toHaveBeenCalledOnce();
   });
 
-  it('show a milestone with how many are approved, and its work items', async () => {
+  it('show a milestone with how many are done, and its work items', async () => {
     const onOpen = vi.fn<() => void>();
     await render(
       <MilestoneItem
         number={1}
         title="Sign-in works"
         description="The OAuth client, its callback and the users table"
-        approved={{count: 1, of: 2}}
+        done={{count: 1, of: 2}}
       >
         <PlanWorkItem
           number={1}
           title="Auth settings screen"
           session="working"
           column={REVIEW}
-          approved
           onOpen={onOpen}
         />
         <PlanWorkItem number={4} title="Callback route" column={TODO} />
@@ -82,47 +81,41 @@ describe('GoalItem and MilestoneItem', () => {
     );
     const milestone = page.getByRole('region', {name: 'M1 Sign-in works'});
 
-    await expect.element(milestone.getByText('1 of 2 approved')).toBeVisible();
+    await expect.element(milestone.getByText('1 of 2 done')).toBeVisible();
     await expect.element(milestone.getByText('working')).toBeVisible();
-    await expect
-      .element(milestone.getByRole('img', {name: 'Approved'}))
-      .toBeVisible();
     await milestone.getByRole('button', {name: 'Auth settings screen'}).click();
 
     expect(onOpen).toHaveBeenCalledOnce();
-    expect(
-      milestone.getByRole('img', {name: 'Approved'}).elements(),
-    ).toHaveLength(1);
   });
 });
 
-describe('MilestoneItem’s approvals', () => {
-  it('ticks its approved count, and fills the line under its head to match', async () => {
-    function Approving() {
+describe('MilestoneItem’s progress', () => {
+  it('ticks its done count, and fills the line under its head to match, in green', async () => {
+    function Finishing() {
       const [count, setCount] = useState(1);
       return (
         <div>
           <button type="button" onClick={() => setCount(3)}>
-            Approve
+            Finish
           </button>
           <MilestoneItem
             number={1}
             title="Sign in works"
-            approved={{count, of: 4}}
+            done={{count, of: 4}}
           />
         </div>
       );
     }
-    await render(<Approving />);
-    const line = () =>
-      document.querySelector<HTMLElement>('[data-approved-line]')!.style.scale;
+    await render(<Finishing />);
+    const line = () => document.querySelector<HTMLElement>('[data-done-line]')!;
 
-    await expect.element(page.getByText('1 of 4 approved')).toBeVisible();
-    expect(line()).toBe('0.25 1');
-    await page.getByRole('button', {name: 'Approve'}).click();
+    await expect.element(page.getByText('1 of 4 done')).toBeVisible();
+    expect(line().style.scale).toBe('0.25 1');
+    expect(styleOf(line()).backgroundColor).toBe(rgb('#4cb782'));
+    await page.getByRole('button', {name: 'Finish'}).click();
 
-    await expect.element(page.getByText('3 of 4 approved')).toBeVisible();
-    expect(line()).toBe('0.75 1');
+    await expect.element(page.getByText('3 of 4 done')).toBeVisible();
+    expect(line().style.scale).toBe('0.75 1');
   });
 });
 
@@ -210,47 +203,34 @@ describe('PlanWorkItem', () => {
     ).toBe(rgb(FG));
   });
 
-  it('approves it, takes the approval back, edits and removes it from its row while hovered', async () => {
-    const onApprovedChange = vi.fn<(approved: boolean) => void>();
+  it('edits and removes it from its row while hovered, with no approval of its own', async () => {
     const onEdit = vi.fn<() => void>();
     const onRemove = vi.fn<() => void>();
-    function Approving() {
-      const [approved, setApproved] = useState(false);
-      return (
-        <PlanWorkItem
-          number={3}
-          title="Store tokens"
-          column={TODO}
-          approved={approved}
-          onApprovedChange={next => {
-            setApproved(next);
-            onApprovedChange(next);
-          }}
-          onEdit={onEdit}
-          onRemove={onRemove}
-        />
-      );
-    }
-    await render(<Approving />);
-    const approve = page.getByRole('button', {name: 'Approve W3'});
+    await render(
+      <PlanWorkItem
+        number={3}
+        title="Store tokens"
+        column={TODO}
+        onEdit={onEdit}
+        onRemove={onRemove}
+      />,
+    );
+    const edit = page.getByRole('button', {name: 'Edit W3'});
 
-    expect(shown(approve.element())).toBe(false);
+    expect(shown(edit.element())).toBe(false);
     await page.getByRole('button', {name: 'Store tokens'}).hover();
-    await expect.poll(() => shown(approve.element())).toBe(true);
-    await approve.click();
-    await expect
-      .element(page.getByRole('img', {name: 'Approved'}))
-      .toBeVisible();
-    await page.getByRole('button', {name: 'Unapprove W3'}).click();
-    await page.getByRole('button', {name: 'Edit W3'}).click();
+    await expect.poll(() => shown(edit.element())).toBe(true);
+    await edit.click();
     await page.getByRole('button', {name: 'Remove W3'}).click();
 
-    expect(onApprovedChange.mock.calls).toEqual([[true], [false]]);
     expect(onEdit).toHaveBeenCalledOnce();
     expect(onRemove).toHaveBeenCalledOnce();
-    await expect
-      .element(page.getByRole('img', {name: 'Approved'}))
-      .not.toBeInTheDocument();
+    expect(
+      page
+        .getByRole('button')
+        .elements()
+        .map(b => b.getAttribute('aria-label') ?? b.textContent),
+    ).toEqual(['Store tokens', 'Edit W3', 'Remove W3']);
   });
 
   it('has no actions when it can’t be changed from its row', async () => {
@@ -286,8 +266,8 @@ describe('MilestoneItem, no milestone', () => {
     await expect
       .element(none.getByRole('button', {name: 'Spike'}))
       .toBeVisible();
-    expect(none.element().textContent).not.toContain('approved');
-    expect(document.querySelector('[data-approved-line]')).toBeNull();
+    expect(none.element().textContent).not.toContain(' done');
+    expect(document.querySelector('[data-done-line]')).toBeNull();
     expect(none.getByRole('button').elements()).toHaveLength(1);
   });
 });

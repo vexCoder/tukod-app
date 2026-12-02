@@ -86,7 +86,7 @@ describe('the app container', () => {
       (await api.tasks.board.getBoard({taskId: task.id}))?.columns.map(
         c => c.name,
       ),
-    ).toEqual(['Todo', 'In progress', 'Review', 'Done']);
+    ).toEqual(['To do', 'In progress', 'Done']);
     expect(await api.dialogs.pickFolder()).toBe('W:\\work\\app');
   });
 
@@ -167,50 +167,46 @@ describe('the app container', () => {
     container = null;
   });
 
-  it('moves the work items that were waiting to move when the app last stopped', async () => {
-    const options = {
+  it("starts the workflows listening, so a named agent's turn that ends moves its work item on", async () => {
+    container = await createAppContainer({
       databasePath: join(dir, 'tukod.db'),
       worktreeRoot: join(dir, 'worktrees'),
       folderPicker: {pickFolder: () => Promise.resolve(null)},
       windowControls,
       logger: silent,
       agentStarter,
-    };
-    container = await createAppContainer(options);
+    });
     const api = appRouter.createCaller(container.cradle);
     const project = await api.projects.addProject({
       folder: repo('linkhq'),
       baseBranch: 'dev',
     });
-    const task = await api.tasks.createTask({
+    const {id: taskId} = await api.tasks.createTask({
       type: 'feat',
       projectId: project.id,
       title: 'Sessions',
     });
-    await api.tasks.workItems.addWorkItem({taskId: task.id, title: 'Schema'});
-    await api.tasks.board.startWorkItems({taskId: task.id, numbers: [1]});
-    const board = await api.tasks.board.getBoard({taskId: task.id});
-    const finish = board?.transitions.find(t => t.name === 'Finish');
-    const [item] = await api.tasks.board.listWorkItems({taskId: task.id});
-    // Its agent said it was done, and the app stopped before its turn ended.
-    await container.cradle.workItemRepository.updateWorkItem(
-      item?.id as string,
-      {pendingTransitionId: finish?.id as string},
-    );
-    await container.dispose();
+    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
 
-    container = await createAppContainer(options);
+    await api.tasks.board.startWorkItems({taskId, numbers: [1]});
 
-    const review = board?.columns.find(c => c.name === 'Review');
-    const [moved] = await appRouter
-      .createCaller(container.cradle)
-      .tasks.board.listWorkItems({taskId: task.id});
-    expect(moved).toMatchObject({
-      columnId: review?.id,
-      pendingTransitionId: null,
+    // Build's first turn ends in In progress, which moves it to Done; the
+    // hand-over turn after that ends there, which moves nothing.
+    const finishedRuns = async () =>
+      (await api.tasks.workItems.listEvents({taskId, number: 1})).filter(
+        e =>
+          e.type === 'workflow_ran' &&
+          (e.data as {event: string}).event === 'session_finished',
+      );
+    await vi.waitFor(async () => expect(await finishedRuns()).toHaveLength(2), {
+      timeout: 15_000,
     });
-    expect(moved?.sessions.map(s => s.columnId)).toEqual([null, review?.id]);
-  });
+    const board = await api.tasks.board.getBoard({taskId});
+    const [item] = await api.tasks.board.listWorkItems({taskId});
+    expect(item?.columnId).toBe(
+      board?.columns.find(c => c.name === 'Done')?.id,
+    );
+  }, 30_000);
 
   it('closes the agent program when disposed, and keeps one host for every call', async () => {
     container = await createAppContainer({

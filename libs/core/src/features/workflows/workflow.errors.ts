@@ -54,32 +54,63 @@ export class ColumnInUseError extends Error {
   }
 }
 
-/** No transition has that id, or it is in another workflow. */
-export class TransitionNotFoundError extends Error {
-  override readonly name = 'TransitionNotFoundError';
+/** No named agent has that id, or it is in another workflow. */
+export class AgentNotFoundError extends Error {
+  override readonly name = 'AgentNotFoundError';
 
   constructor(readonly id: string) {
-    super(`The workflow has no transition "${id}".`);
+    super(`The workflow has no agent "${id}".`);
   }
 }
 
-/** A transition goes from one column to another, not back into the same one. */
-export class SameColumnTransitionError extends Error {
-  override readonly name = 'SameColumnTransitionError';
+/** The name is empty, or only spaces. */
+export class BlankAgentNameError extends Error {
+  override readonly name = 'BlankAgentNameError';
 
   constructor() {
-    super("A transition can't lead back into the column it leaves.");
+    super('An agent needs a name.');
   }
 }
 
-/** The columns already have a transition going that way. */
-export class TransitionExistsError extends Error {
-  override readonly name = 'TransitionExistsError';
+/** No node has that id, or it is in another workflow. */
+export class NodeNotFoundError extends Error {
+  override readonly name = 'NodeNotFoundError';
 
-  constructor(
-    readonly from: string,
-    readonly to: string,
-  ) {
-    super(`There is already a transition from "${from}" to "${to}".`);
+  constructor(readonly id: string) {
+    super(`The workflow has no node "${id}".`);
   }
+}
+
+/** There is no node of that type. */
+export class UnknownNodeTypeError extends Error {
+  override readonly name = 'UnknownNodeTypeError';
+
+  constructor(readonly type: string) {
+    super(`There is no node "${type}".`);
+  }
+}
+
+/** Start and End are always on the canvas, once each. */
+export class FixedNodeError extends Error {
+  override readonly name = 'FixedNodeError';
+
+  constructor(readonly type: string) {
+    super(
+      `"${type}" is always on the canvas, once: it can't be added or removed.`,
+    );
+  }
+}
+
+/** No wire has that id, or it is in another workflow. */
+export class WireNotFoundError extends Error {
+  override readonly name = 'WireNotFoundError';
+
+  constructor(readonly id: string) {
+    super(`The workflow has no wire "${id}".`);
+  }
+}
+
+/** The wire can't go there: why is in the message. */
+export class BadWireError extends Error {
+  override readonly name = 'BadWireError';
 }

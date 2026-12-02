@@ -51,7 +51,7 @@ export function projectTools(
     defineTool({
       name: 'set_fact',
       description:
-        'Adds a fact about the project, or replaces the one with the same key. The key is lower-case words joined by dots, and its first part is the section: project.about (what the project is, in a sentence or two, shown under its name), glance.language, command.serve, folder.infra-db, rule.no-xero. A rule every agent must follow is a fact in the rule section. Its label is only a short name, its value says it in full.',
+        'Adds a fact about the project, or replaces the one with the same key. The key is lower-case words joined by dots, and its first part is the section: project.about (what the project is, in a sentence or two, shown under its name), glance.language, command.serve, folder.infra-db, rule.no-xero. A rule every agent must follow is a fact in the rule section. Its label is only a short name, its value says it in full. One fact per thing: never gather several into one fact, like the whole stack in one; give each its own key, like glance.language and glance.framework.',
       input: z.object({
         key: z.string(),
         label: z

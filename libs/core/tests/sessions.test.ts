@@ -23,31 +23,22 @@ let host: AgentHost<LiveSession>;
 
 /**
  * A SessionService on the shared database, with its own fake agent program.
- * `askThePerson` stands in for a session whose options leave what the agent
- * may do to the person, as work items' sessions will. The project's own
- * session decides by its read-only rule, so it never asks.
+ * Its sessions start with the options the app's own services give them: a
+ * project's chat in the project's folder, answering nothing for the person.
  */
 function service(
   withAgent = agent,
   {
-    askThePerson = false,
     start = () => Promise.resolve(withAgent),
-  }: {askThePerson?: boolean; start?: () => Promise<Agent>} = {},
+  }: {start?: () => Promise<Agent>} = {},
 ): SessionService {
-  const {projectService, workItemSessionService} = servicesFor(db);
-  if (askThePerson) {
-    const projectOptions = projectService.sessionOptions.bind(projectService);
-    projectService.sessionOptions = async id => {
-      const {canUseTool: _, ...options} = await projectOptions(id);
-      return options;
-    };
-  }
+  const {projectService, agentSessionService} = servicesFor(db);
   host = new AgentHost({agentStarter: {agentId: 'fake', start}});
   return new SessionService({
     projectRepository: db.projects,
     sessionScopes: sessionScopes(() => ({
       projectService,
-      workItemSessionService,
+      agentSessionService,
     })),
     sessionRepository: db.sessions,
     sessionEventRepository: db.sessionEvents,
@@ -137,7 +128,7 @@ describe("a project's chats", () => {
     ]);
   });
 
-  it("leave out the project's work items' sessions, and another project's chats", async () => {
+  it("leave out the project's tasks' sessions, and another project's chats", async () => {
     const sessions = service();
     const chat = await sessions.createProjectSession(projectId);
     const task = await db.tasks.createTask({
@@ -156,7 +147,19 @@ describe("a project's chats", () => {
       goalIds: [],
       tagIds: [],
     });
-    await sessions.createWorkItemSession(projectId, item.id);
+    // A work item's story, and a session for the whole task.
+    const story = await sessions.createTaskSession({
+      projectId,
+      taskId: task.id,
+      agentId: null,
+      workItemId: item.id,
+    });
+    const whole = await sessions.createTaskSession({
+      projectId,
+      taskId: task.id,
+      agentId: null,
+      workItemId: null,
+    });
     const other = await db.projects.createProject({
       name: 'other',
       key: 'OTH',
@@ -168,6 +171,13 @@ describe("a project's chats", () => {
     expect(
       (await sessions.listProjectSessions(projectId)).map(s => s.id),
     ).toEqual([chat.id]);
+    expect((await sessions.listTaskSessions(task.id)).map(s => s.id)).toEqual([
+      story.id,
+      whole.id,
+    ]);
+    expect(
+      (await sessions.listWorkItemSessions(item.id)).map(s => s.id),
+    ).toEqual([story.id]);
   });
 });
 
@@ -237,19 +247,67 @@ describe('send', () => {
     });
   });
 
-  it("lets the project's options decide what the agent asks to do, without asking the person", async () => {
+  it('tells who listens as each turn starts, before the agent hears it, and how it ended, with the work item it was for', async () => {
     const sessions = service();
     const {id} = await sessions.getProjectSession(projectId);
+    const task = await db.tasks.createTask({
+      projectId,
+      title: 'Sessions',
+      goal: '',
+      scope: '',
+      type: 'feat',
+    });
+    const item = await db.workItems.createWorkItem({
+      taskId: task.id,
+      title: 'Schema',
+      description: '',
+      columnId: null,
+      milestoneId: null,
+      goalIds: [],
+      tagIds: [],
+    });
+    const heard: unknown[] = [];
+    sessions.onTurnStart(async (session, workItemId) => {
+      // The agent hasn't been told yet: the turn waits for this.
+      heard.push(['start', session.id, workItemId, await types(session.id)]);
+    });
+    sessions.onTurnEnd((session, workItemId, end) => {
+      heard.push(['end', session.id, workItemId, end]);
+    });
 
-    await sessions.send(id, 'ask edit');
-    await sessions.send(id, 'ask read');
+    await sessions.send(id, 'one', {workItemId: item.id});
+    await expect(sessions.send(id, 'fail')).rejects.toThrow(
+      'The agent hit an error.',
+    );
 
-    const replies = (await log(id)).filter(([type]) => type === 'message');
-    expect(replies).toEqual([
-      ['message', {text: 'It was rejected.', messageId: null}],
-      ['message', {text: 'It was allowed.', messageId: null}],
+    await vi.waitFor(() => expect(heard).toHaveLength(4));
+    expect(heard).toEqual([
+      ['start', id, item.id, []],
+      ['end', id, item.id, {stopReason: 'end_turn', failure: null}],
+      ['start', id, null, ['prompt', 'message', 'stop']],
+      [
+        'end',
+        id,
+        null,
+        {
+          stopReason: null,
+          failure: {reason: 'error', message: 'The agent hit an error.'},
+        },
+      ],
     ]);
-    expect(await types(id)).not.toContain('permission_asked');
+    // What the turn logged is tagged with its work item.
+    expect(
+      (await db.sessionEvents.listEventsBySession(id)).map(e => [
+        e.type,
+        e.workItemId,
+      ]),
+    ).toEqual([
+      ['prompt', item.id],
+      ['message', item.id],
+      ['stop', item.id],
+      ['prompt', null],
+      ['failed', null],
+    ]);
   });
 
   it('refuses a session that does not exist', async () => {
@@ -278,6 +336,37 @@ describe('queueing, interrupting and stopping', () => {
     expect(
       (await log(id)).filter(([type]) => type === 'prompt').map(([, d]) => d),
     ).toEqual([{text: 'wait'}, {text: 'now'}, {text: 'later'}]);
+  });
+
+  it('stops a turn that is still starting the agent: it never goes on once the agent is up', async () => {
+    let started: (agent: Agent) => void = () => {};
+    const starting = new Promise<Agent>(resolve => {
+      started = resolve;
+    });
+    const sessions = service(agent, {start: () => starting});
+    const {id} = await sessions.getProjectSession(projectId);
+    const turn = sessions.send(id, 'wait');
+    await vi.waitFor(async () =>
+      expect((await sessions.getSession(id)).status).toBe('working'),
+    );
+
+    await sessions.stop(id);
+    started(agent);
+
+    try {
+      // A turn that went on would wait here for good.
+      const ended = await Promise.race([
+        turn,
+        new Promise(resolve => setTimeout(() => resolve('still going'), 2000)),
+      ]);
+      expect(ended).toBe('cancelled');
+      expect((await sessions.getSession(id)).status).toBe('idle');
+    } finally {
+      for (const session of agent.sessions) session.finish();
+      await turn.catch(() => {});
+      // What hears the turn end reads the database: let it, before it closes.
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
   });
 
   it("stops every session's turn, and drops what was queued", async () => {
@@ -371,8 +460,8 @@ describe('failed turns', () => {
 });
 
 describe('permission questions', () => {
-  it('reach the person when the options leave it to them, and the turn goes on with their answer', async () => {
-    const sessions = service(agent, {askThePerson: true});
+  it("reach the person, since tukod answers nothing for them, even in the project's chat, and the turn goes on with their answer", async () => {
+    const sessions = service();
     const {id} = await sessions.getProjectSession(projectId);
     const turn = sessions.send(id, 'ask edit');
     await vi.waitFor(async () =>

@@ -69,12 +69,18 @@ async function someFacts(backend: FakeBackend, projectId: string) {
 
 const section = (name: string) => page.getByRole('region', {name});
 
+/** Edit project, from the menu at the end of the project's name. */
+async function editProject() {
+  await page.getByRole('button', {name: 'Project actions'}).click();
+  await page.getByRole('menuitem', {name: 'Edit project'}).click();
+}
+
 describe('the overview', () => {
   it('shows the project, what it is and its folder, then its facts by section', async () => {
     await openOverview(someFacts);
 
     await expect
-      .element(page.getByText('you and the project chat keep these'))
+      .element(page.getByText('you and the chat keep these'))
       .toBeVisible();
     await expect
       .element(page.getByRole('heading', {name: 'tukod'}))
@@ -135,7 +141,7 @@ describe('the overview', () => {
   it('edits the project’s name and what it is in place, its key fixed', async () => {
     const {backend, projectId} = await openOverview(someFacts);
 
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
     const editor = page.getByRole('form', {name: 'Edit the project'});
     await expect.element(editor.getByLabelText('Name')).toHaveFocus();
     await expect.element(editor.getByLabelText('Key')).toHaveValue('TUK');
@@ -186,7 +192,7 @@ describe('the overview', () => {
     );
 
     await expect.element(page.getByText('What it is')).not.toBeInTheDocument();
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
     await page.getByLabelText('What it is').fill('Short links for the team.');
     await page.getByRole('button', {name: 'Save'}).click();
 
@@ -207,7 +213,7 @@ describe('the overview', () => {
   it('says why a blank name is refused, under it, and keeps the editor open', async () => {
     const {backend} = await openOverview(someFacts);
 
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
     await page.getByLabelText('Name').fill(' ');
     await page.getByRole('button', {name: 'Save'}).click();
 
@@ -223,7 +229,7 @@ describe('the overview', () => {
   it('gives up editing the project with Esc, changing nothing', async () => {
     const {backend} = await openOverview(someFacts);
 
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
     await page.getByLabelText('Name').fill('other');
     await userEvent.keyboard('{Escape}');
 
@@ -378,7 +384,7 @@ describe('the overview', () => {
       .element(page.getByRole('heading', {name: 'No facts yet'}))
       .toBeVisible();
     await expect
-      .element(page.getByText('Ask the project chat to look over the repo.'))
+      .element(page.getByText('Ask the chat to look over the repo.'))
       .toBeVisible();
     await expect
       .element(

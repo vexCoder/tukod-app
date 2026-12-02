@@ -153,7 +153,7 @@ describe('Questions', () => {
       .toBeVisible();
   });
 
-  it('says the project chat asked, and that its agent hears the answer', async () => {
+  it('says the chat asked, and that its agent hears the answer', async () => {
     await openQuestions(async (backend, task) => {
       const chat = await backend.api.sessions.createProjectSession({
         projectId: task.projectId,
@@ -169,11 +169,9 @@ describe('Questions', () => {
     });
 
     const q1 = page.getByRole('form', {name: 'Q1 Which port?'});
-    await expect.element(q1.getByText('project chat · 09:30')).toBeVisible();
+    await expect.element(q1.getByText('chat · 09:30')).toBeVisible();
     await expect
-      .element(
-        q1.getByText('The answer goes to Claude Code in the project chat'),
-      )
+      .element(q1.getByText('The answer goes to Claude Code in the chat'))
       .toBeVisible();
   });
 

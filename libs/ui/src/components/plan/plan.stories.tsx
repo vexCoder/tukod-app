@@ -48,8 +48,8 @@ export const PickAny: Story = {
       {label: 'pnpm lint'},
       {label: 'pnpm build', description: 'Slow: about two minutes.'},
     ],
-    askedBy: 'project chat',
-    answersTo: 'Claude Code in the project chat',
+    askedBy: 'chat',
+    answersTo: 'Claude Code in the chat',
   },
 };
 export const Answered: Story = {
@@ -66,7 +66,7 @@ export const Answered: Story = {
         text="Which OAuth library?"
         answer="openid-client"
         words="It already handles PKCE."
-        askedBy="project chat"
+        askedBy="chat"
       />
     </div>
   ),
@@ -102,7 +102,7 @@ export const GoalsAndMilestones: Story = {
         number={1}
         title="Sign-in works"
         description="The OAuth client, its callback and the users table"
-        approved={{count: 0, of: 3}}
+        done={{count: 0, of: 3}}
         onEdit={() => {}}
         onRemove={() => {}}
       >
@@ -111,7 +111,6 @@ export const GoalsAndMilestones: Story = {
           title="Auth settings screen"
           session="working"
           column={{name: 'Review', color: 'indigo'}}
-          onApprovedChange={() => {}}
           onEdit={() => {}}
           onRemove={() => {}}
         />
@@ -121,7 +120,6 @@ export const GoalsAndMilestones: Story = {
           session="waiting"
           tests={{passed: 1, total: 2}}
           column={{name: 'In progress', color: 'amber'}}
-          onApprovedChange={() => {}}
           onEdit={() => {}}
           onRemove={() => {}}
         />
@@ -129,8 +127,6 @@ export const GoalsAndMilestones: Story = {
           number={4}
           title="Callback route and state check"
           column={{name: 'Todo', color: 'gray'}}
-          approved
-          onApprovedChange={() => {}}
           onEdit={() => {}}
           onRemove={() => {}}
         />
@@ -141,7 +137,6 @@ export const GoalsAndMilestones: Story = {
           title="Spike: pick an OAuth library"
           column={{name: 'Done', color: 'green'}}
           done
-          approved
         />
       </MilestoneItem>
     </div>

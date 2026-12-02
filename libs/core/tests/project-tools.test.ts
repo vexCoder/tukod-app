@@ -1,4 +1,4 @@
-import type {AgentTool, ToolCall} from '@tukod/infra-agent';
+import type {AgentTool} from '@tukod/infra-agent';
 import {openDatabase, type Database} from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
 import {servicesFor} from './services';
@@ -161,7 +161,7 @@ describe("a project's tools", () => {
 });
 
 describe("a project's session options", () => {
-  it("run in the project's folder, told its details, reading and running git only", async () => {
+  it("run in the project's folder, told tukod's chat instructions and its details, leaving every permission to the person", async () => {
     await call('set_fact', {
       key: 'rule.no-xero',
       label: 'Never call Xero',
@@ -173,31 +173,22 @@ describe("a project's session options", () => {
     expect(options.cwd).toBe('W:\\work\\tukod');
     expect(options.systemPrompt?.mode).toBe('append');
     expect(options.systemPrompt?.text).toContain(
+      'You are the chat in tukod for the project',
+    );
+    expect(options.systemPrompt?.text).toContain(
+      "Don't change the project's code yourself",
+    );
+    expect(options.systemPrompt?.text).toContain(
       '- Never call Xero: It is production (key: rule.no-xero)',
     );
-    expect(options.systemPrompt?.text).toContain("you can't change it");
     expect(options.tools?.map(t => t.name)).toEqual([
       ...tools.map(t => t.name),
       ...taskTools(services, projectId).map(t => t.name),
       ...boardTools(services, projectId).map(t => t.name),
     ]);
-    const ask = (kind: string, command: string | null = null) =>
-      options.canUseTool?.({toolCall: {kind, command} as unknown as ToolCall});
-    for (const kind of ['read', 'search', 'think', 'fetch']) {
-      expect(ask(kind)).toBe('allow');
-    }
-    expect(ask('execute', 'git merge feat/0001-google-auth')).toBe('allow');
-    for (const kind of [
-      'edit',
-      'delete',
-      'move',
-      'execute',
-      'switch_mode',
-      'other',
-    ]) {
-      expect(ask(kind)).toBe('reject');
-    }
-    expect(ask('execute', 'git status && npm test')).toBe('reject');
-    expect(ask('execute', 'npm test')).toBe('reject');
+    // tukod answers nothing for the person: the agent's own mode decides,
+    // and what it asks goes to the person.
+    expect(options.canUseTool).toBeUndefined();
+    expect(options.mode).toBeUndefined();
   });
 });

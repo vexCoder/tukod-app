@@ -11,10 +11,6 @@ class Plain extends AgentProfile {
 }
 
 describe('AgentProfile', () => {
-  it('has no ask-first mode unless a profile sets one', () => {
-    expect(new Plain().askFirstMode).toBeNull();
-  });
-
   it('reads the command as the title by default', () => {
     expect(new Plain().commandOf({title: 'npm test', input: {}})).toBe(
       'npm test',

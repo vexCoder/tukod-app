@@ -17,8 +17,11 @@ export class DrizzleSessionRepository implements SessionRepository {
     const record: SessionRecord = {
       id: randomUUID(),
       ...session,
-      columnId: session.columnId ?? null,
+      taskId: session.taskId ?? null,
+      workItemId: session.workItemId ?? null,
+      agentId: session.agentId ?? null,
       agentSessionId: null,
+      clearedAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -41,10 +44,39 @@ export class DrizzleSessionRepository implements SessionRepository {
     return this.ctx.db
       .select()
       .from(sessions)
-      .where(
-        and(eq(sessions.projectId, projectId), isNull(sessions.workItemId)),
-      )
+      .where(and(eq(sessions.projectId, projectId), isNull(sessions.taskId)))
       .orderBy(asc(sessions.createdAt), sql`rowid`);
+  }
+
+  listSessionsByTask(taskId: string): Promise<SessionRecord[]> {
+    const {sessions} = this.ctx.tables;
+    return this.ctx.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.taskId, taskId))
+      .orderBy(asc(sessions.createdAt), sql`rowid`);
+  }
+
+  async findAgentSession(
+    agentId: string,
+    workItemId: string | null,
+  ): Promise<SessionRecord | null> {
+    const {sessions} = this.ctx.tables;
+    const [row] = await this.ctx.db
+      .select()
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.agentId, agentId),
+          isNull(sessions.clearedAt),
+          workItemId === null
+            ? isNull(sessions.workItemId)
+            : eq(sessions.workItemId, workItemId),
+        ),
+      )
+      .orderBy(asc(sessions.createdAt), sql`rowid`)
+      .limit(1);
+    return row ?? null;
   }
 
   listSessionsByWorkItem(workItemId: string): Promise<SessionRecord[]> {

@@ -13,7 +13,9 @@ export {
   type SessionStatus,
   type SessionUpdate,
   type StatusUpdate,
+  type TurnEnd,
   type TurnFailure,
+  type TurnHooks,
   type Watcher,
 } from './live-session';
 export {
@@ -24,9 +26,12 @@ export {
 } from './session.errors';
 export {
   type ChatState,
+  type NewTaskSession,
   type SessionScopes,
   SessionService,
   type SessionServiceDeps,
   type SessionState,
   type StatusListener,
+  type TurnEndListener,
+  type TurnStartListener,
 } from './session.service';

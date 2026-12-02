@@ -12,7 +12,6 @@ interface Seeded {
   projectId: string;
   taskId: string;
   column: Record<'todo' | 'doing' | 'review' | 'done', string>;
-  transition: Record<'start' | 'finish' | 'approve' | 'changes', string>;
   tag: Record<string, string>;
 }
 
@@ -21,7 +20,8 @@ const ROOT = 'W:\\worktrees\\TUK-1';
 /**
  * TUK-1, Google auth, with W3, Google OAuth client, in progress as the
  * design shows it: its milestone, goals, tags and test cases. W1 is in
- * review and W4 in Todo.
+ * review and W4 in To do. The board is Default's, with a Review before
+ * Done that no agent is sent to.
  */
 async function seedGoogleAuth(b: FakeBackend): Promise<Seeded> {
   const {projectId} = withProject(b, 'tukod');
@@ -32,29 +32,25 @@ async function seedGoogleAuth(b: FakeBackend): Promise<Seeded> {
   });
   b.tasks.find(t => t.id === task.id)!.worktreePath = ROOT;
   const board = (await b.api.tasks.board.getBoard({taskId: task.id}))!;
+  const review = await b.api.workflows.columns.addColumn({
+    workflowId: board.workflow.id,
+    name: 'Review',
+    category: 'started',
+    color: 'indigo',
+  });
+  b.columns.find(c => c.id === review.id)!.position = 2.5;
   const id = (name: string) => board.columns.find(c => c.name === name)!.id;
-  const way = (name: string) => board.transitions.find(t => t.name === name)!;
   const seeded: Seeded = {
     projectId,
     taskId: task.id,
     column: {
-      todo: id('Todo'),
+      todo: id('To do'),
       doing: id('In progress'),
-      review: id('Review'),
+      review: review.id,
       done: id('Done'),
-    },
-    transition: {
-      start: way('Start').id,
-      finish: way('Finish').id,
-      approve: way('Approve').id,
-      changes: way('Changes requested').id,
     },
     tag: {},
   };
-  // Finishing moves it on only once lint passes.
-  b.transitions.find(t => t.id === seeded.transition.finish)!.before = [
-    {type: 'run_check', command: 'pnpm lint'},
-  ];
   for (const name of ['api', 'auth', 'db']) {
     seeded.tag[name] = (await b.api.projects.tags.addTag({projectId, name})).id;
   }
@@ -163,6 +159,12 @@ const callsTo = (backend: FakeBackend, path: string) =>
 describe('a work item’s page', () => {
   it('shows it as an issue: its key, title and description, and what its agent said it did', async () => {
     await openItem(3, (b, {taskId}) => {
+      const build = b.addWorkItemSession(taskId, 3);
+      b.agentDoes(build.id, {
+        type: 'event',
+        event: 'finished',
+        data: {outcome: 'It is done.'},
+      });
       b.changeWorkItem(taskId, 3, {
         outcome:
           'GoogleClient builds the consent URL, swaps codes for tokens and refreshes them.',
@@ -182,13 +184,13 @@ describe('a work item’s page', () => {
       )
       .toBeVisible();
     await expect
-      .element(issue.getByRole('region', {name: 'Outcome, from Claude Code'}))
+      .element(issue.getByRole('region', {name: 'Outcome, from Build'}))
       .toHaveTextContent(
-        'Outcome, from Claude CodeGoogleClient builds the consent URL, swaps codes for tokens and refreshes them.',
+        'Outcome, from BuildGoogleClient builds the consent URL, swaps codes for tokens and refreshes them.',
       );
   });
 
-  it('shows where it is, what its agent may do there and how it moves on', async () => {
+  it('shows where it is, who works it there, and every other column to move it to', async () => {
     await openItem(3, (b, {taskId}) => {
       const session = b.addWorkItemSession(taskId, 3);
       b.setStatus(session.id, 'working');
@@ -197,21 +199,22 @@ describe('a work item’s page', () => {
     await expect
       .element(property('Status'))
       .toHaveTextContent(
-        'StatusIn progress· Claude Code is workingClaude Code can change code here',
+        'StatusIn progress· Build is workingIn progress sends it to Build',
       );
     await expect
       .element(property('Move to'))
-      .toHaveTextContent(
-        'Move toNothing you move from hereGoes to Review by itself when Claude Code finishes and pnpm lint passes.',
-      );
+      .toHaveTextContent('Move toTo doReviewDone');
   });
 
-  it('shows its approval, milestone, goals and tags', async () => {
-    await openItem(3);
+  it('shows its folder, milestone, goals and tags, and no approval of its own', async () => {
+    await openItem(3, (b, {taskId}) => {
+      b.changeWorkItem(taskId, 3, {worktreePath: 'W:\\worktrees\\TUK-1\\W3'});
+    });
 
     await expect
-      .element(property('Approval'))
-      .toHaveTextContent('ApprovalNot approvedApprove');
+      .element(property('Folder'))
+      .toHaveTextContent('FolderW:\\worktrees\\TUK-1\\W3');
+    await expect.element(property('Approval')).not.toBeInTheDocument();
     await expect
       .element(property('Milestone'))
       .toHaveTextContent(
@@ -302,263 +305,81 @@ describe('its test cases', () => {
   });
 });
 
-describe('its changes', () => {
-  it('shows each file its agents changed with its counts, the first open to its diff', async () => {
-    await openItem(3, (b, {taskId}) => {
-      const session = b.addWorkItemSession(taskId, 3);
-      b.setStatus(session.id, 'working');
-      b.agentDoes(session.id, {
-        type: 'event',
-        event: 'tool_call',
-        data: {
-          toolCallId: 't1',
-          title: 'Edit google-client.ts',
-          kind: 'edit',
-          status: 'completed',
-          locations: [{path: `${ROOT}\\src\\google-client.ts`, line: 84}],
-          content: [
-            {
-              type: 'diff',
-              path: `${ROOT}\\src\\google-client.ts`,
-              oldText:
-                "  async refresh(token: Token) {\n      grant_type: 'refresh',\n    });",
-              newText:
-                "  async refresh(token: Token) {\n      grant_type: 'refresh_token',\n      refresh_token: token.refresh,\n    });",
-            },
-          ],
-        },
-      });
-      b.agentDoes(session.id, {
-        type: 'event',
-        event: 'tool_call',
-        data: {
-          toolCallId: 't2',
-          title: 'Write index.ts',
-          kind: 'edit',
-          status: 'completed',
-          content: [
-            {
-              type: 'diff',
-              path: `${ROOT}\\src\\index.ts`,
-              oldText: null,
-              newText: "export {GoogleClient} from './google-client';",
-            },
-          ],
-        },
-      });
-    });
-    const changes = page.getByRole('region', {name: 'Changes'});
-
-    await expect.element(changes.getByText('2 files · +3 −1')).toBeVisible();
-    await expect
-      .element(changes.getByText('updating as Claude Code works'))
-      .toBeVisible();
-    await expect.element(changes.getByText('@@ -84,3 +84,4 @@')).toBeVisible();
-    expect(
-      changes
-        .getByText(/refresh/)
-        .elements()
-        .map(line => [line.getAttribute('data-kind'), line.textContent]),
-    ).toEqual([
-      // Each line's number from the hunk's head: a removed one's in the old
-      // file, the rest in the new.
-      ['context', '84   async refresh(token: Token) {'],
-      ['remove', "85-      grant_type: 'refresh',"],
-      ['add', "85+      grant_type: 'refresh_token',"],
-      ['add', '86+      refresh_token: token.refresh,'],
-    ]);
-    await changes.getByRole('button', {name: /src\/index\.ts/}).click();
-    // A new file's one line is numbered from 1.
-    await expect.element(changes.getByText('@@ -0,0 +1,1 @@')).toBeVisible();
-    await expect
-      .element(
-        changes.getByText("1+export {GoogleClient} from './google-client';"),
-      )
-      .toBeVisible();
-  });
-
-  it('numbers each region of a finished edit from where Claude Code says it starts', async () => {
-    const path = `${ROOT}\\src\\google-client.ts`;
-    await openItem(3, (b, {taskId}) => {
-      const session = b.addWorkItemSession(taskId, 3);
-      // What the edit asked for, unnumbered while it is being made,
-      b.agentDoes(session.id, {
-        type: 'event',
-        event: 'tool_call',
-        data: {
-          toolCallId: 't1',
-          title: 'Edit google-client.ts',
-          kind: 'edit',
-          status: 'pending',
-          locations: [{path}],
-          content: [
-            {
-              type: 'diff',
-              path,
-              oldText: "  scope: 'email',",
-              newText: "  scope: 'email profile',",
-            },
-          ],
-        },
-      });
-      // then, once made, each region with where it starts, as the adapter
-      // sends it: the first adds a line, so the second starts a line later.
-      b.agentDoes(session.id, {
-        type: 'event',
-        event: 'tool_update',
-        data: {
-          toolCallId: 't1',
-          _meta: {
-            claudeCode: {
-              toolName: 'Edit',
-              toolResponse: {
-                filePath: path,
-                structuredPatch: [
-                  {oldStart: 12, oldLines: 2, newStart: 12, newLines: 3},
-                  {oldStart: 40, oldLines: 2, newStart: 41, newLines: 2},
-                ],
-              },
-            },
-          },
-          locations: [
-            {path, line: 12},
-            {path, line: 41},
-          ],
-          content: [
-            {
-              type: 'diff',
-              path,
-              oldText: "const auth = {\n  scope: 'email',",
-              newText:
-                "const auth = {\n  scope: 'email profile',\n  prompt: 'consent',",
-            },
-            {
-              type: 'diff',
-              path,
-              oldText: '  refresh() {\n    return null;',
-              newText: '  refresh() {\n    return this.token;',
-            },
-          ],
-        },
-      });
-      b.agentDoes(session.id, {
-        type: 'event',
-        event: 'tool_update',
-        data: {toolCallId: 't1', status: 'completed'},
-      });
-    });
-    const changes = page.getByRole('region', {name: 'Changes'});
-
-    await expect.element(changes.getByText('1 file · +3 −2')).toBeVisible();
-    await expect.element(changes.getByText('@@ -12,2 +12,3 @@')).toBeVisible();
-    await expect.element(changes.getByText('@@ -40,2 +41,2 @@')).toBeVisible();
-    expect(
-      changes
-        .getByText(/return/)
-        .elements()
-        .map(line => [line.getAttribute('data-kind'), line.textContent]),
-    ).toEqual([
-      ['remove', '41-    return null;'],
-      ['add', '42+    return this.token;'],
-    ]);
-  });
-
-  it('shows no changes while its agents have changed nothing', async () => {
-    await openItem(3);
-
-    await expect
-      .element(page.getByRole('region', {name: 'Changes'}))
-      .not.toBeInTheDocument();
-  });
-});
-
-/** Logs a whole message from the agent in a session, a moment after the last. */
 function says(b: FakeBackend, sessionId: string, text: string) {
   b.agentDoes(sessionId, {type: 'message', text});
 }
 
-describe('its comments', () => {
-  it('shows what its agents were told and said, and what the board did, as one story', async () => {
-    await openItem(3, (b, {taskId}) => {
-      const own = b.addWorkItemSession(taskId, 3);
-      b.agentDoes(own.id, {
-        type: 'event',
-        event: 'moved',
-        data: {
-          transition: 'Start',
-          from: 'Todo',
-          to: 'In progress',
-          by: 'person',
-        },
+describe('its activity', () => {
+  it('shows your drag, what the workflow sent Build and what Build said, each from who it is', async () => {
+    await openItem(4, async (b, {taskId}) => {
+      await b.api.tasks.board.moveWorkItem({
+        taskId,
+        number: 4,
+        to: 'In progress',
       });
-      says(
-        b,
-        own.id,
-        'T1 and T2 pass. T3 fails: a debug line prints the token.',
-      );
-      b.agentDoes(own.id, {
-        type: 'event',
-        event: 'check_ran',
-        data: {
-          command: 'pnpm lint',
-          folder: ROOT,
-          exitCode: 1,
-          timedOut: false,
-          output: '89:5  error  Unexpected console statement',
-        },
-      });
+      const build = b.sessions.find(
+        s => s.taskId === taskId && s.agentId !== null,
+      )!;
+      says(b, build.id, 'The callback route checks the state.');
     });
 
     await expect
-      .element(thread().getByText('Moved', {exact: true}))
+      .element(thread().getByText('You moved it', {exact: true}))
       .toBeVisible();
+    const sent = thread().getByRole('article', {name: /^Workflow at /});
     await expect
-      .element(thread().getByText('Todo', {exact: true}))
+      .element(sent.getByText('Do W4, "Callback route and state check".'))
       .toBeVisible();
+    const said = thread().getByRole('article', {
+      name: /^Build · Claude Code at /,
+    });
     await expect
-      .element(
-        thread().getByText(
-          'T1 and T2 pass. T3 fails: a debug line prints the token.',
-        ),
-      )
+      .element(said.getByText('The callback route checks the state.'))
       .toBeVisible();
-    await expect
-      .element(
-        thread().getByRole('button', {name: /Check failed.*pnpm lint.*exit 1/}),
-      )
-      .toBeVisible();
-    // The failure is its one line, beside where it is.
+    expect(
+      thread()
+        .getByRole('article', {name: /^You at /})
+        .elements(),
+    ).toEqual([]);
     await expect
       .element(property('Status'))
       .toHaveTextContent(
-        'StatusIn progress· Check failed · pnpm lint, exit 1Claude Code can change code here',
+        'StatusIn progress· Build is idleIn progress sends it to Build',
       );
   });
 
-  it('shows every session’s story, or one session’s when it is picked', async () => {
-    await openItem(1, (b, {taskId, column: columns}) => {
-      const own = b.addWorkItemSession(taskId, 1);
-      says(b, own.id, 'The settings screen is built.');
-      const review = b.addWorkItemSession(taskId, 1);
-      b.sessions.find(s => s.id === review.id)!.columnId = columns.review;
-      says(b, review.id, 'The review found nothing to fix.');
+  it('shows each named agent’s work under its own name', async () => {
+    await openItem(1, async (b, {taskId}) => {
+      const board = (await b.api.tasks.board.getBoard({taskId}))!;
+      await b.api.workflows.agents.addAgent({
+        workflowId: board.workflow.id,
+        name: 'Reviewer',
+      });
+      says(
+        b,
+        b.addWorkItemSession(taskId, 1).id,
+        'The settings screen is built.',
+      );
+      says(
+        b,
+        b.addWorkItemSession(taskId, 1, 'Reviewer').id,
+        'The review found nothing to fix.',
+      );
     });
 
     await expect
-      .element(thread().getByText('The settings screen is built.'))
+      .element(
+        thread()
+          .getByRole('article', {name: /^Build · Claude Code at /})
+          .getByText('The settings screen is built.'),
+      )
       .toBeVisible();
     await expect
-      .element(thread().getByText('The review found nothing to fix.'))
-      .toBeVisible();
-
-    await page.getByRole('combobox', {name: 'Sessions'}).click();
-    await page.getByRole('option', {name: 'Review’s session'}).click();
-
-    await expect
-      .element(thread().getByText('The settings screen is built.'))
-      .not.toBeInTheDocument();
-    await expect
-      .element(thread().getByText('The review found nothing to fix.'))
+      .element(
+        thread()
+          .getByRole('article', {name: /^Reviewer · Claude Code at /})
+          .getByText('The review found nothing to fix.'),
+      )
       .toBeVisible();
   });
 
@@ -567,7 +388,7 @@ describe('its comments', () => {
     const composer = page.getByRole('textbox', {name: 'Message'});
     await expect
       .element(composer)
-      .toHaveAttribute('placeholder', 'Leave a comment for Claude Code…');
+      .toHaveAttribute('placeholder', 'Leave a comment…');
 
     await composer.fill('Drop the debug line that prints the token.');
     await userEvent.keyboard('{Enter}');
@@ -585,19 +406,16 @@ describe('its comments', () => {
     const {backend} = await openItem(3, (b, {taskId}) => {
       const own = b.addWorkItemSession(taskId, 3);
       b.agentHolds(own.id);
+      void b.api.sessions.sendMessage({sessionId: own.id, text: 'Go on.'});
     });
-    const own = backend.sessions.at(-1)!;
-    await page
-      .getByRole('textbox', {name: 'Message'})
-      .fill('Fix the lint error first.');
-    await userEvent.keyboard('{Enter}');
+    const own = backend.sessions.find(s => s.agentId !== null)!;
     await expect
       .element(
-        page.getByRole('region', {name: 'Comments'}).getByText('working'),
+        page.getByRole('region', {name: 'Activity'}).getByText('working'),
       )
       .toBeVisible();
     await expect
-      .element(page.getByText('a comment stops its turn and goes next'))
+      .element(page.getByText('it goes in at once; the workflow passes it on'))
       .toBeVisible();
 
     await page.getByRole('button', {name: 'Stop'}).click();
@@ -620,7 +438,7 @@ describe('its comments', () => {
     await userEvent.keyboard('{Enter}');
 
     await expect
-      .element(page.getByRole('region', {name: 'Comments'}).getByRole('alert'))
+      .element(page.getByRole('region', {name: 'Activity'}).getByRole('alert'))
       .toHaveTextContent('The task has no work item W3.');
   });
 
@@ -673,7 +491,7 @@ describe('its comments', () => {
     await expect
       .element(property('Status'))
       .toHaveTextContent(
-        'StatusIn progress· Asks to run pnpm db:migrateClaude Code can change code here',
+        'StatusIn progress· Asks to run pnpm db:migrateIn progress sends it to Build',
       );
 
     await thread().getByRole('button', {name: 'Allow'}).click();
@@ -730,10 +548,10 @@ describe('its comments', () => {
     await expect
       .element(property('Status'))
       .toHaveTextContent(
-        'StatusIn progress· Q2 Which scopes do we ask for?Claude Code can change code here',
+        'StatusIn progress· Q2 Which scopes do we ask for?In progress sends it to Build',
       );
     await expect
-      .element(question.getByText('The answer goes to Claude Code on W3'))
+      .element(question.getByText('The answer goes to Build on W3'))
       .toBeVisible();
 
     await question.getByRole('radio', {name: /openid email profile/}).click();
@@ -759,7 +577,7 @@ describe('editing it', () => {
     await expect
       .element(
         form.getByText(
-          'Claude Code reads the new description on its next turn',
+          'Its agents read the new description on their next turn',
         ),
       )
       .toBeVisible();
@@ -872,131 +690,76 @@ describe('editing it', () => {
   });
 });
 
-describe('approving it', () => {
-  it('approves it, and takes the approval back, asking for the task’s status each time', async () => {
-    const {backend, taskId} = await openItem(3);
-
-    await property('Approval').getByRole('button', {name: 'Approve'}).click();
-
-    await expect
-      .element(property('Approval'))
-      .toHaveTextContent('ApprovalApprovedTake back');
-    expect(
-      backend.workItems.find(i => i.number === 3)?.approvedAt,
-    ).not.toBeNull();
-    const asked = () => backend.calls.map(c => c.path);
-    expect(asked().lastIndexOf('tasks.getTask')).toBeGreaterThan(
-      asked().indexOf('tasks.workItems.approveWorkItem'),
-    );
-
-    await property('Approval').getByRole('button', {name: 'Take back'}).click();
+describe('its approved task', () => {
+  it('says its folders are gone once the task is approved, and moves, starts and takes comments no more', async () => {
+    await openItem(4, async (b, {taskId}) => {
+      await b.api.tasks.approveTask({id: taskId});
+    });
 
     await expect
-      .element(property('Approval'))
-      .toHaveTextContent('ApprovalNot approvedApprove');
-    expect(callsTo(backend, 'tasks.workItems.unapproveWorkItem')).toEqual([
-      {taskId, number: 3},
-    ]);
-    expect(backend.workItems.find(i => i.number === 3)?.approvedAt).toBeNull();
+      .element(page.getByRole('region', {name: 'Approved'}))
+      .toHaveTextContent(
+        'Approved a moment ago.Its folders are gone; its branches stay.',
+      );
+    await expect
+      .element(property('Folder'))
+      .toHaveTextContent('FolderGone: the task was approved');
+    await expect
+      .element(property('Move to'))
+      .toHaveTextContent('Move toNothing moves once the task is approved');
+    await expect
+      .element(page.getByRole('button', {name: 'Start'}))
+      .toBeDisabled();
+    expect(page.getByRole('textbox', {name: 'Message'}).elements()).toEqual([]);
   });
 });
 
 describe('moving it from its page', () => {
-  it('moves it along a transition the person takes', async () => {
-    const {backend, taskId, transition} = await openItem(1);
+  it('moves it to any other column the person picks', async () => {
+    const {backend, taskId, column: columns} = await openItem(1);
 
-    await property('Move to')
-      .getByRole('button', {name: 'Approve → Done'})
-      .click();
+    await property('Move to').getByRole('button', {name: 'Done'}).click();
 
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusDone· Waits for youYou work it here');
+      .toHaveTextContent('StatusDone· Build is idleDone sends it to Build');
     expect(callsTo(backend, 'tasks.board.moveWorkItem')).toEqual([
-      {taskId, number: 1, transitionId: transition.approve},
+      {taskId, number: 1, to: columns.done},
     ]);
     await expect
       .element(property('Move to'))
-      .toHaveTextContent('Move toNothing you move from here');
+      .toHaveTextContent('Move toTo doIn progressReview');
   });
 
-  it('asks what a transition needs filled in first', async () => {
-    const {backend, taskId, transition} = await openItem(1);
-
-    await property('Move to')
-      .getByRole('button', {name: 'Changes requested → In progress'})
-      .click();
-    const form = page.getByRole('form', {
-      name: 'Move W1 along Changes requested',
-    });
-    await form.getByLabelText('What to fix').fill('Keep auth.provider');
-    await form.getByRole('button', {name: 'Changes requested'}).click();
-
-    await expect
-      .element(property('Status'))
-      .toHaveTextContent(
-        'StatusIn progress· Claude Code is idleClaude Code can change code here',
-      );
-    expect(callsTo(backend, 'tasks.board.moveWorkItem')).toEqual([
-      {
-        taskId,
-        number: 1,
-        transitionId: transition.changes,
-        form: 'Keep auth.provider',
-      },
-    ]);
-  });
-
-  it('shows the prompt a column’s agent is sent as the work item arrives', async () => {
+  it('shows what the workflow sends Build as it comes into In progress', async () => {
     await openItem(1);
 
     await property('Move to')
-      .getByRole('button', {name: 'Changes requested → In progress'})
+      .getByRole('button', {name: 'In progress'})
       .click();
-    const form = page.getByRole('form', {
-      name: 'Move W1 along Changes requested',
-    });
-    await form.getByLabelText('What to fix').fill('Keep auth.provider');
-    await form.getByRole('button', {name: 'Changes requested'}).click();
 
+    const sent = thread().getByRole('article', {name: /^Workflow at /});
     await expect
-      .element(thread().getByText('Do this work item.'))
-      .toBeVisible();
-    await expect.element(thread().getByText('step instructions')).toBeVisible();
-    await expect
-      .element(thread().getByText('In progress').first())
+      .element(sent.getByText('Do W1, "Auth settings screen".'))
       .toBeVisible();
   });
 
-  it('says why a check refused the move, leaving it where it was', async () => {
-    await openItem(1, (b, {transition}) => {
-      b.transitions.find(t => t.id === transition.approve)!.before = [
-        {type: 'test_cases_passed'},
-      ];
-      b.testCases.push({
-        id: 'case-w1',
-        workItemId: b.workItems.find(i => i.number === 1)!.id,
-        number: 1,
-        text: 'Shows who is signed in',
-        expected: '',
-        status: 'untested',
-        note: null,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+  it('says why the workflow refused the move, leaving it where it was', async () => {
+    await openItem(1, (b, {column: columns}) => {
+      b.refusals.set(columns.done, 'Not passed yet: T1 (untested).');
     });
 
-    await property('Move to')
-      .getByRole('button', {name: 'Approve → Done'})
-      .click();
+    await property('Move to').getByRole('button', {name: 'Done'}).click();
 
     await expect
       .element(property('Move to').getByRole('alert'))
-      .toHaveTextContent('Approve refused: Not passed yet: T1 (untested).');
+      .toHaveTextContent(
+        'Move to Done refused: Not passed yet: T1 (untested).',
+      );
     await expect
       .element(property('Status'))
       .toHaveTextContent(
-        'StatusReview· Approve refused: Not passed yet: T1 (untested).Claude Code can only read here',
+        'StatusReview· Move to Done refused: Not passed yet: T1 (untested).',
       );
   });
 
@@ -1008,7 +771,7 @@ describe('moving it from its page', () => {
     await expect
       .element(property('Status'))
       .toHaveTextContent(
-        'StatusIn progress· Claude Code is idleClaude Code can change code here',
+        'StatusIn progress· Build is idleIn progress sends it to Build',
       );
     expect(callsTo(backend, 'tasks.board.startWorkItems')).toEqual([
       {taskId, numbers: [4]},
@@ -1027,7 +790,9 @@ describe('a work item’s context', () => {
       sessionId = b.addWorkItemSession(taskId, 3).id;
     });
     const context = property('Context');
-    const entry = context.getByRole('button', {name: /^Claude Code on W3/});
+    const entry = context.getByRole('button', {
+      name: /^Build · Claude Code on W3/,
+    });
     await expect.element(entry).toBeVisible();
     await expect.element(context.getByText(/not read yet/)).toBeVisible();
 
@@ -1036,7 +801,7 @@ describe('a work item’s context', () => {
     await expect.element(context.getByText('read just now')).toBeVisible();
     await expect
       .element(entry)
-      .toHaveAccessibleName('Claude Code on W3, 54% used');
+      .toHaveAccessibleName('Build · Claude Code on W3, 54% used');
     expect(callsTo(backend, 'sessions.readContext')).toEqual([{sessionId}]);
     await entry.click();
     const breakdown = page.getByRole('region', {

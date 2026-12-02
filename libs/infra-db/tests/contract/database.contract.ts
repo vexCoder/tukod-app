@@ -2,7 +2,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import type {
   Database,
   NewColumn,
-  NewTransition,
+  NewWorkflowAgent,
+  NewWorkflowNode,
   WorkflowShape,
 } from '../../src/index';
 
@@ -39,8 +40,7 @@ export function describeDatabaseContract(
         baseBranch: 'dev',
       });
 
-    /** A project with the usual board, and a task in it. */
-    /** A manual, not-started column of a workflow, with nothing to run. */
+    /** A not-started gray column of a workflow. */
     const column = (
       workflowId: string,
       name: string,
@@ -48,35 +48,41 @@ export function describeDatabaseContract(
     ): NewColumn => ({
       workflowId,
       name,
-      x: 0,
-      y: 0,
-      kind: 'manual',
       category: 'unstarted',
       color: 'gray',
-      prompt: '',
-      canEdit: false,
-      session: 'item',
-      onEnter: [],
-      onLeave: [],
       ...changes,
     });
 
-    /** A manual transition with nothing to run. */
-    const transition = (
+    /** A named agent of a workflow: Claude Code in auto, one per work item. */
+    const agent = (
       workflowId: string,
-      fromColumnId: string,
-      toColumnId: string,
-      changes: Partial<NewTransition> = {},
-    ): NewTransition => ({
+      name: string,
+      changes: Partial<NewWorkflowAgent> = {},
+    ): NewWorkflowAgent => ({
       workflowId,
-      fromColumnId,
-      toColumnId,
-      name: 'Go',
-      trigger: 'manual',
-      prompt: '',
-      formLabel: null,
-      before: [],
-      after: [],
+      name,
+      agent: 'claude-code',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      scope: 'item',
+      instructions: '',
+      forkFromAgentId: null,
+      ...changes,
+    });
+
+    /** A node of a workflow's graph, at the canvas's corner. */
+    const node = (
+      workflowId: string,
+      type: string,
+      changes: Partial<NewWorkflowNode> = {},
+    ): NewWorkflowNode => ({
+      workflowId,
+      kind: 'event',
+      type,
+      config: {},
+      x: 0,
+      y: 0,
       ...changes,
     });
 
@@ -539,6 +545,7 @@ export function describeDatabaseContract(
           id: first.id,
           name: 'Default',
           taskId: null,
+          copiedFromId: null,
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -559,16 +566,27 @@ export function describeDatabaseContract(
         );
       });
 
-      it('renames a workflow, and deletes it with its columns and transitions', async () => {
+      it('renames a workflow, and deletes it with its columns, agents, nodes and wires', async () => {
         const workflow = await db.workflows.createWorkflow({
           name: 'Default',
           taskId: null,
         });
         const todo = await db.columns.createColumn(column(workflow.id, 'Todo'));
-        const done = await db.columns.createColumn(column(workflow.id, 'Done'));
-        const way = await db.transitions.createTransition(
-          transition(workflow.id, todo.id, done.id),
+        const build = await db.workflowAgents.createAgent(
+          agent(workflow.id, 'Build'),
         );
+        const start = await db.workflowNodes.createNode(
+          node(workflow.id, 'start'),
+        );
+        const send = await db.workflowNodes.createNode(
+          node(workflow.id, 'send', {kind: 'action'}),
+        );
+        const wire = await db.wires.createWire({
+          workflowId: workflow.id,
+          fromNodeId: start.id,
+          fromPort: 'out',
+          toNodeId: send.id,
+        });
         clockAt(2);
 
         expect(
@@ -580,7 +598,10 @@ export function describeDatabaseContract(
         });
         expect(await db.workflows.deleteWorkflow(workflow.id)).toBe(true);
         expect(await db.columns.getColumn(todo.id)).toBeNull();
-        expect(await db.transitions.getTransition(way.id)).toBeNull();
+        expect(await db.workflowAgents.getAgent(build.id)).toBeNull();
+        expect(await db.workflowNodes.getNode(send.id)).toBeNull();
+        expect(await db.wires.listWiresByWorkflow(workflow.id)).toEqual([]);
+        expect(wire.workflowId).toBe(workflow.id);
         expect(await db.workflows.deleteWorkflow(workflow.id)).toBe(false);
         expect(await db.workflows.updateWorkflow('nope', {name: 'x'})).toBe(
           false,
@@ -597,7 +618,7 @@ export function describeDatabaseContract(
         expect(await db.workflows.getWorkflow(board.id)).toBeNull();
       });
 
-      it('adds columns at the right end, with everything they carry, and lists them left to right', async () => {
+      it('adds columns at the right end, and lists them left to right', async () => {
         const workflow = await db.workflows.createWorkflow({
           name: 'Default',
           taskId: null,
@@ -611,16 +632,8 @@ export function describeDatabaseContract(
         await db.columns.createColumn(column(other.id, 'Elsewhere'));
         const building = await db.columns.createColumn(
           column(workflow.id, 'In progress', {
-            x: 240,
-            y: 16,
-            kind: 'agent',
             category: 'started',
             color: 'amber',
-            prompt: 'Build it.',
-            canEdit: true,
-            session: 'column',
-            onEnter: [{type: 'send_prompt', text: 'Start with {task.key}.'}],
-            onLeave: [{type: 'test_cases_passed'}],
           }),
         );
 
@@ -629,16 +642,8 @@ export function describeDatabaseContract(
           workflowId: workflow.id,
           name: 'In progress',
           position: 2,
-          x: 240,
-          y: 16,
-          kind: 'agent',
           category: 'started',
           color: 'amber',
-          prompt: 'Build it.',
-          canEdit: true,
-          session: 'column',
-          onEnter: [{type: 'send_prompt', text: 'Start with {task.key}.'}],
-          onLeave: [{type: 'test_cases_passed'}],
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -650,37 +655,70 @@ export function describeDatabaseContract(
         expect(await db.columns.getColumn('nope')).toBeNull();
       });
 
-      it('changes a column, and deletes it with its transitions', async () => {
+      it('changes and deletes a column', async () => {
         const workflow = await db.workflows.createWorkflow({
           name: 'Default',
           taskId: null,
         });
         const todo = await db.columns.createColumn(column(workflow.id, 'Todo'));
         const done = await db.columns.createColumn(column(workflow.id, 'Done'));
-        const way = await db.transitions.createTransition(
-          transition(workflow.id, todo.id, done.id),
-        );
         clockAt(3);
 
         expect(
           await db.columns.updateColumn(todo.id, {
             name: 'Backlog',
-            x: 10,
             color: 'teal',
-            onEnter: [{type: 'send_prompt', text: 'Hi'}],
+            category: 'started',
           }),
         ).toBe(true);
         expect(await db.columns.getColumn(todo.id)).toMatchObject({
           name: 'Backlog',
-          x: 10,
           color: 'teal',
-          onEnter: [{type: 'send_prompt', text: 'Hi'}],
+          category: 'started',
           updatedAt: t(3),
         });
         expect(await db.columns.deleteColumn(done.id)).toBe(true);
-        expect(await db.transitions.getTransition(way.id)).toBeNull();
+        expect(await db.columns.getColumn(done.id)).toBeNull();
         expect(await db.columns.deleteColumn(done.id)).toBe(false);
         expect(await db.columns.updateColumn('nope', {name: 'x'})).toBe(false);
+      });
+
+      it('moves a column to another place, the others closing up around it', async () => {
+        const workflow = await db.workflows.createWorkflow({
+          name: 'Default',
+          taskId: null,
+        });
+        const made = [];
+        for (const name of ['Todo', 'Doing', 'Review', 'Done']) {
+          made.push(await db.columns.createColumn(column(workflow.id, name)));
+        }
+        const names = async () =>
+          (await db.columns.listColumnsByWorkflow(workflow.id)).map(c => [
+            c.name,
+            c.position,
+          ]);
+        clockAt(4);
+
+        expect(await db.columns.moveColumn(made[3]!.id, 2)).toBe(true);
+        expect(await names()).toEqual([
+          ['Todo', 1],
+          ['Done', 2],
+          ['Doing', 3],
+          ['Review', 4],
+        ]);
+        expect(await db.columns.getColumn(made[3]!.id)).toMatchObject({
+          updatedAt: t(4),
+        });
+        // Past either end, it goes to that end.
+        await db.columns.moveColumn(made[0]!.id, 9);
+        await db.columns.moveColumn(made[2]!.id, 0);
+        expect(await names()).toEqual([
+          ['Review', 1],
+          ['Done', 2],
+          ['Doing', 3],
+          ['Todo', 4],
+        ]);
+        expect(await db.columns.moveColumn('nope', 1)).toBe(false);
       });
 
       it("won't delete a column while a work item is in it", async () => {
@@ -702,147 +740,260 @@ export function describeDatabaseContract(
         expect(await db.columns.getColumn(todo)).not.toBeNull();
       });
 
-      it('adds transitions with everything they carry, one each way between two columns', async () => {
-        const {columns, board} = await newTask();
-        const [todo, done] = columns.map(c => c.id) as [string, string];
-
-        const start = await db.transitions.createTransition(
-          transition(board.id, todo, done, {
-            name: 'Finish',
-            trigger: 'agent_finished',
-            prompt: 'Wrap it up.',
-            formLabel: 'Anything else?',
-            before: [{type: 'run_check', command: null}],
-            after: [{type: 'questions_answered'}, {type: 'approve'}],
-          }),
-        );
-        clockAt(1);
-        const back = await db.transitions.createTransition(
-          transition(board.id, done, todo),
-        );
-
-        expect(start).toEqual({
-          id: start.id,
-          workflowId: board.id,
-          fromColumnId: todo,
-          toColumnId: done,
-          name: 'Finish',
-          trigger: 'agent_finished',
-          prompt: 'Wrap it up.',
-          formLabel: 'Anything else?',
-          before: [{type: 'run_check', command: null}],
-          after: [{type: 'questions_answered'}, {type: 'approve'}],
-          createdAt: t(0),
-          updatedAt: t(0),
-        });
-        expect(
-          await db.transitions.listTransitionsByWorkflow(board.id),
-        ).toEqual([start, back]);
-        await expect(
-          db.transitions.createTransition(transition(board.id, todo, done)),
-        ).rejects.toBeInstanceOf(Error);
-      });
-
-      it('lists transitions made in the same moment in the order they were made, and copies them in that order', async () => {
+      it('adds named agents at the end of the list, with their whole setup', async () => {
         const workflow = await db.workflows.createWorkflow({
           name: 'Default',
           taskId: null,
         });
-        const ids = [];
-        for (const name of ['a', 'b', 'c', 'd', 'e']) {
-          ids.push(
-            (await db.columns.createColumn(column(workflow.id, name))).id,
-          );
-        }
-        const names = ['one', 'two', 'three', 'four', 'five', 'six'];
-        const pairs = [
-          [0, 1],
-          [1, 2],
-          [2, 3],
-          [3, 4],
-          [4, 0],
-          [1, 0],
-        ];
-        for (const [at, [from, to]] of pairs.entries()) {
-          await db.transitions.createTransition(
-            transition(
-              workflow.id,
-              ids[from as number] as string,
-              ids[to as number] as string,
-              {
-                name: names[at] as string,
-              },
-            ),
-          );
-        }
 
-        const listed = await db.transitions.listTransitionsByWorkflow(
-          workflow.id,
+        const build = await db.workflowAgents.createAgent(
+          agent(workflow.id, 'Build'),
         );
-        const copy = await db.workflows.copyWorkflow(workflow.id, {
-          name: 'Copy',
-          taskId: null,
-        });
+        clockAt(1);
+        const reviewer = await db.workflowAgents.createAgent(
+          agent(workflow.id, 'Reviewer', {
+            mode: 'plan',
+            model: 'sonnet',
+            effort: 'low',
+            scope: 'task',
+            instructions: 'You review.',
+            forkFromAgentId: build.id,
+          }),
+        );
 
-        expect(listed.map(w => w.name)).toEqual(names);
+        expect(reviewer).toEqual({
+          id: reviewer.id,
+          workflowId: workflow.id,
+          name: 'Reviewer',
+          position: 2,
+          agent: 'claude-code',
+          mode: 'plan',
+          model: 'sonnet',
+          effort: 'low',
+          scope: 'task',
+          instructions: 'You review.',
+          forkFromAgentId: build.id,
+          createdAt: t(1),
+          updatedAt: t(1),
+        });
         expect(
-          (await db.transitions.listTransitionsByWorkflow(copy.id)).map(
-            w => w.name,
-          ),
-        ).toEqual(names);
+          await db.workflowAgents.listAgentsByWorkflow(workflow.id),
+        ).toEqual([build, reviewer]);
+        expect(await db.workflowAgents.getAgent('nope')).toBeNull();
       });
 
-      it('changes and deletes a transition', async () => {
-        const {columns, board} = await newTask();
-        const [todo, done] = columns.map(c => c.id) as [string, string];
-        const way = await db.transitions.createTransition(
-          transition(board.id, todo, done),
+      it('changes a named agent, and deleting one lets the agents that forked from it start fresh', async () => {
+        const workflow = await db.workflows.createWorkflow({
+          name: 'Default',
+          taskId: null,
+        });
+        const build = await db.workflowAgents.createAgent(
+          agent(workflow.id, 'Build'),
         );
-        clockAt(4);
+        const reviewer = await db.workflowAgents.createAgent(
+          agent(workflow.id, 'Reviewer', {forkFromAgentId: build.id}),
+        );
+        clockAt(2);
 
         expect(
-          await db.transitions.updateTransition(way.id, {
-            name: 'Ship',
-            trigger: 'auto',
-            after: [{type: 'test_cases_passed'}],
+          await db.workflowAgents.updateAgent(build.id, {
+            name: 'Builder',
+            mode: null,
+            instructions: 'You build.',
           }),
         ).toBe(true);
-        expect(await db.transitions.getTransition(way.id)).toMatchObject({
-          name: 'Ship',
-          trigger: 'auto',
-          after: [{type: 'test_cases_passed'}],
-          updatedAt: t(4),
+        expect(await db.workflowAgents.getAgent(build.id)).toMatchObject({
+          name: 'Builder',
+          mode: null,
+          instructions: 'You build.',
+          updatedAt: t(2),
         });
-        expect(await db.transitions.deleteTransition(way.id)).toBe(true);
-        expect(await db.transitions.getTransition(way.id)).toBeNull();
-        expect(await db.transitions.deleteTransition(way.id)).toBe(false);
-        expect(await db.transitions.updateTransition('nope', {name: 'x'})).toBe(
+        expect(await db.workflowAgents.deleteAgent(build.id)).toBe(true);
+        expect(await db.workflowAgents.getAgent(build.id)).toBeNull();
+        expect(
+          (await db.workflowAgents.getAgent(reviewer.id))?.forkFromAgentId,
+        ).toBeNull();
+        expect(await db.workflowAgents.deleteAgent(build.id)).toBe(false);
+        expect(await db.workflowAgents.updateAgent('nope', {name: 'x'})).toBe(
           false,
         );
       });
 
-      it('copies a workflow whole, its transitions pointing at the copied columns', async () => {
+      it('adds, lists, moves and deletes nodes, a node taking its wires with it', async () => {
+        const workflow = await db.workflows.createWorkflow({
+          name: 'Default',
+          taskId: null,
+        });
+        const moved = await db.workflowNodes.createNode(
+          node(workflow.id, 'item_moved'),
+        );
+        clockAt(1);
+        const gate = await db.workflowNodes.createNode(
+          node(workflow.id, 'column_is', {
+            kind: 'condition',
+            config: {columnId: 'c1', which: 'to'},
+            x: 240,
+            y: 32,
+          }),
+        );
+        await db.wires.createWire({
+          workflowId: workflow.id,
+          fromNodeId: moved.id,
+          fromPort: 'out',
+          toNodeId: gate.id,
+        });
+        clockAt(2);
+
+        expect(gate).toEqual({
+          id: gate.id,
+          workflowId: workflow.id,
+          kind: 'condition',
+          type: 'column_is',
+          config: {columnId: 'c1', which: 'to'},
+          x: 240,
+          y: 32,
+          createdAt: t(1),
+          updatedAt: t(1),
+        });
+        expect(await db.workflowNodes.listNodesByWorkflow(workflow.id)).toEqual(
+          [moved, gate],
+        );
+        expect(
+          await db.workflowNodes.updateNode(gate.id, {
+            x: 300,
+            config: {columnId: 'c2', which: 'in'},
+          }),
+        ).toBe(true);
+        expect(await db.workflowNodes.getNode(gate.id)).toMatchObject({
+          x: 300,
+          y: 32,
+          config: {columnId: 'c2', which: 'in'},
+          updatedAt: t(2),
+        });
+        expect(await db.workflowNodes.deleteNode(gate.id)).toBe(true);
+        expect(await db.wires.listWiresByWorkflow(workflow.id)).toEqual([]);
+        expect(await db.workflowNodes.deleteNode(gate.id)).toBe(false);
+        expect(await db.workflowNodes.updateNode('nope', {x: 1})).toBe(false);
+      });
+
+      it('adds wires in order, at most one between the same way out and node', async () => {
+        const workflow = await db.workflows.createWorkflow({
+          name: 'Default',
+          taskId: null,
+        });
+        const gate = await db.workflowNodes.createNode(
+          node(workflow.id, 'column_is', {kind: 'condition'}),
+        );
+        const send = await db.workflowNodes.createNode(
+          node(workflow.id, 'send', {kind: 'action'}),
+        );
+        const move = await db.workflowNodes.createNode(
+          node(workflow.id, 'move', {kind: 'action'}),
+        );
+
+        const yes = await db.wires.createWire({
+          workflowId: workflow.id,
+          fromNodeId: gate.id,
+          fromPort: 'true',
+          toNodeId: send.id,
+        });
+        const no = await db.wires.createWire({
+          workflowId: workflow.id,
+          fromNodeId: gate.id,
+          fromPort: 'false',
+          toNodeId: send.id,
+        });
+        const also = await db.wires.createWire({
+          workflowId: workflow.id,
+          fromNodeId: gate.id,
+          fromPort: 'true',
+          toNodeId: move.id,
+        });
+
+        expect(yes).toEqual({
+          id: yes.id,
+          workflowId: workflow.id,
+          fromNodeId: gate.id,
+          fromPort: 'true',
+          toNodeId: send.id,
+          createdAt: t(0),
+          updatedAt: t(0),
+        });
+        expect(await db.wires.listWiresByWorkflow(workflow.id)).toEqual([
+          yes,
+          no,
+          also,
+        ]);
+        await expect(
+          db.wires.createWire({
+            workflowId: workflow.id,
+            fromNodeId: gate.id,
+            fromPort: 'true',
+            toNodeId: send.id,
+          }),
+        ).rejects.toBeInstanceOf(Error);
+        expect(await db.wires.deleteWire(no.id)).toBe(true);
+        expect(await db.wires.deleteWire(no.id)).toBe(false);
+        expect(await db.wires.listWiresByWorkflow(workflow.id)).toEqual([
+          yes,
+          also,
+        ]);
+      });
+
+      it('copies a workflow whole, every part pointing at the copied ones', async () => {
         const {task} = await newTask();
         const saved = await db.workflows.createWorkflow({
           name: 'Default',
           taskId: null,
         });
-        const todo = await db.columns.createColumn(
-          column(saved.id, 'Todo', {x: 5}),
-        );
+        const todo = await db.columns.createColumn(column(saved.id, 'Todo'));
         const doing = await db.columns.createColumn(
-          column(saved.id, 'Doing', {
-            kind: 'agent',
-            prompt: 'Do it.',
-            color: 'indigo',
+          column(saved.id, 'Doing', {category: 'started', color: 'amber'}),
+        );
+        const build = await db.workflowAgents.createAgent(
+          agent(saved.id, 'Build', {instructions: 'You build.'}),
+        );
+        const review = await db.workflowAgents.createAgent(
+          agent(saved.id, 'Reviewer', {forkFromAgentId: build.id}),
+        );
+        const moved = await db.workflowNodes.createNode(
+          node(saved.id, 'item_moved', {x: 5}),
+        );
+        const into = await db.workflowNodes.createNode(
+          node(saved.id, 'column_is', {
+            kind: 'condition',
+            config: {columnId: doing.id, which: 'to'},
           }),
         );
-        await db.transitions.createTransition(
-          transition(saved.id, todo.id, doing.id, {
-            name: 'Start',
-            after: [{type: 'send_prompt', text: 'Go.'}],
+        const send = await db.workflowNodes.createNode(
+          node(saved.id, 'send', {
+            kind: 'action',
+            config: {agentId: build.id, text: 'Do {item.title}.'},
           }),
         );
+        await db.workflowNodes.createNode(
+          node(saved.id, 'move', {
+            kind: 'action',
+            config: {
+              columnId: doing.id,
+              target: 'next',
+              fromColumnId: todo.id,
+              number: null,
+            },
+          }),
+        );
+        await db.wires.createWire({
+          workflowId: saved.id,
+          fromNodeId: moved.id,
+          fromPort: 'out',
+          toNodeId: into.id,
+        });
+        await db.wires.createWire({
+          workflowId: saved.id,
+          fromNodeId: into.id,
+          fromPort: 'true',
+          toNodeId: send.id,
+        });
         await db.tasks.deleteTask(task.id);
         const {task: other} = await newTask('Other');
         await db.workflows.deleteWorkflow(
@@ -856,65 +1007,102 @@ export function describeDatabaseContract(
         });
 
         const columns = await db.columns.listColumnsByWorkflow(copy.id);
-        const ways = await db.transitions.listTransitionsByWorkflow(copy.id);
-        expect(copy).toMatchObject({name: 'Board', taskId: other.id});
+        const agents = await db.workflowAgents.listAgentsByWorkflow(copy.id);
+        const nodes = await db.workflowNodes.listNodesByWorkflow(copy.id);
+        const links = await db.wires.listWiresByWorkflow(copy.id);
+        expect(copy).toMatchObject({
+          name: 'Board',
+          taskId: other.id,
+          copiedFromId: saved.id,
+        });
+        expect(saved.copiedFromId).toBeNull();
+        expect(await db.workflows.getWorkflow(copy.id)).toEqual(copy);
+        // Tasks' boards copied from it count; a saved copy of it doesn't.
+        await db.workflows.copyWorkflow(saved.id, {
+          name: 'Mine',
+          taskId: null,
+        });
+        expect(await db.workflows.countBoardsFrom(saved.id)).toBe(1);
+        expect(await db.workflows.countBoardsFrom(copy.id)).toBe(0);
         expect(
-          columns.map(c => [
-            c.name,
-            c.position,
-            c.x,
-            c.kind,
-            c.prompt,
-            c.color,
-          ]),
+          columns.map(c => [c.name, c.position, c.category, c.color]),
         ).toEqual([
-          ['Todo', 1, 5, 'manual', '', 'gray'],
-          ['Doing', 2, 0, 'agent', 'Do it.', 'indigo'],
+          ['Todo', 1, 'unstarted', 'gray'],
+          ['Doing', 2, 'started', 'amber'],
         ]);
         expect(
           columns.every(c => c.createdAt.getTime() === t(6).getTime()),
         ).toBe(true);
-        expect(ways).toHaveLength(1);
-        expect(ways[0]).toMatchObject({
-          name: 'Start',
-          fromColumnId: columns[0]?.id,
-          toColumnId: columns[1]?.id,
-          after: [{type: 'send_prompt', text: 'Go.'}],
-        });
+        expect(columns.map(c => c.id)).not.toContain(todo.id);
+        expect(
+          agents.map(a => [a.name, a.instructions, a.forkFromAgentId]),
+        ).toEqual([
+          ['Build', 'You build.', null],
+          ['Reviewer', '', agents[0]?.id],
+        ]);
+        expect(agents.map(a => a.id)).not.toContain(review.id);
+        expect(nodes.map(n => [n.type, n.x, n.config])).toEqual([
+          ['item_moved', 5, {}],
+          ['column_is', 0, {columnId: columns[1]?.id, which: 'to'}],
+          ['send', 0, {agentId: agents[0]?.id, text: 'Do {item.title}.'}],
+          [
+            'move',
+            0,
+            {
+              columnId: columns[1]?.id,
+              target: 'next',
+              fromColumnId: columns[0]?.id,
+              number: null,
+            },
+          ],
+        ]);
+        expect(links.map(w => [w.fromNodeId, w.fromPort, w.toNodeId])).toEqual([
+          [nodes[0]?.id, 'out', nodes[1]?.id],
+          [nodes[1]?.id, 'true', nodes[2]?.id],
+        ]);
         expect(await db.columns.listColumnsByWorkflow(saved.id)).toHaveLength(
           2,
         );
       });
 
       it('seeds a saved workflow only while there are none, even when asked at once', async () => {
-        const plain = {
-          x: 0,
-          y: 0,
-          kind: 'manual' as const,
-          prompt: '',
-          canEdit: false,
-          color: 'gray' as const,
-          session: 'item' as const,
-          onEnter: [],
-          onLeave: [],
-        };
         const shape: WorkflowShape = {
           columns: [
-            {...plain, ref: 'todo', name: 'Todo', category: 'unstarted'},
-            {...plain, ref: 'done', name: 'Done', category: 'done'},
+            {ref: 'todo', name: 'Todo', category: 'unstarted', color: 'gray'},
+            {ref: 'done', name: 'Done', category: 'done', color: 'green'},
           ],
-          transitions: [
+          agents: [
             {
-              from: 'todo',
-              to: 'done',
-              name: 'Finish',
-              trigger: 'manual',
-              prompt: '',
-              formLabel: null,
-              before: [],
-              after: [],
+              ref: 'build',
+              name: 'Build',
+              agent: 'claude-code',
+              mode: 'auto',
+              model: null,
+              effort: null,
+              scope: 'item',
+              instructions: '',
+              forkFrom: null,
             },
           ],
+          nodes: [
+            {
+              ref: 'start',
+              kind: 'event',
+              type: 'start',
+              config: {columnId: 'todo'},
+              x: 0,
+              y: 0,
+            },
+            {
+              ref: 'send',
+              kind: 'action',
+              type: 'send',
+              config: {agentId: 'build', text: 'Go.'},
+              x: 200,
+              y: 0,
+            },
+          ],
+          wires: [{from: 'start', port: 'out', to: 'send'}],
         };
 
         const [one, two] = await Promise.all([
@@ -931,70 +1119,22 @@ export function describeDatabaseContract(
         ]);
         const id = seeded[0]?.id as string;
         const columns = await db.columns.listColumnsByWorkflow(id);
+        const agents = await db.workflowAgents.listAgentsByWorkflow(id);
+        const nodes = await db.workflowNodes.listNodesByWorkflow(id);
         expect(columns.map(c => [c.name, c.category])).toEqual([
           ['Todo', 'unstarted'],
           ['Done', 'done'],
         ]);
+        expect(nodes.map(n => n.config)).toEqual([
+          {columnId: columns[0]?.id},
+          {agentId: agents[0]?.id, text: 'Go.'},
+        ]);
         expect(
-          (await db.transitions.listTransitionsByWorkflow(id)).map(w => [
-            w.fromColumnId,
-            w.toColumnId,
+          (await db.wires.listWiresByWorkflow(id)).map(w => [
+            w.fromNodeId,
+            w.toNodeId,
           ]),
-        ).toEqual([[columns[0]?.id, columns[1]?.id]]);
-      });
-    });
-
-    describe('pending moves', () => {
-      it('keeps the transition a work item waits to move along, and forgets it when the transition goes', async () => {
-        const {columns, task, board} = await newTask();
-        const [todo, done] = columns.map(c => c.id) as [string, string];
-        const way = await db.transitions.createTransition(
-          transition(board.id, todo, done),
-        );
-        const item = await db.workItems.createWorkItem({
-          taskId: task.id,
-          title: 'Schema',
-          description: '',
-          columnId: todo,
-          milestoneId: null,
-          goalIds: [],
-          tagIds: [],
-        });
-
-        clockAt(1);
-        const waiting = await db.workItems.createWorkItem({
-          taskId: task.id,
-          title: 'API',
-          description: '',
-          columnId: todo,
-          milestoneId: null,
-          goalIds: [],
-          tagIds: [],
-        });
-        expect(await db.workItems.listWorkItemsWithPendingMoves()).toEqual([]);
-
-        await db.workItems.updateWorkItem(waiting.id, {
-          pendingTransitionId: way.id,
-        });
-        await db.workItems.updateWorkItem(item.id, {
-          pendingTransitionId: way.id,
-        });
-        expect(
-          (await db.workItems.getWorkItem(item.id))?.pendingTransitionId,
-        ).toBe(way.id);
-        expect(
-          (await db.workItems.listWorkItemsWithPendingMoves()).map(i => i.id),
-        ).toEqual([item.id, waiting.id]);
-        await db.workItems.updateWorkItem(waiting.id, {
-          pendingTransitionId: null,
-        });
-        expect(
-          (await db.workItems.listWorkItemsWithPendingMoves()).map(i => i.id),
-        ).toEqual([item.id]);
-        await db.transitions.deleteTransition(way.id);
-        expect(
-          (await db.workItems.getWorkItem(item.id))?.pendingTransitionId,
-        ).toBeNull();
+        ).toEqual([[nodes[0]?.id, nodes[1]?.id]]);
       });
     });
 
@@ -1088,6 +1228,7 @@ export function describeDatabaseContract(
           goal: 'Talk to the agent',
           scope: 'No UI',
           type: 'feat',
+          fromBranch: 'dev',
         });
 
         expect(task).toEqual({
@@ -1098,8 +1239,10 @@ export function describeDatabaseContract(
           goal: 'Talk to the agent',
           scope: 'No UI',
           type: 'feat',
+          fromBranch: 'dev',
           cancelledAt: null,
           worktreePath: null,
+          approvedAt: null,
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -1157,7 +1300,7 @@ export function describeDatabaseContract(
         ).toEqual(titles.map((title, at) => [at + 1, title]));
       });
 
-      it('changes, cancels and restores a task, and stamps when', async () => {
+      it('changes, cancels, restores and approves a task, and stamps when', async () => {
         const {task} = await newTask();
         clockAt(4);
 
@@ -1175,6 +1318,8 @@ export function describeDatabaseContract(
           cancelledAt: t(4),
           updatedAt: t(4),
         });
+        await db.tasks.updateTask(task.id, {approvedAt: t(5)});
+        expect((await db.tasks.getTask(task.id))?.approvedAt).toEqual(t(5));
 
         await db.tasks.updateTask(task.id, {cancelledAt: null});
         expect((await db.tasks.getTask(task.id))?.cancelledAt).toBeNull();
@@ -1629,9 +1774,10 @@ export function describeDatabaseContract(
           milestoneId: milestone.id,
           goalIds: [goals[1]?.id, goals[0]?.id],
           tagIds: [tags[1]?.id, tags[0]?.id],
-          approvedAt: null,
           outcome: null,
-          pendingTransitionId: null,
+          worktreePath: null,
+          sendCounts: {},
+          heldSend: null,
           createdAt: t(0),
           updatedAt: t(0),
         };
@@ -1649,7 +1795,7 @@ export function describeDatabaseContract(
         expect(await db.workItems.getWorkItem('nope')).toBeNull();
       });
 
-      it('moves, approves and changes a work item, replacing only the links given', async () => {
+      it('moves and changes a work item, replacing only the links given', async () => {
         const {done, goals, tags, item} = await planned();
         const created = await db.workItems.createWorkItem({
           ...item('Schema'),
@@ -1661,7 +1807,15 @@ export function describeDatabaseContract(
         expect(
           await db.workItems.updateWorkItem(created.id, {
             columnId: done.id,
-            approvedAt: t(6),
+            outcome: 'Added the tables.',
+            worktreePath: '/wt/APP-1/W1',
+            sendCounts: {send: 2},
+            heldSend: {
+              nodeId: 'send',
+              agentId: 'build',
+              text: 'Fix it.',
+              at: 'now',
+            },
             goalIds: [goals[1]?.id as string, goals[0]?.id as string],
             tagIds: [],
           }),
@@ -1670,7 +1824,15 @@ export function describeDatabaseContract(
         expect(await db.workItems.getWorkItem(created.id)).toEqual({
           ...created,
           columnId: done.id,
-          approvedAt: t(6),
+          outcome: 'Added the tables.',
+          worktreePath: '/wt/APP-1/W1',
+          sendCounts: {send: 2},
+          heldSend: {
+            nodeId: 'send',
+            agentId: 'build',
+            text: 'Fix it.',
+            at: 'now',
+          },
           goalIds: [goals[1]?.id, goals[0]?.id],
           tagIds: [],
           updatedAt: t(6),
@@ -1768,10 +1930,12 @@ export function describeDatabaseContract(
         expect(session).toEqual({
           id: session.id,
           projectId: app.id,
+          taskId: null,
           workItemId: null,
-          columnId: null,
+          agentId: null,
           agent: 'claude-code',
           agentSessionId: null,
+          clearedAt: null,
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -1794,34 +1958,92 @@ export function describeDatabaseContract(
         ).toEqual([]);
       });
 
-      it("keeps the column a work item's session belongs to, and forgets it when the column goes", async () => {
-        const {project, columns, task} = await newTask();
-        const [todo, done] = columns.map(c => c.id) as [string, string];
+      it("finds a named agent's session for a work item, or for the whole task", async () => {
+        const {project, columns, task, board} = await newTask();
+        const build = await db.workflowAgents.createAgent(
+          agent(board.id, 'Build'),
+        );
+        const reviewer = await db.workflowAgents.createAgent(
+          agent(board.id, 'Reviewer', {scope: 'task'}),
+        );
         const item = await db.workItems.createWorkItem({
           taskId: task.id,
           title: 'Schema',
           description: '',
-          columnId: todo,
+          columnId: columns[0]?.id as string,
           milestoneId: null,
           goalIds: [],
           tagIds: [],
         });
 
-        const reviewer = await db.sessions.createSession({
+        expect(
+          await db.sessions.findAgentSession(build.id, item.id),
+        ).toBeNull();
+        const own = await db.sessions.createSession({
           projectId: project.id,
+          taskId: task.id,
           workItemId: item.id,
-          columnId: done,
+          agentId: build.id,
+          agent: 'claude-code',
+        });
+        clockAt(1);
+        const shared = await db.sessions.createSession({
+          projectId: project.id,
+          taskId: task.id,
+          agentId: reviewer.id,
           agent: 'claude-code',
         });
 
-        expect(reviewer.columnId).toBe(done);
-        expect((await db.sessions.getSession(reviewer.id))?.columnId).toBe(
-          done,
+        expect(own).toMatchObject({taskId: task.id, agentId: build.id});
+        expect(await db.sessions.findAgentSession(build.id, item.id)).toEqual(
+          own,
         );
-        await db.columns.deleteColumn(done);
+        expect(await db.sessions.findAgentSession(build.id, null)).toBeNull();
+        expect(await db.sessions.findAgentSession(reviewer.id, null)).toEqual(
+          shared,
+        );
+        expect(await db.sessions.listSessionsByTask(task.id)).toEqual([
+          own,
+          shared,
+        ]);
+        expect(await db.sessions.listSessionsByWorkItem(item.id)).toEqual([
+          own,
+        ]);
+        expect(await db.sessions.listSessionsByProject(project.id)).toEqual([]);
+
+        // A cleared one is no longer the agent's: a new one is, and the
+        // cleared one stays, with when it was cleared.
+        clockAt(2);
+        expect(await db.sessions.updateSession(own.id, {clearedAt: t(2)})).toBe(
+          true,
+        );
         expect(
-          (await db.sessions.getSession(reviewer.id))?.columnId,
+          await db.sessions.findAgentSession(build.id, item.id),
         ).toBeNull();
+        const fresh = await db.sessions.createSession({
+          projectId: project.id,
+          taskId: task.id,
+          workItemId: item.id,
+          agentId: build.id,
+          agent: 'claude-code',
+        });
+        expect(fresh.clearedAt).toBeNull();
+        expect(await db.sessions.findAgentSession(build.id, item.id)).toEqual(
+          fresh,
+        );
+        expect(
+          (await db.sessions.listSessionsByWorkItem(item.id)).map(s => [
+            s.id,
+            s.clearedAt,
+          ]),
+        ).toEqual([
+          [own.id, t(2)],
+          [fresh.id, null],
+        ]);
+        await db.workflowAgents.deleteAgent(build.id);
+        expect((await db.sessions.getSession(own.id))?.agentId).toBeNull();
+        await db.tasks.deleteTask(task.id);
+        expect(await db.sessions.getSession(shared.id)).toBeNull();
       });
 
       it("keeps a work item's sessions apart from the project's, oldest first", async () => {
@@ -1837,12 +2059,14 @@ export function describeDatabaseContract(
         });
         const builder = await db.sessions.createSession({
           projectId: project.id,
+          taskId: task.id,
           workItemId: item.id,
           agent: 'claude-code',
         });
         clockAt(1);
         const reviewer = await db.sessions.createSession({
           projectId: project.id,
+          taskId: task.id,
           workItemId: item.id,
           agent: 'claude-code',
         });
@@ -1879,6 +2103,7 @@ export function describeDatabaseContract(
           made.push(
             await db.sessions.createSession({
               projectId: project.id,
+              taskId: task.id,
               workItemId: item.id,
               agent: 'claude-code',
             }),
@@ -1951,12 +2176,69 @@ export function describeDatabaseContract(
           createdAt: t(3),
           type: 'prompt',
           data: {text: 'Add a rule'},
+          workItemId: null,
         });
         expect(await db.sessionEvents.listEventsBySession(one.id)).toEqual([
           prompt,
           reply,
         ]);
         expect(reply.seq).toBe(2);
+      });
+
+      it("lists a work item's events from every session that worked on it, in the order they happened", async () => {
+        const {project, columns, task} = await newTask();
+        const make = (title: string) =>
+          db.workItems.createWorkItem({
+            taskId: task.id,
+            title,
+            description: '',
+            columnId: columns[0]?.id as string,
+            milestoneId: null,
+            goalIds: [],
+            tagIds: [],
+          });
+        const item = await make('Schema');
+        const other = await make('API');
+        const build = await db.sessions.createSession({
+          projectId: project.id,
+          taskId: task.id,
+          workItemId: item.id,
+          agent: 'claude-code',
+        });
+        const shared = await db.sessions.createSession({
+          projectId: project.id,
+          taskId: task.id,
+          agent: 'claude-code',
+        });
+        const add = (
+          sessionId: string,
+          minute: number,
+          workItemId: string | null,
+        ) =>
+          db.sessionEvents.createEvent({
+            sessionId,
+            createdAt: t(minute),
+            type: 'message',
+            data: {minute},
+            workItemId,
+          });
+        const second = await add(shared.id, 4, item.id);
+        await add(shared.id, 5, other.id);
+        const first = await add(build.id, 2, item.id);
+        await add(shared.id, 6, null);
+        const third = await add(build.id, 7, item.id);
+
+        expect(await db.sessionEvents.listEventsByWorkItem(item.id)).toEqual([
+          first,
+          second,
+          third,
+        ]);
+        await db.workItems.deleteWorkItem(other.id);
+        expect(
+          (await db.sessionEvents.listEventsBySession(shared.id)).map(
+            e => e.workItemId,
+          ),
+        ).toEqual([item.id, null, null]);
       });
 
       it('numbers events added at once without gaps or repeats', async () => {

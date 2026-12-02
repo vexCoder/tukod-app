@@ -1,10 +1,11 @@
 import {
-  ActionService,
   AgentHost,
+  AgentSessionService,
   BoardEvents,
   BoardService,
   FactService,
   GoalService,
+  GraphRunner,
   Locks,
   MilestoneService,
   ProjectService,
@@ -16,7 +17,7 @@ import {
   TestCaseService,
   WorkflowService,
   WorkItemService,
-  WorkItemSessionService,
+  WorktreeService,
   type AgentStarter,
   type LiveSession,
   type SessionScopes,
@@ -36,7 +37,9 @@ import {
   type TagRepository,
   type TaskRepository,
   type TestCaseRepository,
-  type TransitionRepository,
+  type WireRepository,
+  type WorkflowAgentRepository,
+  type WorkflowNodeRepository,
   type WorkflowRepository,
   type WorkItemRepository,
 } from '@tukod/infra-db';
@@ -62,6 +65,7 @@ import type {
  * all of the API's context, so the cradle is what every tRPC call gets.
  */
 export interface Cradle extends ApiContext {
+  graphRunner: GraphRunner;
   database: Database;
   git: Git;
   shell: Shell;
@@ -74,20 +78,20 @@ export interface Cradle extends ApiContext {
   tagRepository: TagRepository;
   workflowRepository: WorkflowRepository;
   columnRepository: ColumnRepository;
-  transitionRepository: TransitionRepository;
+  workflowAgentRepository: WorkflowAgentRepository;
+  workflowNodeRepository: WorkflowNodeRepository;
+  wireRepository: WireRepository;
   taskRepository: TaskRepository;
   questionRepository: QuestionRepository;
   milestoneRepository: MilestoneRepository;
   goalRepository: GoalRepository;
   workItemRepository: WorkItemRepository;
   testCaseRepository: TestCaseRepository;
-  actionService: ActionService;
   sessionRepository: SessionRepository;
   sessionEventRepository: SessionEventRepository;
   sessionScopes: SessionScopes;
   agentStarter: AgentStarter;
   agentHost: AgentHost<LiveSession>;
-  workItemSessionService: WorkItemSessionService;
 }
 
 export interface AppContainerOptions {
@@ -105,8 +109,8 @@ export interface AppContainerOptions {
 
 /**
  * Opens the database file, wires the app's parts, saves the Default workflow
- * if none is saved, and moves the work items that were waiting to move when
- * the app last stopped. `container.dispose()` closes the database.
+ * if none is saved, and starts the workflows listening to agents' turns.
+ * `container.dispose()` closes the database.
  */
 export async function createAppContainer({
   databasePath,
@@ -121,11 +125,22 @@ export async function createAppContainer({
     injectionMode: InjectionMode.PROXY,
     strict: true,
   });
+  // The workflow runner, the named agents' sessions and the board call each
+  // other, so they get each other lazily: what they ask for is made the
+  // first time they use it, not when they are made.
+  const lazily = (name: 'graphRunner' | 'agentSessionService') => ({
+    [name]: later(() => container.cradle[name]),
+  });
+  let runner: GraphRunner | null = null;
   container.register({
     // Shared
+    // What agents' ended turns set off is over before the database closes.
     database: asFunction(() => database)
       .singleton()
-      .disposer(db => db.close()),
+      .disposer(async db => {
+        await runner?.settle();
+        await db.close();
+      }),
     git: asClass(Git).singleton(),
     shell: asClass(Shell).singleton(),
     locks: asClass(Locks).singleton(),
@@ -157,8 +172,14 @@ export async function createAppContainer({
     columnRepository: asFunction(
       ({database}: Cradle) => database.columns,
     ).singleton(),
-    transitionRepository: asFunction(
-      ({database}: Cradle) => database.transitions,
+    workflowAgentRepository: asFunction(
+      ({database}: Cradle) => database.workflowAgents,
+    ).singleton(),
+    workflowNodeRepository: asFunction(
+      ({database}: Cradle) => database.workflowNodes,
+    ).singleton(),
+    wireRepository: asFunction(
+      ({database}: Cradle) => database.wires,
     ).singleton(),
     workflowService: asClass(WorkflowService).singleton(),
 
@@ -181,17 +202,28 @@ export async function createAppContainer({
     testCaseRepository: asFunction(
       ({database}: Cradle) => database.testCases,
     ).singleton(),
-    taskService: asClass(TaskService).singleton(),
-    questionService: asClass(QuestionService).singleton(),
+    worktreeService: asClass(WorktreeService).singleton(),
+    taskService: asClass(TaskService)
+      .singleton()
+      .inject(() => lazily('graphRunner')),
+    questionService: asClass(QuestionService)
+      .singleton()
+      .inject(() => lazily('graphRunner')),
     milestoneService: asClass(MilestoneService).singleton(),
     goalService: asClass(GoalService).singleton(),
-    workItemService: asClass(WorkItemService).singleton(),
+    workItemService: asClass(WorkItemService)
+      .singleton()
+      .inject(() => lazily('graphRunner')),
     testCaseService: asClass(TestCaseService).singleton(),
 
     // Boards
-    actionService: asClass(ActionService).singleton(),
-    boardService: asClass(BoardService).singleton(),
-    workItemSessionService: asClass(WorkItemSessionService).singleton(),
+    graphRunner: asClass(GraphRunner)
+      .singleton()
+      .inject(() => lazily('agentSessionService')),
+    boardService: asClass(BoardService)
+      .singleton()
+      .inject(() => lazily('agentSessionService')),
+    agentSessionService: asClass(AgentSessionService).singleton(),
 
     // Sessions
     sessionRepository: asFunction(
@@ -216,6 +248,21 @@ export async function createAppContainer({
     windowControls: asValue(windowControls),
   });
   await container.cradle.workflowService.seedDefaultWorkflow();
-  await container.cradle.boardService.resumePendingMoves();
+  runner = container.cradle.graphRunner;
+  runner.listen();
   return container;
+}
+
+/**
+ * Stands in for a part made later: each use goes to it, made the first time
+ * it's used.
+ */
+function later<T extends object>(get: () => T): T {
+  return new Proxy({} as T, {
+    get(_, key) {
+      const target = get();
+      const value = Reflect.get(target, key) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
 }

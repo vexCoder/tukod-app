@@ -6,7 +6,7 @@ import {
   TextField,
   TitleInput,
 } from '@tukod/ui';
-import {CircleX} from 'lucide-react';
+import {BadgeCheck, CircleX} from 'lucide-react';
 import {useState} from 'react';
 import {useUpdateTask} from '../../api/tasks';
 import {useTaskActions} from '../../hooks/use-task-actions';
@@ -27,25 +27,35 @@ const TYPE_OPTIONS = TYPES.map(type => ({value: type, label: type}));
 
 /**
  * The task at the top of its plan: its key and type, title, goal and scope,
- * edited in place, and its menu: Edit task, Cancel task… and Remove task…,
- * or, once cancelled, Restore task and Remove task….
+ * edited in place, and its menu: Edit task, Approve…, Cancel task… and
+ * Remove task…; once cancelled, Restore task and Remove task…; once
+ * approved, Remove task….
  */
 export function TaskHead({task}: {task: Task}) {
   const [editing, setEditing] = useState(false);
   const actions = useTaskActions(
     task,
-    task.cancelledAt === null ? {onEdit: () => setEditing(true)} : {},
+    task.cancelledAt === null && task.approvedAt === null
+      ? {onEdit: () => setEditing(true)}
+      : {},
   );
   return (
     <header className="flex flex-col gap-10">
       <div className="flex items-center gap-8 font-mono text-small">
         <span className="text-faint">{task.key}</span>
         <span className="text-accent">{task.type}</span>
-        {task.cancelledAt !== null && (
+        {task.cancelledAt !== null ? (
           <span className="flex items-center gap-4 font-sans text-caption text-faint">
             <Icon icon={CircleX} size={12} />
             Cancelled
           </span>
+        ) : (
+          task.approvedAt !== null && (
+            <span className="flex items-center gap-4 font-sans text-caption text-approved">
+              <Icon icon={BadgeCheck} size={12} />
+              Approved
+            </span>
+          )
         )}
       </div>
       <InPlace state={editing ? 'editing' : 'reading'} className="gap-10">

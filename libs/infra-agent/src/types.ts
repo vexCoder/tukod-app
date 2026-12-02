@@ -238,6 +238,11 @@ export interface SessionOptions {
   additionalDirectories?: string[];
   /** Applied right after the session opens, e.g. `{ model: 'opus', effort: 'high' }`. */
   settings?: Record<string, string | boolean>;
+  /**
+   * The agent's mode to run in, like `auto` or `plan`, set right after the
+   * session opens. Left out, the agent runs in its own default.
+   */
+  mode?: string;
   systemPrompt?: {mode: 'append' | 'override'; text: string};
   mcpServers?: McpServer[];
   tools?: AgentTool[];
@@ -259,6 +264,12 @@ export interface Agent {
    * remembers. The system prompt is the one it started with.
    */
   resumeSession(id: string, options: SessionOptions): Promise<Session>;
+  /**
+   * A new session that starts with everything the session `fromId` said and
+   * heard, then goes its own way: in its own folder, with its own system
+   * prompt and tools.
+   */
+  forkSession(fromId: string, options: SessionOptions): Promise<Session>;
   /** Called when the agent program exits or the connection closes. */
   onExit(listener: (code: number | null) => void): Unsubscribe;
   close(): Promise<void>;
@@ -267,6 +278,18 @@ export interface Agent {
 /** An agent tukod can start. */
 export interface AgentSummary {
   /** Pass this to `startAgent`. */
+  id: string;
+  name: string;
+  /** The modes a session can run in, the agent's own default first. */
+  modes: AgentChoice[];
+  /** The models it can use. None given is the agent's own default. */
+  models: AgentChoice[];
+  /** How hard it can think. None given is the agent's own default. */
+  efforts: AgentChoice[];
+}
+
+/** One of an agent's modes, models or efforts: its id, and what it shows as. */
+export interface AgentChoice {
   id: string;
   name: string;
 }

@@ -61,7 +61,7 @@ describe('OverviewScreen', () => {
       .not.toBeInTheDocument();
 
     await expect
-      .element(page.getByText('you and the project chat keep these'))
+      .element(page.getByText('you and the chat keep these'))
       .toBeVisible();
     await expect
       .element(page.getByRole('heading', {name: 'No facts yet'}))

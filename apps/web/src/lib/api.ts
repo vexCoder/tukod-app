@@ -18,12 +18,25 @@ export type Fact = Outputs['projects']['facts']['listFacts'][number];
 export type Tag = Outputs['projects']['tags']['listTags'][number];
 /** A saved workflow, as listed. */
 export type WorkflowSummary = Outputs['workflows']['listWorkflows'][number];
-/** A workflow whole: its columns and transitions. */
+/** A workflow whole: its columns, named agents and graph. */
 export type Workflow = Outputs['workflows']['getWorkflow'];
 export type Column = Workflow['columns'][number];
-export type Transition = Workflow['transitions'][number];
-/** A built-in action a column or transition runs. */
-export type WorkflowAction = Column['onEnter'][number];
+/** One of a workflow's named agents, like Build. */
+export type WorkflowAgent = Workflow['agents'][number];
+/** One small panel of a workflow's graph. */
+export type WorkflowNode = Workflow['nodes'][number];
+/** An arrow between two nodes. It carries the work item. */
+export type Wire = Workflow['wires'][number];
+/** A node's way out. */
+export type NodePort = Wire['fromPort'];
+/** A coding agent a named agent can be, with the modes, models and efforts it takes. */
+export type CodingAgent = Outputs['workflows']['codingAgents'][number];
+/** What a Send tells its agent, in the three parts the agent gets. */
+export type SendPreview = Outputs['workflows']['previewSend'];
+/** What one kind of node is: its label, ways out and defaults. */
+export type NodeTypeInfo = Outputs['workflows']['nodeTypes'][number];
+/** Something wrong with a workflow, and where. */
+export type WorkflowProblem = Outputs['workflows']['problems'][number];
 /** A column's colour, by name from the palette. */
 export type ColumnColor = Column['color'];
 /** A task, named by its key, and where it is. */
@@ -38,6 +51,14 @@ export type WorkItem = Outputs['tasks']['workItems']['listWorkItems'][number];
 export type TestCase = Outputs['tasks']['testCases']['listTestCases'][number];
 /** A work item on its board, with the sessions its agents work in. */
 export type BoardWorkItem = Outputs['tasks']['board']['listWorkItems'][number];
+/** How a drag or a workflow's Move went. */
+export type MoveOutcome = Outputs['tasks']['board']['moveWorkItem'];
+/** Everything logged for a work item, each with who it's from. */
+export type WorkItemEvent = Outputs['tasks']['workItems']['listEvents'][number];
+/** A diff from a folder's snapshots. */
+export type FolderDiff = Outputs['tasks']['workItems']['itemDiff'];
+/** How approving a task went, with what would be lost. */
+export type ApproveResult = Outputs['tasks']['approveTask'];
 /** One of a project's chats with its agent, with what it is doing now. */
 export type Chat = Outputs['sessions']['listProjectSessions'][number];
 /** What the session stream sends: its status, saved events and live text. */

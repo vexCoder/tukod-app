@@ -2,6 +2,7 @@ import {beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {useProject} from '@/api/projects';
 import type {FakeBackend} from '@/testing/fake-backend';
+import {useProjectEditor} from '@/stores/project-editor';
 import {renderComponent} from '@/testing/render-component';
 import {useFacts} from '../../api/facts';
 import {ABOUT_KEY} from '../../utils/overview/overview';
@@ -60,6 +61,13 @@ const about =
     });
 
 const editor = () => page.getByRole('form', {name: 'Edit the project'});
+const more = () => page.getByRole('button', {name: 'Project actions'});
+
+/** Edit project, from the menu at the end of the project's name. */
+async function editProject() {
+  await more().click();
+  await page.getByRole('menuitem', {name: 'Edit project'}).click();
+}
 const nameField = () => editor().getByLabelText('Name');
 const whatField = () => editor().getByLabelText('What it is');
 const paths = (backend: FakeBackend) => backend.calls.map(c => c.path);
@@ -111,10 +119,51 @@ describe('ProjectHead', () => {
       .toBeVisible();
   });
 
+  it('ends its name’s row with its menu: Edit project, then Remove project…', async () => {
+    await openHead();
+
+    const row = page
+      .getByRole('heading', {name: 'tukod'})
+      .element().parentElement!;
+    expect(
+      row.getBoundingClientRect().right -
+        more().element().getBoundingClientRect().right,
+    ).toBe(0);
+    await more().click();
+
+    expect(
+      page
+        .getByRole('menuitem')
+        .elements()
+        .map(item => item.textContent),
+    ).toEqual(['Edit project', 'Remove project…']);
+  });
+
+  it('asks before removing the project, from its menu', async () => {
+    const {backend} = await openHead();
+
+    await more().click();
+    await page.getByRole('menuitem', {name: 'Remove project…'}).click();
+
+    await expect
+      .element(page.getByRole('alertdialog', {name: 'Remove tukod?'}))
+      .toBeVisible();
+    expect(paths(backend)).not.toContain('projects.removeProject');
+  });
+
+  it('opens its editor when Edit project was chosen on the rail', async () => {
+    const {projectId} = await openHead();
+
+    useProjectEditor.getState().edit(projectId);
+
+    await expect.element(nameField()).toHaveFocus();
+    expect(useProjectEditor.getState().projectId).toBeNull();
+  });
+
   it('opens its name and what it is to edit, the name focused', async () => {
     await openHead(about('Runs coding agents on a board.'));
 
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
 
     await expect.element(nameField()).toHaveValue('tukod');
     await expect.element(nameField()).toHaveFocus();
@@ -128,7 +177,7 @@ describe('ProjectHead', () => {
 
   it('saves nothing when nothing changed but for spaces', async () => {
     const {backend} = await openHead(about('Runs coding agents on a board.'));
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
 
     await nameField().fill(' tukod ');
     await whatField().fill('Runs coding agents on a board.  ');
@@ -144,7 +193,7 @@ describe('ProjectHead', () => {
     const {backend, projectId} = await openHead(
       about('Runs coding agents on a board.'),
     );
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
 
     await nameField().fill('tukod app');
     await editor().getByRole('button', {name: 'Save'}).click();
@@ -169,7 +218,7 @@ describe('ProjectHead', () => {
       api = (await b.api.projects.tags.addTag({projectId: id, name: 'api'})).id;
       await about('Runs coding agents.', 'About it', [api])(b, id);
     });
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
 
     await whatField().fill('  Runs coding agents on a board. ');
     await editor().getByRole('button', {name: 'Save'}).click();
@@ -198,7 +247,7 @@ describe('ProjectHead', () => {
     const {backend, projectId} = await openHead(
       about('Runs coding agents on a board.'),
     );
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
 
     await whatField().fill('  ');
     await editor().getByRole('button', {name: 'Save'}).click();
@@ -218,7 +267,7 @@ describe('ProjectHead', () => {
 
   it('saves nothing of what it is when the name is refused', async () => {
     const {backend} = await openHead();
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
 
     await nameField().fill(' ');
     await whatField().fill('Runs coding agents on a board.');
@@ -234,7 +283,7 @@ describe('ProjectHead', () => {
 
   it('says why what it is was refused, under it, and keeps the editor open', async () => {
     const {backend, projectId} = await openHead();
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
     backend.projects.splice(0, 1);
 
     await whatField().fill('Runs coding agents on a board.');
@@ -249,11 +298,11 @@ describe('ProjectHead', () => {
 
   it('forgets what was typed once Cancel gives up the edit', async () => {
     const {backend} = await openHead();
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
 
     await nameField().fill('other');
     await editor().getByRole('button', {name: 'Cancel'}).click();
-    await page.getByRole('button', {name: 'Edit the project'}).click();
+    await editProject();
 
     await expect.element(nameField()).toHaveValue('tukod');
     expect(paths(backend)).not.toContain('projects.updateProject');

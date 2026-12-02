@@ -57,7 +57,7 @@ async function mountCard(
       taskId: task.id,
     })) as BoardWorkItem[];
     return (
-      <ReadOnly value={readOnly}>
+      <ReadOnly value={readOnly ? 'cancelled' : null}>
         <WorkItemCard
           projectId={projectId}
           taskId={task.id}
@@ -76,10 +76,22 @@ async function mountCard(
 
 const line = (tone: OneLine['tone'], text: string): OneLine => ({
   tone,
-  about: 'check',
+  about: 'turn',
   text,
   id: `${tone}-line`,
 });
+
+/** W1 held after 5 rounds of a loop, as the workflow leaves it. */
+const held = (backend: FakeBackend, taskId: string) =>
+  backend.changeWorkItem(taskId, 1, {
+    sendCounts: {'node-review': 5},
+    heldSend: {
+      nodeId: 'node-review',
+      agentId: 'agent-build',
+      text: 'Fix what the review found.',
+      at: '2026-12-02T09:30:00.000Z',
+    },
+  });
 
 describe('WorkItemCard', () => {
   it('opens the work item’s page from its title, and shows its description’s first line', async () => {
@@ -154,13 +166,109 @@ describe('WorkItemCard', () => {
 
   it('shows what failed, and is marked failed', async () => {
     await mountCard({
-      line: line('failed', 'Check failed · pnpm test, exit 1'),
+      line: line('failed', 'Turn failed · The agent exited.'),
     });
 
     await expect
-      .element(card().getByText('Check failed · pnpm test, exit 1'))
+      .element(card().getByText('Turn failed · The agent exited.'))
       .toBeVisible();
     await expect.element(card()).toHaveAttribute('data-state', 'failed');
+  });
+
+  it('shows what the board says failed when its story says nothing did', async () => {
+    await mountCard(
+      {},
+      {
+        // The board reads it from the latest stuck turn.
+        seed: (b, taskId) =>
+          b.agentDoes(b.addWorkItemSession(taskId, 1).id, {
+            type: 'event',
+            event: 'turn_stuck',
+            data: {agent: 'Build', message: 'Build got stuck: it refused'},
+          }),
+      },
+    );
+
+    await expect
+      .element(card().getByText('Build got stuck: it refused'))
+      .toBeVisible();
+    await expect.element(card()).toHaveAttribute('data-state', 'failed');
+  });
+
+  it('leads with a move just refused, on a red edge', async () => {
+    await mountCard({
+      line: line('working', 'Ran pnpm test'),
+      refused: {text: 'Move to In progress refused: 3 at a time', id: 'r1'},
+    });
+
+    await expect
+      .element(card().getByText('Move to In progress refused: 3 at a time'))
+      .toBeVisible();
+    expect(card().getByText('Ran pnpm test').elements()).toEqual([]);
+    await expect.element(card()).toHaveAttribute('data-refused', '');
+  });
+
+  it('shows a loop the workflow stopped, waiting on you, with Keep going and Stop here', async () => {
+    const {backend, taskId} = await mountCard({}, {seed: held});
+
+    await expect
+      .element(card().getByText('Stopped after 5 rounds'))
+      .toBeVisible();
+    expect(
+      card()
+        .getByText('Stopped after 5 rounds')
+        .element()
+        .closest('[data-tone]')
+        ?.getAttribute('data-tone'),
+    ).toBe('needs-you');
+    await card().getByRole('button', {name: 'Stop here'}).click();
+
+    await expect
+      .poll(() =>
+        backend.calls
+          .filter(c => c.path === 'tasks.board.stopHere')
+          .map(c => c.input),
+      )
+      .toEqual([{taskId, number: 1}]);
+  });
+
+  it('keeps a stopped loop going from its card', async () => {
+    const {backend, taskId} = await mountCard({}, {seed: held});
+
+    await card().getByRole('button', {name: 'Keep going'}).click();
+
+    await expect
+      .poll(() =>
+        backend.calls
+          .filter(c => c.path === 'tasks.board.keepGoing')
+          .map(c => c.input),
+      )
+      .toEqual([{taskId, number: 1}]);
+  });
+
+  it('says why keeping a loop going was refused', async () => {
+    const {backend} = await mountCard({}, {seed: held});
+    backend.api.tasks.board.keepGoing = async () => {
+      throw new Error('The board is busy.');
+    };
+
+    await card().getByRole('button', {name: 'Keep going'}).click();
+
+    await expect
+      .element(card().getByRole('alert'))
+      .toHaveTextContent('The board is busy.');
+  });
+
+  it('offers no way on from a stopped loop on a task that can only be read', async () => {
+    await mountCard({}, {seed: held, readOnly: true});
+
+    await expect.element(card()).toBeVisible();
+    expect(card().getByRole('button', {name: 'Keep going'}).elements()).toEqual(
+      [],
+    );
+    expect(card().getByRole('button', {name: 'Stop here'}).elements()).toEqual(
+      [],
+    );
   });
 
   it('leaves a quiet line off the board', async () => {
@@ -201,12 +309,12 @@ describe('WorkItemCard', () => {
 
   it('still shows what failed on a cancelled task, marked failed', async () => {
     await mountCard(
-      {line: line('failed', 'Check failed · pnpm test, exit 1')},
+      {line: line('failed', 'Turn failed · The agent exited.')},
       {readOnly: true},
     );
 
     await expect
-      .element(card().getByText('Check failed · pnpm test, exit 1'))
+      .element(card().getByText('Turn failed · The agent exited.'))
       .toBeVisible();
     await expect.element(card()).toHaveAttribute('data-state', 'failed');
   });

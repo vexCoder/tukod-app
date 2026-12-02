@@ -10,7 +10,7 @@ import {
   useStartWorkItems,
   useWatchBoard,
 } from '../../api/board';
-import {ReadOnly} from '../../hooks/read-only';
+import {lockedBy, ReadOnly} from '../../hooks/read-only';
 import {unstarted} from '../../utils/plan/work-items';
 import {TaskBanner} from '../TaskBanner';
 import {Goals} from './Goals';
@@ -21,7 +21,7 @@ import {TaskHead} from './TaskHead';
 /**
  * A task's plan: the task itself, what is still to be decided, its goals,
  * and its milestones with their work items, each edited in place. A
- * cancelled task's plan can only be read, under its banner.
+ * cancelled or approved task's plan can only be read, under its banner.
  */
 export function PlanScreen({taskId}: {projectId: string; taskId: string}) {
   const {data: task} = useTask(taskId);
@@ -40,9 +40,8 @@ export function PlanScreen({taskId}: {projectId: string; taskId: string}) {
 function Plan({task}: {task: Task}) {
   useWatchBoard(task);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const cancelled = task.cancelledAt !== null;
   return (
-    <ReadOnly value={cancelled}>
+    <ReadOnly value={lockedBy(task)}>
       <ScreenBar cells={<StartCell task={task} onRefused={setRefusal} />} />
       <DocumentLayout
         banner={<TaskBanner task={task} className="px-48" />}
@@ -72,16 +71,15 @@ function StartCell({
   const {data: items} = useBoardItems(task.id);
   const start = useStartWorkItems(task);
   const numbers = unstarted(items, board);
+  const locked = lockedBy(task) !== null;
   return (
     <WindowCell
       icon={Play}
       label="Start"
       tone="accent"
-      disabled={task.cancelledAt !== null || numbers.length === 0}
-      // A cancelled task's Start is off, and fainter than one with nothing to start.
-      {...(task.cancelledAt !== null && {
-        className: 'data-disabled:opacity-30',
-      })}
+      disabled={locked || numbers.length === 0}
+      // A locked task's Start is off, and fainter than one with nothing to start.
+      {...(locked && {className: 'data-disabled:opacity-30'})}
       onClick={() =>
         start.mutateAsync({taskId: task.id, numbers}).then(
           results => {

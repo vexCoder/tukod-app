@@ -1,7 +1,7 @@
 // A work item's one line: what matters most about it now. What failed comes
 // first, then what waits on the person, then what its agent is doing or did
 // last. The board's cards and the work item's page both say it.
-import type {SessionEvent, SessionStatus} from '@/lib/api';
+import type {BoardWorkItem, SessionEvent, SessionStatus} from '@/lib/api';
 import {
   type ActivityItem,
   type FeedItem,
@@ -20,7 +20,8 @@ export interface OneLine {
   tone: LineTone;
   /** What it is about, for its icon. */
   about:
-    | 'check'
+    | 'refused'
+    | 'loop'
     | 'move'
     | 'turn'
     | 'permission'
@@ -69,7 +70,11 @@ const textOf = (data: Data, key: string): string => {
 
 /** What failed, and what clears it once it comes after. */
 interface Failure extends OneLine {
-  /** A check or the board refusing clears on a passing check or a move; a turn's on the next turn. */
+  /**
+   * board: a move the workflow refused, or an agent stuck, as the work
+   * item's story says; a move or a new prompt clears it, as the board's own
+   * failure does. turn: an agent's turn that failed; its end clears it too.
+   */
   from: 'board' | 'turn';
 }
 
@@ -80,55 +85,21 @@ function failureOf(events: readonly SessionEvent[]): OneLine | null {
     const data = dataOf(event);
     const line = {tone: 'failed' as const, id: event.id};
     switch (event.type) {
-      case 'check_ran': {
-        const command = textOf(data, 'command');
-        if (data['exitCode'] === 0) {
-          if (failure?.from === 'board') failure = null;
-        } else {
-          failure = {
-            ...line,
-            from: 'board',
-            about: 'check',
-            text:
-              data['timedOut'] === true
-                ? `Check took too long · ${command}`
-                : `Check failed · ${command}, exit ${String(data['exitCode'])}`,
-          };
-        }
-        break;
-      }
       case 'move_refused':
-        // The check that refused it says more than the refusal does.
-        if (failure?.about !== 'check') {
-          failure = {
-            ...line,
-            from: 'board',
-            about: 'move',
-            text: `${textOf(data, 'transition')} refused: ${textOf(data, 'message')}`,
-          };
-        }
-        break;
-      case 'move_failed':
         failure = {
           ...line,
           from: 'board',
-          about: 'move',
-          text: `${textOf(data, 'transition')} couldn’t move it: ${textOf(data, 'message')}`,
+          about: 'refused',
+          text: `Move to ${textOf(data, 'to')} refused: ${textOf(data, 'message')}`,
         };
         break;
-      case 'action_failed':
+      case 'turn_stuck':
         failure = {
           ...line,
           from: 'board',
-          about: 'move',
-          text: `After ${textOf(data, 'transition')}: ${textOf(data, 'message')}`,
+          about: 'turn',
+          text: `${textOf(data, 'agent') || 'Its agent'} got stuck: ${textOf(data, 'message')}`,
         };
-        break;
-      case 'moved':
-        failure = null;
-        break;
-      case 'finished':
-        if (failure?.from === 'board') failure = null;
         break;
       case 'failed':
         failure = {
@@ -138,7 +109,10 @@ function failureOf(events: readonly SessionEvent[]): OneLine | null {
           text: `Turn failed · ${textOf(data, 'message')}`,
         };
         break;
+      case 'moved':
       case 'prompt':
+        failure = null;
+        break;
       case 'stop':
         if (failure?.from === 'turn') failure = null;
         break;
@@ -260,6 +234,56 @@ function latestOf(
   return tone === 'working'
     ? {tone, about: 'message', text: 'Working…', id: 'working'}
     : null;
+}
+
+/** How many rounds a stopped loop went before the workflow held it, as the board counts its sends. */
+export function roundsOf(
+  item: Pick<BoardWorkItem, 'held' | 'sendCounts'>,
+): number {
+  return item.held === null ? 0 : (item.sendCounts[item.held.nodeId] ?? 0);
+}
+
+/** A move of the work item just refused, in its line's words. */
+export interface Refused {
+  text: string;
+  /** Which refusal it is: a new one rolls in over the old. */
+  id: string;
+}
+
+/**
+ * The work item's line with what the board says of it: a move just refused
+ * first; then a loop the workflow stopped, which waits on the person; then
+ * what failed, the story's words before the board's; then its story's own
+ * line.
+ */
+export function itemLineOf(
+  item: Pick<BoardWorkItem, 'failure' | 'held' | 'sendCounts'>,
+  line: OneLine | null,
+  refused: Refused | null = null,
+): OneLine | null {
+  if (refused) {
+    return {
+      tone: 'failed',
+      about: 'refused',
+      text: refused.text,
+      id: refused.id,
+    };
+  }
+  if (item.held) {
+    return {
+      tone: 'needs-you',
+      about: 'loop',
+      text: `Stopped after ${roundsOf(item)} rounds`,
+      id: `held-${item.held.at}`,
+    };
+  }
+  if (line?.tone === 'failed' || item.failure === null) return line;
+  return {
+    tone: 'failed',
+    about: 'move',
+    text: item.failure.message,
+    id: `failure-${new Date(item.failure.at).getTime()}`,
+  };
 }
 
 /**

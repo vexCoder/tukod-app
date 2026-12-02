@@ -28,6 +28,22 @@ export interface LiveSessionDeps {
   sessionEventRepository: SessionEventRepository;
   /** Hears each new status, once. */
   onStatus: (status: StatusUpdate) => void;
+  /** Told as each turn starts, and waited for; then told how it ended. */
+  turnHooks: TurnHooks;
+}
+
+/** How a turn ended: its stop reason, or why it failed. */
+export interface TurnEnd {
+  stopReason: StopReason | null;
+  failure: TurnFailure | null;
+}
+
+/** What runs around each turn. */
+export interface TurnHooks {
+  /** Before the prompt goes to the agent; the turn waits for it. */
+  before(sessionId: string, workItemId: string | null): Promise<void>;
+  /** Once the turn is over, however it ended. */
+  after(sessionId: string, workItemId: string | null, end: TurnEnd): void;
 }
 
 /**
@@ -54,10 +70,12 @@ export type SessionUpdate =
   | {type: 'text'; chunk: TextChunk}
   | ({type: 'status'} & StatusUpdate);
 
-/** Where a prompt comes from when the person didn't write it: a board's column. */
+/** Where a prompt comes from when the person didn't write it: a workflow. */
 export interface PromptSource {
-  /** The column's name, as it was when the prompt was sent. */
-  column: string;
+  /** The workflow's node that sent it. */
+  nodeId?: string;
+  /** Who it shows as from, like "Workflow". */
+  from: string;
 }
 
 export interface SendOptions {
@@ -77,6 +95,11 @@ export interface SendOptions {
    * where they were said the same.
    */
   view?: string;
+  /**
+   * The work item the turn is for. Everything the turn logs is tagged with
+   * it. Left out, the one the session is tied to, if any.
+   */
+  workItemId?: string | null;
 }
 
 /** Why a turn failed: what a `failed` event in the log says. */
@@ -97,6 +120,7 @@ type Queued =
       text: string;
       view: string | undefined;
       source: PromptSource | undefined;
+      workItemId: string | null | undefined;
       resolve: (stopReason: StopReason) => void;
       reject: (error: unknown) => void;
     }
@@ -118,9 +142,20 @@ export class LiveSession {
   private readonly sessionRepository: SessionRepository;
   private readonly sessionEventRepository: SessionEventRepository;
   private readonly onStatus: (status: StatusUpdate) => void;
+  private readonly turnHooks: TurnHooks;
+  /** The work item the session is tied to; `undefined` until read. */
+  private tiedItem: string | null | undefined;
+  /** The work item the turn running now is for. */
+  private turnItem: string | null = null;
 
   /** Its conversation with the agent, and the program run it is in. */
   private conversation: {session: Session; run: AgentRun} | null = null;
+  /** Why the last call on the agent's side failed, as the log has it. */
+  private lastFailure: TurnFailure | null = null;
+  /** The running turn's prompt has reached the agent, so it can be stopped. */
+  private prompted = false;
+  /** A stop came before the prompt reached the agent: it stops once it has. */
+  private stopWanted = false;
   private turnRunning = false;
   /** A read of the context window runs: the agent isn't working for the person. */
   private readingContext = false;
@@ -159,6 +194,7 @@ export class LiveSession {
       sessionRepository,
       sessionEventRepository,
       onStatus,
+      turnHooks,
     }: LiveSessionDeps,
   ) {
     this.agentHost = agentHost;
@@ -166,6 +202,12 @@ export class LiveSession {
     this.sessionRepository = sessionRepository;
     this.sessionEventRepository = sessionEventRepository;
     this.onStatus = onStatus;
+    this.turnHooks = turnHooks;
+  }
+
+  /** The work item the turn running now is for, if any. */
+  get currentItem(): string | null {
+    return this.turnRunning ? this.turnItem : null;
   }
 
   get status(): StatusUpdate {
@@ -190,13 +232,13 @@ export class LiveSession {
    */
   send(
     text: string,
-    {whenBusy = 'queue', view, source}: SendOptions = {},
+    {whenBusy = 'queue', view, source, workItemId}: SendOptions = {},
   ): Promise<StopReason> {
     // It joins the queue at once, so prompts and stops keep the order they
     // were called in.
     let item!: Queued;
     const done = new Promise<StopReason>((resolve, reject) => {
-      item = {kind: 'prompt', text, view, source, resolve, reject};
+      item = {kind: 'prompt', text, view, source, workItemId, resolve, reject};
     });
     if (whenBusy === 'interrupt' && this.turnRunning) {
       this.queue.unshift(item);
@@ -271,8 +313,12 @@ export class LiveSession {
    * Saves an event of tukod's own to the log, like a work item moving, in
    * order with the agent's. Watchers hear it like any other.
    */
-  log(type: string, data: unknown): Promise<SessionEventRecord> {
-    return this.save({type, at: new Date(), data});
+  log(
+    type: string,
+    data: unknown,
+    workItemId?: string | null,
+  ): Promise<SessionEventRecord> {
+    return this.save({type, at: new Date(), data}, workItemId);
   }
 
   /**
@@ -308,11 +354,37 @@ export class LiveSession {
     }
     this.turnRunning = true;
     for (let next = this.queue.shift(); next; next = this.queue.shift()) {
+      this.prompted = false;
+      this.stopWanted = false;
       this.readingContext = next.kind === 'context';
       this.publishStatus();
       try {
         if (next.kind === 'prompt') {
-          next.resolve(await this.runTurn(next.text, next.view, next.source));
+          this.turnItem =
+            next.workItemId === undefined ? await this.tied() : next.workItemId;
+          const item = this.turnItem;
+          await this.turnHooks.before(this.sessionId, item).catch(() => {});
+          this.lastFailure = null;
+          try {
+            const stopReason = await this.runTurn(
+              next.text,
+              next.view,
+              next.source,
+            );
+            this.turnHooks.after(this.sessionId, item, {
+              stopReason,
+              failure: null,
+            });
+            next.resolve(stopReason);
+          } catch (error) {
+            this.turnHooks.after(this.sessionId, item, {
+              stopReason: null,
+              failure: this.closing
+                ? null
+                : (this.lastFailure ?? failureOf(error, null)),
+            });
+            throw error;
+          }
         } else {
           next.resolve(await this.inConversation(s => s.readContext()));
         }
@@ -336,7 +408,18 @@ export class LiveSession {
       // The agent logs the prompt as it sends it, which is where it gets
       // its source.
       this.turnSource = source;
-      return session.send(text, context === undefined ? {} : {context});
+      const sending = session.send(
+        text,
+        context === undefined ? {} : {context},
+      );
+      this.prompted = true;
+      // Stopped before the agent had the prompt, as while it was starting:
+      // it stops now that it has.
+      if (this.stopWanted) {
+        this.stopWanted = false;
+        void session.stop();
+      }
+      return sending;
     });
   }
 
@@ -368,12 +451,10 @@ export class LiveSession {
     } catch (error) {
       // Nobody can answer what the gone program asked.
       if (run.hasExited) this.dropAsks();
+      const failure = failureOf(error, run);
+      this.lastFailure = failure;
       if (!this.closing) {
-        void this.save({
-          type: 'failed',
-          at: new Date(),
-          data: failureOf(error, run),
-        });
+        void this.save({type: 'failed', at: new Date(), data: failure});
       }
       throw error;
     } finally {
@@ -384,7 +465,9 @@ export class LiveSession {
   private async stopTurn(): Promise<void> {
     // The agent hears the stop first, so a question it is waiting on is
     // answered as cancelled.
-    const stopping = this.conversation?.session.stop();
+    const early = this.turnRunning && !this.prompted;
+    if (early) this.stopWanted = true;
+    const stopping = early ? undefined : this.conversation?.session.stop();
     this.dropAsks();
     await stopping;
   }
@@ -400,7 +483,28 @@ export class LiveSession {
     };
 
     let session: Session | null = null;
-    if (record.agentSessionId !== null) {
+    // A named agent that starts from another's conversation forks it.
+    const forkFrom =
+      record.agentSessionId === null
+        ? ((await this.sessionScopes.forkSource?.(record)) ?? null)
+        : null;
+    if (forkFrom !== null) {
+      try {
+        session = await agent.forkSession(forkFrom, scoped);
+        await this.sessionRepository.updateSession(this.sessionId, {
+          agentSessionId: session.id,
+        });
+      } catch (error) {
+        void this.save({
+          type: 'fork_failed',
+          at: new Date(),
+          data: {
+            message: error instanceof Error ? error.message : String(error),
+          },
+        });
+      }
+    }
+    if (session === null && record.agentSessionId !== null) {
       try {
         session = await agent.resumeSession(record.agentSessionId, scoped);
       } catch (error) {
@@ -511,10 +615,24 @@ export class LiveSession {
     });
   }
 
-  /** Resolves with the event once it is saved and watchers have heard it. */
+  /** The work item the session is tied to, read once. */
+  private async tied(): Promise<string | null> {
+    this.tiedItem ??=
+      (await this.sessionRepository.getSession(this.sessionId))?.workItemId ??
+      null;
+    return this.tiedItem;
+  }
+
+  /**
+   * Resolves with the event once it is saved and watchers have heard it.
+   * It's tagged with the work item given, or else the one its turn is for,
+   * or the one the session is tied to.
+   */
   private save(
     event: SessionEvent | {type: string; at: Date; data: unknown},
+    workItemId?: string | null,
   ): Promise<SessionEventRecord> {
+    const during = this.turnRunning ? this.turnItem : undefined;
     return new Promise((resolve, reject) => {
       this.inOrder(async () => {
         try {
@@ -523,6 +641,7 @@ export class LiveSession {
             createdAt: event.at,
             type: event.type,
             data: event.data,
+            workItemId: workItemId ?? during ?? (await this.tied()),
           });
           // The streamed text is done once it is saved whole, or its turn
           // is over.
@@ -558,11 +677,11 @@ function contextIn(events: SessionEventRecord[]): string | null {
   return null;
 }
 
-function failureOf(error: unknown, run: AgentRun): TurnFailure {
+function failureOf(error: unknown, run: AgentRun | null): TurnFailure {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof AgentLoginRequiredError) {
     return {reason: 'login_required', message};
   }
-  if (run.hasExited) return {reason: 'agent_exited', message};
+  if (run?.hasExited) return {reason: 'agent_exited', message};
   return {reason: 'error', message};
 }

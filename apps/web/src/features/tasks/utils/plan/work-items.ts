@@ -33,25 +33,6 @@ export function unstarted(
 }
 
 /**
- * Whether the task's status may have changed between the two reads: a work
- * item came or went, moved to another column, or was approved or not.
- */
-export function movedOrApproved(
-  before: readonly BoardWorkItem[],
-  after: readonly BoardWorkItem[],
-): boolean {
-  if (before.length !== after.length) return true;
-  return after.some(item => {
-    const was = before.find(b => b.id === item.id);
-    return (
-      !was ||
-      was.columnId !== item.columnId ||
-      (was.approvedAt === null) !== (item.approvedAt === null)
-    );
-  });
-}
-
-/**
  * Whether one of the work items' agents ended a turn between the two
  * reads: a session that was working or waiting is idle now.
  */

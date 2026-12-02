@@ -1,4 +1,5 @@
 import {
+  createMenuController,
   Menu,
   MenuContent,
   MenuContextTrigger,
@@ -7,7 +8,7 @@ import {
   MenuTrigger,
 } from '@ui-sdk/react/menu';
 import {Ellipsis, type LucideIcon} from 'lucide-react';
-import {Fragment, type ReactNode} from 'react';
+import {Fragment, type ReactNode, useState} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 
@@ -58,25 +59,28 @@ export interface MoreMenuProps {
   /** What its actions are for, like `TUK-12's actions`: its name, since it shows only `…`. */
   label: string;
   actions: readonly MenuAction[];
+  /** 22 square with a 14 `…`, as in a row of a dropdown list. */
+  small?: boolean;
   className?: string;
 }
 
 /**
- * A `…` button, 28 square, that opens a menu of actions 4 below it, their
+ * A `…` button, 28 square (or 22, small), that opens a menu of actions 4 below it, their
  * right edges in line. It fills while hovered, and while its menu is open,
  * when its `…` brightens too.
  */
-export function MoreMenu({label, actions, className}: MoreMenuProps) {
+export function MoreMenu({label, actions, small, className}: MoreMenuProps) {
   return (
     <Menu>
       <MenuTrigger
         aria-label={label}
         className={cn(
-          'relative inline-flex size-28 shrink-0 cursor-default items-center justify-center text-muted outline-none transition-colors duration-120 hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent data-open:bg-hover data-open:text-fg',
+          'relative inline-flex shrink-0 cursor-default items-center justify-center text-muted outline-none transition-colors duration-120 hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent data-open:bg-hover data-open:text-fg',
+          small ? 'size-22' : 'size-28',
           className,
         )}
       >
-        <Icon icon={Ellipsis} size={16} />
+        <Icon icon={Ellipsis} size={small ? 14 : 16} />
       </MenuTrigger>
       <MenuContent align="end" sideOffset={4} className={LIST}>
         <Entries actions={actions} />
@@ -89,15 +93,67 @@ export interface ContextMenuProps {
   actions: readonly MenuAction[];
   /** What a right-click, a long press or Shift+F10 on it opens the menu over. */
   children: ReactNode;
+  /**
+   * Where the menu opens instead of at the pointer: beside this element,
+   * on `side`, lined up by `align`, `sideOffset` and `alignOffset` from it.
+   */
+  anchor?: Element | null;
+  side?: 'top' | 'right' | 'bottom' | 'left';
+  align?: 'start' | 'center' | 'end';
+  sideOffset?: number;
+  alignOffset?: number;
+  /** On what it holds, which has `data-open` while its menu is. */
   className?: string;
 }
 
-/** Opens a menu of actions where it is right-clicked, as a desktop app does. */
-export function ContextMenu({actions, children, className}: ContextMenuProps) {
+/**
+ * Opens a menu of actions where it is right-clicked, as a desktop app does,
+ * or beside the element given.
+ */
+export function ContextMenu({
+  actions,
+  children,
+  anchor,
+  side,
+  align,
+  sideOffset,
+  alignOffset,
+  className,
+}: ContextMenuProps) {
+  const [menu] = useState(() => createMenuController());
+  const [open, setOpen] = useState(false);
+  if (anchor === undefined) {
+    return (
+      <Menu>
+        <MenuContextTrigger className={className}>
+          {children}
+        </MenuContextTrigger>
+        <MenuContent className={LIST}>
+          <Entries actions={actions} />
+        </MenuContent>
+      </Menu>
+    );
+  }
+  // Opened beside its anchor, not at the pointer.
   return (
-    <Menu>
-      <MenuContextTrigger className={className}>{children}</MenuContextTrigger>
-      <MenuContent className={LIST}>
+    <Menu controller={menu} onOpenChange={setOpen}>
+      <div
+        data-open={open ? '' : undefined}
+        onContextMenu={event => {
+          event.preventDefault();
+          void menu.open({anchor: anchor ?? event.currentTarget});
+        }}
+        className={className}
+      >
+        {children}
+      </div>
+      <MenuContent
+        side={side}
+        align={align}
+        sideOffset={sideOffset}
+        alignOffset={alignOffset}
+        className={LIST}
+      >
         <Entries actions={actions} />
       </MenuContent>
     </Menu>

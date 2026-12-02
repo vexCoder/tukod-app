@@ -3,7 +3,9 @@ import type {
   QuestionRecord,
   QuestionRepository,
   TaskRepository,
+  WorkItemRepository,
 } from '@tukod/infra-db';
+import type {GraphRunner} from '../boards/graph-runner';
 import type {SessionService} from '../sessions/session.service';
 import {
   BlankAnswerError,
@@ -18,7 +20,9 @@ import {TaskNotFoundError} from './task.errors';
 export interface QuestionServiceDeps {
   taskRepository: TaskRepository;
   questionRepository: QuestionRepository;
+  workItemRepository: WorkItemRepository;
   sessionService: SessionService;
+  graphRunner: GraphRunner;
 }
 
 /** The agent that asked a question: its session, and its work item if it has one. */
@@ -53,16 +57,22 @@ export interface Answer {
 export class QuestionService {
   private readonly taskRepository: TaskRepository;
   private readonly questionRepository: QuestionRepository;
+  private readonly workItemRepository: WorkItemRepository;
   private readonly sessionService: SessionService;
+  private readonly graphRunner: GraphRunner;
 
   constructor({
     taskRepository,
     questionRepository,
+    workItemRepository,
     sessionService,
+    graphRunner,
   }: QuestionServiceDeps) {
     this.taskRepository = taskRepository;
     this.questionRepository = questionRepository;
+    this.workItemRepository = workItemRepository;
     this.sessionService = sessionService;
+    this.graphRunner = graphRunner;
   }
 
   /** By number. */
@@ -99,12 +109,31 @@ export class QuestionService {
       sessionId: asker?.sessionId ?? null,
     });
     if (asker) {
-      await this.sessionService.log(asker.sessionId, 'question_asked', {
-        number: question.number,
-        text,
-        options,
-        multiple: question.multiple,
-      });
+      await this.sessionService.log(
+        asker.sessionId,
+        'question_asked',
+        {
+          number: question.number,
+          text,
+          options,
+          multiple: question.multiple,
+        },
+        asker.workItemId,
+      );
+      const session = await this.sessionService.getSession(asker.sessionId);
+      const item =
+        asker.workItemId === null
+          ? null
+          : await this.workItemRepository.getWorkItem(asker.workItemId);
+      if (session.taskId !== null) {
+        void this.graphRunner
+          .fire(session.taskId, 'question_asked', {
+            item,
+            agentId: session.agentId,
+            values: {question: text},
+          })
+          .catch(() => {});
+      }
     }
     return question;
   }
@@ -135,17 +164,23 @@ export class QuestionService {
     const changes = {chosenOptions, customAnswer, answeredAt: new Date()};
     await this.questionRepository.updateQuestion(question.id, changes);
     const answered = {...question, ...changes, updatedAt: changes.answeredAt};
+    if (question.workItemId !== null) {
+      await this.graphRunner.personActed(question.workItemId);
+    }
     if (question.sessionId !== null) {
       const said = answerText(answered) ?? '';
-      await this.sessionService.log(question.sessionId, 'question_answered', {
-        number,
-        answer: said,
-      });
+      await this.sessionService.log(
+        question.sessionId,
+        'question_answered',
+        {number, answer: said},
+        question.workItemId,
+      );
       // How the turn goes is in the session's log.
       this.sessionService
         .send(
           question.sessionId,
           `The person answered Q${number}, "${question.text}": ${said}`,
+          {workItemId: question.workItemId},
         )
         .catch(() => {});
     }

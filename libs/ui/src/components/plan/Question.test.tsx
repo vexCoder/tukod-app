@@ -99,8 +99,8 @@ describe('OpenQuestion', () => {
           {label: 'pnpm lint'},
           {label: 'pnpm build'},
         ]}
-        askedBy="project chat"
-        answersTo="Claude Code in the project chat"
+        askedBy="chat"
+        answersTo="Claude Code in the chat"
         onAnswer={onAnswer}
       />,
     );
@@ -178,7 +178,7 @@ describe('AnsweredQuestion', () => {
         text="Which OAuth library?"
         answer="openid-client"
         words="It already handles PKCE."
-        askedBy="project chat"
+        askedBy="chat"
       />,
     );
 
@@ -186,7 +186,7 @@ describe('AnsweredQuestion', () => {
       name: 'Q3 Which OAuth library?',
     });
     await expect.element(question.getByText('openid-client')).toBeVisible();
-    await expect.element(question.getByText('project chat')).toBeVisible();
+    await expect.element(question.getByText('chat')).toBeVisible();
     await expect
       .element(question.getByText('“It already handles PKCE.”'))
       .toBeVisible();
@@ -318,8 +318,8 @@ describe('OpenQuestion’s own words', () => {
           number={1}
           text="Which pages should it cover?"
           options={[]}
-          askedBy="project chat"
-          answersTo="the project chat"
+          askedBy="chat"
+          answersTo="the chat"
           onAnswer={onAnswer}
         />
       </div>

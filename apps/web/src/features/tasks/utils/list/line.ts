@@ -29,14 +29,14 @@ export interface TaskLineInput {
   questions: ReadonlyArray<
     Pick<Question, 'id' | 'number' | 'text' | 'answeredAt'>
   >;
-  /** How many work items are done and wait to be approved. */
-  awaitingOk: number;
+  /** Every work item is done, and the task waits for the person to approve it. */
+  waitsForOk: boolean;
 }
 
 /**
  * The task's line: a failure its busy agent hit, or else what went wrong
  * with a work item's last move; then an agent waiting on you, the first
- * question not yet answered, or work items waiting for your OK; then what a
+ * question not yet answered, or a done task waiting for your OK; then what a
  * working agent is doing. `null` when nothing is going on.
  */
 export function taskLine({
@@ -44,7 +44,7 @@ export function taskLine({
   sessionLine,
   failure,
   questions,
-  awaitingOk,
+  waitsForOk,
 }: TaskLineInput): TaskLine | null {
   const of = watched ? `W${watched.number}` : undefined;
   if (watched && sessionLine?.tone === 'failed') return {...sessionLine, of};
@@ -80,15 +80,12 @@ export function taskLine({
       id: open.id,
     };
   }
-  if (awaitingOk > 0) {
+  if (waitsForOk) {
     return {
       tone: 'needs-you',
       mark: 'approve',
-      text:
-        awaitingOk === 1
-          ? '1 work item waits for your OK'
-          : `${awaitingOk} work items wait for your OK`,
-      id: `approve-${awaitingOk}`,
+      text: 'Every work item is done · waits for your OK',
+      id: 'approve',
     };
   }
   if (watched?.status === 'working') {

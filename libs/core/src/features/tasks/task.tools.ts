@@ -198,14 +198,40 @@ export function taskTools(
       },
     }),
     defineTool({
-      name: 'task_merged',
+      name: 'approve_task',
       description:
-        "Says a task's work is merged. Its worktree is removed now, with any changes left in it; its branches stay, with their commits.",
-      input: z.object({task: taskKey}),
-      run: async ({task}) => {
+        "Approves a task for the person, once its work is handed over. Its workflow's End chains run first. If anything would be lost (changes in its combined folder the project's folder doesn't have, commits no branch has, or changes a work item never sent), it isn't approved, and says what; ask the person, then approve again with anyway if they say so. Approved, its folders are deleted; its branches stay.",
+      input: z.object({
+        task: taskKey,
+        anyway: z
+          .boolean()
+          .optional()
+          .describe('Approve it even if something would be lost.'),
+      }),
+      run: async ({task, anyway}) => {
         const found = await ownTask(task);
-        const path = await taskService.removeWorktree(found.id);
-        return `Removed ${found.key}'s worktree at ${path}.`;
+        const result = await taskService.approveTask(found.id, {anyway});
+        if (result.approved) {
+          return `Approved ${found.key}: its folders are deleted, its branches stay.`;
+        }
+        const {uncommitted, commitsOnNoBranch, unsent} = result.leftovers;
+        return [
+          `${found.key} isn't approved yet: this would be lost.`,
+          ...(uncommitted.length > 0
+            ? [
+                `- Changes in the combined folder the project's folder doesn't have: ${uncommitted.join(', ')}`,
+              ]
+            : []),
+          ...(commitsOnNoBranch > 0
+            ? [
+                `- ${commitsOnNoBranch} commit${commitsOnNoBranch === 1 ? '' : 's'} in the combined folder no branch has`,
+              ]
+            : []),
+          ...unsent.map(
+            u => `- W${u.number} never sent: ${u.files.join(', ')}`,
+          ),
+          'Ask the person. If they say to approve it anyway, call approve_task again with anyway.',
+        ].join('\n');
       },
     }),
     defineTool({
@@ -489,7 +515,7 @@ export function taskText({
     `# Task ${task.key}: ${task.title}`,
     `Type: ${task.type}`,
     `Status: ${task.status}`,
-    `Worktree: ${task.worktreePath ?? 'none: it was removed once the task was merged.'}`,
+    `Combined folder: ${task.worktreePath ?? 'none: its folders were removed when it was approved.'}`,
     `Goal: ${task.goal || 'Not set.'}`,
     `Scope: ${task.scope || 'Not set.'}`,
     '',
@@ -536,7 +562,7 @@ export function taskText({
             ? 'no column'
             : (columnName.get(item.columnId) ?? 'unknown column');
         return [
-          `- W${item.number}: ${item.title} (${column}${item.approvedAt ? ', approved' : ''})${marks.length > 0 ? ` [${marks.join(', ')}]` : ''}`,
+          `- W${item.number}: ${item.title} (${column})${marks.length > 0 ? ` [${marks.join(', ')}]` : ''}`,
           ...(item.description ? [`  ${item.description}`] : []),
           ...testCases
             .filter(t => t.workItemId === item.id)

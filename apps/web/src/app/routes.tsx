@@ -4,7 +4,6 @@ import {getRouteApi, Outlet} from '@tanstack/react-router';
 import {EmptyLayout, EmptyState} from '@tukod/ui';
 import {FolderX, Workflow} from 'lucide-react';
 import {useProject, useProjects} from '@/api/projects';
-import {ChatsScreen} from '@/features/chats/components/ChatsScreen';
 import {FactsScreen} from '@/features/projects/components/facts/FactsScreen';
 import {FoldersScreen} from '@/features/projects/components/folders/FoldersScreen';
 import {FirstLaunch} from '@/features/projects/components/list/FirstLaunch';
@@ -12,6 +11,7 @@ import {OverviewScreen} from '@/features/projects/components/overview/OverviewSc
 import {TagsScreen} from '@/features/projects/components/tags/TagsScreen';
 import {SettingsScreen} from '@/features/settings/components/SettingsScreen';
 import {BoardScreen} from '@/features/tasks/components/board/BoardScreen';
+import {ChangesScreen} from '@/features/tasks/components/changes/ChangesScreen';
 import {TasksScreen} from '@/features/tasks/components/list/TasksScreen';
 import {PlanScreen} from '@/features/tasks/components/plan/PlanScreen';
 import {WorkItemScreen} from '@/features/tasks/components/work-item/WorkItemScreen';
@@ -23,6 +23,7 @@ import {ProjectSidebar} from './layout/ProjectSidebar';
 
 const project = getRouteApi('/projects/$projectId');
 const task = getRouteApi('/projects/$projectId/tasks/$taskId');
+const changes = getRouteApi('/projects/$projectId/tasks/$taskId/changes');
 const workItem = getRouteApi(
   '/projects/$projectId/tasks/$taskId/items/$number',
 );
@@ -60,10 +61,6 @@ export function ProjectLayout() {
   );
 }
 
-export function ChatsRoute() {
-  return <ChatsScreen projectId={project.useParams().projectId} />;
-}
-
 export function TasksRoute() {
   return <TasksScreen projectId={project.useParams().projectId} />;
 }
@@ -92,6 +89,12 @@ export function PlanRoute() {
 export function BoardRoute() {
   const {projectId, taskId} = task.useParams();
   return <BoardScreen projectId={projectId} taskId={taskId} />;
+}
+
+export function ChangesRoute() {
+  const {projectId, taskId} = changes.useParams();
+  const {item} = changes.useSearch();
+  return <ChangesScreen projectId={projectId} taskId={taskId} item={item} />;
 }
 
 export function WorkItemRoute() {
@@ -131,7 +134,21 @@ export function NoWorkflowsRoute() {
 }
 
 export function WorkflowRoute() {
-  return <WorkflowEditor workflowId={workflow.useParams().workflowId} />;
+  const {workflowId} = workflow.useParams();
+  const {follow} = workflow.useSearch();
+  const navigate = workflow.useNavigate();
+  return (
+    <WorkflowEditor
+      workflowId={workflowId}
+      follow={follow ?? null}
+      onFollow={next =>
+        void navigate({
+          search: next === null ? {} : {follow: next},
+          replace: true,
+        })
+      }
+    />
+  );
 }
 
 /** The app's settings, beside the last project's pages and its chat. */

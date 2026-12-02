@@ -7,9 +7,6 @@ describe('viewOf', () => {
       "the list of the project's tasks",
     );
     expect(viewOf('/projects/$projectId/facts')).toBe("the project's facts");
-    expect(viewOf('/projects/$projectId/chats')).toBe(
-      "the list of the project's chats",
-    );
   });
 
   it("names a task's pages by its key, and a work item by its number", () => {
@@ -19,6 +16,9 @@ describe('viewOf', () => {
     expect(
       viewOf('/projects/$projectId/tasks/$taskId/plan', {task: 'TUK-12'}),
     ).toBe("TUK-12's plan");
+    expect(
+      viewOf('/projects/$projectId/tasks/$taskId/changes', {task: 'TUK-12'}),
+    ).toBe("TUK-12's changes");
     expect(
       viewOf('/projects/$projectId/tasks/$taskId/items/$number', {
         task: 'TUK-12',

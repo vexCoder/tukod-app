@@ -1,0 +1,46 @@
+// Diffs: a file's header and its hunks, review notes on lines, and the
+// task's Changes page they make up.
+export {
+  ChangesFiles,
+  type ChangesFilesProps,
+  ChangesLayout,
+  type ChangesLayoutProps,
+  ChangesSection,
+  type ChangesSectionProps,
+} from './ChangesLayout';
+export {ChangesHead, type ChangesHeadProps} from './ChangesHead';
+export {
+  type ChangesListItem,
+  type ChangesListPick,
+  ChangesList,
+  type ChangesListProps,
+} from './ChangesList';
+export {DiffFile, type DiffFileOwner, type DiffFileProps} from './DiffFile';
+export {
+  DiffTotals,
+  type DiffTotalsProps,
+  LineCount,
+  type LineCountProps,
+  PlusMinus,
+  type PlusMinusProps,
+  Updating,
+  type UpdatingProps,
+} from './DiffMarks';
+export {
+  NoteEditor,
+  type NoteEditorProps,
+  SavedNote,
+  type SavedNoteProps,
+} from './DiffNote';
+export {
+  anchorOf,
+  countOf,
+  type DiffFileData,
+  type DiffFileStatus,
+  type DiffFolded,
+  type DiffHunkData,
+  type DiffLineData,
+  type DiffNoteData,
+  type NoteAnchor,
+  sizeOf,
+} from './types';

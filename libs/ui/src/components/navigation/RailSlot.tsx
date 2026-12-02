@@ -1,9 +1,10 @@
 import {Button} from '@ui-sdk/react/button';
 import type {LucideIcon} from 'lucide-react';
 import {motion} from 'motion/react';
-import type {ComponentProps} from 'react';
-import {SPRING} from '../../utils/motion';
+import {type ComponentProps, useState} from 'react';
+import {DURATION, EASE_IN, SPRING} from '../../utils/motion';
 import {cn} from '../../utils/cn';
+import {ContextMenu, type MenuAction} from '../actions/ActionMenu';
 import {Icon} from '../base/Icon';
 
 type Render = ComponentProps<typeof Button>['render'];
@@ -27,9 +28,18 @@ export interface RailProjectProps {
   onOpen?: () => unknown;
   /** Opens it as another element, like a router's link. */
   render?: Render;
+  /**
+   * Its menu, from a right-click or Shift+F10 on it, like Edit project and
+   * Remove project…: it opens 4 right of the rail, level with the badge.
+   */
+  actions?: readonly MenuAction[];
 }
 
-/** A project in the rail: a round badge with its key, lit while it is open. */
+/**
+ * A project in the rail: a round badge with its key, lit while it is open.
+ * Inside an AnimatePresence, it shrinks out as it goes, and the slots below
+ * close the gap.
+ */
 export function RailProject({
   projectKey,
   name,
@@ -37,15 +47,18 @@ export function RailProject({
   activity,
   onOpen,
   render,
+  actions,
 }: RailProjectProps) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   const label =
     activity === 'working'
       ? `${name}, working`
       : activity === 'needs-you'
         ? `${name}, needs you`
         : name;
-  return (
+  const badge = (
     <Button
+      ref={setSlot}
       aria-label={label}
       aria-current={open ? 'page' : undefined}
       onClick={onOpen}
@@ -67,6 +80,8 @@ export function RailProject({
           open
             ? 'bg-accent text-on-accent'
             : 'border border-edge bg-raised text-muted group-hover:text-fg-soft',
+          // Its menu open, it is a chip ringed in the control line.
+          'group-data-open/menu:border group-data-open/menu:border-control-line group-data-open/menu:bg-chip group-data-open/menu:text-fg-soft',
         )}
       >
         {projectKey}
@@ -83,6 +98,35 @@ export function RailProject({
         )}
       </span>
     </Button>
+  );
+  return (
+    <motion.div
+      exit={{
+        opacity: 0,
+        scale: 0.5,
+        height: 0,
+        transition: {duration: DURATION.base, ease: EASE_IN},
+      }}
+      transition={SPRING}
+      className="w-full shrink-0"
+    >
+      {actions && actions.length > 0 ? (
+        // 4 right of the rail, past its 1px line; level with the badge's top.
+        <ContextMenu
+          actions={actions}
+          anchor={slot}
+          side="right"
+          align="start"
+          sideOffset={5}
+          alignOffset={8}
+          className="group/menu w-full"
+        >
+          {badge}
+        </ContextMenu>
+      ) : (
+        badge
+      )}
+    </motion.div>
   );
 }
 

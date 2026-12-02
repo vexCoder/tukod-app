@@ -72,7 +72,7 @@ describe('TaskRow', () => {
 
   it('counts its work items done, and its age from when anything about it changed', async () => {
     const {link} = await mountRow({
-      progress: {done: 2, total: 5, awaitingOk: 0},
+      progress: {done: 2, total: 5},
       line: null,
       at: new Date(NOW.getTime() - 12 * MINUTE),
     });
@@ -85,7 +85,7 @@ describe('TaskRow', () => {
 
   it('marks the count done once every work item is', async () => {
     await mountRow({
-      progress: {done: 3, total: 3, awaitingOk: 0},
+      progress: {done: 3, total: 3},
       line: null,
       at: NOW,
     });
@@ -97,7 +97,7 @@ describe('TaskRow', () => {
 
   it('counts nothing while the task has no work items', async () => {
     const {link} = await mountRow({
-      progress: {done: 0, total: 0, awaitingOk: 0},
+      progress: {done: 0, total: 0},
       line: null,
       at: NOW,
     });
@@ -107,7 +107,7 @@ describe('TaskRow', () => {
 
   it('shows its line: whose it is, its words and its code', async () => {
     const {link} = await mountRow({
-      progress: {done: 0, total: 1, awaitingOk: 0},
+      progress: {done: 0, total: 1},
       line: {
         tone: 'needs-you',
         mark: 'asks',

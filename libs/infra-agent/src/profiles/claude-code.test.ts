@@ -4,10 +4,6 @@ import {InvalidContextReportError} from '../context-report';
 import {ClaudeCode, toReport} from './claude-code';
 
 describe('ClaudeCode', () => {
-  it('asks before every change', () => {
-    expect(new ClaudeCode().askFirstMode).toBe('default');
-  });
-
   it('reads the command from the tool input', () => {
     expect(
       new ClaudeCode().commandOf({

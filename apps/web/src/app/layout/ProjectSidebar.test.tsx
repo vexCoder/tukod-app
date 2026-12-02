@@ -83,7 +83,7 @@ describe('ProjectSidebar', () => {
     expect(document.querySelectorAll('nav')).toHaveLength(0);
   });
 
-  it('shows the project by name alone, and how many chats and tasks it has', async () => {
+  it('shows the project by name alone, and how many tasks it has, but not its chats', async () => {
     await openSidebar({
       titles: ['Google auth', 'Short links'],
       seed: ({api}, {projectId}) =>
@@ -95,7 +95,9 @@ describe('ProjectSidebar', () => {
     await expect
       .element(sidebar().getByText('dev', {exact: true}))
       .not.toBeInTheDocument();
-    expect(links().slice(0, 2)).toEqual(['Chats, 1', 'Tasks, 2 (open)']);
+    // The chat's switcher lists the chats.
+    expect(links().slice(0, 2)).toEqual(['Tasks, 2 (open)', 'Overview']);
+    await expect.element(sidebar().getByText('Chats')).not.toBeInTheDocument();
   });
 
   it('marks the project’s page shown', async () => {
@@ -105,7 +107,6 @@ describe('ProjectSidebar', () => {
     });
 
     expect(links()).toEqual([
-      'Chats, 0',
       'Tasks, 0',
       'Overview',
       'Facts (open)',
@@ -140,7 +141,60 @@ describe('ProjectSidebar', () => {
   it('opens the one active task to its pages', async () => {
     await openSidebar({titles: ['Google auth']});
 
-    expect(links().slice(-2)).toEqual(['Plan', 'Board']);
+    expect(links().slice(-3)).toEqual(['Plan', 'Board', 'Changes']);
+  });
+
+  it('counts the files the whole task changed on its Changes, and links to them', async () => {
+    const {ids} = await openSidebar({
+      titles: ['Google auth'],
+      seed: async (b, {task}) => {
+        b.diffs.set(`task:${task['Google auth']}`, {
+          patch: [
+            'diff --git a/src/auth.ts b/src/auth.ts',
+            '@@ -1 +1 @@',
+            '-a',
+            '+b',
+            'diff --git a/src/login.tsx b/src/login.tsx',
+            '@@ -1 +1 @@',
+            '-c',
+            '+d',
+          ].join('\n'),
+          live: true,
+          base: null,
+          binaries: [],
+        });
+      },
+    });
+
+    await expect
+      .element(sidebar().getByRole('link', {name: 'Changes, 2'}))
+      .toHaveAttribute(
+        'href',
+        `/projects/${ids.projectId}/tasks/${ids.task['Google auth']}/changes`,
+      );
+  });
+
+  it('shows no count on Changes while the task has changed nothing', async () => {
+    await openSidebar({titles: ['Google auth']});
+
+    const changes = sidebar().getByRole('link', {name: 'Changes'});
+    await expect.element(changes).toBeVisible();
+    expect(changes.element().textContent).toBe('Changes');
+    expect(changes.element().getAttribute('aria-label')).toBeNull();
+  });
+
+  it('opens the task whose Changes are shown, with its Changes marked', async () => {
+    await openSidebar({
+      titles: ['Google auth', 'Short links'],
+      route: '/projects/$projectId/tasks/$taskId/changes',
+      path: ({projectId, task}) =>
+        `/projects/${projectId}/tasks/${task['Short links']}/changes`,
+    });
+
+    expect(links().slice(5)).toEqual(['Plan', 'Board', 'Changes (open)']);
+    await expect
+      .element(sidebar().getByRole('button', {name: 'LIN-1 Google auth'}))
+      .toHaveAttribute('aria-expanded', 'false');
   });
 
   it('opens the task whose plan is shown, with its Plan marked, and leaves the others shut', async () => {
@@ -151,7 +205,7 @@ describe('ProjectSidebar', () => {
         `/projects/${projectId}/tasks/${task['Short links']}/plan`,
     });
 
-    expect(links().slice(6)).toEqual(['Plan (open)', 'Board']);
+    expect(links().slice(5)).toEqual(['Plan (open)', 'Board', 'Changes']);
     await expect
       .element(sidebar().getByRole('button', {name: 'LIN-2 Short links'}))
       .toHaveAttribute('aria-expanded', 'true');
@@ -168,7 +222,7 @@ describe('ProjectSidebar', () => {
         `/projects/${projectId}/tasks/${task['Google auth']}/items/3`,
     });
 
-    expect(links().slice(6)).toEqual(['Plan', 'Board (open)']);
+    expect(links().slice(5)).toEqual(['Plan', 'Board (open)', 'Changes']);
   });
 
   it('opens a New task dialog for the project', async () => {

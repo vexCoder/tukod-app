@@ -13,6 +13,7 @@ import {FactEditor} from './FactEditor';
 async function openEditor(
   seed?: (backend: FakeBackend, projectId: string) => Promise<unknown>,
   editKey?: string,
+  section?: string,
 ) {
   const onDone = vi.fn<() => void>();
   const onSaved = vi.fn<(fact: Fact) => void>();
@@ -26,6 +27,7 @@ async function openEditor(
       <FactEditor
         projectId={projectId}
         fact={facts.find((f: Fact) => f.key === editKey)}
+        section={section}
         facts={facts}
         tags={tags}
         onDone={onDone}
@@ -75,6 +77,60 @@ describe('FactEditor', () => {
     await expect
       .element(page.getByText('Every agent here reads it from its next turn'))
       .toBeVisible();
+  });
+
+  it('adds to its section a fact whose key is made from its label while none is typed', async () => {
+    const {backend, onDone, projectId} = await openEditor(
+      twoFacts,
+      undefined,
+      'rule',
+    );
+
+    expect(icon()).toBe('scroll-text');
+    await label().fill('Never call Xero');
+    // rule.never-call-xero is taken, so the next one.
+    await expect
+      .element(key())
+      .toHaveAttribute('placeholder', 'rule.never-call-xero-2');
+    await value().fill('Not even in tests');
+    await userEvent.keyboard('{Enter}');
+
+    await expect.poll(() => onDone.mock.calls.length).toBe(1);
+    expect(backend.calls).toEqual([
+      {
+        path: 'projects.facts.setFact',
+        input: {
+          projectId,
+          key: 'rule.never-call-xero-2',
+          label: 'Never call Xero',
+          value: 'Not even in tests',
+          tagIds: [],
+        },
+      },
+    ]);
+  });
+
+  it('adds a fact to its section under the key typed, when one is', async () => {
+    const {backend, projectId} = await openEditor(undefined, undefined, 'rule');
+
+    await label().fill('Build');
+    await key().fill('command.build');
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .poll(() => backend.calls)
+      .toEqual([
+        {
+          path: 'projects.facts.setFact',
+          input: {
+            projectId,
+            key: 'command.build',
+            label: 'Build',
+            value: '',
+            tagIds: [],
+          },
+        },
+      ]);
   });
 
   it('opens a fact with its label, key and value, focused on its value', async () => {

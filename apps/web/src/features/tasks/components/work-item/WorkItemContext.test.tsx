@@ -6,9 +6,10 @@ import {withProject} from '@/testing/render-app';
 import {renderComponent} from '@/testing/render-component';
 import {WorkItemContext} from './WorkItemContext';
 
-const COLUMNS = [
-  {id: 'todo', name: 'Todo'},
-  {id: 'doing', name: 'In progress'},
+/** The board's named agents, as the default workflow has them. */
+const AGENTS = (buildId: string) => [
+  {id: buildId, name: 'Build'},
+  {id: 'agent-reviewer', name: 'Reviewer'},
 ];
 
 /** One usage update in a session's stream, as the agent sends it. */
@@ -21,7 +22,7 @@ const usage = (sessionId: string, used: number, size: number) =>
     createdAt: new Date(),
   }) as unknown as SessionEvent;
 
-/** W1 of TUK-1, worked in its own session, its stream holding `events`. */
+/** W1 of TUK-1, worked in Build's session, its stream holding `events`. */
 async function mountContext(
   events: (sessionId: string) => SessionEvent[] = () => [],
   setup?: (backend: FakeBackend, sessionId: string) => Promise<void> | void,
@@ -41,16 +42,19 @@ async function mountContext(
       goals: [],
       tagIds: [],
     });
-    sessionId = backend.addWorkItemSession(task.id, 1).id;
+    const session = backend.addWorkItemSession(task.id, 1);
+    sessionId = session.id;
     await setup?.(backend, sessionId);
     return (
       <div style={{marginLeft: 420, width: 280}}>
         <WorkItemContext
           item={{
             number: 1,
-            sessions: [{id: sessionId, columnId: null, agent: 'claude-code'}],
+            sessions: [
+              {id: sessionId, agentId: session.agentId, agent: 'claude-code'},
+            ],
           }}
-          columns={COLUMNS}
+          agents={AGENTS(session.agentId!)}
           feeds={{[sessionId]: {events: events(sessionId)}}}
         />
       </div>
@@ -59,7 +63,8 @@ async function mountContext(
   return {...mounted, sessionId};
 }
 
-const entry = () => page.getByRole('button', {name: /^Claude Code on W1/});
+const entry = () =>
+  page.getByRole('button', {name: /^Build · Claude Code on W1/});
 const breakdown = () =>
   page.getByRole('region', {name: 'Context of Claude Code on W1'});
 const reads = (backend: FakeBackend) =>
@@ -75,7 +80,7 @@ describe('WorkItemContext', () => {
     await renderComponent(() => (
       <WorkItemContext
         item={{number: 1, sessions: []}}
-        columns={COLUMNS}
+        agents={AGENTS('agent-build')}
         feeds={{}}
       />
     ));
@@ -93,7 +98,7 @@ describe('WorkItemContext', () => {
       .toBeVisible();
     await expect
       .element(entry())
-      .toHaveAccessibleName('Claude Code on W1, 2% used');
+      .toHaveAccessibleName('Build · Claude Code on W1, 2% used');
     await expect.element(page.getByText(/not read yet/)).toBeVisible();
   });
 
@@ -115,7 +120,7 @@ describe('WorkItemContext', () => {
     // Its share is the report's while the agent gives no live total.
     await expect
       .element(entry())
-      .toHaveAccessibleName('Claude Code on W1, 54% used');
+      .toHaveAccessibleName('Build · Claude Code on W1, 54% used');
   });
 
   it('opens a read context’s breakdown, and reads it again on Refresh', async () => {

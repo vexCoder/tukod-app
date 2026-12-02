@@ -18,77 +18,48 @@ const COLUMNS = [
 const at = (iso: string) => new Date(iso);
 
 describe('progressOf', () => {
-  it('counts the work items in a done column or approved as done', () => {
+  it('counts the work items in a done column as done', () => {
     expect(
       progressOf(
         [
-          {columnId: 'todo', approvedAt: null},
-          {columnId: 'doing', approvedAt: null},
-          {columnId: 'done', approvedAt: null},
-          {columnId: 'done', approvedAt: at('2026-11-01')},
-          {columnId: 'review', approvedAt: at('2026-11-02')},
-          {columnId: null, approvedAt: null},
+          {columnId: 'todo'},
+          {columnId: 'doing'},
+          {columnId: 'done'},
+          {columnId: 'done'},
+          {columnId: 'review'},
+          {columnId: null},
         ],
         COLUMNS,
       ),
-    ).toEqual({done: 3, total: 6, awaitingOk: 1});
-  });
-
-  it('has the done ones not yet approved wait for the person’s OK', () => {
-    expect(
-      progressOf(
-        [
-          {columnId: 'done', approvedAt: null},
-          {columnId: 'done', approvedAt: null},
-          {columnId: 'done', approvedAt: null},
-        ],
-        COLUMNS,
-      ),
-    ).toEqual({done: 3, total: 3, awaitingOk: 3});
+    ).toEqual({done: 2, total: 6});
   });
 
   it('is nothing done of none for a task with no work items', () => {
-    expect(progressOf([], COLUMNS)).toEqual({done: 0, total: 0, awaitingOk: 0});
+    expect(progressOf([], COLUMNS)).toEqual({done: 0, total: 0});
   });
 
   it('counts none in a done column when the task has no board', () => {
-    expect(progressOf([{columnId: null, approvedAt: null}], [])).toEqual({
-      done: 0,
-      total: 1,
-      awaitingOk: 0,
-    });
+    expect(progressOf([{columnId: null}], [])).toEqual({done: 0, total: 1});
   });
 });
 
 describe('movedOn', () => {
   const items = [
-    {id: 'w1', columnId: 'todo', approvedAt: null},
-    {id: 'w2', columnId: 'done', approvedAt: at('2026-11-01')},
+    {id: 'w1', columnId: 'todo'},
+    {id: 'w2', columnId: 'done'},
   ];
 
-  it('is false when every work item is where it was, approved as it was', () => {
+  it('is false when every work item is where it was', () => {
     expect(
       movedOn(
         items,
         items.map(i => ({...i})),
       ),
     ).toBe(false);
-    expect(
-      movedOn(items, [items[0]!, {...items[1]!, approvedAt: at('2026-11-01')}]),
-    ).toBe(false);
   });
 
   it('is true when a work item moved column', () => {
     expect(movedOn(items, [{...items[0]!, columnId: 'doing'}, items[1]!])).toBe(
-      true,
-    );
-  });
-
-  it('is true when a work item was approved, or no longer is', () => {
-    expect(
-      movedOn(items, [{...items[0]!, approvedAt: at('2026-11-03')}, items[1]!]),
-    ).toBe(true);
-    expect(movedOn(items, [items[0]!, {...items[1]!, approvedAt: null}])).toBe(
       true,
     );
   });

@@ -19,14 +19,21 @@ const sidebar = (project = 'linkhq') =>
   page.getByRole('navigation', {name: `${project} pages`});
 const dialog = () => page.getByRole('dialog', {name: 'New task'});
 
-type Place = 'Todo' | 'In progress' | 'Review' | 'Done' | 'approved';
+type Place = 'To do' | 'In progress' | 'Done';
 
-/** A task with a work item in each place given, its board copied from Default. */
+/**
+ * A task with a work item in each column given, its board copied from
+ * Default, and approved if `approved`.
+ */
 async function seedTask(
   b: FakeBackend,
   projectId: string,
   title: string,
-  {type = 'feat', items = []}: {type?: TaskType; items?: Place[]} = {},
+  {
+    type = 'feat',
+    items = [],
+    approved = false,
+  }: {type?: TaskType; items?: Place[]; approved?: boolean} = {},
 ) {
   const task = await b.api.tasks.createTask({projectId, title, type});
   const board = await b.api.tasks.board.getBoard({taskId: task.id});
@@ -35,14 +42,10 @@ async function seedTask(
       taskId: task.id,
       title: `Step ${at + 1}`,
     });
-    const column = board!.columns.find(
-      c => c.name === (place === 'approved' ? 'Done' : place),
-    )!;
-    b.changeWorkItem(task.id, item.number, {
-      columnId: column.id,
-      ...(place === 'approved' && {approvedAt: new Date()}),
-    });
+    const column = board!.columns.find(c => c.name === place)!;
+    b.changeWorkItem(task.id, item.number, {columnId: column.id});
   }
+  if (approved) await b.api.tasks.approveTask({id: task.id});
   return task;
 }
 
@@ -87,7 +90,8 @@ describe('the Tasks list', () => {
         projectId,
         'Plain worktrees on no branch',
         {
-          items: ['approved', 'approved'],
+          items: ['Done', 'Done'],
+          approved: true,
         },
       );
       const done = await seedTask(
@@ -111,13 +115,13 @@ describe('the Tasks list', () => {
         'Stop test runs outliving the board',
         {
           type: 'fix',
-          items: ['In progress', 'Todo'],
+          items: ['In progress', 'To do'],
         },
       );
       const old = await seedTask(b, projectId, 'An old idea', {type: 'chore'});
       await b.api.tasks.cancelTask({id: old.id});
       const auth = await seedTask(b, projectId, 'Google auth', {
-        items: ['approved', 'In progress', 'Todo', 'Todo', 'Todo', 'Todo'],
+        items: ['Done', 'In progress', 'To do', 'To do', 'To do', 'To do'],
       });
       age(b, approved.id, 2 * DAY + HOUR);
       age(b, done.id, 4 * HOUR + MINUTE);
@@ -162,7 +166,7 @@ describe('the Tasks list', () => {
     await expect
       .poll(() => rowText('Show each work item’s own diff'))
       .toBe(
-        'LIN-2Show each work item’s own diff3 work items wait for your OK3/3feat4h',
+        'LIN-2Show each work item’s own diffEvery work item is done · waits for your OK3/3feat4h',
       );
     await expect
       .poll(() => rowText('Plain worktrees on no branch'))
@@ -240,7 +244,6 @@ describe('the Tasks list', () => {
 
   it('shows what refused a work item’s last move as failed while no agent is busy, until a move clears it', async () => {
     let taskId = '';
-    let transitionId = '';
     const {backend} = await renderAppAfter(async b => {
       const {projectId} = withProject(b);
       const task = await seedTask(
@@ -249,38 +252,34 @@ describe('the Tasks list', () => {
         'Stop test runs outliving the board',
         {
           type: 'fix',
-          items: ['Todo'],
+          items: ['To do'],
         },
       );
       taskId = task.id;
       const board = await b.api.tasks.board.getBoard({taskId});
-      transitionId = board!.transitions.find(t => t.name === 'Start')!.id;
-      const session = b.addWorkItemSession(task.id, 1).id;
-      b.agentDoes(session, {
-        type: 'event',
-        event: 'move_refused',
-        data: {
-          transition: 'Start',
-          from: 'Todo',
-          to: 'In progress',
-          colors: {from: 'gray', to: 'amber'},
-          action: 'questions_answered',
-          message: 'Not answered yet: Q1.',
-        },
+      b.refusals.set(
+        board!.columns.find(c => c.name === 'In progress')!.id,
+        'Not answered yet: Q1.',
+      );
+      await b.api.tasks.board.moveWorkItem({
+        taskId,
+        number: 1,
+        to: 'In progress',
       });
+      b.refusals.clear();
       return `/projects/${projectId}/tasks`;
     });
 
     await expect
       .poll(() => rowText('Stop test runs outliving the board'))
       .toBe(
-        'LIN-1Stop test runs outliving the boardW1Not answered yet: Q1.0/1fixnow',
+        'LIN-1Stop test runs outliving the boardW1Move to In progress refused: Not answered yet: Q1.0/1fixnow',
       );
 
     await backend.api.tasks.board.moveWorkItem({
       taskId,
       number: 1,
-      transitionId,
+      to: 'In progress',
     });
 
     await expect
@@ -326,7 +325,7 @@ describe('the Tasks list', () => {
     let taskId = '';
     const {backend} = await renderAppAfter(async b => {
       const {projectId} = withProject(b);
-      taskId = (await seedTask(b, projectId, 'Google auth', {items: ['Todo']}))
+      taskId = (await seedTask(b, projectId, 'Google auth', {items: ['To do']}))
         .id;
       return `/projects/${projectId}/tasks`;
     });
@@ -361,7 +360,8 @@ describe('the Tasks list', () => {
       await seedTask(b, projectId, 'Google auth', {items: ['In progress']});
       await seedTask(b, projectId, 'Stop moves running twice', {
         type: 'fix',
-        items: ['approved'],
+        items: ['Done'],
+        approved: true,
       });
       await seedTask(b, projectId, 'Stop test runs outliving the board', {
         type: 'fix',

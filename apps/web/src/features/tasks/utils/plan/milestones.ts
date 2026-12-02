@@ -1,14 +1,14 @@
 // A task's milestones with their work items under them, as the plan shows
-// them, and how many of each one's work items are approved.
-import type {BoardWorkItem, Milestone} from '@/lib/api';
+// them, and how many of each one's work items are done.
+import type {BoardWorkItem, Column, Milestone} from '@/lib/api';
 
 export interface MilestoneGroup {
   /** `null` for the work items in no milestone. */
   milestone: Milestone | null;
   /** By number. */
   items: BoardWorkItem[];
-  /** How many of its work items are approved, of how many. */
-  approved: {count: number; of: number};
+  /** How many of its work items are in a done column, of how many. */
+  done: {count: number; of: number};
 }
 
 /**
@@ -18,16 +18,21 @@ export interface MilestoneGroup {
 export function groupByMilestone(
   milestones: readonly Milestone[],
   items: readonly BoardWorkItem[],
+  columns: ReadonlyArray<Pick<Column, 'id' | 'category'>>,
 ): MilestoneGroup[] {
   const byNumber = [...items].sort((a, b) => a.number - b.number);
+  const doneColumns = new Set(
+    columns.filter(c => c.category === 'done').map(c => c.id),
+  );
   const group = (
     milestone: Milestone | null,
     its: BoardWorkItem[],
   ): MilestoneGroup => ({
     milestone,
     items: its,
-    approved: {
-      count: its.filter(i => i.approvedAt !== null).length,
+    done: {
+      count: its.filter(i => i.columnId !== null && doneColumns.has(i.columnId))
+        .length,
       of: its.length,
     },
   });

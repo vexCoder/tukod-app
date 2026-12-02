@@ -164,17 +164,19 @@ export class TestCaseService {
     return {item, testCase};
   }
 
-  /** The work item's own session, where its story is logged. Made if it has none. */
+  /** The work item's story, where what happens to it is logged. Made if it has none. */
   private async story(item: WorkItemRecord): Promise<string> {
     const sessions = await this.sessionService.listWorkItemSessions(item.id);
-    const own = sessions.find(s => s.columnId === null);
+    const own = sessions.find(s => s.agentId === null);
     if (own) return own.id;
     const task = await this.taskRepository.getTask(item.taskId);
     if (task === null) throw new TaskNotFoundError(item.taskId);
-    const made = await this.sessionService.createWorkItemSession(
-      task.projectId,
-      item.id,
-    );
+    const made = await this.sessionService.createTaskSession({
+      projectId: task.projectId,
+      taskId: task.id,
+      agentId: null,
+      workItemId: item.id,
+    });
     return made.id;
   }
 }

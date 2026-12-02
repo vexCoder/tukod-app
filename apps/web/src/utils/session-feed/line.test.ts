@@ -141,7 +141,7 @@ describe('lineOf', () => {
       kind: 'board',
       id: 'b1',
       text: 'W1 has come into "In progress".',
-      column: 'In progress',
+      from: 'Workflow',
       at: AT,
     };
 

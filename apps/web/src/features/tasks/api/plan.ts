@@ -258,44 +258,6 @@ export function useUpdateWorkItem(taskId: string) {
   );
 }
 
-export function useApproveWorkItem(task: TaskRef) {
-  const trpc = useTRPC();
-  const patch = usePatchItems(task.id);
-  const refreshStatus = useRefreshTaskStatus();
-  return useMutation(
-    trpc.tasks.workItems.approveWorkItem.mutationOptions({
-      onSuccess: (_, {number}) => {
-        patch(items =>
-          items.map(item =>
-            item.number === number
-              ? {...item, approvedAt: item.approvedAt ?? new Date()}
-              : item,
-          ),
-        );
-        return refreshStatus(task);
-      },
-    }),
-  );
-}
-
-export function useUnapproveWorkItem(task: TaskRef) {
-  const trpc = useTRPC();
-  const patch = usePatchItems(task.id);
-  const refreshStatus = useRefreshTaskStatus();
-  return useMutation(
-    trpc.tasks.workItems.unapproveWorkItem.mutationOptions({
-      onSuccess: (_, {number}) => {
-        patch(items =>
-          items.map(item =>
-            item.number === number ? {...item, approvedAt: null} : item,
-          ),
-        );
-        return refreshStatus(task);
-      },
-    }),
-  );
-}
-
 /** It goes, and the questions its agent asked are no longer linked to it. */
 export function useRemoveWorkItem(task: TaskRef) {
   const trpc = useTRPC();

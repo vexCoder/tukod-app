@@ -2,16 +2,17 @@ import {Link} from '@tanstack/react-router';
 import {
   DecryptedText,
   EditPanel,
-  IconButton,
   LockedField,
+  MoreMenu,
   TextAction,
   TextField,
 } from '@tukod/ui';
-import {Pencil} from 'lucide-react';
-import {type ReactNode, useState} from 'react';
-import {useUpdateProject} from '../../api/projects';
+import {type ReactNode, useEffect, useState} from 'react';
 import {type Fact, messageOf, type Project} from '@/lib/api';
+import {useProjectEditor} from '@/stores/project-editor';
+import {useUpdateProject} from '../../api/projects';
 import {useRemoveFact, useSetFact} from '../../api/facts';
+import {useProjectActions} from '../../hooks/use-project-actions';
 import {
   ABOUT_KEY,
   ABOUT_LABEL,
@@ -28,12 +29,20 @@ export interface ProjectHeadProps {
 }
 
 /**
- * The project at the top of its overview: its key, its name
- * and what it is, which open in place to edit, its folder, and a way to all
- * its facts.
+ * The project at the top of its overview: its key, its name and its menu,
+ * what it is, its folder, and a way to all its facts. Its menu's Edit
+ * project, here or on the rail, opens its name and what it is in place.
  */
 export function ProjectHead({project, about, factCount}: ProjectHeadProps) {
-  const [editing, setEditing] = useState(false);
+  const asked = useProjectEditor(s => s.projectId === project.id);
+  const answered = useProjectEditor(s => s.done);
+  const [editing, setEditing] = useState(asked);
+  const actions = useProjectActions(project);
+  useEffect(() => {
+    if (!asked) return;
+    setEditing(true);
+    answered();
+  }, [asked, answered]);
   return (
     <div className="flex flex-col gap-10">
       <div className="flex items-center gap-8 font-mono text-small">
@@ -48,19 +57,15 @@ export function ProjectHead({project, about, factCount}: ProjectHeadProps) {
       ) : (
         <>
           <div className="flex items-center gap-10">
-            <h2 className="text-display font-semibold text-fg">
+            <h2 className="min-w-0 text-display font-semibold text-fg">
               <CrossFade text={project.name} />
             </h2>
-            <IconButton
-              icon={Pencil}
-              size={14}
-              label="Edit the project"
-              onClick={() => setEditing(true)}
-            />
+            <span className="flex-1" />
+            <MoreMenu label="Project actions" actions={actions.items} />
           </div>
           {about && (
             <Caption label={ABOUT_LABEL}>
-              {/* When the project chat rewrites it while you look, its new
+              {/* When the chat rewrites it while you look, its new
                   words decrypt in (React Bits' Decrypted Text). */}
               <p className="text-body text-fg">
                 <DecryptedText text={about.value} />
@@ -72,6 +77,7 @@ export function ProjectHead({project, about, factCount}: ProjectHeadProps) {
       <Caption label="Folder">
         <span className="font-mono text-small text-muted">{project.path}</span>
       </Caption>
+      {actions.dialogs}
       <TextAction
         kind="link"
         render={

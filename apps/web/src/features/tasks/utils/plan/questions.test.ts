@@ -8,6 +8,7 @@ import {
   nextNumber,
   questionsMeta,
 } from './questions';
+import {agentSession, boardItem} from '../../testing/records';
 
 const at = new Date('2026-11-30T14:04:00');
 
@@ -34,42 +35,26 @@ const SCOPES = [
   {label: '…plus calendar.readonly', description: null},
 ];
 
-function session(id: string, agent = 'claude-code') {
+/** One of the project's chats. */
+function session(id: string, agent = 'claude-code'): Chat {
   return {
-    id,
-    projectId: 'project-1',
-    workItemId: null,
-    columnId: null,
-    agent,
-    agentSessionId: null,
-    status: 'idle' as const,
-    queued: [],
+    ...agentSession(id, 'idle', {
+      agent,
+      taskId: null,
+      workItemId: null,
+      agentId: null,
+    }),
     title: null,
-    createdAt: at,
-    updatedAt: at,
   };
 }
 
 function item(number: number, sessions: Chat[] = []): BoardWorkItem {
-  return {
-    id: `item-${number}`,
-    taskId: 'task-1',
-    number,
-    title: `W${number}`,
-    description: '',
-    columnId: null,
-    milestoneId: null,
-    goalIds: [],
-    tagIds: [],
-    approvedAt: null,
-    outcome: null,
-    pendingTransitionId: null,
-    createdAt: at,
-    updatedAt: at,
-    sessions: sessions.map(s => ({...s, workItemId: `item-${number}`})),
-    failure: null,
-    tests: {passed: 0, total: 0},
-  };
+  return boardItem(number, {
+    sessions: sessions.map(({title: _title, ...s}) => ({
+      ...s,
+      workItemId: `item-${number}`,
+    })),
+  });
 }
 
 describe('agentName', () => {
@@ -182,7 +167,7 @@ describe('askerOf', () => {
     });
   });
 
-  it('is the project chat when its agent asked', () => {
+  it('is the chat when its agent asked', () => {
     expect(
       askerOf(
         question({number: 3, sessionId: 'chat-1'}),
@@ -190,8 +175,8 @@ describe('askerOf', () => {
         [session('chat-1')],
       ),
     ).toEqual({
-      askedBy: 'project chat',
-      answersTo: 'Claude Code in the project chat',
+      askedBy: 'chat',
+      answersTo: 'Claude Code in the chat',
     });
   });
 

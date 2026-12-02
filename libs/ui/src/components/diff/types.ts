@@ -1,0 +1,82 @@
+// What the diff components show: a file's changes as git gives them, read
+// into hunks and numbered lines, and the review notes under its lines.
+
+/** How a file changed: A, M, D or R on its header. */
+export type DiffFileStatus = 'added' | 'modified' | 'deleted' | 'renamed';
+
+export interface DiffLineData {
+  kind: 'add' | 'remove' | 'context';
+  /** The line itself, without its sign. */
+  text: string;
+  /** Its number in the file before; `null` for an added line. */
+  oldNumber: number | null;
+  /** Its number in the file after; `null` for a removed line. */
+  newNumber: number | null;
+  /** The file ends with it, with no newline after it. */
+  noNewline?: boolean;
+}
+
+export interface DiffHunkData {
+  /** Its `@@ … @@` line. */
+  header: string;
+  lines: readonly DiffLineData[];
+}
+
+export interface DiffFileData {
+  path: string;
+  /** Where it was before a rename. */
+  oldPath?: string | null;
+  status: DiffFileStatus;
+  added: number;
+  removed: number;
+  /**
+   * A binary file's sizes in bytes, before and after: `null` where it
+   * wasn't there, or isn't known. `null` for text.
+   */
+  binary?: {oldSize: number | null; newSize: number | null} | null;
+  /** Its mode before and after, like `100644` and `100755`, if only that changed. */
+  mode?: {from: string; to: string} | null;
+  hunks: readonly DiffHunkData[];
+}
+
+/** Where a review note sits: under the line with this number, before (a removed line) or after. */
+export interface NoteAnchor {
+  side: 'old' | 'new';
+  line: number;
+}
+
+export interface DiffNoteData extends NoteAnchor {
+  id: string;
+  text: string;
+}
+
+/** Why a file shows folded: how many lines it changes, and whether a tool made it. */
+export interface DiffFolded {
+  lines: number;
+  generated: boolean;
+}
+
+/** The place a line takes a note at: a removed line's number before, any other's after. */
+export function anchorOf(line: DiffLineData): NoteAnchor | null {
+  const number = line.kind === 'remove' ? line.oldNumber : line.newNumber;
+  if (number === null) return null;
+  return {side: line.kind === 'remove' ? 'old' : 'new', line: number};
+}
+
+/** A size in bytes as people read it: `812 B`, `18.2 KB`, `3.4 MB`. */
+export function sizeOf(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${units[unit]}`;
+}
+
+/** A count with its thousands marked, as the design writes them: `1,315`. */
+export function countOf(value: number): string {
+  return value.toLocaleString('en-US');
+}

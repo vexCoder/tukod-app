@@ -89,8 +89,8 @@ export type ActivityItem =
 
 export type FeedItem =
   | {kind: 'you'; id: string; text: string; where: string | null; at: Date}
-  /** What the board told the agent, from a column, like its instructions. */
-  | {kind: 'board'; id: string; text: string; column: string; at: Date}
+  /** What the workflow told the agent, with who it shows as from. */
+  | {kind: 'board'; id: string; text: string; from: string; at: Date}
   | {
       kind: 'agent';
       id: string;
@@ -316,16 +316,8 @@ function noteOf(event: SessionEvent): ActivityItem | null {
         ...base,
         kind: 'note',
         tone: 'failed',
-        text: `${text(data, 'transition')}: ${text(data, 'message')}`,
+        text: `Move to ${text(data, 'to')} refused: ${text(data, 'message')}`,
         ...shows(moveOf(data)),
-      };
-    case 'move_failed':
-    case 'action_failed':
-      return {
-        ...base,
-        kind: 'note',
-        tone: 'failed',
-        text: `${text(data, 'transition')}: ${text(data, 'message')}`,
       };
     case 'question_asked':
       return {
@@ -406,14 +398,14 @@ export function feedOf(
         end();
         turnStart = event.createdAt;
         turnTools = 0;
-        // The board's prompts say which column they come from.
-        const column = text((data['source'] ?? {}) as Data, 'column');
-        if (column !== '') {
+        // The workflow's prompts say who they show as from.
+        const from = text((data['source'] ?? {}) as Data, 'from');
+        if (from !== '') {
           items.push({
             kind: 'board',
             id: event.id,
             text: text(data, 'text'),
-            column,
+            from,
             at: event.createdAt,
           });
           break;

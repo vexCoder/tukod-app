@@ -6,6 +6,9 @@ import {rgb, styleOf} from '../../test-utils';
 import {Select} from './Select';
 
 const MUTED = '#8a8b91';
+const FAINT = '#5a5b61';
+const EDGE = '#1e1f23';
+const FAILED = '#e5534b';
 
 describe('Select', () => {
   it('shows what is picked, named by its label, and picks another from its list', async () => {
@@ -37,6 +40,45 @@ describe('Select', () => {
 
     expect(onChange).toHaveBeenCalledWith('w2');
     await expect.element(workflow).toHaveTextContent('Bug fix');
+  });
+});
+
+describe('Select, invalid', () => {
+  it('says to pick one in faint words over a red underline', async () => {
+    await render(
+      <Select
+        label="Agent"
+        options={[{value: 'a1', label: 'Reviewer'}]}
+        value={null}
+        onValueChange={() => {}}
+        placeholder="Pick an agent"
+        invalid
+      />,
+    );
+    const agent = page.getByRole('combobox', {name: 'Agent'});
+
+    await expect.element(agent).toHaveTextContent('Pick an agent');
+    expect(styleOf(agent.element()).borderBottomColor).toBe(rgb(FAILED));
+    expect(styleOf(agent.getByText('Pick an agent').element()).color).toBe(
+      rgb(FAINT),
+    );
+  });
+
+  it('keeps the plain underline when it isn’t', async () => {
+    await render(
+      <Select
+        label="Agent"
+        options={[{value: 'a1', label: 'Reviewer'}]}
+        value={null}
+        onValueChange={() => {}}
+        placeholder="Pick an agent"
+      />,
+    );
+
+    expect(
+      styleOf(page.getByRole('combobox', {name: 'Agent'}).element())
+        .borderBottomColor,
+    ).toBe(rgb(EDGE));
   });
 });
 

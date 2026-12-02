@@ -35,7 +35,9 @@ describe('LineOf', () => {
   });
 
   it.each([
-    ['check', 'failed', 'lucide-circle-x'],
+    ['refused', 'failed', 'lucide-ban'],
+    ['loop', 'needs-you', 'lucide-triangle-alert'],
+    ['turn', 'failed', 'lucide-circle-x'],
     ['permission', 'needs-you', 'lucide-triangle-alert'],
     ['question', 'needs-you', 'lucide-circle-question-mark'],
     ['message', 'quiet', 'lucide-message-square'],
@@ -52,7 +54,7 @@ describe('LineOf', () => {
     await render(
       <LineOf
         line={line({
-          about: 'check',
+          about: 'turn',
           tone: 'failed',
           of: 'W2',
           code: 'pnpm test',

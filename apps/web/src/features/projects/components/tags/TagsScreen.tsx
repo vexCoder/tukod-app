@@ -1,4 +1,6 @@
 import {
+  AddRow,
+  Button,
   ConfirmDialog,
   EmptyState,
   ListLayout,
@@ -11,7 +13,6 @@ import {
   SlideIn,
   SlideList,
   TextField,
-  WindowCell,
 } from '@tukod/ui';
 import {
   ListChecks,
@@ -42,7 +43,10 @@ import {
 } from '../../utils/tags/usage';
 import {CrossFade} from '../CrossFade';
 
-/** The project's tags, each with what it is on; renamed in place. */
+/**
+ * The project's tags, each with what it is on; renamed in place, and added
+ * from the row at the end of the list.
+ */
 export function TagsScreen({projectId}: {projectId: string}) {
   const {data: tags} = useTags(projectId);
   const {data: facts} = useFacts(projectId);
@@ -62,6 +66,11 @@ export function TagsScreen({projectId}: {projectId: string}) {
     workItems: use.workItems,
   });
 
+  function startAdding(): void {
+    setRenaming(null);
+    setAdding(true);
+  }
+
   async function removeTag(tag: Tag): Promise<void> {
     setError(null);
     try {
@@ -73,22 +82,10 @@ export function TagsScreen({projectId}: {projectId: string}) {
 
   return (
     <>
-      <ScreenBar
-        cells={
-          <WindowCell
-            icon={Plus}
-            label="Add tag"
-            tone="accent"
-            onClick={() => {
-              setRenaming(null);
-              setAdding(true);
-            }}
-          />
-        }
-      >
+      <ScreenBar>
         <PageTitle title="Tags" count={tags.length}>
           <span className="text-small text-faint">
-            · you and the project chat keep these
+            · you and the chat keep these
           </span>
         </PageTitle>
       </ScreenBar>
@@ -97,19 +94,20 @@ export function TagsScreen({projectId}: {projectId: string}) {
         empty={
           tags.length === 0 &&
           !adding && (
-            <EmptyState icon={TagIcon} title="No tags yet">
+            <EmptyState
+              icon={TagIcon}
+              title="No tags yet"
+              action={
+                <Button kind="primary" icon={Plus} onClick={startAdding}>
+                  Add tag
+                </Button>
+              }
+            >
               Tags name the parts of the project facts and work items are about.
             </EmptyState>
           )
         }
       >
-        {adding && (
-          <TagEditor
-            projectId={projectId}
-            hint="Facts and work items can be tagged with it"
-            onDone={() => setAdding(false)}
-          />
-        )}
         <SlideList>
           {byName(tags).map(tag => {
             const use = usageOf(tag.id, facts, workItems);
@@ -144,6 +142,16 @@ export function TagsScreen({projectId}: {projectId: string}) {
             );
           })}
         </SlideList>
+        {/* A new tag is added where the list ends. */}
+        {adding ? (
+          <TagEditor
+            projectId={projectId}
+            hint="Facts and work items can be tagged with it"
+            onDone={() => setAdding(false)}
+          />
+        ) : (
+          tags.length > 0 && <AddRow label="Add tag" onAdd={startAdding} />
+        )}
       </ListLayout>
       <ConfirmDialog
         open={asking}

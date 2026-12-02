@@ -38,7 +38,11 @@ function Conversation({status}: {status: ChatStatus}) {
   return (
     <div className="flex h-[900px] w-dock flex-col border-l border-line bg-app">
       <ChatHeader
-        chats={[{id: 'c3', title: 'Chat 3', status}]}
+        chats={[
+          {id: 'c3', title: 'Chat 3', status, when: 'now'},
+          {id: 'c4', title: 'New chat', untitled: true, when: '2m'},
+          {id: 'c2', title: 'Plan the deploy', status: 'idle', when: '3h'},
+        ]}
         chatId="c3"
         onChatChange={() => {}}
         onNewChat={() => {}}

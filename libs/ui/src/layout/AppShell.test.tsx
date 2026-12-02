@@ -80,6 +80,73 @@ describe('AppShell', () => {
     await expect.element(chat).not.toBeInTheDocument();
   });
 
+  it('keeps the chat inside its 1px divider, which nothing it holds covers', async () => {
+    await page.viewport(1400, 800);
+    await render(<Resizing />);
+    const chat = page.getByRole('complementary', {name: 'Chat'});
+    const content = page.getByTestId('chat-content');
+    await expect.poll(() => box(chat.element()).width).toBe(360);
+
+    const dock = box(chat.element());
+    const inside = box(content.element());
+    // The divider is the dock's first pixel; the chat starts after it.
+    expect(styleOf(chat.element()).borderLeftWidth).toBe('1px');
+    expect(inside.left).toBe(dock.left + 1);
+    expect(inside.width).toBe(359);
+    const onDivider = document.elementFromPoint(
+      dock.left + 0.5,
+      dock.top + 200,
+    );
+    expect(content.element().contains(onDivider)).toBe(false);
+  });
+
+  it('crops the chat from its left while it slides in, never squeezing it or spilling over the page', async () => {
+    function Docking() {
+      const [open, setOpen] = useState(false);
+      return (
+        <AppShell
+          rail={<Rail>{null}</Rail>}
+          bar={
+            <WindowBar
+              cells={
+                <button type="button" onClick={() => setOpen(o => !o)}>
+                  Chat
+                </button>
+              }
+            />
+          }
+          chat={open ? <ChatContent /> : undefined}
+        >
+          <p>The page</p>
+        </AppShell>
+      );
+    }
+    await page.viewport(1400, 800);
+    await render(<Docking />);
+    const chat = page.getByRole('complementary', {name: 'Chat'});
+
+    await page.getByRole('button', {name: 'Chat'}).click();
+    await expect.element(chat).toBeInTheDocument();
+    // Partway in: wide enough to look at, not yet all the way.
+    await expect
+      .poll(() => box(chat.element()).width, {interval: 5})
+      .toBeGreaterThan(40);
+    const dock = box(chat.element());
+    expect(dock.width).toBeLessThan(360);
+    const content = page.getByTestId('chat-content').element();
+
+    // It keeps its full width, its left cut off by the dock's edge.
+    expect(box(content).width).toBe(359);
+    expect(box(content).right).toBe(dock.right);
+    const y = dock.top + 200;
+    expect(content.contains(document.elementFromPoint(dock.left - 4, y))).toBe(
+      false,
+    );
+    expect(content.contains(document.elementFromPoint(dock.left + 3, y))).toBe(
+      true,
+    );
+  });
+
   it('has no chat beside the page while it is closed', async () => {
     await render(
       <AppShell rail={<Rail>{null}</Rail>} bar={<WindowBar cells={null} />}>
@@ -132,12 +199,21 @@ function Resizing() {
     <AppShell
       rail={<nav aria-label="Projects" />}
       bar={<WindowBar cells={null} />}
-      chat={<p>The chat</p>}
+      chat={<ChatContent />}
       chatWidth={width}
       onChatWidthChange={setWidth}
     >
       <p>The page</p>
     </AppShell>
+  );
+}
+
+/** A chat that fills the dock, painted so it shows wherever it reaches. */
+function ChatContent() {
+  return (
+    <div data-testid="chat-content" className="h-full bg-raised">
+      The chat
+    </div>
   );
 }
 

@@ -3,6 +3,7 @@ import {useState} from 'react';
 import {type Fact, messageOf, type Tag} from '@/lib/api';
 import {useSaveFact} from '../../api/facts';
 import {
+  newFactKey,
   refusedField,
   sectionNamed,
   sectionOf,
@@ -13,6 +14,11 @@ export interface FactEditorProps {
   projectId: string;
   /** The fact edited; none to add one. */
   fact?: Fact;
+  /**
+   * The section a new fact is added to, like `rule`: left blank, its key
+   * is made from its label, like `rule.never-call-xero`.
+   */
+  section?: string;
   /** The project's facts, whose keys a new key can't take. */
   facts: readonly Fact[];
   tags: readonly Tag[];
@@ -33,6 +39,7 @@ type Refusal = {field: 'key' | 'label' | null; message: string};
 export function FactEditor({
   projectId,
   fact,
+  section: addingTo,
   facts,
   tags,
   indent,
@@ -45,12 +52,22 @@ export function FactEditor({
   const [value, setValue] = useState(fact?.value ?? '');
   const [tagIds, setTagIds] = useState(fact?.tagIds ?? []);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
-  const section = sectionNamed(sectionOf(key.trim()));
+  // The key a new fact in a section gets while its own is left blank.
+  const made =
+    fact === undefined && addingTo !== undefined
+      ? newFactKey(
+          addingTo,
+          label,
+          facts.map(f => f.key),
+        )
+      : undefined;
+  const keyOf = () => key.trim() || made || '';
+  const section = sectionNamed(sectionOf(keyOf()));
   const errorOn = (field: Refusal['field']) =>
     refusal?.field === field ? refusal.message : null;
 
   async function confirm(): Promise<void> {
-    const newKey = key.trim();
+    const newKey = keyOf();
     if (newKey !== fact?.key && facts.some(f => f.key === newKey)) {
       setRefusal({
         field: 'key',
@@ -90,7 +107,7 @@ export function FactEditor({
           label="Key"
           value={key}
           onValueChange={setKey}
-          placeholder="section.name"
+          placeholder={made ?? 'section.name'}
           error={errorOn('key')}
           mono
           className="w-180"

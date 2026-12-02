@@ -1,6 +1,7 @@
 import {EventLine} from '@tukod/ui';
 import {
   ArrowRightLeft,
+  Ban,
   Brain,
   CircleHelp,
   CircleX,
@@ -33,7 +34,8 @@ const TOOL_ICONS: Record<ToolKind, LucideIcon> = {
 };
 
 const ICONS: Record<Exclude<OneLine['about'], 'tool'>, LucideIcon> = {
-  check: CircleX,
+  refused: Ban,
+  loop: TriangleAlert,
   move: CircleX,
   turn: CircleX,
   permission: TriangleAlert,

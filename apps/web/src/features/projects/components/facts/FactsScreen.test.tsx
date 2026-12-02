@@ -45,43 +45,124 @@ async function twoFacts(backend: FakeBackend, projectId: string) {
 }
 
 const bar = () => page.getByRole('banner', {name: 'Window bar'});
-const addFact = () => bar().getByRole('button', {name: 'Add fact'});
+const addRule = () => page.getByRole('button', {name: 'Add rule'});
+/** The list's group bands and add rows, top to bottom. */
+const outline = () =>
+  [
+    ...document.querySelectorAll<HTMLElement>(
+      '[aria-expanded], button:not([aria-expanded])',
+    ),
+  ]
+    .map(el => el.getAttribute('aria-label') ?? el.textContent)
+    .filter(text => /^(Add|[A-Z][a-z]+, \d)/.test(text ?? ''));
 const editors = () => page.getByRole('textbox', {name: 'Label'}).elements();
 const empty = () => page.getByRole('heading', {name: 'No facts yet'});
 
 describe('FactsScreen', () => {
-  it('counts the facts in the window bar, with who keeps them', async () => {
+  it('counts the facts in the window bar, with who keeps them, and adds nothing there', async () => {
     await openFacts(twoFacts);
 
     await expect
       .element(bar())
-      .toHaveTextContent('Facts2· you and the project chat keep these');
+      .toHaveTextContent('Facts2· you and the chat keep these');
+    expect(bar().getByRole('button').elements()).toEqual([]);
   });
 
-  it('shows the add editor in place of saying there are none, and says so again when it is given up', async () => {
-    await openFacts();
+  it('ends the stack, the rules and the commands with a row to add one, even while one is empty', async () => {
+    await openFacts(twoFacts);
+
+    expect(outline()).toEqual([
+      'Stack, 1',
+      'Add to the stack',
+      'Rules, 1',
+      'Add rule',
+      'Commands, 0',
+      'Add command',
+    ]);
+  });
+
+  it('adds a rule where its add row was, its key made from its label', async () => {
+    const {backend, projectId} = await openFacts(twoFacts);
+
+    await addRule().click();
+    await expect
+      .element(page.getByRole('textbox', {name: 'Label'}))
+      .toHaveFocus();
+    await expect.element(addRule()).not.toBeInTheDocument();
+    await page
+      .getByRole('textbox', {name: 'Label'})
+      .fill('Ask before migrating');
+    await page.getByRole('textbox', {name: 'Value'}).fill('Always');
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .element(page.getByRole('button', {name: 'Ask before migrating'}))
+      .toBeVisible();
+    await expect.element(addRule()).toBeVisible();
+    expect(
+      backend.calls.filter(call => call.path === 'projects.facts.setFact'),
+    ).toEqual([
+      {
+        path: 'projects.facts.setFact',
+        input: {
+          projectId,
+          key: 'rule.ask-before-migrating',
+          label: 'Ask before migrating',
+          value: 'Always',
+          tagIds: [],
+        },
+      },
+    ]);
+  });
+
+  it('says there are none, and what to ask the chat, keeping a button to add the first by hand, under the key typed', async () => {
+    const {backend, projectId} = await openFacts();
 
     await expect.element(empty()).toBeVisible();
-    await addFact().click();
+    await expect
+      .element(
+        page.getByText('“Look over the repo and write down what you find.”'),
+      )
+      .toBeVisible();
+    await page.getByRole('button', {name: 'Add fact'}).click();
     await expect.element(empty()).not.toBeInTheDocument();
     await expect
       .element(page.getByRole('textbox', {name: 'Label'}))
       .toHaveFocus();
-    await page.getByRole('button', {name: 'Cancel'}).click();
+    await page.getByRole('textbox', {name: 'Label'}).fill('libs/infra-db/');
+    await page.getByRole('textbox', {name: 'Key'}).fill('folder.infra-db');
+    await page.getByRole('textbox', {name: 'Value'}).fill('the database');
+    await userEvent.keyboard('{Enter}');
 
-    await expect.element(empty()).toBeVisible();
-    expect(editors()).toEqual([]);
+    await expect
+      .element(page.getByRole('button', {name: 'libs/infra-db/'}))
+      .toBeVisible();
+    expect(
+      backend.calls.filter(call => call.path === 'projects.facts.setFact'),
+    ).toEqual([
+      {
+        path: 'projects.facts.setFact',
+        input: {
+          projectId,
+          key: 'folder.infra-db',
+          label: 'libs/infra-db/',
+          value: 'the database',
+          tagIds: [],
+        },
+      },
+    ]);
   });
 
   it('holds one editor open at a time: opening a fact closes the add, and adding closes the fact', async () => {
     await openFacts(twoFacts);
     const label = page.getByRole('textbox', {name: 'Label'});
 
-    await addFact().click();
+    await addRule().click();
     await expect.element(label).toHaveValue('');
     await page.getByRole('button', {name: 'Database'}).click();
     await expect.element(label).toHaveValue('Database');
     expect(editors()).toHaveLength(1);
+    await expect.element(addRule()).toBeVisible();
 
     await page.getByRole('button', {name: 'Never call Xero'}).click();
     await expect.element(label).toHaveValue('Never call Xero');
@@ -90,7 +171,7 @@ describe('FactsScreen', () => {
       .element(page.getByRole('button', {name: 'Database'}))
       .toBeVisible();
 
-    await addFact().click();
+    await page.getByRole('button', {name: 'Add command'}).click();
     await expect.element(label).toHaveValue('');
     expect(editors()).toHaveLength(1);
     await expect

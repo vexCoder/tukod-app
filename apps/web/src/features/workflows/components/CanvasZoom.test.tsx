@@ -9,7 +9,7 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-/** A card the size the design draws a column's, at `x`. */
+/** A node 150 wide, at `x`. */
 const card = (id: string, x: number): Node => ({
   id,
   position: {x, y: 0},
@@ -56,8 +56,8 @@ describe('CanvasZoom', () => {
   });
 
   it('fits a workflow too wide for the canvas, its first column 40px in', async () => {
-    // 1360px of cards in the 680px between the bars' margins: half size.
-    await renderBar([card('todo', 0), card('done', 1210)], 1.5);
+    // 1440px of nodes in the 720px between the 40px margins: half size.
+    await renderBar([card('todo', 0), card('done', 1290)], 1.5);
 
     await bar().getByRole('button', {name: 'Fit'}).click();
 

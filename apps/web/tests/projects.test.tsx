@@ -208,6 +208,106 @@ describe('opening the app', () => {
   });
 });
 
+describe('removing a project', () => {
+  const rail = () => page.getByRole('navigation', {name: 'Projects'});
+  const confirm = () =>
+    page
+      .getByRole('alertdialog', {name: /^Remove /})
+      .getByRole('button', {name: 'Remove project'});
+
+  it('removes the project you are in from its badge’s menu, and opens the next at the page last open there', async () => {
+    const {backend, history} = await renderApp('/', b => {
+      withProject(b, 'linkhq');
+      withProject(b, 'pixel');
+    });
+    const [linkhq, pixel] = backend.projects;
+    // Facts was the page last open in pixel.
+    await rail().getByRole('link', {name: 'pixel'}).click();
+    await page
+      .getByRole('navigation', {name: 'pixel pages'})
+      .getByRole('link', {name: 'Facts'})
+      .click();
+    await expect
+      .poll(() => history.location.pathname)
+      .toBe(`/projects/${pixel!.id}/facts`);
+    await rail().getByRole('link', {name: 'linkhq'}).click();
+    await expect
+      .poll(() => history.location.pathname)
+      .toBe(`/projects/${linkhq!.id}/tasks`);
+
+    await rail().getByRole('link', {name: 'linkhq'}).click({button: 'right'});
+    await page.getByRole('menuitem', {name: 'Remove project…'}).click();
+    await confirm().click();
+
+    await expect
+      .poll(() => history.location.pathname)
+      .toBe(`/projects/${pixel!.id}/facts`);
+    await expect
+      .element(page.getByRole('heading', {level: 1, name: 'Facts'}))
+      .toBeVisible();
+    await expect
+      .element(rail().getByRole('link', {name: 'linkhq'}))
+      .not.toBeInTheDocument();
+    expect(backend.projects.map(p => p.name)).toEqual(['pixel']);
+  });
+
+  it('opens the first launch once the last project is removed, from the Overview’s menu', async () => {
+    const {backend, history} = await renderApp('/', b => {
+      const {projectId} = withProject(b, 'linkhq');
+      // An Overview with facts has the project's head.
+      void b.api.projects.facts.setFact({
+        projectId,
+        key: 'command.build',
+        label: 'Build',
+        value: 'pnpm build',
+      });
+    });
+    const [linkhq] = backend.projects;
+    await page
+      .getByRole('navigation', {name: 'linkhq pages'})
+      .getByRole('link', {name: 'Overview'})
+      .click();
+
+    await page.getByRole('button', {name: 'Project actions'}).click();
+    await page.getByRole('menuitem', {name: 'Remove project…'}).click();
+    await confirm().click();
+
+    await expect
+      .element(page.getByRole('heading', {name: 'Add your first project'}))
+      .toBeVisible();
+    expect(history.location.pathname).toBe('/');
+    expect(backend.projects).toEqual([]);
+    expect(
+      backend.calls.filter(c => c.path === 'projects.removeProject'),
+    ).toEqual([{path: 'projects.removeProject', input: {id: linkhq!.id}}]);
+  });
+
+  it('edits a project not open from its badge’s menu, on its Overview', async () => {
+    const {backend, history} = await renderApp('/', b => {
+      withProject(b, 'linkhq');
+      const {projectId} = withProject(b, 'pixel');
+      // An Overview with facts has the project's head.
+      void b.api.projects.facts.setFact({
+        projectId,
+        key: 'command.build',
+        label: 'Build',
+        value: 'pnpm build',
+      });
+    });
+    const [, pixel] = backend.projects;
+
+    await rail().getByRole('link', {name: 'pixel'}).click({button: 'right'});
+    await page.getByRole('menuitem', {name: 'Edit project'}).click();
+
+    await expect
+      .poll(() => history.location.pathname)
+      .toBe(`/projects/${pixel!.id}/overview`);
+    const editor = page.getByRole('form', {name: 'Edit the project'});
+    await expect.element(editor.getByLabelText('Name')).toHaveValue('pixel');
+    await expect.element(editor.getByLabelText('Name')).toHaveFocus();
+  });
+});
+
 describe('the rail', () => {
   it('marks a project whose chat is working, and one whose chat waits on you', async () => {
     await renderApp('/', b => {

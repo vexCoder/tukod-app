@@ -17,7 +17,6 @@ export function aboutFact(key: string, view: string): string {
 }
 
 const PAGES: Record<string, string> = {
-  "the list of the project's chats": 'Chats',
   "the list of the project's tasks": 'Tasks',
   "the project's overview": 'Overview',
   "the project's facts": 'Facts',
@@ -34,10 +33,11 @@ export function placeOf(view: string): Place {
   if (fact) return {place: placeOf(fact[2]!).place, on: fact[1]!, code: true};
   const page = PAGES[view];
   if (page) return {place: page};
-  const task = /^(.+)'s (board|plan)$/.exec(view);
+  const task = /^(.+)'s (board|plan|changes)$/.exec(view);
   if (task) {
     const [, on, which] = task;
-    return {place: which === 'board' ? 'Board' : 'Plan', on};
+    const places = {board: 'Board', plan: 'Plan', changes: 'Changes'};
+    return {place: places[which as keyof typeof places], on};
   }
   const item = /^(W\d+) of (.+)$/.exec(view);
   if (item) return {place: item[1]!, on: item[2]};

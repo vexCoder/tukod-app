@@ -31,12 +31,18 @@ function Kept({
   canMove,
   locked,
   onOpen,
+  onPickUp,
+  onPutDown,
+  refused,
 }: {
   onMove: (move: BoardMove, value: BoardColumns) => void;
   keep?: boolean;
   locked?: boolean;
   canMove?: (card: string, column: string) => boolean;
   onOpen?: (card: string) => void;
+  onPickUp?: (card: string, from: string) => void;
+  onPutDown?: (card: string) => void;
+  refused?: Record<string, string>;
 }) {
   const [value, setValue] = useState<BoardColumns>({
     todo: ['w1', 'w2'],
@@ -53,6 +59,9 @@ function Kept({
       }}
       canMove={canMove}
       locked={locked}
+      onPickUp={onPickUp}
+      onPutDown={onPutDown}
+      refused={refused}
       cardLabel={card => TITLES[card]}
       renderCard={card => (
         <KanbanCard
@@ -203,6 +212,81 @@ describe('Board', () => {
       key: 'w2',
       from: 'todo',
       to: 'done',
+    });
+  });
+
+  it('says when a card is picked up, from where, and when it is put down', async () => {
+    const onPickUp = vi.fn<(card: string, from: string) => void>();
+    const onPutDown = vi.fn<(card: string) => void>();
+    await render(
+      <Kept onMove={() => {}} onPickUp={onPickUp} onPutDown={onPutDown} />,
+    );
+
+    (
+      page.getByRole('button', {name: 'Users table'}).element() as HTMLElement
+    ).focus();
+    await userEvent.keyboard(' ');
+    await expect.poll(() => onPickUp.mock.calls).toEqual([['w1', 'todo']]);
+    expect(onPutDown).not.toHaveBeenCalled();
+    await userEvent.keyboard('{Escape}');
+
+    await expect.poll(() => onPutDown.mock.calls).toEqual([['w1']]);
+    expect(onPickUp).toHaveBeenCalledOnce();
+  });
+
+  it('dims a column that won’t take the card up, saying why under its cards, and only while it is up', async () => {
+    const refused = {
+      todo: 'Won’t take W1: it is where W1 is',
+      done: 'Won’t take W1: 3 at a time',
+    };
+    await render(<Kept onMove={() => {}} refused={refused} />);
+    const done = page.getByRole('region', {name: 'Done'});
+    const todo = page.getByRole('region', {name: 'Todo'});
+    const opacity = (list: string) =>
+      styleOf(page.getByRole('list', {name: list}).element()).opacity;
+
+    expect(done.element().textContent).not.toContain('3 at a time');
+    (
+      page.getByRole('button', {name: 'Users table'}).element() as HTMLElement
+    ).focus();
+    await userEvent.keyboard(' ');
+
+    await expect
+      .element(done.getByText('Won’t take W1: 3 at a time'))
+      .toBeVisible();
+    await expect.poll(() => opacity('Done cards')).toBe('0.4');
+    const chip = done.getByText('Won’t take W1: 3 at a time').element();
+    expect(styleOf(chip).opacity).toBe('1');
+    expect(sameColor(styleOf(chip).borderTopColor, '#e5534b66')).toBe(true);
+    // The column it is from, and one with nothing against it, stay as they are.
+    expect(todo.element().textContent).not.toContain('it is where W1 is');
+    expect(opacity('Todo cards')).toBe('1');
+    expect(opacity('In progress cards')).toBe('1');
+    await userEvent.keyboard('{Escape}');
+
+    await expect
+      .element(done.getByText('Won’t take W1: 3 at a time'))
+      .not.toBeInTheDocument();
+    await expect.poll(() => opacity('Done cards')).toBe('1');
+  });
+
+  it('still hands over a drop on a column that won’t take it, for the real answer', async () => {
+    const onMove = vi.fn<(move: BoardMove, value: BoardColumns) => void>();
+    await render(
+      <Kept onMove={onMove} refused={{doing: 'Won’t take W1: 3 at a time'}} />,
+    );
+
+    (
+      page.getByRole('button', {name: 'Users table'}).element() as HTMLElement
+    ).focus();
+    await userEvent.keyboard(' ');
+    await userEvent.keyboard('{ArrowRight}');
+    await userEvent.keyboard(' ');
+
+    expect(onMove.mock.calls[0]?.[0]).toMatchObject({
+      key: 'w1',
+      from: 'todo',
+      to: 'doing',
     });
   });
 

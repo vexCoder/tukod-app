@@ -64,6 +64,45 @@ export class DrizzleColumnRepository implements ColumnRepository {
     return updated.length > 0;
   }
 
+  moveColumn(id: string, to: number): Promise<boolean> {
+    const {columns} = this.ctx.tables;
+    return this.ctx.transaction(async db => {
+      const [moving] = await db
+        .select()
+        .from(columns)
+        .where(eq(columns.id, id))
+        .limit(1);
+      if (!moving) return false;
+      const order = (
+        await db
+          .select()
+          .from(columns)
+          .where(eq(columns.workflowId, moving.workflowId))
+          .orderBy(asc(columns.position))
+      ).filter(c => c.id !== id);
+      const at = Math.min(Math.max(to, 1), order.length + 1) - 1;
+      order.splice(at, 0, moving);
+      // Out of the way first, so no two share a place on the way.
+      for (const [index, column] of order.entries()) {
+        await db
+          .update(columns)
+          .set({position: -(index + 1)})
+          .where(eq(columns.id, column.id));
+      }
+      const now = new Date();
+      for (const [index, column] of order.entries()) {
+        await db
+          .update(columns)
+          .set({
+            position: index + 1,
+            ...(column.id === id && {updatedAt: now}),
+          })
+          .where(eq(columns.id, column.id));
+      }
+      return true;
+    });
+  }
+
   async deleteColumn(id: string): Promise<boolean> {
     const {columns} = this.ctx.tables;
     // Its transitions go with it by their foreign keys; work items in it

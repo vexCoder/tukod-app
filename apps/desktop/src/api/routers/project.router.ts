@@ -43,6 +43,13 @@ export const projectRouter = router({
     .mutation(({ctx, input: {id, ...edit}}) =>
       ctx.projectService.updateProject(id, edit),
     ),
+  /**
+   * Forgets the project: each of its tasks is removed with its folders, and
+   * its chats go. Its own folder, repo and branches are left as they are.
+   */
+  removeProject: procedure
+    .input(z.object({id: z.string()}))
+    .mutation(({ctx, input}) => ctx.projectService.removeProject(input.id)),
 
   facts: router({
     listFacts: procedure

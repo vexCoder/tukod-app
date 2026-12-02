@@ -3,7 +3,7 @@ import {create} from 'zustand';
 import {createJSONStorage, persist} from 'zustand/middleware';
 
 interface ChatDockState {
-  /** Whether the project's chat is docked on the right. */
+  /** Whether the chat is docked on the right. */
   open: boolean;
   /** The chat each project's dock shows, by project id, once one is picked. */
   chats: Record<string, string>;

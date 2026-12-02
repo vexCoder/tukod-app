@@ -38,8 +38,33 @@ const oneItem =
   (column?: keyof Seeded['column'], outcome: string | null = null) =>
   async (b: FakeBackend, seeded: Seeded) => {
     await addItem(b, seeded, 'Google OAuth client', {column});
-    if (outcome) b.changeWorkItem(seeded.taskId, 1, {outcome});
+    if (outcome) {
+      // Build finishes it, as its agent says it did.
+      const build = b.addWorkItemSession(seeded.taskId, 1);
+      b.agentDoes(build.id, {
+        type: 'event',
+        event: 'finished',
+        data: {outcome},
+      });
+      b.changeWorkItem(seeded.taskId, 1, {outcome});
+    }
   };
+
+/** W1 in In progress, its loop stopped after 5 rounds of Build's. */
+const heldItem = async (b: FakeBackend, seeded: Seeded) => {
+  await oneItem('doing')(b, seeded);
+  b.changeWorkItem(seeded.taskId, 1, {
+    sendCounts: {'node-review': 5},
+    heldSend: {
+      nodeId: 'node-review',
+      agentId: seeded.buildId,
+      text: 'Fix what the review found.',
+      at: '2026-12-02T09:30:00.000Z',
+    },
+  });
+};
+const stopped = () =>
+  issue().getByRole('region', {name: 'Stopped after 5 rounds'});
 
 describe('WorkItemScreen', () => {
   it('says the task is gone, with the way back to its board', async () => {
@@ -76,21 +101,99 @@ describe('WorkItemScreen', () => {
       .element(issue().getByRole('region', {name: 'Test cases'}))
       .toBeVisible();
     await expect
-      .element(issue().getByRole('region', {name: 'Comments'}))
+      .element(issue().getByRole('region', {name: 'Activity'}))
       .toBeVisible();
     await expect
       .element(issue().getByRole('region', {name: /^Outcome/}))
       .not.toBeInTheDocument();
   });
 
-  it('shows what its agent said it did', async () => {
-    await openScreen(1, oneItem('review', 'The client refreshes its tokens.'));
+  it('shows what its named agent said it did, from that agent', async () => {
+    await openScreen(1, oneItem('done', 'The client refreshes its tokens.'));
 
     await expect
-      .element(issue().getByRole('region', {name: 'Outcome, from Claude Code'}))
+      .element(issue().getByRole('region', {name: 'Outcome, from Build'}))
+      .toHaveTextContent('Outcome, from BuildThe client refreshes its tokens.');
+  });
+
+  it('shows a loop the workflow stopped, with what happened and where it is held', async () => {
+    await openScreen(1, heldItem);
+
+    await expect
+      .element(stopped())
       .toHaveTextContent(
-        'Outcome, from Claude CodeThe client refreshes its tokens.',
+        'Stopped after 5 rounds' +
+          'W1 was sent to Build 5 times without you stepping in. It’s held in In progress. Keep going?' +
+          'Keep goingStop here' +
+          'Keep going allows 5 more rounds. Stop here leaves W1 in In progress for you; drag it to Done when it’s good.',
       );
+  });
+
+  it('keeps a stopped loop going: what was held is sent, and it is no longer held', async () => {
+    const {backend, taskId} = await openScreen(1, heldItem);
+
+    await stopped().getByRole('button', {name: 'Keep going'}).click();
+
+    await expect.element(stopped()).not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.board.keepGoing')).toEqual([
+      {taskId, number: 1},
+    ]);
+    // What was held back goes to Build, from the workflow.
+    await expect
+      .element(
+        issue()
+          .getByRole('log', {name: 'Thread'})
+          .getByText('Fix what the review found.'),
+      )
+      .toBeVisible();
+  });
+
+  it('stops a stopped loop where it is, sending nothing', async () => {
+    const {backend, taskId} = await openScreen(1, heldItem);
+
+    await stopped().getByRole('button', {name: 'Stop here'}).click();
+
+    await expect.element(stopped()).not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.board.stopHere')).toEqual([
+      {taskId, number: 1},
+    ]);
+    expect(callsTo(backend, 'tasks.board.keepGoing')).toEqual([]);
+  });
+
+  it('shows no stopped loop while nothing is held', async () => {
+    await openScreen(1, oneItem('doing'));
+
+    await expect.element(issue()).toBeVisible();
+    expect(
+      issue()
+        .getByRole('region', {name: /^Stopped after/})
+        .elements(),
+    ).toEqual([]);
+  });
+
+  it('says an approved task’s folders are gone, and lets nothing start, move or be commented on', async () => {
+    await openScreen(1, async (b, seeded) => {
+      await oneItem()(b, seeded);
+      await b.api.tasks.approveTask({id: seeded.taskId});
+    });
+
+    await expect
+      .element(page.getByRole('region', {name: 'Approved'}))
+      .toHaveTextContent(
+        'Approved a moment ago.Its folders are gone; its branches stay.',
+      );
+    await expect.element(start()).toBeDisabled();
+    await expect
+      .element(issue().getByText('The task is approved: its folders are gone.'))
+      .toBeVisible();
+    await expect
+      .element(
+        page
+          .getByRole('complementary', {name: 'Properties'})
+          .getByRole('region', {name: 'Folder'}),
+      )
+      .toHaveTextContent('FolderGone: the task was approved');
+    expect(page.getByRole('textbox').elements()).toEqual([]);
   });
 
   it('starts it while it hasn’t started, then can’t again', async () => {
@@ -111,20 +214,20 @@ describe('WorkItemScreen', () => {
     await expect.element(start()).toBeDisabled();
   });
 
-  it('says why starting it was refused', async () => {
+  it('says why the workflow refused to start it', async () => {
     await openScreen(1, async (b, seeded) => {
       await oneItem()(b, seeded);
-      b.transitions.find(t => t.id === seeded.transition.start)!.before = [
-        {type: 'run_check', command: 'pnpm lint'},
-      ];
-      b.checkResults.set('pnpm lint', {exitCode: 1, output: ''});
+      b.refusals.set(
+        seeded.column.doing,
+        'In progress takes 3 items at a time',
+      );
     });
 
     await start().click();
 
     await expect
       .element(issue().getByRole('alert'))
-      .toHaveTextContent('`pnpm lint` failed, with exit code 1.');
+      .toHaveTextContent('In progress takes 3 items at a time');
     await expect.element(start()).toBeEnabled();
   });
 

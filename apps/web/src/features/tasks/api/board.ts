@@ -11,23 +11,30 @@ import {useSubscription} from '@trpc/tanstack-react-query';
 import {useRefreshTaskStatus} from './tasks';
 import type {BoardWorkItem, Task, WorkItem} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
-import {movedOrApproved, turnEnded} from '../utils/plan/work-items';
+import {movedOn} from '../utils/list/progress';
+import {turnEnded} from '../utils/plan/work-items';
 
 /**
  * A work item as the board lists it, before the board says more: no
- * sessions, nothing failed, and no test cases.
+ * sessions, nothing failed, no test cases, and what a stopped loop holds.
  */
 function onBoard(item: WorkItem): BoardWorkItem {
-  return {...item, sessions: [], failure: null, tests: {passed: 0, total: 0}};
+  return {
+    ...item,
+    sessions: [],
+    failure: null,
+    tests: {passed: 0, total: 0},
+    held: item.heldSend,
+  };
 }
 
-/** The task's board: its columns and transitions. `null` if it has none. */
+/** The task's board: its columns, named agents and graph. `null` if it has none. */
 export function useBoard(taskId: string) {
   const trpc = useTRPC();
   return useSuspenseQuery(trpc.tasks.board.getBoard.queryOptions({taskId}));
 }
 
-/** The task's work items, each with its sessions, failure and test counts. */
+/** The task's work items, each with its sessions, failure, test counts and held loop. */
 export function useBoardItems(taskId: string) {
   const trpc = useTRPC();
   return useSuspenseQuery(
@@ -39,9 +46,9 @@ export function useBoardItems(taskId: string) {
  * Keeps the task's work items current as the board tells of each change: one
  * added, edited, moved or removed, its test cases changed, or one of its
  * agents starting or stopping. What its agents marked shows in a work item's
- * own test cases; when one moves or its approval changes, where the task is
- * is asked again; when one of its agents ends a turn, so are the questions
- * it may have asked.
+ * own test cases, and what was logged for it in its activity; when one
+ * moves, where the task is is asked again; when one of its agents ends a
+ * turn, so are the questions it may have asked.
  */
 export function useWatchBoard(task: Pick<Task, 'id' | 'projectId'>) {
   const trpc = useTRPC();
@@ -58,8 +65,11 @@ export function useWatchBoard(task: Pick<Task, 'id' | 'projectId'>) {
           void queryClient.invalidateQueries({
             queryKey: trpc.tasks.testCases.pathKey(),
           });
+          void queryClient.invalidateQueries({
+            queryKey: trpc.tasks.workItems.listEvents.pathKey(),
+          });
           if (!before) return;
-          if (movedOrApproved(before, items)) void refresh(task);
+          if (movedOn(before, items)) void refresh(task);
           if (turnEnded(before, items)) {
             void queryClient.invalidateQueries({
               queryKey: trpc.tasks.questions.listQuestions.queryKey({
@@ -114,18 +124,19 @@ export function usePatchWorkItem() {
             sessions: _sessions,
             failure: _failure,
             tests: _tests,
+            held,
             ...changed
           } = edit(onBoard(i));
-          return changed;
+          return {...changed, heldSend: held};
         }),
     );
   };
 }
 
 /**
- * Moves a work item along a transition the person takes. The card goes to
- * the transition's column at once, and to wherever the board says it is
- * once it answers: back where it was, if a check refused it.
+ * Moves a work item to a column, by its id, as the person drags it. The
+ * card goes there at once, and to wherever the board says it is once it
+ * answers: back where it was, if the workflow refused it.
  */
 export function useMoveWorkItem(task: Pick<Task, 'id' | 'projectId'>) {
   const trpc = useTRPC();
@@ -135,15 +146,10 @@ export function useMoveWorkItem(task: Pick<Task, 'id' | 'projectId'>) {
   const key = trpc.tasks.board.listWorkItems.queryKey({taskId: task.id});
   return useMutation(
     trpc.tasks.board.moveWorkItem.mutationOptions({
-      onMutate: async ({number, transitionId}) => {
+      onMutate: async ({number, to}) => {
         await queryClient.cancelQueries({queryKey: key});
         const before = queryClient.getQueryData(key);
-        const to = queryClient
-          .getQueryData(trpc.tasks.board.getBoard.queryKey({taskId: task.id}))
-          ?.transitions.find(t => t.id === transitionId)?.toColumnId;
-        if (to !== undefined) {
-          patch(task.id, number, item => ({...item, columnId: to}));
-        }
+        patch(task.id, number, item => ({...item, columnId: to}));
         return {before};
       },
       onSuccess: (result, {number}) =>
@@ -154,6 +160,39 @@ export function useMoveWorkItem(task: Pick<Task, 'id' | 'projectId'>) {
       onSettled: () => refresh(task),
     }),
   );
+}
+
+/**
+ * Asks, as a drag starts, which columns would refuse the work item and
+ * why, by column id: `null` where it would go. Asked afresh each time, as
+ * the answer changes with the board.
+ */
+export function useMoveChecks(taskId: string) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  return (number: number) =>
+    queryClient.fetchQuery({
+      ...trpc.tasks.board.moveChecks.queryOptions({taskId, number}),
+      staleTime: 0,
+    });
+}
+
+/**
+ * What to do with a loop the workflow stopped: keep going sends what it held
+ * back, stop here drops it. Either way it is no longer held at once.
+ */
+export function useHeldLoop(task: Pick<Task, 'id' | 'projectId'>) {
+  const trpc = useTRPC();
+  const patch = usePatchWorkItem();
+  const release = (_: unknown, {number}: {number: number}) =>
+    patch(task.id, number, item => ({...item, held: null}));
+  const keepGoing = useMutation(
+    trpc.tasks.board.keepGoing.mutationOptions({onSuccess: release}),
+  );
+  const stopHere = useMutation(
+    trpc.tasks.board.stopHere.mutationOptions({onSuccess: release}),
+  );
+  return {keepGoing, stopHere};
 }
 
 /** Starts the work items not started yet, as the window bar's Start does. */

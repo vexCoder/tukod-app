@@ -38,7 +38,7 @@ export function OverviewScreen({projectId}: {projectId: string}) {
       <ScreenBar>
         <PageTitle title="Overview">
           <span className="text-small text-faint">
-            you and the project chat keep these
+            you and the chat keep these
           </span>
         </PageTitle>
       </ScreenBar>
@@ -51,7 +51,7 @@ export function OverviewScreen({projectId}: {projectId: string}) {
               title="No facts yet"
               ask="Look over the repo and write down what you find."
             >
-              Ask the project chat to look over the repo.
+              Ask the chat to look over the repo.
             </EmptyState>
           </EmptyLayout>
         ) : (

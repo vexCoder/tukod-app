@@ -2,10 +2,15 @@ import type {
   NewQuestion,
   QuestionRecord,
   QuestionRepository,
+  SessionRecord,
   TaskRecord,
   TaskRepository,
+  WorkItemRecord,
+  WorkItemRepository,
 } from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
+import type {GraphRunner} from '../boards/graph-runner';
+import {SessionNotFoundError} from '../sessions/session.errors';
 import type {SessionService} from '../sessions/session.service';
 import {
   BlankAnswerError,
@@ -30,18 +35,67 @@ const task: TaskRecord = {
   scope: '',
   type: 'feat',
   cancelledAt: null,
-  worktreePath: '/wt/TUK-1',
+  worktreePath: '/wt/TUK-1/combined',
+  approvedAt: null,
+  fromBranch: 'dev',
   ...stamped,
 };
 
+/** A work item of t1. */
+const workItem = (number: number): WorkItemRecord => ({
+  id: `w${number}`,
+  taskId: 't1',
+  number,
+  title: `W${number}`,
+  description: '',
+  columnId: 'doing',
+  milestoneId: null,
+  goalIds: [],
+  tagIds: [],
+  outcome: null,
+  worktreePath: `/wt/TUK-1/W${number}`,
+  sendCounts: {node: 3},
+  heldSend: null,
+  ...stamped,
+});
+
+const sessionRecord = (
+  id: string,
+  taskId: string | null,
+  workItemId: string | null,
+  agentId: string | null,
+): SessionRecord => ({
+  id,
+  projectId: 'p1',
+  taskId,
+  workItemId,
+  agentId,
+  agent: 'fake',
+  agentSessionId: null,
+  clearedAt: null,
+  ...stamped,
+});
+
 /**
- * Mocks that answer the way the real ones do: `t1` is the only task, and the
- * sessions log and send what they are given.
+ * The sessions that ask: Build's for W3 and W4, Review's for the whole task,
+ * and the project's chat.
+ */
+const sessions = [
+  sessionRecord('s3', 't1', 'w3', 'build'),
+  sessionRecord('s4', 't1', 'w4', 'build'),
+  sessionRecord('whole', 't1', null, 'review'),
+  sessionRecord('chat', null, null, null),
+];
+
+/**
+ * Mocks that answer the way the real ones do: `t1` is the only task, with W3
+ * and W4, `sessions` are the ones there are, and they log and send what they
+ * are given. The graph runner runs no chains.
  */
 function setup() {
   let questions: QuestionRecord[] = [];
-  const log: Array<[string, string, unknown]> = [];
-  const sent: Array<[string, string]> = [];
+  const log: Array<[string, string, unknown, string | null | undefined]> = [];
+  const sent: Array<[string, string, unknown]> = [];
   const taskRepository = {
     getTask: vi
       .fn<TaskRepository['getTask']>()
@@ -105,11 +159,20 @@ function setup() {
         return Promise.resolve(questions.length < before);
       }),
   };
+  const workItemRepository = {
+    getWorkItem: vi
+      .fn<WorkItemRepository['getWorkItem']>()
+      .mockImplementation(id =>
+        Promise.resolve(
+          [workItem(3), workItem(4)].find(item => item.id === id) ?? null,
+        ),
+      ),
+  };
   const sessionService = {
     log: vi
       .fn<SessionService['log']>()
-      .mockImplementation((sessionId, type, data) => {
-        log.push([sessionId, type, data]);
+      .mockImplementation((sessionId, type, data, workItemId) => {
+        log.push([sessionId, type, data, workItemId]);
         return Promise.resolve({
           id: `e${log.length}`,
           sessionId,
@@ -117,25 +180,40 @@ function setup() {
           createdAt: new Date(),
           type,
           data,
+          workItemId: workItemId ?? null,
         });
       }),
     send: vi
       .fn<SessionService['send']>()
-      .mockImplementation((sessionId, text) => {
-        sent.push([sessionId, text]);
+      .mockImplementation((sessionId, text, options) => {
+        sent.push([sessionId, text, options]);
         return Promise.resolve('end_turn');
       }),
+    // Like the real one: the session and what it is doing, or refused.
+    getSession: vi.fn<SessionService['getSession']>().mockImplementation(id => {
+      const found = sessions.find(s => s.id === id);
+      return found
+        ? Promise.resolve({...found, status: 'working', queued: []})
+        : Promise.reject(new SessionNotFoundError(id));
+    }),
+  };
+  const graphRunner = {
+    fire: vi.fn<GraphRunner['fire']>().mockResolvedValue(),
+    personActed: vi.fn<GraphRunner['personActed']>().mockResolvedValue(),
   };
   // QuestionService only uses these methods, so only those are mocked.
   const service = new QuestionService({
     taskRepository: taskRepository as unknown as TaskRepository,
     questionRepository: questionRepository as unknown as QuestionRepository,
+    workItemRepository: workItemRepository as unknown as WorkItemRepository,
     sessionService: sessionService as unknown as SessionService,
+    graphRunner: graphRunner as unknown as GraphRunner,
   });
   return {
     service,
     questionRepository,
     sessionService,
+    graphRunner,
     log,
     sent,
     questions: () => questions,
@@ -212,7 +290,7 @@ describe('askQuestion', () => {
 });
 
 describe('questions an agent asks', () => {
-  it("links one to the asking agent's work item, and logs it in its session", async () => {
+  it("links one to the asking agent's work item, and logs it in its session, tagged with the work item", async () => {
     const {service, log} = setup();
 
     const asked = await service.askQuestion(
@@ -236,11 +314,74 @@ describe('questions an agent asks', () => {
           options: [{label: 'facts', description: null}],
           multiple: false,
         },
+        'w3',
       ],
     ]);
   });
 
-  it("links one the project chat asks to no work item, and one the person adds to nothing, logging none of the person's", async () => {
+  it('runs the On question asked chains for its work item, from the named agent that asked', async () => {
+    const {service, graphRunner, log} = setup();
+
+    await service.askQuestion(
+      't1',
+      {text: ' Which table? '},
+      {sessionId: 's3', workItemId: 'w3'},
+    );
+    await service.askQuestion(
+      't1',
+      {text: 'Ship both?'},
+      {sessionId: 'whole', workItemId: null},
+    );
+
+    expect(graphRunner.fire.mock.calls).toEqual([
+      [
+        't1',
+        'question_asked',
+        {
+          item: workItem(3),
+          agentId: 'build',
+          values: {question: 'Which table?'},
+        },
+      ],
+      [
+        't1',
+        'question_asked',
+        {item: null, agentId: 'review', values: {question: 'Ship both?'}},
+      ],
+    ]);
+    expect(log.map(([id, type, , item]) => [id, type, item])).toEqual([
+      ['s3', 'question_asked', 'w3'],
+      ['whole', 'question_asked', null],
+    ]);
+  });
+
+  it("runs no chains for the chat's questions or the person's own", async () => {
+    const {service, graphRunner} = setup();
+
+    await service.askQuestion(
+      't1',
+      {text: 'Which table?'},
+      {sessionId: 'chat', workItemId: null},
+    );
+    await service.askQuestion('t1', {text: 'Who answers?'});
+
+    expect(graphRunner.fire).not.toHaveBeenCalled();
+  });
+
+  it('is asked all the same when the chains it runs fail', async () => {
+    const {service, graphRunner} = setup();
+    graphRunner.fire.mockRejectedValue(new Error('the board is gone'));
+
+    expect(
+      await service.askQuestion(
+        't1',
+        {text: 'Which table?'},
+        {sessionId: 's3', workItemId: 'w3'},
+      ),
+    ).toMatchObject({number: 1, workItemId: 'w3', sessionId: 's3'});
+  });
+
+  it("links one the chat asks to no work item, and one the person adds to nothing, logging none of the person's", async () => {
     const {service, log} = setup();
 
     const chat = await service.askQuestion(
@@ -255,7 +396,7 @@ describe('questions an agent asks', () => {
     expect(log.map(([id]) => id)).toEqual(['chat']);
   });
 
-  it('logs the answer in the asking session, and sends it to its agent', async () => {
+  it('logs the answer in the asking session and sends it to its agent, both tagged with the work item', async () => {
     const {service, log, sent} = setup();
     await service.askQuestion(
       't1',
@@ -269,17 +410,49 @@ describe('questions an agent asks', () => {
       's3',
       'question_answered',
       {number: 1, answer: 'The OS keychain, for now'},
+      'w3',
     ]);
     expect(sent).toEqual([
       [
         's3',
         'The person answered Q1, "Where do tokens live?": The OS keychain, for now',
+        {workItemId: 'w3'},
       ],
     ]);
   });
 
+  it("starts its work item's loop counts again before the answer goes to its agent", async () => {
+    const {service, graphRunner, sessionService} = setup();
+    await service.askQuestion(
+      't1',
+      {text: 'Which?'},
+      {sessionId: 's4', workItemId: 'w4'},
+    );
+    await service.askQuestion(
+      't1',
+      {text: 'Ship both?'},
+      {sessionId: 'whole', workItemId: null},
+    );
+    await service.askQuestion('t1', {text: 'Who answers?'});
+
+    await service.answerQuestion('t1', 1, {text: 'This one'});
+    await service.answerQuestion('t1', 2, {text: 'Yes'});
+    await service.answerQuestion('t1', 3, {text: 'Ivan'});
+
+    expect(graphRunner.personActed.mock.calls).toEqual([['w4']]);
+    expect(
+      graphRunner.personActed.mock.invocationCallOrder[0] ?? 0,
+    ).toBeLessThan(sessionService.send.mock.invocationCallOrder[0] ?? 0);
+    expect(
+      sessionService.send.mock.calls.map(([id, , options]) => [id, options]),
+    ).toEqual([
+      ['s4', {workItemId: 'w4'}],
+      ['whole', {workItemId: null}],
+    ]);
+  });
+
   it("sends nothing for a question the person added, or one that's refused", async () => {
-    const {service, log, sent} = setup();
+    const {service, log, sent, graphRunner} = setup();
     await service.askQuestion('t1', {text: 'Who answers?'});
     await service.askQuestion(
       't1',
@@ -295,11 +468,15 @@ describe('questions an agent asks', () => {
 
     expect(log).toEqual([]);
     expect(sent).toEqual([]);
+    expect(graphRunner.personActed).not.toHaveBeenCalled();
   });
 
   it("lists a work item's questions: the ones its agent asked", async () => {
     const {service} = setup();
-    const by = (workItemId: string) => ({sessionId: 's', workItemId});
+    const by = (workItemId: string) => ({
+      sessionId: workItemId === 'w3' ? 's3' : 's4',
+      workItemId,
+    });
     await service.askQuestion('t1', {text: 'one'}, by('w3'));
     await service.askQuestion('t1', {text: 'two'}, by('w4'));
     await service.askQuestion('t1', {text: 'three'}, by('w3'));

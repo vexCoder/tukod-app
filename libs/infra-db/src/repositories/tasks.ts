@@ -21,6 +21,8 @@ export class DrizzleTaskRepository implements TaskRepository {
         number: (last?.number ?? 0) + 1,
         cancelledAt: null,
         worktreePath: null,
+        approvedAt: null,
+        fromBranch: task.fromBranch ?? null,
         createdAt: now,
         updatedAt: now,
       };

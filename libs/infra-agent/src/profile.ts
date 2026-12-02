@@ -1,5 +1,5 @@
 import {startProcess} from './connect';
-import type {Agent, AgentChannel, AgentCommand} from './types';
+import type {Agent, AgentChannel, AgentChoice, AgentCommand} from './types';
 
 /**
  * Everything that differs between coding agents. Each agent gets one subclass
@@ -9,9 +9,12 @@ export abstract class AgentProfile {
   /** The id settings use, like `claude-code`. */
   abstract readonly id: string;
   abstract readonly name: string;
-  /** The mode in which the agent asks before every change, or `null` if it has none. */
-  readonly askFirstMode: string | null = null;
-
+  /** The modes a session can run in, the agent's own default first. */
+  readonly modes: AgentChoice[] = [];
+  /** The models it can use. */
+  readonly models: AgentChoice[] = [];
+  /** How hard it can think. */
+  readonly efforts: AgentChoice[] = [];
   /** How to run the agent program. */
   abstract command(): AgentCommand;
 

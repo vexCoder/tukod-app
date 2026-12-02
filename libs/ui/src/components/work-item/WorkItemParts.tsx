@@ -3,7 +3,7 @@ import {
   CollapsiblePanel,
   CollapsibleTrigger,
 } from '@ui-sdk/react/collapsible';
-import {ChevronRight, FilePen, Flag} from 'lucide-react';
+import {Bot, ChevronRight, FilePen, Flag, LoaderCircle} from 'lucide-react';
 import {motion} from 'motion/react';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
 import ShinyText from '../../bits/ShinyText';
@@ -34,6 +34,40 @@ export function Property({
       <h3 className="text-caption text-faint">{label}</h3>
       {children}
     </section>
+  );
+}
+
+export interface ItemAgentProps {
+  /** The named agent, like `Reviewer`. */
+  name: string;
+  /** It is on a turn now: a turning amber loader instead of its bot. */
+  working: boolean;
+  /** Its conversation, faint under it, like `idle · its conversation since 13:40`. */
+  line: string;
+}
+
+/**
+ * One named agent that has talked about a work item, in its Agents
+ * property: its bot, or an amber loader while it works, its name, and its
+ * current conversation under it.
+ */
+export function ItemAgent({name, working, line}: ItemAgentProps) {
+  return (
+    <li aria-label={name} className="flex flex-col gap-2">
+      <span className="flex items-center gap-8 text-body text-fg">
+        {working ? (
+          <Icon
+            icon={LoaderCircle}
+            label="working"
+            className="animate-spin text-working"
+          />
+        ) : (
+          <Icon icon={Bot} className="text-muted" />
+        )}
+        {name}
+      </span>
+      <span className="pl-22 text-small text-faint">{line}</span>
+    </li>
   );
 }
 

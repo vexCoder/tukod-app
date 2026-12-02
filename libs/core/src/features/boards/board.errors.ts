@@ -1,58 +1,17 @@
-// What moving work items along their board refuses to do, one class per reason.
+// What working a task's board refuses to do, one class per reason.
 
-/** Only the person follows a manual transition; the others follow themselves. */
-export class NotManualTransitionError extends Error {
-  override readonly name = 'NotManualTransitionError';
-
-  constructor(readonly transition: string) {
-    super(
-      `"${transition}" isn't a manual transition: it is followed when its time comes.`,
-    );
-  }
-}
-
-/** The work item isn't in the column the transition leaves from. */
-export class NotInColumnError extends Error {
-  override readonly name = 'NotInColumnError';
-
-  constructor(
-    readonly number: number,
-    readonly transition: string,
-  ) {
-    super(`W${number} isn't in the column "${transition}" leaves from.`);
-  }
-}
-
-/** The transition has a form, and it wasn't filled in. */
-export class FormRequiredError extends Error {
-  override readonly name = 'FormRequiredError';
-
-  constructor(readonly label: string) {
-    super(`Fill in "${label}" first.`);
-  }
-}
-
-/**
- * No transition the person can take leads from the work item's column to
- * the one asked for. It says where the work item can go instead.
- */
+/** The board has no column by the name asked for. It names the ones it has. */
 export class NoMoveThereError extends Error {
   override readonly name = 'NoMoveThereError';
 
   constructor(
     readonly number: number,
-    /** The column it is in, or `null` for none. */
-    readonly from: string | null,
     readonly to: string,
-    /** Where it can go, like `"Done" (Approve)`. */
-    readonly moves: string[],
+    /** The board's columns, by name. */
+    readonly columns: string[],
   ) {
     super(
-      from === null
-        ? `W${number} is in no column, so it can't be moved.`
-        : moves.length === 0
-          ? `W${number} can't go to "${to}" from "${from}": nothing leads out of "${from}" that the person can take.`
-          : `W${number} can't go to "${to}" from "${from}". From there it can go to: ${moves.join(', ')}.`,
+      `W${number} can't go to "${to}": the board has no such column. Its columns are: ${columns.join(', ')}.`,
     );
   }
 }
@@ -66,12 +25,12 @@ export class BlankCommentError extends Error {
   }
 }
 
-/** The session is the project's own, not a work item's. */
-export class NotAWorkItemSessionError extends Error {
-  override readonly name = 'NotAWorkItemSessionError';
+/** The session is a project's chat, or a work item's story: no named agent's. */
+export class NotAnAgentSessionError extends Error {
+  override readonly name = 'NotAnAgentSessionError';
 
   constructor(readonly sessionId: string) {
-    super(`The session "${sessionId}" isn't a work item's.`);
+    super(`The session "${sessionId}" isn't a named agent's.`);
   }
 }
 
@@ -80,7 +39,11 @@ export class NoWorkItemSessionError extends Error {
   override readonly name = 'NoWorkItemSessionError';
 
   constructor(readonly number: number) {
-    super(`No agent has worked on W${number} yet.`);
+    super(
+      number === 0
+        ? 'That agent keeps a session per work item, and none was given.'
+        : `No agent has worked on W${number} yet.`,
+    );
   }
 }
 
@@ -104,6 +67,17 @@ export class UnknownColumnError extends Error {
   ) {
     super(
       `The board has no column "${column}". Its columns are: ${columns.join(', ')}.`,
+    );
+  }
+}
+
+/** An agent of the whole task named no work item, and its turn is about none. */
+export class WhichWorkItemError extends Error {
+  override readonly name = 'WhichWorkItemError';
+
+  constructor() {
+    super(
+      'Say which work item, by number: you work on the whole task, and this turn is about none of its work items.',
     );
   }
 }

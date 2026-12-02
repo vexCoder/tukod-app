@@ -2,10 +2,9 @@ import {existsSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {AgentTool} from '@tukod/infra-agent';
 import {openDatabase, type Database} from '@tukod/infra-db';
-import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
   MilestoneNotFoundError,
-  NoWorktreeError,
   QuestionNotFoundError,
   TagNotFoundError,
   TaskNotFoundError,
@@ -16,6 +15,9 @@ import {
 } from '../src/index';
 import {git, makeRepo, type TestRepo} from './repo';
 import {servicesFor} from './services';
+
+// Real git, a lot of it: slow on some machines, slower with other test files at once.
+vi.setConfig({testTimeout: 60_000, hookTimeout: 60_000});
 
 let db: Database;
 let services: ReturnType<typeof servicesFor>;
@@ -29,6 +31,21 @@ function call(name: string, input: Record<string, unknown>): Promise<unknown> {
   const tool = tools.find(t => t.name === name);
   if (!tool) throw new Error(`No tool ${name}`);
   return tool.run(tool.input.parse(input));
+}
+
+/** Waits until no agent is on a turn or has one queued, for a while. */
+async function quiet() {
+  let calm = 0;
+  await vi.waitFor(
+    () => {
+      const busy = services.agentHost
+        .liveSessions()
+        .some(l => l.status.status !== 'idle' || l.status.queued.length > 0);
+      calm = busy ? 0 : calm + 1;
+      if (calm < 4) throw new Error('An agent is still at work.');
+    },
+    {timeout: 10_000, interval: 50},
+  );
 }
 
 /** The task with this key, as the services see it. */
@@ -52,6 +69,11 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  await quiet();
+  // What agents' ended turns set off is over before anything closes.
+  await services.graphRunner.settle();
+  services.stopListening();
+  await services.agentHost.close();
   await db.close();
   repo.remove();
   other?.remove();
@@ -65,7 +87,7 @@ describe("a project's task tools", () => {
       'get_task',
       'create_task',
       'update_task',
-      'task_merged',
+      'approve_task',
       'ask_question',
       'remove_question',
       'add_milestone',
@@ -194,7 +216,7 @@ describe("a project's task tools", () => {
         '# Task TUK-1: Sessions',
         'Type: feat',
         'Status: planning',
-        `Worktree: ${join(repo.worktreeRoot, 'TUK', 'TUK-1')}`,
+        `Combined folder: ${join(repo.worktreeRoot, 'TUK', 'TUK-1', 'combined')}`,
         'Goal: Talk to the agent',
         'Scope: No UI',
         '',
@@ -219,10 +241,10 @@ describe("a project's task tools", () => {
         '  Over ACP, as a session that resumes',
         '',
         '## Work items',
-        '- W1: Schema (Todo) [M1, G1, db]',
+        '- W1: Schema (To do) [M1, G1, db]',
         '  The tables',
         '  T1: Saving a used key Expected: It replaces the fact [untested]',
-        '- W2: Service (Todo)',
+        '- W2: Service (To do)',
       ].join('\n'),
     );
   });
@@ -236,7 +258,7 @@ describe("a project's task tools", () => {
         '# Task TUK-1: Empty',
         'Type: feat',
         'Status: planning',
-        `Worktree: ${join(repo.worktreeRoot, 'TUK', 'TUK-1')}`,
+        `Combined folder: ${join(repo.worktreeRoot, 'TUK', 'TUK-1', 'combined')}`,
         'Goal: Not set.',
         'Scope: Not set.',
         '',
@@ -372,19 +394,9 @@ describe("a project's task tools", () => {
     ).rejects.toStrictEqual(new WorkItemNotFoundError(2));
   });
 
-  it('start work items by number and by milestone, and leave the ones started', async () => {
-    const {workflowService} = services;
-    const simple = await workflowService.createWorkflow('Simple');
-    const todo = await workflowService.addColumn(simple.id, {
-      name: 'Todo',
-      category: 'unstarted',
-    });
-    const doing = await workflowService.addColumn(simple.id, {name: 'Doing'});
-    await workflowService.addTransition(simple.id, {
-      fromColumnId: todo.id,
-      toColumnId: doing.id,
-      name: 'Start',
-    });
+  it('start work items by number and by milestone, each running through its workflow, and leave the ones started', async () => {
+    const {workflowService, workItemService} = services;
+    await workflowService.seedDefaultWorkflow();
     await call('create_task', {type: 'feat', title: 'Sessions'});
     await call('add_milestone', {task: 'TUK-1', title: 'Backend'});
     for (const title of ['Schema', 'Service', 'Tools', 'UI']) {
@@ -394,6 +406,15 @@ describe("a project's task tools", () => {
         ...(title !== 'UI' && title !== 'Schema' && {milestone: 1}),
       });
     }
+    const {id} = await taskOf('TUK-1');
+    const board = await workflowService.getBoard(id);
+    const nameOf = (columnId: string | null) =>
+      board?.columns.find(c => c.id === columnId)?.name;
+    const columns = async () =>
+      (await workItemService.listWorkItems(id)).map(w => [
+        w.number,
+        nameOf(w.columnId),
+      ]);
 
     expect(await call('start_work_items', {task: 'TUK-1', items: [1]})).toBe(
       '- W1: started.',
@@ -402,27 +423,23 @@ describe("a project's task tools", () => {
       await call('start_work_items', {task: 'TUK-1', items: [1], milestone: 1}),
     ).toBe(
       [
-        '- W1: not started. It is in "Doing" already.',
+        '- W1: not started. Nothing in the workflow moved it.',
         '- W2: started.',
         '- W3: started.',
       ].join('\n'),
     );
 
-    const {id} = await taskOf('TUK-1');
-    const board = await workflowService.getBoard(id);
-    const nameOf = (columnId: string | null) =>
-      board?.columns.find(c => c.id === columnId)?.name;
-    expect(
-      (await services.workItemService.listWorkItems(id)).map(w => [
-        w.number,
-        nameOf(w.columnId),
-      ]),
-    ).toEqual([
-      [1, 'Doing'],
-      [2, 'Doing'],
-      [3, 'Doing'],
-      [4, 'Todo'],
-    ]);
+    // Build does each, and the workflow moves it on to Done.
+    await vi.waitFor(
+      async () =>
+        expect(await columns()).toEqual([
+          [1, 'Done'],
+          [2, 'Done'],
+          [3, 'Done'],
+          [4, 'To do'],
+        ]),
+      {timeout: 15_000, interval: 20},
+    );
     expect(await call('start_work_items', {task: 'TUK-1'})).toBe(
       'No work items were named.',
     );
@@ -467,24 +484,82 @@ describe("a project's task tools", () => {
     );
   });
 
-  it('say a task is merged, removing its worktree and keeping its branches', async () => {
+  it('approve a task once nothing would be lost, or say what would be and approve it anyway when told, deleting its folders and keeping its branches', async () => {
     await call('create_task', {type: 'feat', title: 'Sessions'});
-    const path = join(repo.worktreeRoot, 'TUK', 'TUK-1');
-    git(path, 'checkout', '--quiet', '-b', 'feat/0001-sessions');
+    await call('add_work_item', {task: 'TUK-1', title: 'Schema'});
+    const task = await taskOf('TUK-1');
+    const combined = task.worktreePath as string;
+    const w1 = await services.workItemService.getWorkItem(task.id, 1);
+    git(combined, 'switch', '--quiet', '--create', 'feat/0001-sessions');
+    git(combined, 'switch', '--quiet', '--detach');
+    writeFileSync(join(combined, 'built.txt'), 'built\n');
+    git(combined, 'add', 'built.txt');
+    git(combined, 'commit', '--quiet', '-m', 'build');
+    writeFileSync(join(combined, 'README.md'), '# app\nmore\n');
+    writeFileSync(join(w1.worktreePath as string, 'w1.txt'), 'never sent\n');
 
-    expect(await call('task_merged', {task: 'TUK-1'})).toBe(
-      `Removed TUK-1's worktree at ${path}.`,
+    expect(await call('approve_task', {task: 'TUK-1'})).toBe(
+      [
+        "TUK-1 isn't approved yet: this would be lost.",
+        "- Changes in the combined folder the project's folder doesn't have: README.md",
+        '- 1 commit in the combined folder no branch has',
+        '- W1 never sent: w1.txt',
+        'Ask the person. If they say to approve it anyway, call approve_task again with anyway.',
+      ].join('\n'),
+    );
+    expect(existsSync(combined)).toBe(true);
+    expect(await call('list_tasks', {})).toBe('- TUK-1: Sessions [planning]');
+
+    expect(await call('approve_task', {task: 'TUK-1', anyway: true})).toBe(
+      'Approved TUK-1: its folders are deleted, its branches stay.',
     );
 
-    expect(existsSync(path)).toBe(false);
+    expect(existsSync(combined)).toBe(false);
+    expect(existsSync(w1.worktreePath as string)).toBe(false);
     expect(git(repo.repo, 'branch', '--list', 'feat/0001-sessions')).toContain(
       'feat/0001-sessions',
     );
+    expect(await call('list_tasks', {})).toBe('- TUK-1: Sessions [approved]');
     expect(await call('get_task', {task: 'TUK-1'})).toContain(
-      'Worktree: none: it was removed once the task was merged.',
+      'Combined folder: none: its folders were removed when it was approved.',
     );
-    await expect(call('task_merged', {task: 'TUK-1'})).rejects.toStrictEqual(
-      new NoWorktreeError('TUK-1'),
+    expect(await call('approve_task', {task: 'TUK-1'})).toBe(
+      'Approved TUK-1: its folders are deleted, its branches stay.',
+    );
+
+    // One with nothing to lose is approved at once.
+    await call('create_task', {type: 'feat', title: 'Clean'});
+    expect(await call('approve_task', {task: 'TUK-2'})).toBe(
+      'Approved TUK-2: its folders are deleted, its branches stay.',
+    );
+  });
+
+  it('say how many commits no branch has, and each work item that never sent', async () => {
+    await call('create_task', {type: 'feat', title: 'Sessions'});
+    await call('add_work_item', {task: 'TUK-1', title: 'Schema'});
+    await call('add_work_item', {task: 'TUK-1', title: 'Service'});
+    const task = await taskOf('TUK-1');
+    const combined = task.worktreePath as string;
+    for (const n of [1, 2]) {
+      writeFileSync(join(combined, `built${n}.txt`), 'built\n');
+      git(combined, 'add', `built${n}.txt`);
+      git(combined, 'commit', '--quiet', '-m', `build ${n}`);
+    }
+    for (const n of [1, 2]) {
+      const item = await services.workItemService.getWorkItem(task.id, n);
+      for (const name of ['a.txt', 'b.txt']) {
+        writeFileSync(join(item.worktreePath as string, name), `W${n}\n`);
+      }
+    }
+
+    expect(await call('approve_task', {task: 'TUK-1'})).toBe(
+      [
+        "TUK-1 isn't approved yet: this would be lost.",
+        '- 2 commits in the combined folder no branch has',
+        '- W1 never sent: a.txt, b.txt',
+        '- W2 never sent: a.txt, b.txt',
+        'Ask the person. If they say to approve it anyway, call approve_task again with anyway.',
+      ].join('\n'),
     );
   });
 
@@ -505,7 +580,7 @@ describe("a project's task tools", () => {
       for (const [name, input] of [
         ['get_task', {}],
         ['update_task', {title: 'Mine now'}],
-        ['task_merged', {}],
+        ['approve_task', {}],
         ['ask_question', {text: 'x'}],
         ['add_milestone', {title: 'x'}],
         ['update_milestone', {number: 1, title: 'x'}],
@@ -523,7 +598,7 @@ describe("a project's task tools", () => {
     expect(await call('list_tasks', {})).toBe('None yet.');
     expect(await services.taskService.getTask(theirs.id)).toMatchObject({
       title: 'Theirs',
-      worktreePath: join(repo.worktreeRoot, 'OTH', 'OTH-1'),
+      worktreePath: join(repo.worktreeRoot, 'OTH', 'OTH-1', 'combined'),
     });
     expect(await services.questionService.listQuestions(theirs.id)).toEqual([]);
   });

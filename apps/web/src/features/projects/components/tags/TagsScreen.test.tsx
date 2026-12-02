@@ -69,7 +69,27 @@ describe('TagsScreen', () => {
 
     await expect
       .element(bar())
-      .toHaveTextContent('Tags3· you and the project chat keep these');
+      .toHaveTextContent('Tags3· you and the chat keep these');
+  });
+
+  it('ends the list with Add tag, which opens the new tag’s editor there; the window bar adds nothing', async () => {
+    await openTags(threeTags);
+    const add = page.getByRole('button', {name: 'Add tag'});
+
+    expect(bar().getByRole('button').elements()).toEqual([]);
+    expect(
+      add.element().getBoundingClientRect().top -
+        row('ui').element().getBoundingClientRect().bottom,
+    ).toBeGreaterThanOrEqual(0);
+    await add.click();
+
+    await expect.element(nameField()).toHaveFocus();
+    await expect.element(add).not.toBeInTheDocument();
+    expect(nameField().element().getBoundingClientRect().top).toBeGreaterThan(
+      row('ui').element().getBoundingClientRect().bottom,
+    );
+    await page.getByRole('button', {name: 'Cancel'}).click();
+    await expect.element(add).toBeVisible();
   });
 
   it('says one fact and one work item in the singular', async () => {
@@ -96,7 +116,7 @@ describe('TagsScreen', () => {
 
     await startRenaming('db');
     await expect.element(nameField()).toHaveValue('db');
-    await bar().getByRole('button', {name: 'Add tag'}).click();
+    await page.getByRole('button', {name: 'Add tag'}).click();
 
     await expect.element(nameField()).toHaveValue('');
     expect(page.getByRole('textbox', {name: 'Name'}).elements()).toHaveLength(
@@ -114,13 +134,13 @@ describe('TagsScreen', () => {
       .not.toBeInTheDocument();
   });
 
-  it('shows the add editor in place of saying there are no tags', async () => {
+  it('adds the first tag from the button of the empty list', async () => {
     const {backend, projectId} = await openTags();
 
     await expect
       .element(page.getByRole('heading', {name: 'No tags yet'}))
       .toBeVisible();
-    await bar().getByRole('button', {name: 'Add tag'}).click();
+    await page.getByRole('button', {name: 'Add tag'}).click();
 
     await expect
       .element(page.getByRole('heading', {name: 'No tags yet'}))

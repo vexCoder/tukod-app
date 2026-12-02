@@ -8,17 +8,17 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-/** The ids a board's tests use: the project, the task, and its board's columns and transitions. */
+/** The ids a board's tests use: the project, the task, and its board's columns. */
 interface Seeded {
   projectId: string;
   taskId: string;
   column: Record<'todo' | 'doing' | 'review' | 'done', string>;
-  transition: Record<'start' | 'finish' | 'approve' | 'changes', string>;
   tag: Record<string, string>;
 }
 
 /**
- * TUK-1, Google auth, as the design's board has it: two work items in Todo,
+ * TUK-1, Google auth, as the design's board has it (Default's columns with
+ * a Review before Done, which no agent is sent to): two work items in To do,
  * two in progress, one in review and one done, with their tags, milestones
  * and test cases.
  */
@@ -33,23 +33,22 @@ async function seedGoogleAuth(
     type: 'feat',
   });
   const board = (await b.api.tasks.board.getBoard({taskId: task.id}))!;
+  const review = await b.api.workflows.columns.addColumn({
+    workflowId: board.workflow.id,
+    name: 'Review',
+    category: 'started',
+    color: 'indigo',
+  });
+  b.columns.find(c => c.id === review.id)!.position = 2.5;
   const id = (name: string) => board.columns.find(c => c.name === name)!.id;
-  const way = (name: string) =>
-    board.transitions.find(t => t.name === name)!.id;
   const seeded: Seeded = {
     projectId,
     taskId: task.id,
     column: {
-      todo: id('Todo'),
+      todo: id('To do'),
       doing: id('In progress'),
-      review: id('Review'),
+      review: review.id,
       done: id('Done'),
-    },
-    transition: {
-      start: way('Start'),
-      finish: way('Finish'),
-      approve: way('Approve'),
-      changes: way('Changes requested'),
     },
     tag: {},
   };
@@ -159,7 +158,7 @@ async function openBoard(
     await more?.(b, seeded);
     return `/projects/${seeded.projectId}/tasks/${seeded.taskId}/board`;
   });
-  await expect.element(page.getByRole('region', {name: 'Todo'})).toBeVisible();
+  await expect.element(page.getByRole('region', {name: 'To do'})).toBeVisible();
   return {...app, ...seeded};
 }
 
@@ -177,24 +176,20 @@ describe('a task’s board', () => {
     await openBoard();
 
     await expect
-      .element(page.getByRole('heading', {name: 'Todo, 2, Needs you'}))
+      .element(page.getByRole('heading', {name: 'To do, 2, Needs you'}))
       .toBeVisible();
     await expect
       .element(
-        page.getByRole('heading', {
-          name: 'In progress, 2, Claude Code works it',
-        }),
+        page.getByRole('heading', {name: 'In progress, 2, Build works it'}),
       )
       .toBeVisible();
     await expect
-      .element(
-        page.getByRole('heading', {name: 'Review, 1, Claude Code works it'}),
-      )
+      .element(page.getByRole('heading', {name: 'Review, 1, Needs you'}))
       .toBeVisible();
     await expect
-      .element(page.getByRole('heading', {name: 'Done, 1, Needs you'}))
+      .element(page.getByRole('heading', {name: 'Done, 1, Build works it'}))
       .toBeVisible();
-    expect(cardsIn('Todo')).toEqual([
+    expect(cardsIn('To do')).toEqual([
       'W4 Callback route and state check',
       'W5 Store refresh tokens',
     ]);
@@ -263,14 +258,8 @@ describe('a task’s board', () => {
       const w1 = b.addWorkItemSession(taskId, 1);
       b.agentDoes(w1.id, {
         type: 'event',
-        event: 'check_ran',
-        data: {
-          command: 'pnpm lint',
-          folder: 'W:\\worktrees\\TUK-1',
-          exitCode: 1,
-          timedOut: false,
-          output: '89:5  error  Unexpected console statement',
-        },
+        event: 'failed',
+        data: {message: 'The agent exited.'},
       });
       const w2 = b.addWorkItemSession(taskId, 2);
       b.setStatus(w2.id, 'working');
@@ -311,7 +300,7 @@ describe('a task’s board', () => {
     const w4 = card('W4 Callback route and state check');
 
     await expect
-      .element(w1.getByText('Check failed · pnpm lint, exit 1'))
+      .element(w1.getByText('Turn failed · The agent exited.'))
       .toBeVisible();
     await expect.element(w1).toHaveAttribute('data-state', 'failed');
     await expect.element(w2.getByText('Asks to run')).toBeVisible();
@@ -398,22 +387,22 @@ const movesAsked = (backend: FakeBackend) =>
     .map(c => c.input);
 
 describe('moving a work item', () => {
-  it('moves a card along the transition to the column it is dropped in', async () => {
-    const {backend, taskId, transition} = await openBoard();
+  it('moves a card to the column it is dropped in, any column, by its id', async () => {
+    const {backend, taskId, column: columns} = await openBoard();
 
     await card('W4 Callback route and state check').dropTo(
-      page.getByRole('list', {name: 'In progress cards'}),
+      page.getByRole('list', {name: 'Review cards'}),
     );
 
     await expect
-      .poll(() => cardsIn('In progress'))
+      .poll(() => cardsIn('Review'))
       .toContain('W4 Callback route and state check');
     expect(movesAsked(backend)).toEqual([
-      {taskId, number: 4, transitionId: transition.start},
+      {taskId, number: 4, to: columns.review},
     ]);
-    expect(cardsIn('Todo')).toEqual(['W5 Store refresh tokens']);
+    expect(cardsIn('To do')).toEqual(['W5 Store refresh tokens']);
     await expect
-      .element(page.getByRole('heading', {name: 'Todo, 1, Needs you'}))
+      .element(page.getByRole('heading', {name: 'To do, 1, Needs you'}))
       .toBeVisible();
     // The task's status follows from its work items: it is asked for again.
     await expect
@@ -427,127 +416,94 @@ describe('moving a work item', () => {
       .toBe(true);
   });
 
-  it('leaves a card where it is when dropped where no transition leads', async () => {
-    const {backend} = await openBoard();
+  it('moves a card with Space and the arrow keys into any column, back as well as on', async () => {
+    const {backend, taskId, column: columns} = await openBoard();
 
-    await card('W4 Callback route and state check').dropTo(
-      page.getByRole('list', {name: 'Done cards'}),
-    );
+    focus('W1 Auth settings screen');
+    await userEvent.keyboard(' ');
+    await userEvent.keyboard('{ArrowLeft}');
+    await userEvent.keyboard('{ArrowLeft}');
+    await userEvent.keyboard(' ');
 
     await expect
-      .poll(() => cardsIn('Todo'))
+      .poll(() => cardsIn('To do'))
+      .toContain('W1 Auth settings screen');
+    expect(movesAsked(backend)).toEqual([
+      {taskId, number: 1, to: columns.todo},
+    ]);
+  });
+
+  it('dims the columns that would refuse a card while it is up, saying why, and asks again on each pick-up', async () => {
+    const {backend, taskId} = await openBoard((b, {column: columns}) => {
+      b.refusals.set(columns.doing, '3 at a time');
+    });
+
+    focus('W4 Callback route and state check');
+    await userEvent.keyboard(' ');
+
+    await expect
+      .element(column('In progress').getByText('Won’t take W4: 3 at a time'))
+      .toBeVisible();
+    expect(column('Review').element().hasAttribute('data-refuses')).toBe(false);
+    await userEvent.keyboard('{Escape}');
+    await expect
+      .element(column('In progress').getByText('Won’t take W4: 3 at a time'))
+      .not.toBeInTheDocument();
+    focus('W4 Callback route and state check');
+    await userEvent.keyboard(' ');
+    await userEvent.keyboard('{Escape}');
+
+    await expect
+      .poll(() =>
+        backend.calls
+          .filter(c => c.path === 'tasks.board.moveChecks')
+          .map(c => c.input),
+      )
       .toEqual([
-        'W4 Callback route and state check',
-        'W5 Store refresh tokens',
+        {taskId, number: 4},
+        {taskId, number: 4},
       ]);
     expect(movesAsked(backend)).toEqual([]);
   });
 
-  it('moves a card with Space and the arrow keys, only into a column a transition leads to', async () => {
-    const {backend, taskId, transition} = await openBoard();
+  it('snaps a refused card back with why on it, and says so in a toast that fades', async () => {
+    const {backend} = await openBoard((b, {column: columns}) => {
+      b.refusals.set(columns.doing, 'it takes 3 items at a time');
+    });
 
     focus('W4 Callback route and state check');
     await userEvent.keyboard(' ');
-    // From Todo only Start leads anywhere: In progress, and no further.
-    await userEvent.keyboard('{ArrowRight}');
     await userEvent.keyboard('{ArrowRight}');
     await userEvent.keyboard(' ');
 
+    const toast = page.getByRole('status').filter({hasText: 'refused by'});
     await expect
-      .poll(() => cardsIn('In progress'))
-      .toContain('W4 Callback route and state check');
-    expect(movesAsked(backend)).toEqual([
-      {taskId, number: 4, transitionId: transition.start},
-    ]);
-  });
-
-  it('asks what a transition needs filled in before moving along it', async () => {
-    const {backend, taskId, transition} = await openBoard();
-
-    focus('W1 Auth settings screen');
-    await userEvent.keyboard(' ');
-    await userEvent.keyboard('{ArrowLeft}');
-    await userEvent.keyboard(' ');
-    const form = page.getByRole('form', {
-      name: 'Move W1 along Changes requested',
-    });
-    await expect
-      .element(form.getByText('W1 goes to In progress'))
-      .toBeVisible();
-    await expect
-      .element(form.getByRole('button', {name: 'Changes requested'}))
-      .toBeDisabled();
-    expect(cardsIn('Review')).toEqual(['W1 Auth settings screen']);
-    await form
-      .getByLabelText('What to fix')
-      .fill('Keep the provider when the client is stored');
-    await form.getByRole('button', {name: 'Changes requested'}).click();
-
-    await expect
-      .poll(() => cardsIn('In progress'))
-      .toContain('W1 Auth settings screen');
-    await expect.element(form).not.toBeInTheDocument();
-    expect(movesAsked(backend)).toEqual([
-      {
-        taskId,
-        number: 1,
-        transitionId: transition.changes,
-        form: 'Keep the provider when the client is stored',
-      },
-    ]);
-  });
-
-  it('moves nothing when what a transition asks is cancelled', async () => {
-    const {backend} = await openBoard();
-
-    focus('W1 Auth settings screen');
-    await userEvent.keyboard(' ');
-    await userEvent.keyboard('{ArrowLeft}');
-    await userEvent.keyboard(' ');
-    const form = page.getByRole('form', {
-      name: 'Move W1 along Changes requested',
-    });
-    await form.getByRole('button', {name: 'Cancel'}).click();
-
-    await expect.element(form).not.toBeInTheDocument();
-    expect(cardsIn('Review')).toEqual(['W1 Auth settings screen']);
-    expect(movesAsked(backend)).toEqual([]);
-  });
-
-  it('puts a card back, saying why, when a check refuses the move', async () => {
-    const {backend} = await openBoard((b, {transition}) => {
-      b.transitions.find(t => t.id === transition.approve)!.before = [
-        {type: 'run_check', command: 'pnpm test'},
-      ];
-      b.checkResults.set('pnpm test', {exitCode: 1, output: '1 failed'});
-    });
-
-    focus('W1 Auth settings screen');
-    await userEvent.keyboard(' ');
-    await userEvent.keyboard('{ArrowRight}');
-    await userEvent.keyboard(' ');
-
-    await expect
-      .element(column('Review').getByRole('alert'))
+      .element(toast)
       .toHaveTextContent(
-        'Approve refused: `pnpm test` failed, with exit code 1.',
+        'W4 can’t move to In progress: it takes 3 items at a time.refused by Default',
       );
-    expect(cardsIn('Review')).toEqual(['W1 Auth settings screen']);
-    expect(cardsIn('Done')).toEqual(['W6 Spike: pick an OAuth library']);
-    // The board logged the check in the work item's story: the card says so.
-    const w1 = card('W1 Auth settings screen');
     await expect
-      .element(w1.getByText('Check failed · pnpm test, exit 1'))
+      .poll(() => cardsIn('To do'))
+      .toEqual([
+        'W4 Callback route and state check',
+        'W5 Store refresh tokens',
+      ]);
+    const w4 = card('W4 Callback route and state check');
+    await expect
+      .element(
+        w4.getByText('Move to In progress refused: it takes 3 items at a time'),
+      )
       .toBeVisible();
-    await expect.element(w1).toHaveAttribute('data-state', 'failed');
+    expect(w4.element().hasAttribute('data-refused')).toBe(true);
     expect(movesAsked(backend)).toHaveLength(1);
+    await expect.element(toast, {timeout: 6000}).not.toBeInTheDocument();
   });
 
-  it('puts a card back, saying why, when the board refuses the move', async () => {
-    const {backend, transition} = await openBoard();
-    // Someone removed the transition since the board was shown.
-    backend.transitions.splice(
-      backend.transitions.findIndex(t => t.id === transition.approve),
+  it('puts a card back, saying why, when the board refuses the move outright', async () => {
+    const {backend} = await openBoard();
+    // Someone removed the work item since the board was shown.
+    backend.workItems.splice(
+      backend.workItems.findIndex(w => w.number === 1),
       1,
     );
 
@@ -558,18 +514,49 @@ describe('moving a work item', () => {
 
     await expect
       .element(column('Review').getByRole('alert'))
-      .toHaveTextContent(
-        `The workflow has no transition "${transition.approve}".`,
-      );
+      .toHaveTextContent('The task has no work item W1.');
     expect(cardsIn('Review')).toEqual(['W1 Auth settings screen']);
   });
 });
 
+describe('a stopped loop', () => {
+  it('shows on its card, waiting on you, and goes on with Keep going', async () => {
+    const {backend, taskId} = await openBoard((b, {taskId: task}) => {
+      const board = b.workflows.find(w => w.taskId === task)!;
+      const build = b.agents.find(
+        a => a.workflowId === board.id && a.name === 'Build',
+      )!;
+      b.changeWorkItem(task, 1, {
+        sendCounts: {'node-review': 5},
+        heldSend: {
+          nodeId: 'node-review',
+          agentId: build.id,
+          text: 'Fix what the review found.',
+          at: '2026-12-02T09:30:00.000Z',
+        },
+      });
+    });
+    const w1 = card('W1 Auth settings screen');
+
+    await expect.element(w1.getByText('Stopped after 5 rounds')).toBeVisible();
+    await w1.getByRole('button', {name: 'Keep going'}).click();
+
+    await expect
+      .element(w1.getByText('Stopped after 5 rounds'))
+      .not.toBeInTheDocument();
+    expect(
+      backend.calls
+        .filter(c => c.path === 'tasks.board.keepGoing')
+        .map(c => c.input),
+    ).toEqual([{taskId, number: 1}]);
+  });
+});
+
 describe('adding a work item', () => {
-  it('adds one from Todo’s Add card, with its line, milestone and tags', async () => {
+  it('adds one from To do’s Add card, with its line, milestone and tags', async () => {
     const {backend, taskId, tag} = await openBoard();
 
-    await column('Todo').getByRole('button', {name: 'Add work item'}).click();
+    await column('To do').getByRole('button', {name: 'Add work item'}).click();
     const form = page.getByRole('form', {name: 'New work item'});
     await expect.element(form.getByText('Becomes W7')).toBeVisible();
     await form
@@ -589,9 +576,9 @@ describe('adding a work item', () => {
 
     await expect.element(form).not.toBeInTheDocument();
     await expect
-      .element(column('Todo').getByRole('button', {name: 'Add work item'}))
+      .element(column('To do').getByRole('button', {name: 'Add work item'}))
       .toBeVisible();
-    expect(cardsIn('Todo')).toEqual([
+    expect(cardsIn('To do')).toEqual([
       'W4 Callback route and state check',
       'W5 Store refresh tokens',
       'W7 Sign-out clears the keychain',
@@ -623,13 +610,13 @@ describe('adding a work item', () => {
   it('gives up on the new card with Cancel, adding nothing', async () => {
     const {backend} = await openBoard();
 
-    await column('Todo').getByRole('button', {name: 'Add work item'}).click();
+    await column('To do').getByRole('button', {name: 'Add work item'}).click();
     const form = page.getByRole('form', {name: 'New work item'});
     await form.getByRole('textbox', {name: 'Title'}).fill('Half a thought');
     await form.getByRole('button', {name: 'Cancel'}).click();
 
     await expect.element(form).not.toBeInTheDocument();
-    expect(cardsIn('Todo')).toHaveLength(2);
+    expect(cardsIn('To do')).toHaveLength(2);
     expect(
       backend.calls.filter(c => c.path === 'tasks.workItems.addWorkItem'),
     ).toEqual([]);
@@ -637,7 +624,7 @@ describe('adding a work item', () => {
 
   it('says why a work item can’t be added, keeping what was typed', async () => {
     const {backend, taskId} = await openBoard();
-    await column('Todo').getByRole('button', {name: 'Add work item'}).click();
+    await column('To do').getByRole('button', {name: 'Add work item'}).click();
     const form = page.getByRole('form', {name: 'New work item'});
     await form.getByRole('textbox', {name: 'Title'}).fill('Sign-out');
     // The task is gone by the time it's added.
@@ -649,7 +636,7 @@ describe('adding a work item', () => {
     await form.getByRole('button', {name: 'Add', exact: true}).click();
 
     await expect
-      .element(column('Todo').getByRole('alert'))
+      .element(column('To do').getByRole('alert'))
       .toHaveTextContent(`There is no task "${taskId}".`);
     await expect
       .element(form.getByRole('textbox', {name: 'Title'}))
@@ -658,12 +645,12 @@ describe('adding a work item', () => {
 });
 
 describe('starting the board', () => {
-  it('starts the work items in Todo from the window bar', async () => {
+  it('starts the work items in To do from the window bar', async () => {
     const {backend, taskId} = await openBoard();
 
     await page.getByRole('button', {name: 'Start'}).click();
 
-    await expect.poll(() => cardsIn('Todo')).toEqual([]);
+    await expect.poll(() => cardsIn('To do')).toEqual([]);
     expect(cardsIn('In progress')).toEqual([
       'W2 Users table',
       'W3 Google OAuth client',
@@ -679,8 +666,8 @@ describe('starting the board', () => {
   });
 
   it('says which work items didn’t start, and why', async () => {
-    await openBoard((b, {transition}) => {
-      b.transitions.find(t => t.id === transition.start)!.formLabel = 'Why now';
+    await openBoard((b, {column: columns}) => {
+      b.refusals.set(columns.doing, 'In progress takes 3 items at a time.');
     });
 
     await page.getByRole('button', {name: 'Start'}).click();
@@ -688,12 +675,12 @@ describe('starting the board', () => {
     await expect
       .element(page.getByRole('main').getByRole('alert'))
       .toHaveTextContent(
-        'W4: "Start" needs "Why now" filled in.W5: "Start" needs "Why now" filled in.',
+        'W4: In progress takes 3 items at a time.W5: In progress takes 3 items at a time.',
       );
-    expect(cardsIn('Todo')).toHaveLength(2);
+    expect(cardsIn('To do')).toHaveLength(2);
   });
 
-  it('has nothing to start once nothing is in Todo', async () => {
+  it('has nothing to start once nothing is in To do', async () => {
     await openBoard((b, {taskId, column: columns}) => {
       b.changeWorkItem(taskId, 4, {columnId: columns.doing});
       b.changeWorkItem(taskId, 5, {columnId: columns.doing});
@@ -724,7 +711,7 @@ describe('filtering the board', () => {
 
     await pick('Tags', /^db/, /^ui/);
 
-    expect(cardsIn('Todo')).toEqual(['W5 Store refresh tokens']);
+    expect(cardsIn('To do')).toEqual(['W5 Store refresh tokens']);
     expect(cardsIn('In progress')).toEqual(['W2 Users table']);
     expect(cardsIn('Review')).toEqual(['W1 Auth settings screen']);
     expect(cardsIn('Done')).toEqual([]);
@@ -748,7 +735,7 @@ describe('filtering the board', () => {
 
     await pick('Milestone', /^M2 Sessions survive a restart/);
 
-    expect(cardsIn('Todo')).toEqual(['W5 Store refresh tokens']);
+    expect(cardsIn('To do')).toEqual(['W5 Store refresh tokens']);
     expect(cardsIn('In progress')).toEqual([]);
     expect(cardsIn('Review')).toEqual([]);
   });
@@ -758,8 +745,8 @@ describe('filtering the board', () => {
       const w1 = b.addWorkItemSession(taskId, 1);
       b.agentDoes(w1.id, {
         type: 'event',
-        event: 'check_ran',
-        data: {command: 'pnpm lint', exitCode: 1, timedOut: false, output: ''},
+        event: 'failed',
+        data: {message: 'The agent exited.'},
       });
     });
     await expect
@@ -769,22 +756,22 @@ describe('filtering the board', () => {
     await pick('Status', /^Failed/);
 
     expect(cardsIn('Review')).toEqual(['W1 Auth settings screen']);
-    expect(cardsIn('Todo')).toEqual([]);
+    expect(cardsIn('To do')).toEqual([]);
     expect(cardsIn('In progress')).toEqual([]);
 
     await filter('Status').click();
     await page.getByRole('button', {name: 'Clear filter'}).click();
     await userEvent.keyboard('{Escape}');
-    await expect.poll(() => cardsIn('Todo')).toHaveLength(2);
+    await expect.poll(() => cardsIn('To do')).toHaveLength(2);
   });
 });
 
 describe('an empty board', () => {
-  it('says the plan’s work items land in Todo, with the way to the plan, and nothing to start', async () => {
+  it('says the plan’s work items land in To do, with the way to the plan, and nothing to start', async () => {
     const {history, projectId, taskId} = await openBoard(undefined, {
       items: false,
     });
-    const todo = column('Todo');
+    const todo = column('To do');
 
     await expect.element(todo.getByText('No work items yet')).toBeVisible();
     await expect
@@ -798,7 +785,7 @@ describe('an empty board', () => {
     await expect
       .element(
         page.getByRole('heading', {
-          name: 'In progress, 0, Claude Code works it',
+          name: 'In progress, 0, Build works it',
         }),
       )
       .toBeVisible();

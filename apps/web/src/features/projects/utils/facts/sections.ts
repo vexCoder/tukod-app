@@ -70,6 +70,49 @@ export function groupFacts(facts: readonly Fact[]): FactGroup[] {
   }));
 }
 
+/**
+ * The sections a fact can be added to from the Facts list, each with its
+ * add row's words, in the sections' order.
+ */
+const ADDABLE: ReadonlyArray<{id: string; add: string}> = [
+  {id: 'glance', add: 'Add to the stack'},
+  {id: 'rule', add: 'Add rule'},
+  {id: 'command', add: 'Add command'},
+];
+
+export interface ListedGroup extends FactGroup {
+  /** Its add row's words, like `Add rule`, if a fact can be added to it. */
+  add?: string;
+}
+
+/**
+ * The Facts list's groups: the facts by section, as groupFacts has them,
+ * with every section a fact can be added to there too, empty or not, each
+ * with its add row's words.
+ */
+export function listedGroups(facts: readonly Fact[]): ListedGroup[] {
+  const groups = groupFacts(facts);
+  const has = (id: string) => groups.some(group => group.section.id === id);
+  const missing = ADDABLE.filter(({id}) => !has(id)).map(({id}) => ({
+    section: sectionNamed(id),
+    facts: [],
+  }));
+  const rank = (id: string) => {
+    const known = KNOWN.findIndex(section => section.id === id);
+    return known === -1 ? KNOWN.length : known;
+  };
+  return [...groups, ...missing]
+    .map((group, at) => ({group, at}))
+    .sort(
+      (a, b) =>
+        rank(a.group.section.id) - rank(b.group.section.id) || a.at - b.at,
+    )
+    .map(({group}) => {
+      const add = ADDABLE.find(({id}) => id === group.section.id)?.add;
+      return add === undefined ? group : {...group, add};
+    });
+}
+
 /** Words as a key's part: lower-case words and digits joined by hyphens. */
 export function slugOf(words: string): string {
   return words

@@ -8,7 +8,13 @@ const profiles: AgentProfile[] = [new ClaudeCode()];
 
 /** The agents tukod can start, e.g. for a settings dropdown. */
 export function listAgents(): AgentSummary[] {
-  return profiles.map(({id, name}) => ({id, name}));
+  return profiles.map(({id, name, modes, models, efforts}) => ({
+    id,
+    name,
+    modes,
+    models,
+    efforts,
+  }));
 }
 
 /** Starts the agent with this id, like `claude-code`. */

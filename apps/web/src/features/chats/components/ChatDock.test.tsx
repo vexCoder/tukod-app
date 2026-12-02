@@ -42,6 +42,32 @@ async function twoChats(b: FakeBackend, projectId: string) {
   }
 }
 
+/**
+ * Three chats in linkhq, made in this order: Deploy plan, Review notes, Fix
+ * the script. Deploy plan says something again last.
+ */
+async function threeChats(b: FakeBackend, projectId: string) {
+  const made = [];
+  for (const text of ['Deploy plan', 'Review notes', 'Fix the script']) {
+    const chat = await b.api.sessions.createProjectSession({projectId});
+    await b.api.sessions.sendMessage({sessionId: chat.id, text});
+    made.push(chat);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  await b.api.sessions.sendMessage({
+    sessionId: made[0]!.id,
+    text: 'And the rollback',
+  });
+}
+
+/** The switcher's rows, top to bottom, by name. */
+const switcherRows = () =>
+  page
+    .getByRole('dialog', {name: 'Chats'})
+    .getByRole('option')
+    .elements()
+    .map(o => o.getAttribute('aria-label') ?? o.textContent);
+
 const sent = (backend: FakeBackend) =>
   backend.calls
     .filter(c => c.path === 'sessions.sendMessage')
@@ -255,26 +281,108 @@ describe('ChatDock', () => {
       .toBe(1);
   });
 
-  it('deletes the chat shown from its menu, and moves on to the next', async () => {
-    const {backend, projectId} = await mountDock(twoChats);
-    useChatDock.getState().show(projectId, backend.sessions[0]!.id);
-    await expect.element(log('Deploy plan')).toBeVisible();
+  it('deletes the chat shown from its menu, and moves on to the next newest', async () => {
+    const {backend, projectId} = await mountDock(threeChats);
+    useChatDock.getState().show(projectId, backend.sessions[2]!.id);
+    await expect.element(log('Fix the script')).toBeVisible();
 
     await page.getByRole('button', {name: 'Chat actions'}).click();
-    await page.getByRole('menuitem', {name: 'Delete chat…'}).click();
+    await page.getByRole('menuitem', {name: 'Delete this chat…'}).click();
     const dialog = page.getByRole('alertdialog', {name: 'Delete this chat?'});
     await expect
       .element(dialog)
       .toHaveTextContent(
-        'Delete this chat?“Deploy plan” goes, with all its messages: what you asked, Claude Code’s replies and the tools it ran. What it changed stays: files in the repo, its commits and branches, and the facts and tags it wrote.It can’t be undone.Keep itEscDelete chatEnter',
+        'Delete this chat?“Fix the script” goes, with all its messages: what you asked, Claude Code’s replies and the tools it ran.What it changed stays: files in the repo, its commits and branches, and the facts and tags it wrote.It can’t be undone.Keep itEscDelete chatEnter',
       );
     await dialog.getByRole('button', {name: 'Delete chat'}).click();
 
-    await expect.element(log('Review notes')).toBeVisible();
-    expect(backend.sessions.map(c => c.id)).toHaveLength(1);
+    // Deploy plan said something last, after Fix the script.
+    await expect.element(log('Deploy plan')).toBeVisible();
+    expect(backend.sessions.map(c => c.id)).toHaveLength(2);
     expect(
       backend.calls.filter(c => c.path === 'sessions.removeSession'),
+    ).toEqual([
+      {path: 'sessions.removeSession', input: {sessionId: expect.any(String)}},
+    ]);
+  });
+
+  it('closes once its last chat is deleted', async () => {
+    const {backend} = await mountDock();
+    useChatDock.getState().setOpen(true);
+
+    await page.getByRole('button', {name: 'Chat actions'}).click();
+    await page.getByRole('menuitem', {name: 'Delete this chat…'}).click();
+    await page.getByRole('button', {name: 'Delete chat'}).click();
+
+    await expect.poll(() => useChatDock.getState().open).toBe(false);
+    expect(backend.sessions).toEqual([]);
+  });
+
+  it('lists the project’s chats in its switcher, the one that last did something first, with when', async () => {
+    await mountDock(threeChats);
+
+    await page.getByRole('button', {name: 'Chat: Fix the script'}).click();
+
+    await expect
+      .poll(switcherRows)
+      .toEqual([
+        'New chat',
+        'Deploy plan, idle',
+        'Fix the script, idle, shown',
+        'Review notes, idle',
+      ]);
+    await expect
+      .element(page.getByRole('option', {name: 'Deploy plan, idle'}))
+      .toHaveTextContent('Deploy plannow');
+  });
+
+  it('switches to the chat picked in its switcher', async () => {
+    const {projectId, backend} = await mountDock(threeChats);
+
+    await page.getByRole('button', {name: 'Chat: Fix the script'}).click();
+    await page.getByRole('option', {name: 'Review notes, idle'}).click();
+
+    await expect.element(log('Review notes')).toBeVisible();
+    expect(useChatDock.getState().chats[projectId]).toBe(
+      backend.sessions[1]!.id,
+    );
+  });
+
+  it('opens the empty new chat from its switcher’s New chat rather than make another', async () => {
+    const {backend} = await mountDock(threeChats);
+
+    await page.getByRole('button', {name: 'Chat: Fix the script'}).click();
+    await page.getByRole('option', {name: 'New chat', exact: true}).click();
+    await expect.element(log('New chat')).toBeVisible();
+    await page.getByRole('button', {name: 'Chat: New chat'}).click();
+    await page.getByRole('option', {name: 'New chat', exact: true}).click();
+
+    await expect.element(log('New chat')).toBeVisible();
+    expect(
+      backend.calls.filter(c => c.path === 'sessions.createProjectSession'),
     ).toHaveLength(1);
+  });
+
+  it('deletes a chat from its row in the switcher, leaving the one shown', async () => {
+    const {backend} = await mountDock(threeChats);
+    const review = backend.sessions[1]!.id;
+
+    await page.getByRole('button', {name: 'Chat: Fix the script'}).click();
+    const row = page.getByRole('option', {name: 'Review notes, idle'});
+    await row.hover();
+    await row.getByRole('button', {name: 'Review notes’s actions'}).click();
+    await page.getByRole('menuitem', {name: 'Delete chat…'}).click();
+    await expect
+      .element(page.getByRole('alertdialog', {name: 'Delete this chat?'}))
+      .toHaveTextContent(
+        'Delete this chat?“Review notes” goes, with all its messages: what you asked, Claude Code’s replies and the tools it ran.What it changed stays: files in the repo, its commits and branches, and the facts and tags it wrote.It can’t be undone.Keep itEscDelete chatEnter',
+      );
+    await page.getByRole('button', {name: 'Delete chat'}).click();
+
+    await expect
+      .poll(() => backend.sessions.map(c => c.id))
+      .not.toContain(review);
+    await expect.element(log('Fix the script')).toBeVisible();
   });
 
   it('tells the agent your answer to what it asks leave for', async () => {

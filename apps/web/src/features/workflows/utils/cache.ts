@@ -1,16 +1,23 @@
 // A workflow as the cache keeps it, changed the way the backend just changed
-// it, so the canvas shows a change at once without asking again. Each edit
-// keeps the service's rules: names are trimmed, a blank form label is none,
-// and a column goes with its transitions.
-import type {Column, Transition, Workflow} from '@/lib/api';
+// it, so the editor shows a change at once without asking again. Each edit
+// keeps the service's rules: names are trimmed, a node's settings are laid
+// over the ones it has, and a node goes with its wires.
+import type {
+  Column,
+  Wire,
+  Workflow,
+  WorkflowAgent,
+  WorkflowNode,
+} from '@/lib/api';
 
-type ColumnEdit = Partial<Omit<Column, 'id' | 'workflowId' | 'position'>>;
-type TransitionEdit = Partial<
-  Pick<
-    Transition,
-    'name' | 'trigger' | 'prompt' | 'formLabel' | 'before' | 'after'
+type ColumnEdit = Partial<Pick<Column, 'name' | 'category' | 'color'>>;
+type AgentEdit = Partial<
+  Omit<
+    WorkflowAgent,
+    'id' | 'workflowId' | 'position' | 'createdAt' | 'updatedAt'
   >
 >;
+type NodeEdit = {x?: number; y?: number; config?: Record<string, unknown>};
 
 /** Only what was given: tRPC leaves out what wasn't, but a caller might pass `undefined`. */
 function given<T extends object>(edit: T): Partial<T> {
@@ -41,45 +48,98 @@ export function withColumnEdit(
   };
 }
 
-/** Without the column, and without the transitions into it or out of it. */
-export function withoutColumn(workflow: Workflow, id: string): Workflow {
+/**
+ * With the column at place `to`, 1 being the left end, the others closing
+ * up; a place past either end is that end. Each column's position is its
+ * place.
+ */
+export function withColumnAt(
+  workflow: Workflow,
+  id: string,
+  to: number,
+): Workflow {
+  const column = workflow.columns.find(c => c.id === id);
+  if (!column) return workflow;
+  const order = workflow.columns.filter(c => c.id !== id);
+  order.splice(Math.min(Math.max(to, 1), order.length + 1) - 1, 0, column);
   return {
     ...workflow,
-    columns: workflow.columns.filter(c => c.id !== id),
-    transitions: workflow.transitions.filter(
-      t => t.fromColumnId !== id && t.toColumnId !== id,
+    columns: order.map((c, at) =>
+      c.position === at + 1 ? c : {...c, position: at + 1},
     ),
   };
 }
 
-export function withTransition(
-  workflow: Workflow,
-  transition: Transition,
-): Workflow {
-  return {...workflow, transitions: [...workflow.transitions, transition]};
+export function withoutColumn(workflow: Workflow, id: string): Workflow {
+  return {...workflow, columns: workflow.columns.filter(c => c.id !== id)};
 }
 
-export function withTransitionEdit(
+/** With the new agent at the end of the list. */
+export function withAgent(workflow: Workflow, agent: WorkflowAgent): Workflow {
+  return {...workflow, agents: [...workflow.agents, agent]};
+}
+
+export function withAgentEdit(
   workflow: Workflow,
   id: string,
-  edit: TransitionEdit,
+  edit: AgentEdit,
 ): Workflow {
   const changes = given(edit);
   if (changes.name !== undefined) changes.name = changes.name.trim();
-  if (changes.formLabel !== undefined) {
-    changes.formLabel = changes.formLabel?.trim() || null;
-  }
+  if (changes.instructions !== undefined)
+    changes.instructions = changes.instructions.trim();
   return {
     ...workflow,
-    transitions: workflow.transitions.map(t =>
-      t.id === id ? {...t, ...changes} : t,
+    agents: workflow.agents.map(a => (a.id === id ? {...a, ...changes} : a)),
+  };
+}
+
+/** Without the agent; those that forked from it start fresh. */
+export function withoutAgent(workflow: Workflow, id: string): Workflow {
+  return {
+    ...workflow,
+    agents: workflow.agents
+      .filter(a => a.id !== id)
+      .map(a => (a.forkFromAgentId === id ? {...a, forkFromAgentId: null} : a)),
+  };
+}
+
+export function withNode(workflow: Workflow, node: WorkflowNode): Workflow {
+  return {...workflow, nodes: [...workflow.nodes, node]};
+}
+
+/** Moved, or with its settings laid over the ones it has. */
+export function withNodeEdit(
+  workflow: Workflow,
+  id: string,
+  edit: NodeEdit,
+): Workflow {
+  const {config, ...place} = given(edit);
+  return {
+    ...workflow,
+    nodes: workflow.nodes.map(n =>
+      n.id === id
+        ? {...n, ...place, ...(config && {config: {...n.config, ...config}})}
+        : n,
     ),
   };
 }
 
-export function withoutTransition(workflow: Workflow, id: string): Workflow {
+/** Without the node, and without the wires into it or out of it. */
+export function withoutNode(workflow: Workflow, id: string): Workflow {
   return {
     ...workflow,
-    transitions: workflow.transitions.filter(t => t.id !== id),
+    nodes: workflow.nodes.filter(n => n.id !== id),
+    wires: workflow.wires.filter(w => w.fromNodeId !== id && w.toNodeId !== id),
   };
+}
+
+/** With the wire, unless it is one the workflow has: the same wire comes back for a second try. */
+export function withWire(workflow: Workflow, wire: Wire): Workflow {
+  if (workflow.wires.some(w => w.id === wire.id)) return workflow;
+  return {...workflow, wires: [...workflow.wires, wire]};
+}
+
+export function withoutWire(workflow: Workflow, id: string): Workflow {
+  return {...workflow, wires: workflow.wires.filter(w => w.id !== id)};
 }

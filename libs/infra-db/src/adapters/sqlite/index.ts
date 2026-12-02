@@ -13,8 +13,10 @@ import {DrizzleSessionRepository} from '../../repositories/sessions';
 import {DrizzleTagRepository} from '../../repositories/tags';
 import {DrizzleTaskRepository} from '../../repositories/tasks';
 import {DrizzleTestCaseRepository} from '../../repositories/test-cases';
-import {DrizzleTransitionRepository} from '../../repositories/transitions';
+import {DrizzleWireRepository} from '../../repositories/wires';
 import {DrizzleWorkItemRepository} from '../../repositories/work-items';
+import {DrizzleWorkflowAgentRepository} from '../../repositories/workflow-agents';
+import {DrizzleWorkflowNodeRepository} from '../../repositories/workflow-nodes';
 import {DrizzleWorkflowRepository} from '../../repositories/workflows';
 import type {Database} from '../../types';
 import {openConnection, tables} from './connection';
@@ -41,7 +43,9 @@ export class SqliteAdapter extends DatabaseAdapter<'sqlite'> {
       tags: new DrizzleTagRepository(ctx),
       workflows: new DrizzleWorkflowRepository(ctx),
       columns: new DrizzleColumnRepository(ctx),
-      transitions: new DrizzleTransitionRepository(ctx),
+      workflowAgents: new DrizzleWorkflowAgentRepository(ctx),
+      workflowNodes: new DrizzleWorkflowNodeRepository(ctx),
+      wires: new DrizzleWireRepository(ctx),
       tasks: new DrizzleTaskRepository(ctx),
       questions: new DrizzleQuestionRepository(ctx),
       milestones: new DrizzleMilestoneRepository(ctx),

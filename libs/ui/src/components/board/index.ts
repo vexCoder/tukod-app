@@ -13,6 +13,11 @@ export {
   type BoardMove,
   type BoardOptions,
 } from './board.primitive';
+export {
+  BoardToast,
+  type BoardToastProps,
+  type BoardToastValue,
+} from './BoardToast';
 export {ColumnHead, type ColumnHeadProps} from './ColumnHead';
 export {type CardState, KanbanCard, type KanbanCardProps} from './KanbanCard';
 export {

@@ -109,12 +109,18 @@ async function openPage(page: Page, name: string): Promise<void> {
   await expect(page.getByRole('heading', {name, exact: true})).toBeVisible();
 }
 
-/** Adds a fact from the Facts page's window bar, maybe with a tag. */
+/**
+ * Adds a fact, maybe with a tag: from the empty page's button for the first,
+ * then from the row that ends Rules. The key typed says its section.
+ */
 async function addFact(
   page: Page,
   fact: {label: string; key: string; value: string; tag?: string},
 ): Promise<void> {
-  await page.getByRole('button', {name: 'Add fact'}).click();
+  await page
+    .getByRole('button', {name: /^Add (fact|rule)$/})
+    .first()
+    .click();
   await page.getByLabel('Label').fill(fact.label);
   await page.getByLabel('Key').fill(fact.key);
   await page.getByLabel('Value').fill(fact.value);
@@ -127,7 +133,7 @@ async function addFact(
   await expect(page.getByLabel('Label')).toBeHidden();
 }
 
-/** Adds a tag from the Tags page's window bar. */
+/** Adds a tag from the row that ends the Tags page's list. */
 async function addTag(page: Page, name: string): Promise<void> {
   await page.getByRole('button', {name: 'Add tag'}).click();
   await page.getByRole('textbox', {name: 'Name'}).fill(name);
@@ -314,7 +320,7 @@ test('plans a new task in a worktree of its own, and opens its board', async () 
   await expect(sidebar).toContainText('LIN-1Google auth');
   await sidebar.getByRole('link', {name: 'Board'}).click();
   await expect(
-    page.getByRole('region', {name: 'Todo'}).getByText('No work items yet'),
+    page.getByRole('region', {name: 'To do'}).getByText('No work items yet'),
   ).toBeVisible();
   await openPage(page, 'Tasks');
   await expect(page.getByRole('main')).toContainText('LIN-1Google auth');

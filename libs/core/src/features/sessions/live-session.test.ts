@@ -17,6 +17,7 @@ import {
   LiveSession,
   type SessionUpdate,
   type StatusUpdate,
+  type TurnHooks,
 } from './live-session';
 import {
   AgentExitedError,
@@ -25,7 +26,7 @@ import {
 } from './session.errors';
 import type {SessionScopes} from './session.service';
 
-/** What the project's sessionOptions gives: reads are allowed, nothing else. */
+/** Options with a rule of their own: reads are allowed, nothing else. */
 const options: SessionOptions = {
   cwd: 'W:\\work\\tukod',
   systemPrompt: {mode: 'append', text: '# Project: tukod'},
@@ -39,12 +40,15 @@ const {canUseTool: _, ...askThePerson} = options;
 const session = (
   agentSessionId: string | null = null,
   id = 's1',
+  workItemId: string | null = null,
 ): SessionRecord => ({
   id,
   projectId: 'p1',
-  workItemId: null,
-  columnId: null,
+  taskId: workItemId === null ? null : 't1',
+  workItemId,
+  agentId: workItemId === null ? null : 'build',
   agent: 'fake',
+  clearedAt: null,
   agentSessionId,
   createdAt: new Date(0),
   updatedAt: new Date(0),
@@ -89,10 +93,13 @@ function setup(
     agent = new FakeAgent(),
     start = () => Promise.resolve(agent),
     sessionOptions = options,
+    forkSource,
   }: {
     agent?: FakeAgent;
     start?: () => Promise<Agent>;
     sessionOptions?: SessionOptions;
+    /** What the scope says a new session forks from; no fork without it. */
+    forkSource?: SessionScopes['forkSource'];
   } = {},
 ) {
   const sessions = [...stored];
@@ -106,6 +113,11 @@ function setup(
           ? Promise.resolve(sessionOptions)
           : Promise.reject(new ProjectNotFoundError(record.projectId)),
       ),
+    ...(forkSource && {
+      forkSource: vi
+        .fn<NonNullable<SessionScopes['forkSource']>>()
+        .mockImplementation(forkSource),
+    }),
   };
   const sessionRepository = {
     getSession: vi
@@ -128,7 +140,12 @@ function setup(
       .mockImplementation(event => {
         const seq =
           events.filter(e => e.sessionId === event.sessionId).length + 1;
-        const record = {id: `e${events.length + 1}`, seq, ...event};
+        const record = {
+          id: `e${events.length + 1}`,
+          seq,
+          ...event,
+          workItemId: event.workItemId ?? null,
+        };
         events.push(record);
         return Promise.resolve(record);
       }),
@@ -160,13 +177,20 @@ function setup(
   };
   const {host, run} = hostFor(agent, start);
   const statuses: StatusUpdate[] = [];
+  // Like SessionService's: the turn waits for `before`; `after` only hears.
+  const turnHooks = {
+    before: vi.fn<TurnHooks['before']>().mockResolvedValue(),
+    after: vi.fn<TurnHooks['after']>(),
+  };
   // LiveSession only uses these methods, so only those are mocked.
   const live = new LiveSession('s1', {
     agentHost: host,
     sessionScopes,
     sessionRepository: sessionRepository as unknown as SessionRepository,
-    sessionEventRepository,
+    sessionEventRepository:
+      sessionEventRepository as unknown as SessionEventRepository,
     onStatus: status => statuses.push(status),
+    turnHooks,
   });
   /** The types of the saved events, in order. */
   const log = () => events.map(e => e.type);
@@ -179,6 +203,7 @@ function setup(
     agent,
     log,
     statuses,
+    turnHooks,
   };
 }
 
@@ -226,15 +251,15 @@ describe('send', () => {
     const {live, events} = setup();
 
     await Promise.all([
-      live.send('Build it.', {source: {column: 'In progress'}}),
+      live.send('Build it.', {source: {nodeId: 'n1', from: 'Workflow'}}),
       live.send('Looks odd', {view: "TUK-3's board"}),
-      live.send('Review it.', {source: {column: 'Review'}}),
+      live.send('Review it.', {source: {from: 'Workflow'}}),
     ]);
 
     expect(
       events.filter(e => e.type !== 'stop').map(e => [e.type, e.data]),
     ).toEqual([
-      ['prompt', {text: 'Build it.', source: {column: 'In progress'}}],
+      ['prompt', {text: 'Build it.', source: {nodeId: 'n1', from: 'Workflow'}}],
       ['message', {text: 'You said: Build it.', messageId: null}],
       [
         'prompt',
@@ -244,7 +269,7 @@ describe('send', () => {
         },
       ],
       ['message', {text: 'You said: Looks odd', messageId: null}],
-      ['prompt', {text: 'Review it.', source: {column: 'Review'}}],
+      ['prompt', {text: 'Review it.', source: {from: 'Workflow'}}],
       ['message', {text: 'You said: Review it.', messageId: null}],
     ]);
   });
@@ -346,6 +371,7 @@ describe('where the person is', () => {
       createdAt: new Date(0),
       type: 'prompt',
       data: {text: 'before', context: board},
+      workItemId: null,
     });
 
     await live.send('again', {view: "TUK-3's board"});
@@ -517,6 +543,43 @@ describe('stop', () => {
     expect(await queued).toBe('cancelled');
     expect(log()).toEqual(['prompt', 'cancel', 'message', 'stop']);
     expect(live.status).toEqual({status: 'idle', queued: []});
+  });
+
+  it('stops a turn whose agent is still starting, as soon as it is up', async () => {
+    let up: (agent: Agent) => void = () => {};
+    const starting = new Promise<Agent>(resolve => {
+      up = resolve;
+    });
+    const agent = new FakeAgent();
+    const {live, log} = setup(undefined, {agent, start: () => starting});
+    const turn = live.send('wait');
+    await vi.waitFor(() => expect(live.status.status).toBe('working'));
+
+    await live.stop();
+    up(agent);
+
+    // A turn that went on would wait for good.
+    expect(await turn).toBe('cancelled');
+    expect(log()).toEqual(['prompt', 'cancel', 'message', 'stop']);
+    expect(live.status).toEqual({status: 'idle', queued: []});
+  });
+
+  it("doesn't stop the next turn when the stop came between turns", async () => {
+    const {live, log} = setup();
+    await live.send('one');
+
+    await live.stop();
+
+    expect(await live.send('two')).toBe('end_turn');
+    expect(log()).toEqual([
+      'prompt',
+      'message',
+      'stop',
+      'cancel',
+      'prompt',
+      'message',
+      'stop',
+    ]);
   });
 
   it('does nothing when no turn is running', async () => {
@@ -919,5 +982,241 @@ describe('close', () => {
       messageId: null,
     });
     expect(live.status.status).toBe('idle');
+  });
+});
+
+describe('the work item a turn is for', () => {
+  /** Each saved event's type, and the work item it is tagged with. */
+  const tagged = (events: SessionEventRecord[]) =>
+    events.map(e => [e.type, e.workItemId]);
+
+  it('tags everything its turn logs with the work item it is sent for, else the one the session is tied to', async () => {
+    const {live, events} = setup([session(null, 's1', 'w1')]);
+
+    await live.send('Do W2.', {workItemId: 'w2'});
+    await live.send('Carry on.');
+
+    expect(tagged(events)).toEqual([
+      ['prompt', 'w2'],
+      ['message', 'w2'],
+      ['stop', 'w2'],
+      ['prompt', 'w1'],
+      ['message', 'w1'],
+      ['stop', 'w1'],
+    ]);
+  });
+
+  it('tags nothing in a session tied to no work item, unless its turn is sent for one', async () => {
+    const {live, events} = setup();
+
+    await live.send('Hello');
+    await live.send('Do W3.', {workItemId: 'w3'});
+
+    expect(tagged(events)).toEqual([
+      ['prompt', null],
+      ['message', null],
+      ['stop', null],
+      ['prompt', 'w3'],
+      ['message', 'w3'],
+      ['stop', 'w3'],
+    ]);
+  });
+
+  it("tags tukod's own events with the work item given, else the running turn's, else the one the session is tied to", async () => {
+    const {live, agent, events, log} = setup([session(null, 's1', 'w1')]);
+
+    await live.log('moved', {}, 'w5');
+    await live.log('note', {});
+    const turn = live.send('wait', {workItemId: 'w2'});
+    await vi.waitFor(() => expect(log()).toContain('prompt'));
+    await live.log('during', {});
+    agent.sessions[0]?.finish();
+    await turn;
+
+    expect(tagged(events)).toEqual([
+      ['moved', 'w5'],
+      ['note', 'w1'],
+      ['prompt', 'w2'],
+      ['during', 'w2'],
+      ['message', 'w2'],
+      ['stop', 'w2'],
+    ]);
+  });
+
+  it('says which work item the turn running now is for, and none between turns', async () => {
+    const {live, agent} = setup([session(null, 's1', 'w1')]);
+    expect(live.currentItem).toBeNull();
+
+    const turn = live.send('wait', {workItemId: 'w2'});
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    expect(live.currentItem).toBe('w2');
+    agent.sessions[0]?.finish();
+    await turn;
+
+    expect(live.currentItem).toBeNull();
+  });
+});
+
+describe('turn hooks', () => {
+  it('waits for the hook before the prompt goes to the agent, telling it the session and the work item', async () => {
+    const {live, turnHooks, log} = setup([session(null, 's1', 'w1')]);
+    let ready!: () => void;
+    turnHooks.before.mockReturnValue(
+      new Promise(resolve => {
+        ready = resolve;
+      }),
+    );
+
+    const turn = live.send('hello', {workItemId: 'w2'});
+    await vi.waitFor(() =>
+      expect(turnHooks.before).toHaveBeenCalledWith('s1', 'w2'),
+    );
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(log()).toEqual([]);
+    ready();
+
+    expect(await turn).toBe('end_turn');
+    expect(log()).toEqual(['prompt', 'message', 'stop']);
+    expect(turnHooks.before).toHaveBeenCalledOnce();
+  });
+
+  it('runs the turn all the same when the hook fails', async () => {
+    const {live, turnHooks, log} = setup();
+    turnHooks.before.mockRejectedValue(new Error('snapshot failed'));
+
+    expect(await live.send('hello')).toBe('end_turn');
+    expect(log()).toEqual(['prompt', 'message', 'stop']);
+  });
+
+  it('tells the hook after each turn, with its work item, how it ended: its stop reason, or why it failed', async () => {
+    const {live, turnHooks, log} = setup([session(null, 's1', 'w1')]);
+
+    await live.send('hello');
+    await live.send('fail', {workItemId: 'w2'}).catch(() => {});
+    const turn = live.send('wait');
+    await vi.waitFor(() =>
+      expect(log().filter(type => type === 'prompt')).toHaveLength(3),
+    );
+    await live.stop();
+    await turn;
+
+    expect(turnHooks.after.mock.calls).toEqual([
+      ['s1', 'w1', {stopReason: 'end_turn', failure: null}],
+      [
+        's1',
+        'w2',
+        {
+          stopReason: null,
+          failure: {reason: 'error', message: 'The agent hit an error.'},
+        },
+      ],
+      ['s1', 'w1', {stopReason: 'cancelled', failure: null}],
+    ]);
+  });
+
+  it('tells the hook why the turn failed as the log says it, when the agent program exits', async () => {
+    const {live, agent, turnHooks, events} = setup();
+    const turn = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+
+    agent.exit(1);
+    await turn.catch(() => {});
+
+    const failure = {
+      reason: 'agent_exited',
+      message: 'The agent program stopped, with exit code 1.',
+    };
+    expect(events.find(e => e.type === 'failed')?.data).toEqual(failure);
+    expect(turnHooks.after.mock.calls).toEqual([
+      ['s1', null, {stopReason: null, failure}],
+    ]);
+  });
+
+  it('tells the hook of no failure when the app closes during the turn', async () => {
+    const {live, agent, turnHooks} = setup();
+    const turn = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+
+    live.close();
+    await agent.close();
+    await turn.catch(() => {});
+
+    expect(turnHooks.after.mock.calls).toEqual([
+      ['s1', null, {stopReason: null, failure: null}],
+    ]);
+  });
+
+  it("doesn't run the hooks for a read of the context", async () => {
+    const {live, turnHooks} = setup();
+
+    await live.readContext();
+
+    expect(turnHooks.before).not.toHaveBeenCalled();
+    expect(turnHooks.after).not.toHaveBeenCalled();
+  });
+});
+
+describe('forking', () => {
+  it("forks the conversation its scope names when it has no agent session yet, and keeps the fork's id", async () => {
+    const agent = new FakeAgent();
+    agent.known.add('acp-parent');
+    const {live, sessionRepository, sessionScopes} = setup([session()], {
+      agent,
+      forkSource: () => Promise.resolve('acp-parent'),
+    });
+
+    expect(await live.send('hello')).toBe('end_turn');
+
+    expect(sessionScopes.forkSource).toHaveBeenCalledWith(session());
+    expect(agent.started).toEqual([
+      {how: 'fork', id: 'acp-1', options, forkedFrom: 'acp-parent'},
+    ]);
+    expect(sessionRepository.updateSession.mock.calls).toEqual([
+      ['s1', {agentSessionId: 'acp-1'}],
+    ]);
+  });
+
+  it('resumes its own conversation once it has one, without asking what to fork', async () => {
+    const agent = new FakeAgent();
+    agent.known.add('acp-own');
+    agent.known.add('acp-parent');
+    const {live, sessionScopes} = setup([session('acp-own')], {
+      agent,
+      forkSource: () => Promise.resolve('acp-parent'),
+    });
+
+    await live.send('hello');
+
+    expect(sessionScopes.forkSource).not.toHaveBeenCalled();
+    expect(agent.started.map(s => [s.how, s.id])).toEqual([
+      ['resume', 'acp-own'],
+    ]);
+  });
+
+  it('starts fresh when its scope names nothing to fork', async () => {
+    const {live, agent} = setup([session()], {
+      forkSource: () => Promise.resolve(null),
+    });
+
+    await live.send('hello');
+
+    expect(agent.started.map(s => [s.how, s.id])).toEqual([['new', 'acp-1']]);
+  });
+
+  it('starts fresh when the fork fails, keeping the new id, and logs why first', async () => {
+    const {live, agent, events, sessionRepository} = setup([session()], {
+      forkSource: () => Promise.resolve('acp-gone'),
+    });
+
+    expect(await live.send('hello')).toBe('end_turn');
+
+    expect(agent.started.map(s => [s.how, s.id])).toEqual([['new', 'acp-1']]);
+    expect(sessionRepository.updateSession.mock.calls).toEqual([
+      ['s1', {agentSessionId: 'acp-1'}],
+    ]);
+    expect(events[0]).toMatchObject({
+      type: 'fork_failed',
+      data: {message: 'No conversation found with session ID: acp-gone'},
+    });
   });
 });

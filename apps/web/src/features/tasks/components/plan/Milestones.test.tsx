@@ -33,8 +33,8 @@ async function openMilestones(
 }
 
 /**
- * M1 with W1 (in Review, approved) and W2, M2 with W3, and W4 in no
- * milestone; W2's agent waits on the person.
+ * M1 with W1 (in Done) and W2, M2 with W3, and W4 in no milestone; W2's
+ * agent waits on the person.
  */
 async function planned(backend: FakeBackend, {id: taskId}: Task) {
   const {milestones, workItems} = backend.api.tasks;
@@ -50,9 +50,8 @@ async function planned(backend: FakeBackend, {id: taskId}: Task) {
   await workItems.addWorkItem({taskId, title: 'Spike'});
   const board = await backend.api.tasks.board.getBoard({taskId});
   backend.changeWorkItem(taskId, 1, {
-    columnId: board!.columns.find(c => c.name === 'Review')!.id,
+    columnId: board!.columns.find(c => c.name === 'Done')!.id,
   });
-  await workItems.approveWorkItem({taskId, number: 1});
   backend.setStatus(backend.addWorkItemSession(taskId, 2).id, 'waiting');
 }
 
@@ -110,7 +109,7 @@ describe('Milestones', () => {
       .toBeVisible();
   });
 
-  it('lists each milestone by number with its work items and approvals, then those in none', async () => {
+  it('lists each milestone by number with its work items and how many are done, then those in none', async () => {
     const {backend, queryClient, task} = await openMilestones(planned);
     const trpc = createTrpc(createApi(fakeLink(backend.api)), queryClient);
     queryClient.setQueryData(
@@ -128,13 +127,12 @@ describe('Milestones', () => {
       'No milestone',
     ]);
     const m1 = section('M1 Sign-in works');
-    await expect.element(m1.getByText('1 of 2 approved')).toBeVisible();
+    await expect.element(m1.getByText('1 of 2 done')).toBeVisible();
     await expect
       .element(m1.getByText('The OAuth client and its callback'))
       .toBeVisible();
-    await expect.element(m1.getByRole('img', {name: 'Approved'})).toBeVisible();
-    expect(rowText('Users table')()).toBe('W1Users tableReview');
-    expect(rowText('OAuth client')()).toBe('W2OAuth clientwaitingTodo');
+    expect(rowText('Users table')()).toBe('W1Users tableDone');
+    expect(rowText('OAuth client')()).toBe('W2OAuth clientwaitingTo do');
     await expect
       .element(section('No milestone').getByRole('link', {name: 'Spike'}))
       .toBeVisible();
@@ -153,18 +151,22 @@ describe('Milestones', () => {
       });
     });
 
-    expect(rowText('Store tokens')()).toBe('W3Store tokens1/2Todo');
-    const review = page
+    expect(rowText('Store tokens')()).toBe('W3Store tokens1/2To do');
+    const done = page
       .getByRole('link', {name: 'Users table'})
       .element().parentElement!;
     expect(
-      getComputedStyle(review.querySelector('[data-color]')!).backgroundColor,
-    ).toBe('rgb(107, 118, 219)');
+      getComputedStyle(done.querySelector('[data-color]')!).backgroundColor,
+    ).toBe('rgb(76, 183, 130)');
     expect(
       getComputedStyle(page.getByRole('link', {name: 'Spike'}).element()).color,
     ).toBe('rgb(138, 139, 145)');
     expect(
       getComputedStyle(page.getByRole('link', {name: 'Users table'}).element())
+        .color,
+    ).toBe('rgb(138, 139, 145)');
+    expect(
+      getComputedStyle(page.getByRole('link', {name: 'OAuth client'}).element())
         .color,
     ).toBe('rgb(230, 230, 232)');
   });
@@ -179,7 +181,7 @@ describe('Milestones', () => {
 
     expect(groups()).toEqual(['M1 Sign-in works']);
     await expect
-      .element(section('M1 Sign-in works').getByText('0 of 0 approved'))
+      .element(section('M1 Sign-in works').getByText('0 of 0 done'))
       .toBeVisible();
   });
 
@@ -219,7 +221,7 @@ describe('Milestones', () => {
         {taskId: task.id, title: 'Sign-out everywhere', description: ''},
       ]);
       await expect
-        .element(section('M3 Sign-out everywhere').getByText('0 of 0 approved'))
+        .element(section('M3 Sign-out everywhere').getByText('0 of 0 done'))
         .toBeVisible();
     });
 
@@ -432,71 +434,17 @@ describe('Milestones', () => {
         .toBeVisible();
     });
 
-    it('approves one and takes an approval back', async () => {
-      const {backend, task} = await openMilestones(planned);
-      const m1 = section('M1 Sign-in works');
+    it('offers no approval on a work item’s row: only the task is approved', async () => {
+      await openMilestones(planned);
 
-      await page.getByRole('button', {name: 'Approve W2'}).click();
-      await expect.element(m1.getByText('2 of 2 approved')).toBeVisible();
-      await page.getByRole('button', {name: 'Unapprove W1'}).click();
-
-      await expect.element(m1.getByText('1 of 2 approved')).toBeVisible();
-      await expect
-        .element(page.getByRole('button', {name: 'Approve W1'}))
-        .toBeVisible();
-      expect(callsTo(backend, 'tasks.workItems.approveWorkItem')).toEqual([
-        {taskId: task.id, number: 2},
-      ]);
-      expect(callsTo(backend, 'tasks.workItems.unapproveWorkItem')).toEqual([
-        {taskId: task.id, number: 1},
-      ]);
-    });
-
-    it('says why an approval is refused under its row, until one goes through', async () => {
-      const {backend, task} = await openMilestones(planned);
-      const w2 = backend.workItems.find(w => w.number === 2)!;
-      backend.workItems.splice(backend.workItems.indexOf(w2), 1);
-
-      await page.getByRole('button', {name: 'Approve W2'}).click();
-      await expect
-        .element(section('M1 Sign-in works').getByRole('alert'))
-        .toHaveTextContent('The task has no work item W2.');
-
-      backend.workItems.push(w2);
-      await page.getByRole('button', {name: 'Approve W2'}).click();
-
-      await expect
-        .element(page.getByRole('button', {name: 'Unapprove W2'}))
-        .toBeVisible();
-      await expect
-        .element(section('Milestones').getByRole('alert'))
-        .not.toBeInTheDocument();
-      expect(callsTo(backend, 'tasks.workItems.approveWorkItem')).toEqual([
-        {taskId: task.id, number: 2},
-        {taskId: task.id, number: 2},
-      ]);
-    });
-
-    it('forgets why an approval was refused once it is opened to edit', async () => {
-      const {backend} = await openMilestones(planned);
-      backend.workItems.splice(
-        backend.workItems.findIndex(w => w.number === 2),
-        1,
-      );
-
-      await page.getByRole('button', {name: 'Approve W2'}).click();
-      await expect
-        .element(section('M1 Sign-in works').getByRole('alert'))
-        .toBeVisible();
-      await page.getByRole('button', {name: 'Edit W2'}).click();
-      await page.getByRole('button', {name: 'Cancel'}).click();
+      await page.getByRole('link', {name: 'OAuth client'}).hover();
 
       await expect
         .element(page.getByRole('button', {name: 'Edit W2'}))
-        .toBeVisible();
-      await expect
-        .element(section('Milestones').getByRole('alert'))
-        .not.toBeInTheDocument();
+        .toBeInTheDocument();
+      expect(page.getByRole('button', {name: /approve/i}).elements()).toEqual(
+        [],
+      );
     });
 
     it('removes one only once the person agrees', async () => {

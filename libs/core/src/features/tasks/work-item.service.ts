@@ -9,6 +9,8 @@ import type {
   WorkItemRepository,
 } from '@tukod/infra-db';
 import type {BoardEvents} from '../boards/board-events';
+import type {GraphRunner} from '../boards/graph-runner';
+import type {SessionService} from '../sessions/session.service';
 import {TagNotFoundError} from '../projects/tag.errors';
 import type {WorkflowService} from '../workflows/workflow.service';
 import {GoalNotFoundError} from './goal.errors';
@@ -18,6 +20,7 @@ import {
   BlankWorkItemTitleError,
   WorkItemNotFoundError,
 } from './work-item.errors';
+import type {WorktreeService} from './worktree.service';
 
 export interface WorkItemServiceDeps {
   taskRepository: TaskRepository;
@@ -27,6 +30,9 @@ export interface WorkItemServiceDeps {
   goalRepository: GoalRepository;
   tagRepository: TagRepository;
   boardEvents: BoardEvents;
+  worktreeService: WorktreeService;
+  sessionService: SessionService;
+  graphRunner: GraphRunner;
 }
 
 export interface WorkItemInput {
@@ -46,9 +52,10 @@ export type WorkItemEdit = Partial<WorkItemInput>;
 /**
  * A task's work items, numbered W1, W2, … in the order they are done. Each one
  * is on its task's board, where it starts in the first column that isn't
- * started; BoardService moves it along the board's transitions. Questions are
- * the task's: a work item is linked only to the ones its agent asked.
- * Whoever watches the board hears of each change.
+ * started, and has its own folder from when it's made until it's removed or
+ * its task is approved. Questions are the task's: a work item is linked only
+ * to the ones its agent asked. Whoever watches the board hears of each
+ * change.
  */
 export class WorkItemService {
   private readonly taskRepository: TaskRepository;
@@ -58,6 +65,9 @@ export class WorkItemService {
   private readonly goalRepository: GoalRepository;
   private readonly tagRepository: TagRepository;
   private readonly boardEvents: BoardEvents;
+  private readonly worktreeService: WorktreeService;
+  private readonly sessionService: SessionService;
+  private readonly graphRunner: GraphRunner;
 
   constructor({
     taskRepository,
@@ -67,6 +77,9 @@ export class WorkItemService {
     goalRepository,
     tagRepository,
     boardEvents,
+    worktreeService,
+    sessionService,
+    graphRunner,
   }: WorkItemServiceDeps) {
     this.taskRepository = taskRepository;
     this.workItemRepository = workItemRepository;
@@ -75,6 +88,9 @@ export class WorkItemService {
     this.goalRepository = goalRepository;
     this.tagRepository = tagRepository;
     this.boardEvents = boardEvents;
+    this.worktreeService = worktreeService;
+    this.sessionService = sessionService;
+    this.graphRunner = graphRunner;
   }
 
   /** By number. */
@@ -82,10 +98,22 @@ export class WorkItemService {
     return this.workItemRepository.listWorkItemsByTask(taskId);
   }
 
+  /** The task's work item with this number. */
+  getWorkItem(taskId: string, number: number): Promise<WorkItemRecord> {
+    return this.item(taskId, number);
+  }
+
+  /** A work item by its id; `null` if it's gone. */
+  getWorkItemById(id: string): Promise<WorkItemRecord | null> {
+    return this.workItemRepository.getWorkItem(id);
+  }
+
   /**
    * Adds it after the task's last work item, in the board's first column that
    * isn't started, or its first column if all are. It is in no column when
-   * the task has no board, or the board no columns.
+   * the task has no board, or the board no columns. Its own folder is made
+   * from the combined folder as it is now, and the workflow's On item
+   * created chains run.
    */
   async addWorkItem(
     taskId: string,
@@ -107,7 +135,10 @@ export class WorkItemService {
       tagIds: links.tagIds ?? [],
     });
     this.boardEvents.changed(taskId);
-    return item;
+    const folder = await this.worktreeService.makeItemFolder(item.id);
+    const made = folder === null ? item : {...item, worktreePath: folder};
+    await this.graphRunner.fire(taskId, 'item_created', {item: made});
+    return made;
   }
 
   async updateWorkItem(
@@ -128,24 +159,15 @@ export class WorkItemService {
     this.boardEvents.changed(taskId);
   }
 
-  /** Approving it again keeps when it was first approved. */
-  async approveWorkItem(taskId: string, number: number): Promise<void> {
-    const item = await this.item(taskId, number);
-    if (item.approvedAt !== null) return;
-    await this.workItemRepository.updateWorkItem(item.id, {
-      approvedAt: new Date(),
-    });
-    this.boardEvents.changed(taskId);
-  }
-
-  async unapproveWorkItem(taskId: string, number: number): Promise<void> {
-    const item = await this.item(taskId, number);
-    await this.workItemRepository.updateWorkItem(item.id, {approvedAt: null});
-    this.boardEvents.changed(taskId);
-  }
-
+  /**
+   * Removes it: its agents stop, what it sent to the combined folder is
+   * taken back out, and its folder goes.
+   */
   async removeWorkItem(taskId: string, number: number): Promise<void> {
     const item = await this.item(taskId, number);
+    const sessions = await this.sessionService.listWorkItemSessions(item.id);
+    await Promise.all(sessions.map(s => this.sessionService.stop(s.id)));
+    await this.worktreeService.removeItemFolder(item.id, {takeOut: true});
     await this.workItemRepository.deleteWorkItem(item.id);
     this.boardEvents.changed(taskId);
   }

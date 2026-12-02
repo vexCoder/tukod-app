@@ -3,6 +3,7 @@ import {describe, expect, it} from 'vite-plus/test';
 import type {Fact} from '@/lib/api';
 import {
   groupFacts,
+  listedGroups,
   newFactKey,
   refusedField,
   sectionNamed,
@@ -97,6 +98,42 @@ describe('groupFacts', () => {
 
   it('gives no groups for no facts', () => {
     expect(groupFacts([])).toEqual([]);
+  });
+});
+
+describe('listedGroups', () => {
+  it('lists the stack, the rules and the commands, empty or not, each with its add row', () => {
+    const facts = [
+      fact('deploy.where'),
+      fact('rule.no-xero'),
+      fact('project.about'),
+    ];
+
+    expect(
+      listedGroups(facts).map(({section, facts: inIt, add}) => [
+        section.id,
+        inIt.map(f => f.key),
+        add,
+      ]),
+    ).toEqual([
+      ['project', ['project.about'], undefined],
+      ['glance', [], 'Add to the stack'],
+      ['rule', ['rule.no-xero'], 'Add rule'],
+      ['command', [], 'Add command'],
+      ['deploy', ['deploy.where'], undefined],
+    ]);
+  });
+
+  it('gives the folders no add row: they are added on Folders', () => {
+    const groups = listedGroups([fact('folder.apps'), fact('glance.language')]);
+
+    expect(groups.map(({section, add}) => [section.id, add])).toEqual([
+      ['glance', 'Add to the stack'],
+      ['rule', 'Add rule'],
+      ['folder', undefined],
+      ['command', 'Add command'],
+    ]);
+    expect(groups[1]!.section.title).toBe('Rules');
   });
 });
 

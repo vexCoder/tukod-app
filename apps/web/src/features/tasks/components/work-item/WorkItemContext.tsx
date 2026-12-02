@@ -9,26 +9,26 @@ import type {SessionEvent} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
 import {isStale, readAgo} from '@/utils/context/read';
 import {usageOf} from '@/utils/context/usage';
-import {whoOf} from '@/utils/context/who';
+import {contextWho} from '../../utils/work-item/properties';
 
 export interface WorkItemContextProps {
-  /** The work item's number and the sessions working it, oldest first. */
+  /** The work item's number and its named agents' sessions, oldest first. */
   item: {
     number: number;
     sessions: ReadonlyArray<{
       id: string;
-      columnId: string | null;
+      agentId: string | null;
       agent: string;
     }>;
   };
-  /** Its board's columns, to name each session's. */
-  columns: ReadonlyArray<{id: string; name: string}>;
+  /** Its board's named agents, to name each session's. */
+  agents: ReadonlyArray<{id: string; name: string}>;
   /** Each session's stream, by id, for the agent's live total. */
   feeds: Readonly<Record<string, {events: readonly SessionEvent[]}>>;
 }
 
 /** Nothing while no session works the work item. */
-export function WorkItemContext({item, columns, feeds}: WorkItemContextProps) {
+export function WorkItemContext({item, agents, feeds}: WorkItemContextProps) {
   const trpc = useTRPC();
   const now = useNow();
   const read = useReadContext();
@@ -68,7 +68,7 @@ export function WorkItemContext({item, columns, feeds}: WorkItemContextProps) {
     const live = liveOf(session.id);
     return {
       id: session.id,
-      who: whoOf(session, columns, item.number).entry,
+      who: contextWho(session, agents, item.number).entry,
       report: last?.report ?? null,
       usage:
         live ??
@@ -88,7 +88,7 @@ export function WorkItemContext({item, columns, feeds}: WorkItemContextProps) {
         const last = lastOf(id);
         return (
           <ContextBreakdown
-            who={whoOf(session, columns, item.number).head}
+            who={contextWho(session, agents, item.number).head}
             report={last?.report ?? null}
             live={liveOf(id)}
             readAgo={last ? readAgo(last.at, now) : undefined}

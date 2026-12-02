@@ -18,6 +18,7 @@ function event(
     createdAt: at(seconds),
     type: 'message',
     data: {},
+    workItemId: 'item-1',
   };
 }
 

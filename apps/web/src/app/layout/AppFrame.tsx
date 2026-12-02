@@ -1,7 +1,8 @@
 import {useMutation} from '@tanstack/react-query';
+import {useRouterState} from '@tanstack/react-router';
 import {AppShell, WindowBar, WindowCell, WindowToggle} from '@tukod/ui';
 import {MessageSquare, Minus, Square, X} from 'lucide-react';
-import type {ReactNode} from 'react';
+import {type ReactNode, useEffect} from 'react';
 import {
   BarCellsSlot,
   BarSlots,
@@ -13,6 +14,7 @@ import {ProjectRail} from '@/features/projects/components/list/ProjectRail';
 import {NewTaskDialog} from '@/features/tasks/components/list/NewTaskDialog';
 import {useTRPC} from '@/lib/trpc';
 import {useChatDock} from '@/stores/chat-dock';
+import {usePlaces} from '@/stores/places';
 
 export interface AppFrameProps {
   /** The project shown, open on the rail, whose chat the dock holds. */
@@ -26,7 +28,8 @@ export interface AppFrameProps {
 
 /**
  * The app around every screen: the rail, the sidebar, the window bar with
- * the screen's own part, the screen, and the project's chat docked right.
+ * the screen's own part, the screen, and the chat docked right. It keeps
+ * the page last open in each project.
  */
 export function AppFrame({
   projectId,
@@ -37,6 +40,13 @@ export function AppFrame({
   const dockOpen = useChatDock(s => s.open);
   const dockWidth = useChatDock(s => s.width);
   const setDockWidth = useChatDock(s => s.setWidth);
+  const href = useRouterState({select: s => s.location.href});
+  const setLastPage = usePlaces(s => s.setLastPage);
+  useEffect(() => {
+    if (projectId !== undefined && href.startsWith(`/projects/${projectId}/`)) {
+      setLastPage(projectId, href);
+    }
+  }, [projectId, href, setLastPage]);
   return (
     <BarSlots>
       <AppShell

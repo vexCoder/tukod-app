@@ -18,6 +18,7 @@ import {Button} from '../actions/Button';
 import {Icon} from '../base/Icon';
 import {TextField} from '../forms/TextField';
 import {Status} from '../marks/Status';
+import {AddRow} from './AddRow';
 import {EventLine} from './EventLine';
 import {ListEditor} from './ListEditor';
 import {ListGroup} from './ListGroup';
@@ -172,6 +173,7 @@ export const Folders: Story = {
         title="W:\Projects\devplans\tukod"
         mono
       />
+      <AddRow label="Add folder" onAdd={() => {}} />
     </ListGroup>
   ),
 };

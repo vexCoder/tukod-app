@@ -12,8 +12,11 @@ function Head({taskId}: {taskId: string}) {
   return task ? <TaskHead task={task} /> : null;
 }
 
-/** TUK-1, a fix, with the goal and scope given. */
-async function openHead(fields: {goal?: string; scope?: string} = {}) {
+/** TUK-1, a fix, with the goal and scope given, approved if `approved`. */
+async function openHead(
+  fields: {goal?: string; scope?: string} = {},
+  approved = false,
+) {
   let taskId = '';
   const mounted = await renderComponent(async (backend: FakeBackend) => {
     const {projectId} = withProject(backend, 'tukod');
@@ -23,6 +26,7 @@ async function openHead(fields: {goal?: string; scope?: string} = {}) {
       type: 'fix',
       ...fields,
     }));
+    if (approved) await backend.api.tasks.approveTask({id: taskId});
     return <Head taskId={taskId} />;
   });
   await expect
@@ -61,6 +65,36 @@ describe('TaskHead', () => {
     await expect
       .element(head.getByText('Every device. Not the API tokens.'))
       .toBeVisible();
+  });
+
+  it('says Approved beside its key once approved, in indigo, and offers no editing', async () => {
+    await openHead({}, true);
+
+    const head = page.getByRole('banner').last();
+    const approved = head.getByText('Approved', {exact: true});
+    await expect.element(approved).toBeVisible();
+    expect(getComputedStyle(approved.element()).color).toBe(
+      'rgb(107, 118, 219)',
+    );
+    await page.getByRole('button', {name: "TUK-1's actions"}).click();
+    expect(
+      page
+        .getByRole('menuitem')
+        .elements()
+        .map(item => item.textContent),
+    ).toEqual(['Remove task…']);
+  });
+
+  it('says nothing of approval while the task is open', async () => {
+    await openHead();
+
+    expect(
+      page
+        .getByRole('banner')
+        .last()
+        .getByText('Approved', {exact: true})
+        .elements(),
+    ).toEqual([]);
   });
 
   it('shows no goal or scope when the task has none', async () => {

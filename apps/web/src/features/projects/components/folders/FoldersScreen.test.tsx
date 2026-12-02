@@ -64,6 +64,29 @@ describe('FoldersScreen', () => {
       .toHaveTextContent('Folders3· where Claude Code works');
   });
 
+  it('ends Other folders with Add folder, which its editor takes the place of; the window bar adds nothing', async () => {
+    await openFolders();
+    const add = page.getByRole('button', {name: 'Add folder'});
+    const others = page.getByRole('list', {name: 'Other folders'}).element();
+
+    expect(
+      page
+        .getByRole('banner', {name: 'Window bar'})
+        .getByRole('button')
+        .elements(),
+    ).toEqual([]);
+    expect(add.elements()).toHaveLength(1);
+    expect(add.element().getBoundingClientRect().top).toBe(
+      others.getBoundingClientRect().bottom,
+    );
+    await add.click();
+
+    await expect.element(field()).toHaveFocus();
+    await expect.element(add).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await expect.element(add).toBeVisible();
+  });
+
   it('opens the add editor in place of saying there are none', async () => {
     await openFolders([]);
     const none = page.getByText(

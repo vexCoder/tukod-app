@@ -12,6 +12,10 @@ describe('placeOf', () => {
   it("names a task's board or plan, on the task", () => {
     expect(placeOf("TUK-12's board")).toEqual({place: 'Board', on: 'TUK-12'});
     expect(placeOf("TUK-12's plan")).toEqual({place: 'Plan', on: 'TUK-12'});
+    expect(placeOf("TUK-12's changes")).toEqual({
+      place: 'Changes',
+      on: 'TUK-12',
+    });
   });
 
   it('names a work item, on its task', () => {

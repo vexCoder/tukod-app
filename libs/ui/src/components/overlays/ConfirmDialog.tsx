@@ -24,6 +24,10 @@ export interface ConfirmDialogProps {
   title: string;
   /** What happens, and what can't be undone. */
   children: ReactNode;
+  /** What stays as it is, fainter, in a paragraph under what happens. */
+  keeps?: ReactNode;
+  /** A last faint line under them, like who is stopped first. */
+  note?: ReactNode;
   /** At the start of the footer, like another way out: `Cancel it instead`. */
   aside?: ReactNode;
   /** The answer that keeps things as they are, like `Keep it`. Esc. */
@@ -42,6 +46,8 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   children,
+  keeps,
+  note,
   aside,
   cancelLabel,
   confirmLabel,
@@ -63,8 +69,15 @@ export function ConfirmDialog({
           </AlertDialogTitle>
         </div>
         <div className={DIVIDER} />
-        <AlertDialogDescription className="px-24 pt-20 pb-24 text-body text-muted">
-          {children}
+        <AlertDialogDescription
+          render={<div />}
+          className="flex flex-col gap-16 px-24 pt-20 pb-24 text-body leading-[1.5]"
+        >
+          <p className="text-muted">{children}</p>
+          {keeps && <p className="text-faint">{keeps}</p>}
+          {note && (
+            <div className="flex items-center gap-8 text-faint">{note}</div>
+          )}
         </AlertDialogDescription>
         <div className={DIVIDER} />
         <div className={FOOTER}>

@@ -1,7 +1,7 @@
 // What the work item page's parts are tested over: tukod's TUK-1, Google
-// auth, on the default board, with its work items as the screen tests give
-// them, and each part fed the work item the board's cache keeps, as the
-// page feeds it.
+// auth, on the default board (To do, In progress, Done, and Build), with its
+// work items as the screen tests give them, and each part fed the work item
+// the board's cache keeps, as the page feeds it.
 import type {ReactNode} from 'react';
 import {useTask} from '../api/tasks';
 import type {BoardWorkItem, Task, Workflow} from '@/lib/api';
@@ -12,8 +12,11 @@ import {useBoard, useBoardItems, useWatchBoard} from '../api/board';
 export interface Seeded {
   projectId: string;
   taskId: string;
-  column: Record<'todo' | 'doing' | 'review' | 'done', string>;
-  transition: Record<'start' | 'finish' | 'approve' | 'changes', string>;
+  column: Record<'todo' | 'doing' | 'done', string>;
+  /** Build, the default workflow's one named agent, on the task's board. */
+  buildId: string;
+  /** The task's board's workflow name, as its refusals say. */
+  workflowName: string;
 }
 
 /** TUK-1, Google auth, with no work items yet. */
@@ -26,23 +29,16 @@ export async function seedTask(b: FakeBackend): Promise<Seeded> {
   });
   const board = (await b.api.tasks.board.getBoard({taskId: task.id}))!;
   const id = (name: string) => board.columns.find(c => c.name === name)!.id;
-  const way = (name: string) =>
-    board.transitions.find(t => t.name === name)!.id;
   return {
     projectId,
     taskId: task.id,
     column: {
-      todo: id('Todo'),
+      todo: id('To do'),
       doing: id('In progress'),
-      review: id('Review'),
       done: id('Done'),
     },
-    transition: {
-      start: way('Start'),
-      finish: way('Finish'),
-      approve: way('Approve'),
-      changes: way('Changes requested'),
-    },
+    buildId: board.agents.find(a => a.name === 'Build')!.id,
+    workflowName: board.workflow.name,
   };
 }
 

@@ -40,10 +40,12 @@ describe('the chat dock', () => {
       b.sessions.push({
         id: 'chat-1',
         projectId,
+        taskId: null,
         workItemId: null,
-        columnId: null,
+        agentId: null,
         agent: 'claude-code',
         agentSessionId: null,
+        clearedAt: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
@@ -214,12 +216,75 @@ describe('the chat dock', () => {
     expect(log().getByText('In the first').elements()).toHaveLength(0);
 
     await dock().getByRole('button', {name: 'Chat: New chat'}).click();
-    await page.getByRole('menuitemradio', {name: /In the first/}).click();
+    await page.getByRole('option', {name: /^In the first/}).click();
     await expect.element(log().getByText('In the first')).toBeVisible();
     expect(backend.sessions.map(s => s.id)).toEqual([
       first!.id,
       expect.any(String),
     ]);
+  });
+
+  it('finds a chat in its switcher by any part of its name, and opens it with Enter', async () => {
+    const {backend} = await openDock();
+    await composer().fill('Plan the k8s deploy');
+    await userEvent.keyboard('{Enter}');
+    await expect
+      .element(dock().getByRole('button', {name: 'Chat: Plan the k8s deploy'}))
+      .toBeVisible();
+    await dock().getByRole('button', {name: 'New chat'}).click();
+    await composer().fill('Review the notes');
+    await userEvent.keyboard('{Enter}');
+    await expect
+      .element(dock().getByRole('button', {name: 'Chat: Review the notes'}))
+      .toBeVisible();
+
+    await dock().getByRole('button', {name: 'Chat: Review the notes'}).click();
+    await page.getByRole('combobox', {name: 'Find a chat'}).fill('k8s');
+    await expect
+      .poll(() =>
+        page
+          .getByRole('dialog', {name: 'Chats'})
+          .getByRole('option')
+          .elements()
+          .map(o => o.getAttribute('aria-label') ?? o.textContent),
+      )
+      .toEqual(['New chat', 'Plan the k8s deploy, idle']);
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+
+    await expect
+      .element(dock().getByRole('log', {name: 'Plan the k8s deploy'}))
+      .toBeVisible();
+    expect(backend.sessions).toHaveLength(2);
+  });
+
+  it('deletes a chat from its row in the switcher, after asking', async () => {
+    const {backend} = await openDock();
+    const [first] = backend.sessions;
+    await composer().fill('Plan the k8s deploy');
+    await userEvent.keyboard('{Enter}');
+    await dock().getByRole('button', {name: 'New chat'}).click();
+    await expect
+      .element(dock().getByRole('button', {name: 'Chat: New chat'}))
+      .toBeVisible();
+
+    await dock().getByRole('button', {name: 'Chat: New chat'}).click();
+    const row = page.getByRole('option', {name: 'Plan the k8s deploy, idle'});
+    await row.hover();
+    await row
+      .getByRole('button', {name: 'Plan the k8s deploy’s actions'})
+      .click();
+    await page.getByRole('menuitem', {name: 'Delete chat…'}).click();
+    await page
+      .getByRole('alertdialog', {name: 'Delete this chat?'})
+      .getByRole('button', {name: 'Delete chat'})
+      .click();
+
+    await expect
+      .poll(() => backend.sessions.map(s => s.id))
+      .not.toContain(first!.id);
+    await expect
+      .element(dock().getByRole('log', {name: 'New chat'}))
+      .toBeVisible();
   });
 
   it('shows how full the chat’s context is once its agent says, and breaks it down when read', async () => {

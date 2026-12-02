@@ -32,7 +32,7 @@ export interface OpenQuestionProps {
   /** Any of its options can be picked, not only one. */
   multiple?: boolean;
   options: readonly QuestionOption[];
-  /** Who asked it, like `Claude Code on W3` or `project chat`. */
+  /** Who asked it, like `Claude Code on W3` or `chat`. */
   askedBy: string;
   /** When it was asked, like `14:04`. */
   time?: string;

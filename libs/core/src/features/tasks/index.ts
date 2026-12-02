@@ -27,6 +27,7 @@ export {
   TaskNotFoundError,
 } from './task.errors';
 export {
+  type ApproveResult,
   type NewTaskInput,
   TASK_TYPES,
   type TaskEdit,
@@ -62,3 +63,12 @@ export {
   WorkItemService,
   type WorkItemServiceDeps,
 } from './work-item.service';
+export {
+  BIG_FILE_BYTES,
+  combinedLock,
+  type FolderDiff,
+  type Leftovers,
+  type SendResult,
+  WorktreeService,
+  type WorktreeServiceDeps,
+} from './worktree.service';

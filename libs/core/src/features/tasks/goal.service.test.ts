@@ -21,6 +21,8 @@ const task: TaskRecord = {
   type: 'feat',
   cancelledAt: null,
   worktreePath: '/wt/TUK-1',
+  approvedAt: null,
+  fromBranch: 'dev',
   ...stamped,
 };
 

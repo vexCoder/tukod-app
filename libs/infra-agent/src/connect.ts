@@ -6,6 +6,7 @@ import {
   ndJsonStream,
   PROTOCOL_VERSION,
   type McpServerRegistration,
+  type ForkSessionResponse,
   type NewSessionResponse,
   type ResumeSessionResponse,
   type SessionConfigOption,
@@ -73,20 +74,24 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
   };
   void connection.closed.then(() => exited(null));
 
-  /** Starts a new session, or resumes the one with `resumeId`. */
+  /** Starts a new session, resumes one, or forks one into a new one. */
   async function openSession(
-    resumeId: string | null,
+    from:
+      | {how: 'new'}
+      | {how: 'resume'; id: string}
+      | {how: 'fork'; id: string},
     {
       cwd,
       additionalDirectories = [],
       settings = {},
+      mode,
       systemPrompt,
       mcpServers = [],
       tools = [],
       canUseTool,
     }: SessionOptions,
   ): Promise<Session> {
-    let owner = resumeId;
+    let owner = from.how === 'resume' ? from.id : null;
     const registration =
       tools.length === 0
         ? null
@@ -107,30 +112,42 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
     const meta = profile.sessionMeta();
     let sessionId: string;
     let configOptions: SessionConfigOption[];
-    if (resumeId === null) {
+    const prompt = systemPrompt && {
+      systemPrompt: {
+        mode: systemPrompt.mode,
+        content: [{type: 'text' as const, text: systemPrompt.text}],
+      },
+    };
+    if (from.how === 'new') {
       const created = (await peer.request('session/new', {
         ...(meta && {_meta: meta}),
         cwd,
         ...(additionalDirectories.length > 0 && {additionalDirectories}),
         mcpServers: servers,
-        ...(systemPrompt && {
-          systemPrompt: {
-            mode: systemPrompt.mode,
-            content: [{type: 'text' as const, text: systemPrompt.text}],
-          },
-        }),
+        ...prompt,
       })) as NewSessionResponse;
       sessionId = created.sessionId;
       configOptions = created.configOptions ?? [];
+    } else if (from.how === 'fork') {
+      const forked = (await peer.request('session/fork', {
+        ...(meta && {_meta: meta}),
+        sessionId: from.id,
+        cwd,
+        ...(additionalDirectories.length > 0 && {additionalDirectories}),
+        mcpServers: servers,
+        ...prompt,
+      })) as ForkSessionResponse;
+      sessionId = forked.sessionId;
+      configOptions = forked.configOptions ?? [];
     } else {
       const resumed = (await peer.request('session/resume', {
         ...(meta && {_meta: meta}),
-        sessionId: resumeId,
+        sessionId: from.id,
         cwd,
         ...(additionalDirectories.length > 0 && {additionalDirectories}),
         mcpServers: servers,
       })) as ResumeSessionResponse;
-      sessionId = resumeId;
+      sessionId = from.id;
       configOptions = resumed.configOptions ?? [];
     }
     owner = sessionId;
@@ -146,7 +163,7 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
     sessions.set(sessionId, controller);
     if (canUseTool) controller.session.onPermission(canUseTool);
 
-    if (profile.askFirstMode) await controller.setMode(profile.askFirstMode);
+    if (mode !== undefined) await controller.setMode(mode);
     for (const [id, value] of Object.entries(settings))
       await controller.session.set(id, value);
     return controller.session;
@@ -158,8 +175,9 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
       version: initialized.agentInfo?.version ?? 'unknown',
     },
 
-    newSession: options => openSession(null, options),
-    resumeSession: (id, options) => openSession(id, options),
+    newSession: options => openSession({how: 'new'}, options),
+    resumeSession: (id, options) => openSession({how: 'resume', id}, options),
+    forkSession: (id, options) => openSession({how: 'fork', id}, options),
 
     onExit(listener) {
       exitListeners.add(listener);

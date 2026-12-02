@@ -53,15 +53,15 @@ export function answerOf(question: Question): {answer: string; words?: string} {
 
 /** Who asked a question, and who hears its answer. */
 export interface Asker {
-  /** Like `Claude Code on W3`, `project chat` or `You`. */
+  /** Like `Claude Code on W3`, `chat` or `You`. */
   askedBy: string;
   /** Like `Claude Code on W3`, as in “The answer goes to …”. */
   answersTo: string;
 }
 
 /**
- * Who asked: a work item's agent, the project chat's, or the person. A
- * work item's agent hears the answer, and so does the project chat's; one
+ * Who asked: a work item's agent, the chat's, or the person. A work
+ * item's agent hears the answer, and so does the chat's; one
  * the person asked is for whoever works the task.
  */
 export function askerOf(
@@ -79,8 +79,8 @@ export function askerOf(
     const chat = chats.find(c => c.id === question.sessionId);
     if (chat) {
       return {
-        askedBy: 'project chat',
-        answersTo: `${agentName(chat.agent)} in the project chat`,
+        askedBy: 'chat',
+        answersTo: `${agentName(chat.agent)} in the chat`,
       };
     }
     const agent = agentName(undefined);

@@ -37,6 +37,6 @@ export class NoWorktreeError extends Error {
   override readonly name = 'NoWorktreeError';
 
   constructor(readonly key: string) {
-    super(`${key} has no worktree: it was removed once the task was merged.`);
+    super(`${key} has no folder anymore: the task was approved or removed.`);
   }
 }

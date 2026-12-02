@@ -1,5 +1,6 @@
 import {useQueryClient, useSuspenseQuery} from '@tanstack/react-query';
 import {ChatHeader, ChatScroll, Composer, FactTag} from '@tukod/ui';
+import {Trash2} from 'lucide-react';
 import {useEffect, useState} from 'react';
 import {
   useAnswerPermission,
@@ -8,18 +9,22 @@ import {
   useStopSession,
 } from '@/api/sessions';
 import {ChatFeed} from '@/components/chat-feed/ChatFeed';
-import {messageOf} from '@/lib/api';
+import {useNow} from '@/hooks/use-now';
+import {useReport, useReports} from '@/hooks/use-reports';
+import {type Chat, messageOf} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
 import {useChatDock} from '@/stores/chat-dock';
+import {ageOf} from '@/utils/age';
 import {type FeedItem, feedOf} from '@/utils/session-feed/feed';
 import {aboutFact} from '@/utils/session-feed/where';
 import {useCreateChat, useSendMessage} from '../api/chats';
-import {useChatActions} from '../hooks/use-chat-actions';
+import {useChatDeletion} from '../hooks/use-chat-deletion';
 import {useView} from '../hooks/use-view';
+import {activityOf, newestFirst} from '../utils/activity';
 import {blankChat, chatName} from '../utils/name';
 import {ChatContext} from './ChatContext';
 
-/** The project's chat with its agent, docked on the right of every screen. */
+/** The chat with the project's agent, docked on the right of every screen. */
 export function ChatDock({projectId}: {projectId: string}) {
   const {data: chats} = useChats(projectId);
   return chats.length === 0 ? (
@@ -53,7 +58,22 @@ function DockedChat({projectId}: {projectId: string}) {
   const name = chatName(chat);
   const feed = useSessionFeed(chat.id, projectId);
   const createChat = useCreateChat(projectId);
-  const actions = useChatActions(chat, projectId, chats);
+  // While the switcher shows, or a chat is about to be deleted, each other
+  // chat's log says when it last did something; what they said is kept.
+  const [switching, setSwitching] = useState(false);
+  const [lastOf, report] = useReports<Date | null>();
+  const now = useNow();
+  const last = {...lastOf, [chat.id]: feed.events.at(-1)?.createdAt ?? null};
+  const ordered = newestFirst(chats, last);
+  const deletion = useChatDeletion(projectId, ordered, chat.id);
+  const deleting = (of: Chat, label: string) => [
+    {
+      label,
+      icon: Trash2,
+      danger: true,
+      onSelect: () => deletion.ask(of),
+    },
+  ];
   const send = useSendMessage();
   const stop = useStopSession();
   const answer = useAnswerPermission();
@@ -90,12 +110,24 @@ function DockedChat({projectId}: {projectId: string}) {
 
   return (
     <>
+      {(switching || deletion.asking) &&
+        chats
+          .filter(c => c.id !== chat.id)
+          .map(c => (
+            <ChatWatch
+              key={c.id}
+              chatId={c.id}
+              projectId={projectId}
+              onReport={report}
+            />
+          ))}
       <ChatHeader
-        chats={chats.map(c => ({
+        chats={ordered.map(c => ({
           id: c.id,
           title: chatName(c),
           untitled: c.title === null,
           status: c.id === chat.id ? feed.status : c.status,
+          when: ageOf(activityOf(c, last), now),
         }))}
         chatId={chat.id}
         onChatChange={id => show(projectId, id)}
@@ -113,6 +145,7 @@ function DockedChat({projectId}: {projectId: string}) {
             fail(e);
           }
         }}
+        onSwitcherOpenChange={setSwitching}
         context={
           <ChatContext
             key={chat.id}
@@ -121,10 +154,19 @@ function DockedChat({projectId}: {projectId: string}) {
             events={feed.events}
           />
         }
-        actions={actions.items}
+        actions={deleting(chat, 'Delete this chat…')}
+        chatActions={choice => {
+          const of = chats.find(c => c.id === choice.id);
+          return of ? deleting(of, 'Delete chat…') : [];
+        }}
       />
-      {actions.dialogs}
-      <ChatScroll label={name} className="flex-1">
+      {deletion.dialog}
+      {/* Another chat picked, its messages fade in. */}
+      <ChatScroll
+        key={chat.id}
+        label={name}
+        className="flex-1 transition-opacity duration-180 ease-out starting:opacity-0"
+      >
         <ChatFeed
           items={items}
           onAnswer={(toolCallId, decision) =>
@@ -185,6 +227,21 @@ function DockedChat({projectId}: {projectId: string}) {
       />
     </>
   );
+}
+
+/** Tells when a chat last did something, from its log. It shows nothing itself. */
+function ChatWatch({
+  chatId,
+  projectId,
+  onReport,
+}: {
+  chatId: string;
+  projectId: string;
+  onReport: (id: string, at: Date | null) => void;
+}) {
+  const feed = useSessionFeed(chatId, projectId);
+  useReport(onReport, chatId, feed.events.at(-1)?.createdAt ?? null);
+  return null;
 }
 
 /** A message sent, shown before the log has it. */

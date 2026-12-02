@@ -84,7 +84,7 @@ describe('the facts page', () => {
     await openFacts(someFacts);
 
     await expect
-      .element(page.getByText('· you and the project chat keep these'))
+      .element(page.getByText('· you and the chat keep these'))
       .toBeVisible();
     expect(bands()).toEqual([
       'About, 1',
@@ -98,16 +98,16 @@ describe('the facts page', () => {
     await expect
       .element(group('Stack, 2'))
       .toHaveTextContent(
-        'LanguageTypeScript, strict, ESMglance.languageDatabaseSQLite, one migrationdbglance.database',
+        'LanguageTypeScript, strict, ESMglance.languageDatabaseSQLite, one migrationdbglance.databaseAdd to the stack',
       );
     await expect
       .element(group('Rules, 1'))
       .toHaveTextContent(
-        'Never call XeroIt is production: a call moves real moneyapirule.never-call-xero',
+        'Never call XeroIt is production: a call moves real moneyapirule.never-call-xeroAdd rule',
       );
     await expect
       .element(group('Commands, 1'))
-      .toHaveTextContent('Buildpnpm buildcommand.build');
+      .toHaveTextContent('Buildpnpm buildcommand.buildAdd command');
   });
 
   it('opens a fact in place and saves its label, value and tags', async () => {
@@ -132,7 +132,7 @@ describe('the facts page', () => {
     await expect
       .element(group('Stack, 2'))
       .toHaveTextContent(
-        'LanguageTypeScript, strict, ESMglance.languageStorageSQLite, in one fileapiglance.database',
+        'LanguageTypeScript, strict, ESMglance.languageStorageSQLite, in one fileapiglance.databaseAdd to the stack',
       );
     const [, api] = backend.tags;
     expect(backend.facts.find(f => f.key === 'glance.database')).toMatchObject({
@@ -155,9 +155,15 @@ describe('the facts page', () => {
     await expect
       .element(group('Rules, 2'))
       .toHaveTextContent(
-        'Never call XeroIt is production: a call moves real moneyapirule.never-call-xeroBuildpnpm buildrule.build-first',
+        'Never call XeroIt is production: a call moves real moneyapirule.never-call-xeroBuildpnpm buildrule.build-firstAdd rule',
       );
-    expect(bands()).toEqual(['About, 1', 'Stack, 2', 'Rules, 2']);
+    // Commands stays, empty, with its add row.
+    expect(bands()).toEqual([
+      'About, 1',
+      'Stack, 2',
+      'Rules, 2',
+      'Commands, 0',
+    ]);
     expect(backend.facts.map(f => f.key)).toEqual([
       'glance.language',
       'rule.never-call-xero',
@@ -175,10 +181,10 @@ describe('the facts page', () => {
     ]);
   });
 
-  it('adds a fact from the window bar, into its key’s section', async () => {
+  it('adds a command from the row that ends Commands, under the key typed', async () => {
     const {backend, projectId} = await openFacts(someFacts);
 
-    await page.getByRole('button', {name: 'Add fact'}).click();
+    await page.getByRole('button', {name: 'Add command'}).click();
     await expect.element(page.getByLabelText('Label')).toHaveFocus();
     await page.getByLabelText('Label').fill('Test');
     await page.getByLabelText('Key').fill('command.test');
@@ -188,7 +194,7 @@ describe('the facts page', () => {
     await expect
       .element(group('Commands, 2'))
       .toHaveTextContent(
-        'Buildpnpm buildcommand.buildTestpnpm testcommand.test',
+        'Buildpnpm buildcommand.buildTestpnpm testcommand.testAdd command',
       );
     await expect.element(page.getByLabelText('Label')).not.toBeInTheDocument();
     expect(backend.facts.at(-1)).toMatchObject({
@@ -203,7 +209,7 @@ describe('the facts page', () => {
   it('says why a key is refused, under it, and keeps the editor open', async () => {
     const {backend} = await openFacts(someFacts);
 
-    await page.getByRole('button', {name: 'Add fact'}).click();
+    await page.getByRole('button', {name: 'Add command'}).click();
     await page.getByLabelText('Label').fill('Deploys');
     await page.getByLabelText('Key').fill('Deploy Notes');
     await page.getByRole('button', {name: 'Add', exact: true}).click();
@@ -274,20 +280,34 @@ describe('the facts page', () => {
     await expect.element(page.getByLabelText('Value')).not.toBeInTheDocument();
     await expect
       .element(group('Commands, 1'))
-      .toHaveTextContent('Buildpnpm buildcommand.build');
+      .toHaveTextContent('Buildpnpm buildcommand.buildAdd command');
     expect(backend.calls.map(c => c.path)).not.toContain(
       'projects.facts.setFact',
     );
   });
 
-  it('removes a fact, and its section with its last one', async () => {
+  it('removes a fact, leaving Commands empty with its add row', async () => {
     const {backend} = await openFacts(someFacts);
 
     await page.getByRole('button', {name: 'Build'}).hover();
     await page.getByRole('button', {name: 'Remove Build'}).click();
 
     await expect.element(band('Commands, 1')).not.toBeInTheDocument();
-    expect(bands()).toEqual(['About, 1', 'Stack, 2', 'Rules, 1']);
+    expect(bands()).toEqual([
+      'About, 1',
+      'Stack, 2',
+      'Rules, 1',
+      'Commands, 0',
+    ]);
+    // Once the row has faded out.
+    await expect
+      .poll(
+        () =>
+          document.getElementById(
+            band('Commands, 0').element().getAttribute('aria-controls')!,
+          )?.textContent,
+      )
+      .toBe('Add command');
     expect(backend.facts.map(f => f.key)).not.toContain('command.build');
   });
 
@@ -298,7 +318,7 @@ describe('the facts page', () => {
       .element(page.getByRole('heading', {name: 'No facts yet'}))
       .toBeVisible();
     await expect
-      .element(page.getByText('Ask the project chat to look over the repo.'))
+      .element(page.getByText('Ask the chat to look over the repo.'))
       .toBeVisible();
     await expect
       .element(

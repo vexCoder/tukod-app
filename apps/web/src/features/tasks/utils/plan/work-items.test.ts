@@ -1,82 +1,20 @@
 import {describe, expect, it} from 'vite-plus/test';
-import type {BoardWorkItem, Column, SessionStatus, Workflow} from '@/lib/api';
+import type {Workflow} from '@/lib/api';
 import {
-  columnOf,
-  movedOrApproved,
-  sessionOf,
-  turnEnded,
-  unstarted,
-} from './work-items';
+  agentSession as session,
+  boardColumn as column,
+  boardItem as item,
+} from '../../testing/records';
+import {columnOf, sessionOf, turnEnded, unstarted} from './work-items';
 
 const at = new Date('2026-11-30T14:04:00');
-
-function session(id: string, status: SessionStatus) {
-  return {
-    id,
-    projectId: 'project-1',
-    workItemId: 'item-1',
-    columnId: null,
-    agent: 'claude-code',
-    agentSessionId: null,
-    status,
-    queued: [],
-    createdAt: at,
-    updatedAt: at,
-  };
-}
-
-function item(
-  number: number,
-  fields: Partial<BoardWorkItem> = {},
-): BoardWorkItem {
-  return {
-    id: `item-${number}`,
-    taskId: 'task-1',
-    number,
-    title: `W${number}`,
-    description: '',
-    columnId: null,
-    milestoneId: null,
-    goalIds: [],
-    tagIds: [],
-    approvedAt: null,
-    outcome: null,
-    pendingTransitionId: null,
-    createdAt: at,
-    updatedAt: at,
-    sessions: [],
-    failure: null,
-    tests: {passed: 0, total: 0},
-    ...fields,
-  };
-}
-
-function column(id: string, category: Column['category']): Column {
-  return {
-    id,
-    workflowId: 'board',
-    name: id,
-    position: 0,
-    x: 0,
-    y: 0,
-    kind: 'manual',
-    category,
-    color: 'gray',
-    prompt: '',
-    canEdit: false,
-    session: 'item',
-    onEnter: [],
-    onLeave: [],
-    createdAt: at,
-    updatedAt: at,
-  };
-}
 
 const board: Workflow = {
   workflow: {
     id: 'board',
     name: 'Default',
     taskId: 'task-1',
+    copiedFromId: null,
     createdAt: at,
     updatedAt: at,
   },
@@ -85,7 +23,9 @@ const board: Workflow = {
     column('doing', 'started'),
     column('done', 'done'),
   ],
-  transitions: [],
+  agents: [],
+  nodes: [],
+  wires: [],
 };
 
 describe('sessionOf', () => {
@@ -132,51 +72,6 @@ describe('unstarted', () => {
         board,
       ),
     ).toEqual([2, 3]);
-  });
-});
-
-describe('movedOrApproved', () => {
-  const before = [
-    item(1, {columnId: 'todo'}),
-    item(2, {columnId: 'doing', approvedAt: at}),
-  ];
-
-  it('is true when a work item moves, is approved or not, or comes or goes', () => {
-    expect(
-      movedOrApproved(before, [
-        item(1, {columnId: 'doing'}),
-        item(2, {columnId: 'doing', approvedAt: at}),
-      ]),
-    ).toBe(true);
-    expect(
-      movedOrApproved(before, [
-        item(1, {columnId: 'todo', approvedAt: at}),
-        item(2, {columnId: 'doing', approvedAt: at}),
-      ]),
-    ).toBe(true);
-    expect(
-      movedOrApproved(before, [
-        item(1, {columnId: 'todo'}),
-        item(2, {columnId: 'doing'}),
-      ]),
-    ).toBe(true);
-    expect(movedOrApproved(before, [before[0]!])).toBe(true);
-    expect(
-      movedOrApproved(before, [before[0]!, item(3, {columnId: 'todo'})]),
-    ).toBe(true);
-  });
-
-  it('is false when only their words or agents changed', () => {
-    expect(
-      movedOrApproved(before, [
-        item(1, {
-          columnId: 'todo',
-          title: 'Renamed',
-          sessions: [session('a', 'working')],
-        }),
-        item(2, {columnId: 'doing', approvedAt: new Date()}),
-      ]),
-    ).toBe(false);
   });
 });
 

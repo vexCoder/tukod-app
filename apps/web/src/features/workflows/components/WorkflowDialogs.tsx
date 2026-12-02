@@ -85,7 +85,7 @@ export function RemoveWorkflowDialog({
         }
       }}
     >
-      Its columns and transitions go with it. Task boards made from it keep
+      Its columns, agents and nodes go with it. Task boards made from it keep
       their own copies.
       {error && (
         <span role="alert" className="mt-8 block text-small text-failed">
