@@ -106,7 +106,7 @@ const agent = (
   effort: null,
   scope,
   instructions: '',
-  forkFromAgentId: null,
+  autoCompact: null,
   ...stamped,
 });
 
@@ -183,6 +183,10 @@ const session = (
   agent: 'claude-code',
   agentSessionId: null,
   clearedAt: null,
+  mode: null,
+  model: null,
+  effort: null,
+  autoCompact: null,
   status: 'idle',
   queued: [],
   ...stamped,
@@ -204,6 +208,10 @@ const record = (
   agent: 'claude-code',
   agentSessionId: null,
   clearedAt: null,
+  mode: null,
+  model: null,
+  effort: null,
+  autoCompact: null,
   ...stamped,
 });
 
@@ -1232,9 +1240,11 @@ describe('Send', () => {
       wires: [wire('commented', 'tell')],
     });
 
+    const shot = {mimeType: 'image/png', data: 'iVBORw0KGgo='};
     await runner.fire('t1', 'comment_added', {
       item: item(1, 'doing'),
       values: {comment: 'Use the keychain.'},
+      images: [shot],
     });
 
     expect(agentSessionService.send.mock.calls).toEqual([
@@ -1244,6 +1254,7 @@ describe('Send', () => {
         expect.objectContaining({id: 'w1', number: 1}),
         'The person said: Use the keychain.',
         {from: 'Workflow', nodeId: 'tell'},
+        [shot],
       ],
     ]);
     expect(boardEvents.changed).toHaveBeenCalledWith('t1');
@@ -1268,6 +1279,7 @@ describe('Send', () => {
         null,
         'Sum up Sessions',
         {from: 'Workflow', nodeId: 'sum'},
+        [],
       ],
     ]);
     expect(workItemRepository.updateWorkItem).not.toHaveBeenCalled();
@@ -1470,6 +1482,7 @@ describe('loops', () => {
         expect.objectContaining({id: 'w1'}),
         'Again: 6',
         {from: 'Workflow', nodeId: 'again'},
+        [],
       ],
     ]);
     expect(itemNow(1).heldSend).toBeNull();
@@ -1484,6 +1497,32 @@ describe('loops', () => {
       'Again: 10',
     ]);
     expect(itemNow(1).heldSend?.text).toBe('Again: 11');
+  });
+
+  it('holds back the pictures with the text, and keep going sends them', async () => {
+    const {runner, itemNow, agentSessionService} = setup(world);
+    const shot = {mimeType: 'image/png', data: 'iVBORw0KGgo='};
+    await comment(runner, 5);
+    await runner.fire('t1', 'comment_added', {
+      item: item(1, 'doing'),
+      values: {comment: '6'},
+      images: [shot],
+    });
+    expect(itemNow(1).heldSend?.images).toEqual([shot]);
+    agentSessionService.send.mockClear();
+
+    await runner.keepGoing('w1');
+
+    expect(agentSessionService.send.mock.calls).toEqual([
+      [
+        task,
+        build,
+        expect.objectContaining({id: 'w1'}),
+        'Again: 6',
+        {from: 'Workflow', nodeId: 'again'},
+        [shot],
+      ],
+    ]);
   });
 
   it('stop here drops what was held back and sends nothing', async () => {
@@ -1808,6 +1847,7 @@ describe('turns', () => {
         expect.objectContaining({id: 'w1'}),
         'Finished: All done. | Saved it. | Build',
         {from: 'Workflow', nodeId: 'done'},
+        [],
       ],
     ]);
   });
@@ -1883,6 +1923,7 @@ describe('turns', () => {
         null,
         'Stuck: it refused | Reviewer',
         {from: 'Workflow', nodeId: 'help'},
+        [],
       ],
     ]);
   });

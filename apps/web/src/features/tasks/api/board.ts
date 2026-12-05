@@ -4,6 +4,7 @@
 // them asks for the task again.
 import {
   useMutation,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query';
@@ -32,6 +33,15 @@ function onBoard(item: WorkItem): BoardWorkItem {
 export function useBoard(taskId: string) {
   const trpc = useTRPC();
   return useSuspenseQuery(trpc.tasks.board.getBoard.queryOptions({taskId}));
+}
+
+/**
+ * What is wrong with the task's workflow, errors first; `undefined` while
+ * it is checked. A Start shows only once it is known to have no errors.
+ */
+export function useWorkflowProblems(workflowId: string) {
+  const trpc = useTRPC();
+  return useQuery(trpc.workflows.problems.queryOptions({id: workflowId}));
 }
 
 /** The task's work items, each with its sessions, failure, test counts and held loop. */
@@ -195,7 +205,7 @@ export function useHeldLoop(task: Pick<Task, 'id' | 'projectId'>) {
   return {keepGoing, stopHere};
 }
 
-/** Starts the work items not started yet, as the window bar's Start does. */
+/** Starts work items now, as a work item page's Start does. */
 export function useStartWorkItems(task: Pick<Task, 'id' | 'projectId'>) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();

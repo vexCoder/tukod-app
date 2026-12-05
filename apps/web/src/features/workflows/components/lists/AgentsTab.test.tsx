@@ -1,15 +1,14 @@
 import {describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
-import {withProject} from '@/testing/render-app';
 import {renderComponent} from '@/testing/render-component';
 import {useWorkflow} from '../../api/workflows';
 import {TUKOD_LATER} from '../../utils/preview';
 import {AgentsTab} from './AgentsTab';
 
-function Tab({id, follow}: {id: string; follow?: number}) {
+function Tab({id}: {id: string}) {
   const {data} = useWorkflow(id);
-  return <AgentsTab whole={data} follow={follow ?? null} />;
+  return <AgentsTab whole={data} />;
 }
 
 /** The Agents tab of the first saved workflow, once `seed` has filled the backend. */
@@ -28,18 +27,10 @@ const row = (name: string) =>
     .getByRole('button', {name, exact: true});
 const inputsOf = (backend: FakeBackend, path: string) =>
   backend.calls.filter(c => c.path === path).map(c => c.input);
-const optionsOf = (group: string) =>
+const optionTexts = () =>
   page
-    .getByRole('radiogroup', {name: group})
-    .getByRole('radio')
+    .getByRole('option')
     .elements()
-    .map(e => e.textContent);
-const checked = (group: string) =>
-  page
-    .getByRole('radiogroup', {name: group})
-    .getByRole('radio')
-    .elements()
-    .filter(e => e.getAttribute('aria-checked') === 'true')
     .map(e => e.textContent);
 
 async function choose(label: string, option: string) {
@@ -56,52 +47,111 @@ const BUILD_ROLE =
   "## Your role as Build\nYou build work items: make the change, run its tests in the combined folder, and fix what fails until they pass. Follow the project's rules.";
 
 describe('AgentsTab', () => {
-  it('offers the coding agent’s own modes, models and efforts', async () => {
-    await openTab();
+  it('offers only what the chosen coding agent reports, each starting on Default with Settings’ value beside it', async () => {
+    await openTab(async b => {
+      b.codingAgents[0]!.defaults.model = 'opus';
+      b.codingAgents[0]!.defaults.autoCompact = 400_000;
+      b.codingAgents[1]!.defaults.effort = 'high';
+    });
 
     await row('Build').click();
     await page.getByRole('combobox', {name: 'Coding agent'}).click();
-    expect(
-      page
-        .getByRole('option')
-        .elements()
-        .map(e => e.textContent),
-    ).toEqual(['Claude Code']);
+    expect(optionTexts()).toEqual(['Claude Code', 'Antigravity']);
     await page.getByRole('option', {name: 'Claude Code'}).click();
     await expect.element(page.getByRole('listbox')).not.toBeInTheDocument();
-    expect(optionsOf('Mode')).toEqual(['Ask', 'Auto', 'Plan', 'Other']);
-    expect(optionsOf('Effort')).toEqual(['Default', 'Low', 'Medium', 'High']);
+    await page.getByRole('combobox', {name: 'Mode'}).click();
+    expect(optionTexts()).toEqual([
+      'Default',
+      'Ask',
+      'Accept edits',
+      'Plan',
+      'Auto',
+      'Bypass permissions',
+    ]);
+    await page.getByRole('option', {name: 'Auto'}).click();
+    await expect
+      .element(page.getByRole('combobox', {name: 'Model'}))
+      .toHaveTextContent('Default');
+    await expect.element(page.getByText('Opus, from Settings')).toBeVisible();
+    await expect
+      .element(page.getByText("Claude Code's own default").first())
+      .toBeVisible();
+    await expect
+      .element(page.getByRole('combobox', {name: 'Auto-compact'}))
+      .toHaveTextContent('Default');
+    await expect.element(page.getByText('400K, from Settings')).toBeVisible();
+    await page.getByRole('combobox', {name: 'Auto-compact'}).click();
+    // The Mode list may still be closing.
+    await expect
+      .poll(optionTexts)
+      .toEqual([
+        'Default',
+        'Auto',
+        '1M',
+        '500K',
+        '400K',
+        '300K',
+        '200K',
+        '100K',
+        'Off',
+      ]);
+    await page.getByRole('option', {name: 'Default'}).click();
+    await expect
+      .element(
+        page.getByText(
+          "Options read from Claude Code. Default follows Settings; Auto-compact is fixed when Build's conversation starts.",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(page.getByRole('combobox', {name: 'Fork from'}))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByText(/fork/i)).not.toBeInTheDocument();
+
+    await choose('Coding agent', 'Antigravity');
     await page.getByRole('combobox', {name: 'Model'}).click();
 
-    expect(
-      page
-        .getByRole('option')
-        .elements()
-        .map(e => e.textContent),
-    ).toEqual(["Default · the coding agent's own", 'Opus', 'Sonnet', 'Haiku']);
+    expect(optionTexts()).toEqual([
+      'Default',
+      'Gemini 4 Neon',
+      'Gemini 4 Carbon',
+      'Gemini 4 Hydrogen',
+      'Gemini Pro Orchestrator (Neon)',
+      'Gemini Pro Orchestrator',
+      'Gemini Pro Orchestrator (Argon)',
+      'Claude Opus 5.5',
+      'Claude Sonnet 5.5',
+    ]);
+    await page.getByRole('option', {name: 'Default'}).click();
+    await expect
+      .element(page.getByRole('combobox', {name: 'Effort'}))
+      .toHaveTextContent('Default');
+    await expect.element(page.getByText('High, from Settings')).toBeVisible();
+    await expect
+      .element(page.getByRole('combobox', {name: 'Auto-compact'}))
+      .not.toBeInTheDocument();
+    await expect
+      .element(
+        page.getByText(
+          'Options read from Antigravity. Default follows Settings.',
+        ),
+      )
+      .toBeVisible();
   });
 
-  it('opens an agent with its setup, and saves what changed, a default as none', async () => {
+  it('saves what changed, Default as none', async () => {
     const {backend} = await openTab();
 
     await row('Build').click();
-    await expect
-      .element(page.getByRole('radio', {name: 'Auto'}))
-      .toHaveAttribute('aria-checked', 'true');
-    await expect
-      .element(page.getByRole('radio', {name: 'per item'}))
-      .toHaveAttribute('aria-checked', 'true');
-    await expect
-      .element(page.getByRole('combobox', {name: 'Model'}))
-      .toHaveTextContent("Default · the coding agent's own");
-    await page.getByRole('radio', {name: 'High'}).click();
-    await choose('Model', 'Opus');
-    await page.getByRole('radio', {name: 'Ask'}).click();
+    await choose('Mode', 'Default');
+    await choose('Model', 'Sonnet');
+    await choose('Effort', 'High');
+    await choose('Auto-compact', '500K');
     await page.getByRole('button', {name: 'Save'}).click();
 
     await expect
       .element(rows().first())
-      .toMatchTextContent(/^BuildClaude Code · ask · high · one per item/);
+      .toMatchTextContent(/^BuildClaude Code · high · one per item/);
     const build = backend.agents[0]!;
     expect(inputsOf(backend, 'workflows.agents.updateAgent')).toEqual([
       {
@@ -109,142 +159,75 @@ describe('AgentsTab', () => {
         name: 'Build',
         agent: 'claude-code',
         scope: 'item',
-        mode: 'default',
-        model: 'opus',
+        mode: null,
+        model: 'sonnet',
         effort: 'high',
+        autoCompact: 500_000,
         instructions: build.instructions,
-        forkFromAgentId: null,
       },
     ]);
   });
 
-  it('picks a mode past Ask, Auto and Plan under Other', async () => {
-    const {backend} = await openTab();
-
-    await row('Build').click();
-    await expect
-      .element(page.getByRole('combobox', {name: 'Other mode'}))
-      .not.toBeInTheDocument();
-    await page.getByRole('radio', {name: 'Other'}).click();
-    await expect
-      .element(page.getByRole('combobox', {name: 'Other mode'}))
-      .toHaveTextContent('Accept edits');
-    await page.getByRole('combobox', {name: 'Other mode'}).click();
-    expect(
-      page
-        .getByRole('option')
-        .elements()
-        .map(e => e.textContent),
-    ).toEqual(['Accept edits', "Don't ask", 'Bypass permissions']);
-    await page.getByRole('option', {name: "Don't ask"}).click();
-    await page.getByRole('button', {name: 'Save'}).click();
-
-    await expect
-      .element(rows().first())
-      .toMatchTextContent(/^BuildClaude Code · don't ask · one per item/);
-    expect(
-      inputsOf(backend, 'workflows.agents.updateAgent').map(
-        i => (i as {mode: unknown}).mode,
-      ),
-    ).toEqual(['dontAsk']);
-  });
-
-  it('opens an agent in another mode on Other, and one in its own default on none', async () => {
+  it('puts another coding agent’s options back on Default', async () => {
     const {backend} = await openTab(async b => {
-      const id = b.workflows[0]!.id;
-      await b.api.workflows.agents.addAgent({
-        workflowId: id,
-        name: 'Bold',
-        mode: 'bypassPermissions',
-      });
-      await b.api.workflows.agents.addAgent({
-        workflowId: id,
-        name: 'Plain',
-        mode: null,
+      const build = b.agents[0]!;
+      await b.api.workflows.agents.updateAgent({
+        id: build.id,
+        model: 'opus',
+        effort: 'max',
+        autoCompact: 'off',
       });
     });
 
-    await row('Bold').click();
-    expect(checked('Mode')).toEqual(['Other']);
-    await expect
-      .element(page.getByRole('combobox', {name: 'Other mode'}))
-      .toHaveTextContent('Bypass permissions');
-    await page.getByRole('button', {name: 'Cancel'}).click();
-    await row('Plain').click();
-    expect(checked('Mode')).toEqual([]);
-    await page.getByRole('button', {name: 'Save'}).click();
-
-    await expect
-      .poll(() =>
-        inputsOf(backend, 'workflows.agents.updateAgent').map(
-          i => (i as {mode: unknown}).mode,
-        ),
-      )
-      .toEqual([null]);
-  });
-
-  it('starts another coding agent at its own defaults', async () => {
-    const {backend} = await openTab(b =>
-      b.api.workflows.agents.addAgent({
-        workflowId: b.workflows[0]!.id,
-        name: 'Gem',
-        agent: 'gemini',
-        mode: 'yolo',
-        effort: 'max',
-      }),
-    );
-
-    await row('Gem').click();
-    await expect
-      .element(page.getByRole('combobox', {name: 'Coding agent'}))
-      .toHaveTextContent('gemini');
-    expect(checked('Effort')).toEqual(['max']);
-    await choose('Coding agent', 'Claude Code');
-    expect(checked('Mode')).toEqual([]);
-    expect(checked('Effort')).toEqual(['Default']);
+    await row('Build').click();
+    await choose('Coding agent', 'Antigravity');
+    for (const setting of ['Mode', 'Model', 'Effort']) {
+      await expect
+        .element(page.getByRole('combobox', {name: setting}))
+        .toHaveTextContent('Default');
+    }
     await page.getByRole('button', {name: 'Save'}).click();
 
     await expect
       .poll(() => inputsOf(backend, 'workflows.agents.updateAgent'))
       .toEqual([
         expect.objectContaining({
-          agent: 'claude-code',
+          agent: 'antigravity',
           mode: null,
           model: null,
           effort: null,
+          autoCompact: null,
         }),
       ]);
   });
 
-  it('forks only from another agent of the same coding agent', async () => {
-    const {backend} = await openTab(async b => {
-      const id = b.workflows[0]!.id;
-      await b.api.workflows.agents.addAgent({workflowId: id, name: 'Reviewer'});
+  it('keeps a model no longer offered, in orange, and says what is used instead', async () => {
+    await openTab(async b => {
+      b.codingAgents[1]!.defaults.model = 'gemini-4-neon';
       await b.api.workflows.agents.addAgent({
-        workflowId: id,
-        name: 'Gem',
-        agent: 'gemini',
+        workflowId: b.workflows[0]!.id,
+        name: 'Reviewer',
+        agent: 'antigravity',
+        model: 'gemini-3-5-flash',
       });
     });
 
     await row('Reviewer').click();
-    await page.getByRole('combobox', {name: 'Fork from'}).click();
-    expect(
-      page
-        .getByRole('option')
-        .elements()
-        .map(e => e.textContent),
-    ).toEqual(['None · same coding agent only', 'Build']);
-    await page.getByRole('option', {name: 'Build'}).click();
-    await page.getByRole('button', {name: 'Save'}).click();
+    const model = page.getByRole('combobox', {name: 'Model'});
 
     await expect
-      .poll(() =>
-        inputsOf(backend, 'workflows.agents.updateAgent').map(
-          i => (i as {forkFromAgentId: unknown}).forkFromAgentId,
+      .element(model)
+      .toHaveTextContent('gemini-3-5-flash · no longer offered');
+    expect(getComputedStyle(model.element()).borderBottomColor).toBe(
+      'rgb(229, 115, 79)',
+    );
+    await expect
+      .element(
+        page.getByText(
+          'Antigravity no longer offers gemini-3-5-flash. Reviewer uses Default · Gemini 4 Neon until you pick another.',
         ),
       )
-      .toEqual([backend.agents[0]!.id]);
+      .toBeVisible();
   });
 
   it('previews a saved workflow’s agent as written: no tukod part yet, then its saved role', async () => {
@@ -330,51 +313,6 @@ describe('AgentsTab', () => {
       .toHaveTextContent(
         'No Send goes to it yetReviewer is told its instructions on the first Send to it. Pick it in a Send on the canvas to see them here.',
       );
-  });
-
-  it('previews what the followed work item’s agent is told, on a task’s board', async () => {
-    let key = '';
-    await renderComponent(async backend => {
-      const {projectId} = withProject(backend);
-      const task = await backend.api.tasks.createTask({
-        projectId,
-        title: 'Google auth',
-        type: 'feat',
-      });
-      key = (await backend.api.tasks.getTask({id: task.id}))!.key;
-      await backend.api.tasks.workItems.addWorkItem({
-        taskId: task.id,
-        title: 'Users table',
-      });
-      const board = backend.workflows.find(w => w.taskId === task.id)!;
-      return <Tab id={board.id} follow={1} />;
-    });
-
-    await row('Build').click();
-    await page
-      .getByRole('button', {
-        name: 'Preview · what Build starts with',
-      })
-      .click();
-
-    await expect
-      .element(page.getByRole('region', {name: 'tukod · always'}))
-      .toHaveTextContent(
-        `tukod · alwaysYou are Build, an agent in tukod, on ${key}.`,
-      );
-    await expect
-      .element(page.getByRole('region', {name: 'Build · Role'}))
-      .toHaveTextContent(`Build · Role${BUILD_ROLE}`, {
-        normalizeWhitespace: false,
-      });
-    // Only its two parts: tukod's and its role, no message.
-    expect(
-      page
-        .getByRole('group', {name: 'Preview · what Build starts with'})
-        .getByRole('region')
-        .elements()
-        .map(e => e.getAttribute('aria-label')),
-    ).toEqual(['tukod · always', 'Build · Role']);
   });
 
   it('says why a blank name is refused', async () => {

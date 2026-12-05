@@ -1,27 +1,21 @@
 import {InspectorField, MessageField, PromptPreview, Select} from '@tukod/ui';
 import {useState} from 'react';
-import {useCodingAgents, usePreviewSend} from '../../api/workflows';
+import {useCodingAgents} from '@/api/coding-agents';
+import {usePreviewSend} from '../../api/workflows';
 import {blanksFor, CONTEXT_BLANKS, thenOf} from '../../utils/blanks';
 import {agentLine} from '../../utils/lists';
-import {sendParts, sendPreviewTitle} from '../../utils/preview';
+import {SEND_PREVIEW_TITLE, sendParts} from '../../utils/preview';
 import {textIn} from '../../utils/summary';
 import type {NodeFieldsProps} from './NodeFields';
 
 /**
  * A Send's settings (handover §6, The inspector): the agent it goes to,
- * the message with its blocks and blanks, exactly what that agent gets, as
- * the followed work item's agent or as written, and where the item goes
- * after.
+ * the message with its blocks and blanks, exactly what that agent gets, and
+ * where the item goes after.
  */
-export function SendFields({
-  node,
-  whole,
-  types,
-  follow,
-  onConfig,
-}: NodeFieldsProps) {
+export function SendFields({node, whole, types, onConfig}: NodeFieldsProps) {
   const {data: codingAgents} = useCodingAgents();
-  const {data: preview} = usePreviewSend(whole.workflow.id, node.id, follow);
+  const {data: preview} = usePreviewSend(whole.workflow.id, node.id);
   const agentId = textIn(node.config, 'agentId');
   const agent = whole.agents.find(a => a.id === agentId);
   const saved = textIn(node.config, 'text') ?? '';
@@ -62,13 +56,11 @@ export function SendFields({
         placeholder="Do this item: {item.title}. {item.description}"
       />
       <PromptPreview
-        title={sendPreviewTitle(follow)}
+        title={SEND_PREVIEW_TITLE}
         parts={preview ? sendParts(preview, agent) : []}
       />
       <InspectorField label="Then">
-        <p className="text-small text-faint">
-          {thenOf(node.id, whole, types, follow)}
-        </p>
+        <p className="text-small text-faint">{thenOf(node.id, whole, types)}</p>
       </InspectorField>
     </>
   );

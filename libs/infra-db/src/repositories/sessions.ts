@@ -22,6 +22,10 @@ export class DrizzleSessionRepository implements SessionRepository {
       agentId: session.agentId ?? null,
       agentSessionId: null,
       clearedAt: null,
+      mode: session.mode ?? null,
+      model: session.model ?? null,
+      effort: session.effort ?? null,
+      autoCompact: session.autoCompact ?? null,
       createdAt: now,
       updatedAt: now,
     };
@@ -39,12 +43,19 @@ export class DrizzleSessionRepository implements SessionRepository {
     return row ?? null;
   }
 
-  listSessionsByProject(projectId: string): Promise<SessionRecord[]> {
+  listSessionsByProject(projectId: string | null): Promise<SessionRecord[]> {
     const {sessions} = this.ctx.tables;
     return this.ctx.db
       .select()
       .from(sessions)
-      .where(and(eq(sessions.projectId, projectId), isNull(sessions.taskId)))
+      .where(
+        and(
+          projectId === null
+            ? isNull(sessions.projectId)
+            : eq(sessions.projectId, projectId),
+          isNull(sessions.taskId),
+        ),
+      )
       .orderBy(asc(sessions.createdAt), sql`rowid`);
   }
 

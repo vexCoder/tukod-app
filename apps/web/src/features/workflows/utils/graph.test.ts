@@ -1,10 +1,9 @@
-import {CircleX, LoaderCircle, TriangleAlert} from 'lucide-react';
+import {CircleX} from 'lucide-react';
 import {describe, expect, it} from 'vite-plus/test';
 import type {WorkflowProblem} from '@/lib/api';
 import {agent, column, node, TYPES, wire, workflow} from '../testing/fixtures';
 import {
   firesFrom,
-  type Follow,
   type GraphNode,
   nodesFrom,
   problemsByNode,
@@ -46,22 +45,11 @@ const whole = workflow({
   ],
 });
 
-const follow = (fields: Partial<Follow> = {}): Follow => ({
-  number: 2,
-  nodes: new Set(),
-  wires: new Set(),
-  here: null,
-  hereText: 'W2 is here',
-  stopped: null,
-  rounds: 5,
-  ...fields,
-});
-
 const byId = (nodes: GraphNode[], id: string) => nodes.find(n => n.id === id)!;
 
 describe('nodesFrom', () => {
   it('draws each node where it was left, named and lined from the catalog, with its ways out', () => {
-    const nodes = nodesFrom(whole, TYPES, [], null);
+    const nodes = nodesFrom(whole, TYPES, []);
     const into = byId(nodes, 'into');
 
     expect(into.position).toEqual({x: 260, y: 140});
@@ -76,7 +64,7 @@ describe('nodesFrom', () => {
   });
 
   it('locks Start and End, which can’t be removed, and nothing else', () => {
-    const nodes = nodesFrom(whole, TYPES, [], null);
+    const nodes = nodesFrom(whole, TYPES, []);
 
     expect(nodes.filter(n => n.data.locked).map(n => n.id)).toEqual([
       'start',
@@ -109,7 +97,7 @@ describe('nodesFrom', () => {
         nodeId: 'to-done',
       },
     ];
-    const nodes = nodesFrom(whole, TYPES, problems, null);
+    const nodes = nodesFrom(whole, TYPES, problems);
 
     expect(byId(nodes, 'do').data.mark).toBe('problem');
     expect(byId(nodes, 'do').data.tag).toEqual({
@@ -127,19 +115,14 @@ describe('nodesFrom', () => {
       ...whole,
       nodes: [...whole.nodes, node('clear', 'clear_session', {}, {x: 260})],
     };
-    const nodes = nodesFrom(
-      clearing,
-      TYPES,
-      [
-        {
-          level: 'error',
-          message: 'Clear session has no agent.',
-          fix: 'Pick one of the named agents.',
-          nodeId: 'clear',
-        },
-      ],
-      null,
-    );
+    const nodes = nodesFrom(clearing, TYPES, [
+      {
+        level: 'error',
+        message: 'Clear session has no agent.',
+        fix: 'Pick one of the named agents.',
+        nodeId: 'clear',
+      },
+    ]);
     const clear = byId(nodes, 'clear');
 
     expect(clear.ariaLabel).toBe('Clear session: no agent picked');
@@ -152,55 +135,8 @@ describe('nodesFrom', () => {
     });
   });
 
-  it('lights a followed item’s path, tags where it is, and fades the rest', () => {
-    const nodes = nodesFrom(
-      whole,
-      TYPES,
-      [],
-      follow({
-        nodes: new Set(['moved', 'into']),
-        here: 'do',
-        hereText: 'W2 is here · Build is working',
-      }),
-    );
-
-    expect(byId(nodes, 'moved').data.mark).toBe('path');
-    expect(byId(nodes, 'do').data.mark).toBe('here');
-    expect(byId(nodes, 'do').data.tag).toEqual({
-      icon: LoaderCircle,
-      text: 'W2 is here · Build is working',
-      tone: 'working',
-      spin: true,
-    });
-    expect(nodes.filter(n => n.data.faded).map(n => n.id)).toEqual([
-      'start',
-      'finished',
-      'stuck',
-      'asked',
-      'to-done',
-      'end',
-    ]);
-  });
-
-  it('marks the Send a loop was stopped at, over where the item is', () => {
-    const nodes = nodesFrom(
-      whole,
-      TYPES,
-      [],
-      follow({here: 'do', stopped: 'do', rounds: 5}),
-    );
-
-    expect(byId(nodes, 'do').data.mark).toBe('stopped');
-    expect(byId(nodes, 'do').data.tag).toEqual({
-      icon: TriangleAlert,
-      text: 'Stopped after 5 rounds',
-      tone: 'needs-you',
-    });
-    expect(byId(nodes, 'do').data.faded).toBe(false);
-  });
-
   it('keeps what the canvas measured, and where a node being dragged is now', () => {
-    const before = nodesFrom(whole, TYPES, [], null).map(n =>
+    const before = nodesFrom(whole, TYPES, []).map(n =>
       n.id === 'do'
         ? {
             ...n,
@@ -210,7 +146,7 @@ describe('nodesFrom', () => {
           }
         : n,
     );
-    const nodes = nodesFrom(whole, TYPES, [], null, before);
+    const nodes = nodesFrom(whole, TYPES, [], before);
 
     expect(byId(nodes, 'do').position).toEqual({x: 999, y: 9});
     expect(byId(nodes, 'do').measured).toEqual({width: 180, height: 70});
@@ -234,8 +170,8 @@ describe('problemsByNode', () => {
 });
 
 describe('wiresFrom', () => {
-  it('runs each wire from its way out into its node’s way in, lit on a followed path', () => {
-    expect(wiresFrom(whole, follow({wires: new Set(['w2'])}))).toEqual([
+  it('runs each wire from its way out into its node’s way in', () => {
+    expect(wiresFrom(whole)).toEqual([
       {
         id: 'w1',
         type: 'wire',
@@ -244,7 +180,7 @@ describe('wiresFrom', () => {
         target: 'into',
         targetHandle: 'in',
         ariaLabel: 'Wire',
-        data: {lit: false},
+        data: {},
       },
       {
         id: 'w2',
@@ -254,7 +190,7 @@ describe('wiresFrom', () => {
         target: 'do',
         targetHandle: 'in',
         ariaLabel: 'Wire',
-        data: {lit: true},
+        data: {},
       },
       {
         id: 'w3',
@@ -264,7 +200,7 @@ describe('wiresFrom', () => {
         target: 'to-done',
         targetHandle: 'in',
         ariaLabel: 'Wire',
-        data: {lit: false},
+        data: {},
       },
     ]);
   });
@@ -272,14 +208,14 @@ describe('wiresFrom', () => {
 
 describe('firesFrom', () => {
   const ends = (lines: ReturnType<typeof firesFrom>) =>
-    lines.map(l => [l.source, l.target, l.data?.tone, l.data?.label]);
+    lines.map(l => [l.source, l.target]);
 
   it('runs a line from each Send to the events its agent’s turns fire, for any agent or that one', () => {
-    expect(ends(firesFrom(whole, null))).toEqual([
-      ['do', 'finished', 'quiet', undefined],
-      ['do', 'asked', 'quiet', undefined],
+    expect(ends(firesFrom(whole))).toEqual([
+      ['do', 'finished'],
+      ['do', 'asked'],
     ]);
-    const line = firesFrom(whole, null)[0]!;
+    const line = firesFrom(whole)[0]!;
     expect([
       line.sourceHandle,
       line.targetHandle,
@@ -294,38 +230,6 @@ describe('firesFrom', () => {
       nodes: whole.nodes.map(n => (n.id === 'do' ? node('do', 'send') : n)),
     };
 
-    expect(firesFrom(none, null)).toEqual([]);
-  });
-
-  it('lights the lines on a followed path, and labels the one of a loop at its limit', () => {
-    expect(
-      ends(firesFrom(whole, follow({nodes: new Set(['do', 'finished'])}))),
-    ).toEqual([
-      ['do', 'finished', 'lit', undefined],
-      ['do', 'asked', 'quiet', undefined],
-    ]);
-    expect(ends(firesFrom(whole, follow({stopped: 'do', rounds: 5})))).toEqual([
-      [
-        'do',
-        'finished',
-        'limit',
-        'fires again · stops and asks after 5 rounds',
-      ],
-      ['do', 'asked', 'limit', 'fires again · stops and asks after 5 rounds'],
-    ]);
-  });
-
-  it('runs a line from a Move on a followed path to the On item moved it set off', () => {
-    const lines = firesFrom(
-      whole,
-      follow({nodes: new Set(['finished', 'to-done', 'moved'])}),
-    );
-
-    expect(ends(lines).at(-1)).toEqual([
-      'to-done',
-      'moved',
-      'lit',
-      'fires: moved to Done',
-    ]);
+    expect(firesFrom(none)).toEqual([]);
   });
 });

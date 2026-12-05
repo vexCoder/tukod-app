@@ -14,7 +14,6 @@ import {
   workflow,
 } from '../../testing/fixtures';
 import type {Point} from '../../utils/geometry';
-import type {Follow} from '../../utils/graph';
 import {type Connection, type Picked, WorkflowCanvas} from './WorkflowCanvas';
 import {WAY_OUT_TITLE} from './NodeView';
 
@@ -61,7 +60,6 @@ const picked = () => page.getByRole('status', {name: 'Picked'});
 /** The canvas with what it picks kept, as the editor keeps it. */
 function Canvas(props: {
   whole: Workflow;
-  follow?: Follow | null;
   on: {
     move: (id: string, at: Point) => void;
     connect: (c: Connection) => void;
@@ -86,7 +84,6 @@ function Canvas(props: {
           whole={props.whole}
           types={TYPES}
           problems={[]}
-          follow={props.follow ?? null}
           picked={chosen}
           onPick={setChosen}
           onMove={props.on.move}
@@ -247,43 +244,5 @@ describe('WorkflowCanvas', () => {
       '[data-id="fires:send:finished"] path[data-fires]',
     );
     expect(line?.getAttribute('stroke-dasharray')).toBe('3 3');
-    expect(line?.getAttribute('data-fires')).toBe('quiet');
-  });
-
-  it('lights a followed item’s wires, and labels a loop at its limit', async () => {
-    const on = {
-      move: vi.fn<(id: string, at: Point) => void>(),
-      connect: vi.fn<(c: Connection) => void>(),
-      drop: vi.fn<(type: string, at: Point) => void>(),
-      remove: vi.fn<(p: NonNullable<Picked>) => void>(),
-    };
-    await render(
-      <Canvas
-        whole={whole}
-        on={on}
-        follow={{
-          number: 2,
-          nodes: new Set(['moved', 'into', 'send']),
-          wires: new Set(['w1']),
-          here: 'send',
-          hereText: 'W2 is here',
-          stopped: 'send',
-          rounds: 5,
-        }}
-      />,
-    );
-    await expect.element(card(START)).toBeVisible();
-
-    await expect
-      .poll(() =>
-        document
-          .querySelector('[data-id="w1"] path[data-lit]')
-          ?.getAttribute('stroke-width'),
-      )
-      .toBe('2');
-    expect(document.querySelector('[data-id="w2"] path[data-lit]')).toBeNull();
-    await expect
-      .element(page.getByText('fires again · stops and asks after 5 rounds'))
-      .toBeVisible();
   });
 });

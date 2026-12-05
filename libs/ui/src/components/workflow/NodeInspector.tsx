@@ -151,7 +151,7 @@ export function MessageField({
           void onCommit?.(value);
         }}
         placeholder={placeholder}
-        className="field-sizing-content min-h-60 resize-none border border-edge bg-raised px-12 py-10 text-body text-fg outline-none transition-colors duration-120 placeholder:text-faint focus:border-accent"
+        className="field-sizing-content min-h-60 resize-none border border-edge bg-raised px-12 py-10 text-body text-fg outline-none transition-colors duration-120 placeholder:text-faint focus:border-accent-ink"
       />
       {(blocks.length > 0 || blanks.length > 0) && (
         <div className="flex flex-col gap-6">
@@ -197,7 +197,7 @@ function ChipRow({name, chips, onPut, className}: ChipRowProps) {
             onPointerDown={event => event.preventDefault()}
             onClick={() => onPut(chip)}
             className={cn(
-              'cursor-default px-6 py-1 font-mono text-caption outline-none transition-colors duration-120 focus-visible:outline-1 focus-visible:outline-accent',
+              'cursor-default px-6 py-1 font-mono text-caption outline-none transition-colors duration-120 focus-visible:outline-1 focus-visible:outline-accent-ink',
               className,
             )}
           >
@@ -318,7 +318,7 @@ export function ColorSwatches({
           key={color}
           value={color}
           aria-label={color}
-          className="flex size-22 cursor-default items-center justify-center outline-none transition-shadow duration-120 focus-visible:outline-1 focus-visible:outline-accent data-checked:shadow-[inset_0_0_0_1.5px_var(--color-fg)]"
+          className="flex size-22 cursor-default items-center justify-center outline-none transition-shadow duration-120 focus-visible:outline-1 focus-visible:outline-accent-ink data-checked:shadow-[inset_0_0_0_1.5px_var(--color-fg)]"
         >
           <span aria-hidden className={cn('size-14', HUE[color])} />
         </Radio>

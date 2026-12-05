@@ -1,17 +1,9 @@
-import {DocumentLayout, EmptyLayout, EmptyState, WindowCell} from '@tukod/ui';
-import {FileX, Play} from 'lucide-react';
-import {useState} from 'react';
+import {DocumentLayout, EmptyLayout, EmptyState} from '@tukod/ui';
+import {FileX} from 'lucide-react';
 import {useTask} from '../../api/tasks';
-import {ScreenBar} from '@/components/layout/bar-slots';
-import {messageOf, type Task} from '@/lib/api';
-import {
-  useBoard,
-  useBoardItems,
-  useStartWorkItems,
-  useWatchBoard,
-} from '../../api/board';
+import type {Task} from '@/lib/api';
+import {useWatchBoard} from '../../api/board';
 import {lockedBy, ReadOnly} from '../../hooks/read-only';
-import {unstarted} from '../../utils/plan/work-items';
 import {TaskBanner} from '../TaskBanner';
 import {Goals} from './Goals';
 import {Milestones} from './Milestones';
@@ -39,13 +31,11 @@ export function PlanScreen({taskId}: {projectId: string; taskId: string}) {
 
 function Plan({task}: {task: Task}) {
   useWatchBoard(task);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  // A work item starts from its card or its own page, not from the plan.
   return (
     <ReadOnly value={lockedBy(task)}>
-      <ScreenBar cells={<StartCell task={task} onRefused={setRefusal} />} />
       <DocumentLayout
         banner={<TaskBanner task={task} className="px-48" />}
-        notice={refusal}
         head={<TaskHead task={task} />}
       >
         <Questions task={task} />
@@ -53,42 +43,5 @@ function Plan({task}: {task: Task}) {
         <Milestones task={task} />
       </DocumentLayout>
     </ReadOnly>
-  );
-}
-
-/**
- * Starts the work items that haven't started, and their agents. What one
- * that didn't start says why is shown on the plan.
- */
-function StartCell({
-  task,
-  onRefused,
-}: {
-  task: Task;
-  onRefused: (refusal: string | null) => void;
-}) {
-  const {data: board} = useBoard(task.id);
-  const {data: items} = useBoardItems(task.id);
-  const start = useStartWorkItems(task);
-  const numbers = unstarted(items, board);
-  const locked = lockedBy(task) !== null;
-  return (
-    <WindowCell
-      icon={Play}
-      label="Start"
-      tone="accent"
-      disabled={locked || numbers.length === 0}
-      // A locked task's Start is off, and fainter than one with nothing to start.
-      {...(locked && {className: 'data-disabled:opacity-30'})}
-      onClick={() =>
-        start.mutateAsync({taskId: task.id, numbers}).then(
-          results => {
-            const reasons = results.flatMap(r => r.reason ?? []);
-            onRefused(reasons.length > 0 ? reasons.join(' ') : null);
-          },
-          (error: unknown) => onRefused(messageOf(error)),
-        )
-      }
-    />
   );
 }

@@ -2,7 +2,15 @@
 // Tailwind from the design's tokens. The app imports `@tukod/ui/styles.css`
 // once for their styles. Presentational only: props in, callbacks out.
 export {cn} from './utils/cn';
-export {DURATION, EASE_IN, EASE_OUT, GLIDE, SPRING} from './utils/motion';
+export {
+  DURATION,
+  EASE_IN,
+  EASE_OUT,
+  GLIDE,
+  prefersReducedMotion,
+  SPRING,
+} from './utils/motion';
+export {useRoleColor, useTheme, type ThemeName} from './utils/theme';
 export * from './components/base';
 export * from './components/actions';
 export * from './components/marks';

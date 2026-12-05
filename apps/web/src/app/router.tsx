@@ -14,6 +14,7 @@ import {
   type RouterHistory,
 } from '@tanstack/react-router';
 import type {ReactNode} from 'react';
+import {pageOf, type SettingsPage} from '@/features/settings/utils/pages';
 import {messageOf} from '@/lib/api';
 import type {Trpc} from '@/lib/trpc';
 import {usePlaces} from '@/stores/places';
@@ -337,21 +338,12 @@ const workflowsIndexRoute = createRoute({
 const workflowRoute = createRoute({
   getParentRoute: () => workflowsRoute,
   path: '$workflowId',
-  // On a task's board, `follow` lights up a work item's run, by number.
-  validateSearch: (search: Record<string, unknown>): {follow?: number} => {
-    const follow = Number(search.follow);
-    return Number.isInteger(follow) && follow > 0 ? {follow} : {};
-  },
-  // A task's board is named by its task.
+  // A task keeps its own copy of its workflow, which is never opened here.
   loader: async ({context: {queryClient, trpc}, params: {workflowId}}) => {
     const {workflow} = await queryClient.ensureQueryData(
       trpc.workflows.getWorkflow.queryOptions({id: workflowId}),
     );
-    if (workflow.taskId !== null) {
-      await queryClient.ensureQueryData(
-        trpc.tasks.getTask.queryOptions({id: workflow.taskId}),
-      );
-    }
+    if (workflow.taskId !== null) throw redirect({to: '/workflows'});
   },
   component: WorkflowRoute,
 });
@@ -359,27 +351,21 @@ const workflowRoute = createRoute({
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',
-  loader: async ({context: {queryClient, trpc}}) => {
-    const [, projects] = await Promise.all([
-      queryClient.ensureQueryData(trpc.workflows.listWorkflows.queryOptions()),
-      queryClient.ensureQueryData(trpc.projects.listProjects.queryOptions()),
-    ]);
-    // The last project's sidebar shows beside Settings: its project, tasks
-    // and chats, read before it shows, so it doesn't wait on them.
-    const last = usePlaces.getState().lastProjectId;
-    if (last === null || !projects.some(p => p.id === last)) return;
-    await Promise.all([
-      queryClient.ensureQueryData(
-        trpc.projects.getProject.queryOptions({id: last}),
-      ),
-      queryClient.ensureQueryData(
-        trpc.tasks.listTasks.queryOptions({projectId: last}),
-      ),
-      queryClient.ensureQueryData(
-        trpc.sessions.listProjectSessions.queryOptions({projectId: last}),
-      ),
-    ]);
+  // `page` is the page open; without it, Agents, where Settings opens.
+  validateSearch: (search: Record<string, unknown>): {page?: SettingsPage} => {
+    const page = pageOf(search.page);
+    return page === 'agents' ? {} : {page};
   },
+  // The coding agents, with their versions, are read as Settings opens.
+  loader: ({context: {queryClient, trpc}}) =>
+    Promise.all([
+      queryClient.ensureQueryData(trpc.projects.listProjects.queryOptions()),
+      queryClient.ensureQueryData(
+        trpc.codingAgents.listAgents.queryOptions({}),
+      ),
+      queryClient.ensureQueryData(trpc.settings.getSettings.queryOptions()),
+      queryClient.ensureQueryData(trpc.about.about.queryOptions()),
+    ]),
   component: SettingsRoute,
 });
 
@@ -449,7 +435,7 @@ function Problem({title, children}: {title: string; children: ReactNode}) {
       <div className="flex flex-col items-start gap-12 px-48 py-40">
         <h1 className="text-title font-semibold text-fg">{title}</h1>
         {children}
-        <Link to="/" className="text-body text-accent">
+        <Link to="/" className="text-body text-accent-ink">
           ← Back to tukod
         </Link>
       </div>

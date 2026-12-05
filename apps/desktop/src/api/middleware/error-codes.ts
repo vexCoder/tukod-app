@@ -17,7 +17,9 @@ import {
   NoBaseBranchError,
   BlankTestCaseError,
   BlankWorkflowNameError,
+  LastWorkflowError,
   BlankWorkItemTitleError,
+  ChatStartedError,
   ColumnInUseError,
   ColumnNotFoundError,
   FactNotFoundError,
@@ -28,7 +30,6 @@ import {
   InvalidOptionError,
   OneOptionOnlyError,
   MilestoneNotFoundError,
-  NoBoardError,
   NodeNotFoundError,
   NoMoveThereError,
   NotAGitRepoError,
@@ -47,15 +48,24 @@ import {
   TaskNotFoundError,
   TestCaseNotFoundError,
   UnknownBaseBranchError,
+  UnknownCodingAgentError,
   UnknownColumnError,
   UnknownNodeTypeError,
   WhichWorkItemError,
   WireNotFoundError,
   WorkflowNotFoundError,
   WorkItemNotFoundError,
+  WorktreeRootInProjectError,
+  WorktreeRootNotWritableError,
   NoWorktreeError,
 } from '@tukod/core';
-import {AgentLoginRequiredError} from '@tukod/infra-agent';
+import {
+  AgentImagesUnsupportedError,
+  AgentLoginFailedError,
+  AgentLoginRequiredError,
+  AgentLogoutUnsupportedError,
+  UnknownLoginMethodError,
+} from '@tukod/infra-agent';
 import type {ErrorCodes} from './error.middleware';
 
 /**
@@ -101,7 +111,7 @@ export const errorCodes: ErrorCodes = [
   // Workflows
   [WorkflowNotFoundError, 'NOT_FOUND'],
   [BlankWorkflowNameError, 'BAD_REQUEST'],
-  [NoBoardError, 'NOT_FOUND'],
+  [LastWorkflowError, 'BAD_REQUEST'],
   [ColumnNotFoundError, 'NOT_FOUND'],
   [BlankColumnNameError, 'BAD_REQUEST'],
   [ColumnInUseError, 'CONFLICT'],
@@ -126,6 +136,16 @@ export const errorCodes: ErrorCodes = [
   // Sessions
   [SessionNotFoundError, 'NOT_FOUND'],
   [NotAChatError, 'BAD_REQUEST'],
+  [ChatStartedError, 'CONFLICT'],
   [PermissionRequestNotFoundError, 'NOT_FOUND'],
   [AgentLoginRequiredError, 'UNAUTHORIZED'],
+  [AgentImagesUnsupportedError, 'BAD_REQUEST'],
+
+  // Coding agents
+  [UnknownCodingAgentError, 'NOT_FOUND'],
+  [WorktreeRootInProjectError, 'BAD_REQUEST'],
+  [WorktreeRootNotWritableError, 'FORBIDDEN'],
+  [UnknownLoginMethodError, 'BAD_REQUEST'],
+  [AgentLoginFailedError, 'UNAUTHORIZED'],
+  [AgentLogoutUnsupportedError, 'BAD_REQUEST'],
 ];

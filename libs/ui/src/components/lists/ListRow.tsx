@@ -93,7 +93,7 @@ export function ListRow({
           onClick={onOpen}
           render={render}
           aria-current={open ? 'page' : undefined}
-          className="min-w-0 cursor-default truncate text-left outline-none after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:-outline-offset-1 focus-visible:after:outline-accent"
+          className="min-w-0 cursor-default truncate text-left outline-none after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:-outline-offset-1 focus-visible:after:outline-accent-ink"
         >
           {name}
         </Button>
@@ -180,7 +180,7 @@ export function RowAction({icon, children, onClick, width}: RowActionProps) {
     <Button
       onClick={onClick}
       style={width === undefined ? undefined : {width}}
-      className="inline-flex shrink-0 cursor-default items-center justify-end gap-6 text-small text-muted outline-none transition-colors duration-120 hover:text-fg-soft focus-visible:outline-1 focus-visible:outline-accent"
+      className="inline-flex shrink-0 cursor-default items-center justify-end gap-6 text-small text-muted outline-none transition-colors duration-120 hover:text-fg-soft focus-visible:outline-1 focus-visible:outline-accent-ink"
     >
       <Icon icon={icon} size={12} />
       {children}

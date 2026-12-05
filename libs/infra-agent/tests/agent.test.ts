@@ -9,8 +9,12 @@ import {
 import {describe, expect, it} from 'vite-plus/test';
 import {connectAgent} from '../src/connect';
 import {
+  AgentImagesUnsupportedError,
+  AgentLoginFailedError,
+  AgentLogoutUnsupportedError,
   AgentLoginRequiredError,
   InvalidContextReportError,
+  UnknownLoginMethodError,
   listAgents,
   startAgent,
   type PermissionRequest,
@@ -42,7 +46,7 @@ const CONTEXT: ContextReport = {
 };
 
 /** How a fake profile reads the context: as Claude Code does, by asking, or not at all. */
-type ContextWay = 'command' | 'request' | 'none' | 'garbled';
+type ContextWay = 'command' | 'request' | 'none' | 'garbled' | 'usage';
 
 // A profile for the in-memory fake agent. Its tools keep the command in `cmd`.
 // Its own way to read the context is one of two the agent offers: `/context`,
@@ -50,18 +54,25 @@ type ContextWay = 'command' | 'request' | 'none' | 'garbled';
 class FakeProfile extends AgentProfile {
   readonly id = 'fake';
   readonly name = 'Fake agent';
+  /** Not the agent's API key login; its others, in this order. */
+  override readonly loginMethods = ['terminal-ok', 'browser', 'terminal-fails'];
   constructor(private readonly contextWay: ContextWay = 'command') {
     super();
   }
 
-  override sessionMeta(): Record<string, unknown> {
-    return {fake: {reportContext: true}};
+  override sessionParams(): Record<string, unknown> {
+    return {_meta: {fake: {reportContext: true}}};
   }
 
   override async readContext(channel: AgentChannel): Promise<unknown> {
     if (this.contextWay === 'none') return null;
     // Mapped wrong: not in tukod's shape.
     if (this.contextWay === 'garbled') return {used: 'lots', size: 200_000};
+    // Another way: what the session last said fills it.
+    if (this.contextWay === 'usage') {
+      const usage = channel.lastUsage();
+      return usage && {used: usage.used, size: usage.size};
+    }
     if (this.contextWay === 'request') {
       return (await channel.request('_fake/context', {
         sessionId: channel.sessionId,
@@ -82,8 +93,20 @@ class FakeProfile extends AgentProfile {
     return usage;
   }
 
+  /**
+   * The fake agent runs in memory; its program here is only for its
+   * terminal logins. It logs in when its last argument is `ok` and the
+   * login says it's for the fake agent, and says no otherwise.
+   */
   command(): AgentCommand {
-    throw new Error('The fake agent runs in memory');
+    return {
+      command: process.execPath,
+      args: [
+        '-e',
+        "if (process.argv.at(-1) === 'ok' && process.env.LOGIN_FOR === 'fake') process.exit(0); console.log('Opening the browser.'); console.error('Login refused.'); process.exit(3);",
+      ],
+      env: {...process.env, LOGIN_FOR: 'someone else'},
+    };
   }
 
   override commandOf(call: {title: string; input: unknown}): string | null {
@@ -109,23 +132,30 @@ interface Seen {
     cwd: string;
     additionalDirectories?: string[];
     meta?: unknown;
-    /** For a fork: the session it came from. */
-    from?: string;
   }>;
   modes: string[];
   configs: string[];
+  /** Sessions closed with session/close. */
+  closed: string[];
   cancelled: string[];
   /** Each prompt as the agent got it, its parts in order. */
   prompts: unknown[];
   /** The sessions whose context was asked for with the `_fake/context` request. */
   contextRequests: string[];
+  /** What the client said it can do when it connected. */
+  capabilities?: unknown;
+  /** Each login the agent was asked to do itself. */
+  authenticated: string[];
+  /** How many times the agent was asked to log out. */
+  loggedOut: number;
   permissionOutcome?: string;
 }
 
-const configOptions = (model = 'opus', fast = false) => [
+const configOptions = (model = 'opus', fast = false, effort = 'low') => [
   {
     id: 'model',
     name: 'Model',
+    category: 'model',
     type: 'select' as const,
     currentValue: model,
     options: [
@@ -133,15 +163,41 @@ const configOptions = (model = 'opus', fast = false) => [
       {value: 'sonnet', name: 'Sonnet'},
     ],
   },
+  {
+    id: 'effort',
+    name: 'Effort',
+    category: 'thought_level',
+    type: 'select' as const,
+    currentValue: effort,
+    options: [
+      {value: 'low', name: 'Low'},
+      {value: 'high', name: 'High'},
+    ],
+  },
   {id: 'fast', name: 'Fast', type: 'boolean' as const, currentValue: fast},
 ];
+
+/** The modes the fake agent offers, as session/new gives them. */
+const modes = {
+  currentModeId: 'default',
+  availableModes: [
+    {id: 'default', name: 'Ask'},
+    {id: 'auto', name: 'Auto'},
+  ],
+};
 
 // Saved answers, shaped like what Claude Code sent in the spike: a message in two
 // chunks, a Write tool call built up over several updates, a permission request,
 // usage, a plan, and a closing message.
-function fakeAgent(seen: Seen): AgentApp {
+function fakeAgent(
+  seen: Seen,
+  logout: 'works' | 'refuses' | 'none' = 'works',
+  images = true,
+): AgentApp {
   let model = 'opus';
   let fast = false;
+  let effort = 'low';
+  let made = 0;
   return (
     fakeAgentApp({name: 'fake-agent'})
       // Another agent's own way: a request that answers with the context.
@@ -153,11 +209,48 @@ function fakeAgent(seen: Seen): AgentApp {
           return CONTEXT;
         },
       )
-      .onRequest('initialize', ({params}) => ({
-        protocolVersion: params.protocolVersion,
-        agentInfo: {name: 'fake-agent', version: '1.2.3'},
-      }))
+      .onRequest('initialize', ({params}) => {
+        seen.capabilities = params.clientCapabilities;
+        return {
+          protocolVersion: params.protocolVersion,
+          agentInfo: {name: 'fake-agent', version: '1.2.3'},
+          agentCapabilities: {
+            ...(logout !== 'none' && {auth: {logout: {}}}),
+            promptCapabilities: {image: images},
+          },
+          authMethods: [
+            {id: 'browser', name: 'Log in', description: 'In the browser'},
+            {id: 'api-key', name: 'API key', description: null},
+            {
+              id: 'terminal-ok',
+              name: 'Terminal',
+              type: 'terminal' as const,
+              args: ['ok'],
+              env: {LOGIN_FOR: 'fake'},
+            },
+            {
+              id: 'terminal-fails',
+              name: 'Terminal again',
+              type: 'terminal' as const,
+              args: ['no'],
+            },
+          ],
+        };
+      })
+      .onRequest('logout', () => {
+        if (logout === 'refuses') throw new RequestError(-32603, 'Disk full');
+        seen.loggedOut += 1;
+        return {};
+      })
+      .onRequest('authenticate', ({params}) => {
+        seen.authenticated.push(params.methodId);
+        return {};
+      })
       .onRequest('session/new', ({params}) => {
+        // An agent not logged in refuses to open one at all.
+        if (params.cwd === '/locked') {
+          throw new RequestError(-32000, 'Authentication required');
+        }
         seen.opened.push({
           method: 'session/new',
           cwd: params.cwd,
@@ -166,7 +259,16 @@ function fakeAgent(seen: Seen): AgentApp {
             additionalDirectories: params.additionalDirectories,
           }),
         });
-        return {sessionId: 'session-1', configOptions: configOptions()};
+        made += 1;
+        return {
+          sessionId: `session-${made}`,
+          configOptions: configOptions(),
+          modes,
+        };
+      })
+      .onRequest('session/close', ({params}) => {
+        seen.closed.push(params.sessionId);
+        return {};
       })
       .onRequest('session/resume', ({params}) => {
         seen.opened.push({
@@ -179,18 +281,6 @@ function fakeAgent(seen: Seen): AgentApp {
         });
         return {configOptions: configOptions()};
       })
-      .onRequest('session/fork', ({params}) => {
-        seen.opened.push({
-          method: 'session/fork',
-          cwd: params.cwd,
-          meta: params._meta,
-          from: params.sessionId,
-          ...(params.additionalDirectories && {
-            additionalDirectories: params.additionalDirectories,
-          }),
-        });
-        return {sessionId: 'session-2', configOptions: configOptions()};
-      })
       .onRequest('session/set_mode', ({params}) => {
         seen.modes.push(params.modeId);
         return {};
@@ -199,7 +289,8 @@ function fakeAgent(seen: Seen): AgentApp {
         seen.configs.push(`${params.configId}=${String(params.value)}`);
         if (params.configId === 'model') model = String(params.value);
         if (params.configId === 'fast') fast = params.value === true;
-        return {configOptions: configOptions(model, fast)};
+        if (params.configId === 'effort') effort = String(params.value);
+        return {configOptions: configOptions(model, fast, effort)};
       })
       .onNotification('session/cancel', ({params}) => {
         seen.cancelled.push(params.sessionId);
@@ -207,8 +298,9 @@ function fakeAgent(seen: Seen): AgentApp {
       .onRequest('session/prompt', async ({params, client}) => {
         const sessionId = params.sessionId;
         seen.prompts.push(params.prompt);
-        // The person's text is the last part; parts before it are context.
-        const last = params.prompt.at(-1);
+        // The person's text is the last text part; parts before it are
+        // context, and pictures come after it.
+        const last = params.prompt.findLast(p => p.type === 'text');
         const text = last?.type === 'text' ? last.text : '';
         if (text === 'login')
           throw new RequestError(-32000, 'Authentication required');
@@ -341,17 +433,26 @@ function fakeAgent(seen: Seen): AgentApp {
   );
 }
 
-async function setup(options: {contextWay?: ContextWay} = {}) {
+async function setup(
+  options: {
+    contextWay?: ContextWay;
+    logout?: 'works' | 'refuses' | 'none';
+    images?: boolean;
+  } = {},
+) {
   const pipes = streamPair();
   const seen: Seen = {
     opened: [],
     modes: [],
     configs: [],
+    closed: [],
     cancelled: [],
     prompts: [],
     contextRequests: [],
+    authenticated: [],
+    loggedOut: 0,
   };
-  fakeAgent(seen).connect(pipes.agent);
+  fakeAgent(seen, options.logout, options.images).connect(pipes.agent);
   const agent = await connectAgent(
     pipes.client,
     new FakeProfile(options.contextWay ?? 'command'),
@@ -585,13 +686,32 @@ describe('infra-agent', () => {
         id: 'model',
         name: 'Model',
         description: null,
+        category: 'model',
         value: 'opus',
         choices: [
           {value: 'opus', name: 'Opus', description: null},
           {value: 'sonnet', name: 'Sonnet', description: null},
         ],
       },
-      {id: 'fast', name: 'Fast', description: null, value: false, choices: []},
+      {
+        id: 'effort',
+        name: 'Effort',
+        description: null,
+        category: 'thought_level',
+        value: 'low',
+        choices: [
+          {value: 'low', name: 'Low', description: null},
+          {value: 'high', name: 'High', description: null},
+        ],
+      },
+      {
+        id: 'fast',
+        name: 'Fast',
+        description: null,
+        category: null,
+        value: false,
+        choices: [],
+      },
     ]);
 
     await session.set('model', 'sonnet');
@@ -651,41 +771,86 @@ describe('infra-agent', () => {
     await agent.close();
   });
 
-  it('forks a session into a new one in another folder, with its own mode', async () => {
-    const {agent, seen} = await setup();
-    const source = await agent.newSession({cwd: '/work/combined'});
-
-    const fork = await agent.forkSession(source.id, {
-      cwd: '/work/W2',
-      additionalDirectories: ['/work/combined'],
-      mode: 'plan',
-    });
-
-    expect(fork.id).toBe('session-2');
-    expect(seen.opened.at(-1)).toEqual({
-      method: 'session/fork',
-      cwd: '/work/W2',
-      meta: {fake: {reportContext: true}},
-      from: 'session-1',
-      additionalDirectories: ['/work/combined'],
-    });
-    expect(seen.modes).toEqual(['plan']);
-    await agent.close();
-  });
-
-  it('sets the mode asked for and the settings when a session opens, and no mode when none is asked for', async () => {
+  it('sets the mode, the model and the effort asked for by what the agent calls them, and none it does not offer', async () => {
     const {agent, seen} = await setup();
     await agent.newSession({cwd: '/work'});
     expect(seen.modes).toEqual([]);
+    expect(seen.configs).toEqual([]);
+
     const session = await agent.newSession({
       cwd: '/work',
       mode: 'auto',
-      settings: {fast: true},
+      model: 'sonnet',
+      effort: 'high',
+    });
+    await agent.newSession({
+      cwd: '/work',
+      mode: 'plan',
+      model: 'gpt-9',
+      effort: 'max',
     });
 
     expect(seen.modes).toEqual(['auto']);
-    expect(seen.configs).toEqual(['fast=true']);
-    expect(session.settings.find(s => s.id === 'fast')?.value).toBe(true);
+    expect(seen.configs).toEqual(['model=sonnet', 'effort=high']);
+    expect(session.settings.find(s => s.id === 'effort')?.value).toBe('high');
+    await agent.close();
+  });
+
+  it('changes its mode while it runs, logging it as a setting', async () => {
+    const {agent, seen} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
+
+    await session.setMode('auto');
+
+    expect(seen.modes).toEqual(['auto']);
+    expect(events.map(e => [e.type, e.data])).toEqual([
+      ['setting', {id: 'mode', value: 'auto'}],
+    ]);
+    await agent.close();
+  });
+
+  it('keeps what the session last said fills its context, for the agent profile to read', async () => {
+    const {agent} = await setup({contextWay: 'usage'});
+    const session = await agent.newSession({cwd: '/work'});
+    session.onPermission(() => 'allow');
+
+    expect(await session.readContext()).toBeNull();
+    await session.send('Create hello.txt');
+
+    expect(await session.readContext()).toMatchObject({
+      used: 1200,
+      size: 200000,
+    });
+    await agent.close();
+  });
+
+  it('tells the modes, models and efforts it offers, from a session it opens and closes for that', async () => {
+    const {agent, seen} = await setup();
+
+    expect(await agent.options('/work')).toEqual({
+      modes: [
+        {id: 'default', name: 'Ask'},
+        {id: 'auto', name: 'Auto'},
+      ],
+      models: [
+        {id: 'opus', name: 'Opus'},
+        {id: 'sonnet', name: 'Sonnet'},
+      ],
+      efforts: [
+        {id: 'low', name: 'Low'},
+        {id: 'high', name: 'High'},
+      ],
+    });
+    expect(seen.opened).toEqual([
+      {
+        method: 'session/new',
+        cwd: '/work',
+        meta: {fake: {reportContext: true}},
+      },
+    ]);
+    expect(seen.closed).toEqual(['session-1']);
     await agent.close();
   });
 
@@ -812,6 +977,51 @@ describe('infra-agent', () => {
     await agent.close();
   });
 
+  it('sends pictures after the text, and logs them with it', async () => {
+    const {agent, seen} = await setup();
+    expect(agent.canSeeImages).toBe(true);
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
+    const shot = {mimeType: 'image/png', data: 'iVBORw0KGgo='};
+
+    await session.send('what is wrong here', {
+      context: 'On the board.',
+      images: [shot],
+    });
+
+    expect(seen.prompts).toEqual([
+      [
+        {type: 'text', text: 'On the board.'},
+        {type: 'text', text: 'what is wrong here'},
+        {type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo='},
+      ],
+    ]);
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'what is wrong here', context: 'On the board.', images: [shot]},
+    ]);
+    await agent.close();
+  });
+
+  it("refuses pictures to an agent that can't see them, sending and logging nothing", async () => {
+    const {agent, seen} = await setup({images: false});
+    expect(agent.canSeeImages).toBe(false);
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
+
+    await expect(
+      session.send('look', {images: [{mimeType: 'image/png', data: 'AAAA'}]}),
+    ).rejects.toThrow(AgentImagesUnsupportedError);
+    await session.send('no picture');
+
+    expect(seen.prompts).toEqual([[{type: 'text', text: 'no picture'}]]);
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'no picture'},
+    ]);
+    await agent.close();
+  });
+
   it('logs a stop as a cancel, and the waiting permission as cancelled', async () => {
     const {agent} = await setup();
     const session = await agent.newSession({cwd: '/work'});
@@ -865,6 +1075,18 @@ describe('infra-agent', () => {
     await agent.close();
   });
 
+  it('turns an authentication error opening a session, or asking what it offers, into AgentLoginRequiredError', async () => {
+    const {agent} = await setup();
+
+    await expect(agent.newSession({cwd: '/locked'})).rejects.toStrictEqual(
+      new AgentLoginRequiredError('Authentication required'),
+    );
+    await expect(agent.options('/locked')).rejects.toStrictEqual(
+      new AgentLoginRequiredError('Authentication required'),
+    );
+    await agent.close();
+  });
+
   it('fails clearly when the agent program exits before it is ready', async () => {
     class ExitingProfile extends AgentProfile {
       readonly id = 'exiting';
@@ -880,37 +1102,88 @@ describe('infra-agent', () => {
   });
 });
 
+describe('logging in', () => {
+  it("offers the agent's logins its profile offers too, in the profile's order, saying it runs terminal ones", async () => {
+    const {agent, seen} = await setup();
+
+    expect(agent.logins).toEqual([
+      {id: 'terminal-ok', name: 'Terminal', description: null},
+      {id: 'browser', name: 'Log in', description: 'In the browser'},
+      {id: 'terminal-fails', name: 'Terminal again', description: null},
+    ]);
+    expect(seen.capabilities).toMatchObject({auth: {terminal: true}});
+  });
+
+  it('asks the agent to log in itself for its own kind of login', async () => {
+    const {agent, seen} = await setup();
+
+    await agent.login('browser');
+
+    expect(seen.authenticated).toEqual(['browser']);
+  });
+
+  it("runs the agent's program for a terminal login, with the login's arguments and environment, and fails as it does", async () => {
+    const {agent, seen} = await setup();
+
+    await agent.login('terminal-ok');
+    await expect(agent.login('terminal-fails')).rejects.toStrictEqual(
+      new AgentLoginFailedError('Opening the browser.\nLogin refused.'),
+    );
+
+    expect(seen.authenticated).toEqual([]);
+  });
+
+  it("refuses a login the agent doesn't offer, or the profile doesn't", async () => {
+    const {agent, seen} = await setup();
+
+    await expect(agent.login('api-key')).rejects.toStrictEqual(
+      new UnknownLoginMethodError('api-key'),
+    );
+    await expect(agent.login('nope')).rejects.toStrictEqual(
+      new UnknownLoginMethodError('nope'),
+    );
+    expect(seen.authenticated).toEqual([]);
+  });
+});
+
+describe('logging out', () => {
+  it('asks an agent that can to log out', async () => {
+    const {agent, seen} = await setup();
+
+    expect(agent.canLogOut).toBe(true);
+    await agent.logout();
+
+    expect(seen.loggedOut).toBe(1);
+  });
+
+  it('fails as the agent does when it refuses to', async () => {
+    const {agent} = await setup({logout: 'refuses'});
+
+    await expect(agent.logout()).rejects.toThrow('Disk full');
+  });
+
+  it("doesn't ask an agent that can't", async () => {
+    const {agent, seen} = await setup({logout: 'none'});
+
+    expect(agent.canLogOut).toBe(false);
+    await expect(agent.logout()).rejects.toStrictEqual(
+      new AgentLogoutUnsupportedError(),
+    );
+    expect(seen.loggedOut).toBe(0);
+  });
+});
+
 describe('the agent list', () => {
-  it('lists the agents tukod can start, with the modes, models and efforts each takes', () => {
+  it('lists the agents tukod can start', () => {
     expect(listAgents()).toEqual([
-      {
-        id: 'claude-code',
-        name: 'Claude Code',
-        modes: [
-          {id: 'default', name: 'Ask'},
-          {id: 'auto', name: 'Auto'},
-          {id: 'plan', name: 'Plan'},
-          {id: 'acceptEdits', name: 'Accept edits'},
-          {id: 'dontAsk', name: "Don't ask"},
-          {id: 'bypassPermissions', name: 'Bypass permissions'},
-        ],
-        models: [
-          {id: 'opus', name: 'Opus'},
-          {id: 'sonnet', name: 'Sonnet'},
-          {id: 'haiku', name: 'Haiku'},
-        ],
-        efforts: [
-          {id: 'low', name: 'Low'},
-          {id: 'medium', name: 'Medium'},
-          {id: 'high', name: 'High'},
-        ],
-      },
+      {id: 'claude-code', name: 'Claude Code'},
+      {id: 'antigravity', name: 'Antigravity'},
     ]);
   });
 
   it('refuses an agent it does not know', async () => {
     await expect(startAgent('nope')).rejects.toThrow(
-      'Unknown agent "nope". Known agents: claude-code',
+      'Unknown agent "nope". Known agents: claude-code, antigravity',
     );
   });
 });

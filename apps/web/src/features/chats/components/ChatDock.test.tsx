@@ -90,6 +90,36 @@ describe('ChatDock', () => {
     ).toEqual([{path: 'sessions.getProjectSession', input: {projectId}}]);
   });
 
+  it('says where the chat runs: its project and the project’s folder', async () => {
+    await mountDock();
+
+    await expect
+      .element(page.getByRole('note', {name: 'Where this chat runs'}))
+      .toHaveTextContent('linkhq·W:\\work\\linkhq');
+  });
+
+  it('keeps chats with no project in tukod’s own folder, apart from the projects’', async () => {
+    const {backend} = await renderComponent(async b => {
+      withProject(b);
+      return {ui: <ChatDock projectId={null} />};
+    });
+    await expect.element(composer()).toBeVisible();
+
+    await expect
+      .element(page.getByRole('note', {name: 'Where this chat runs'}))
+      .toHaveTextContent('tukod·C:\\Users\\you\\AppData\\Roaming\\tukod');
+    // An empty chat is opened again rather than another made.
+    await say('Shape a workflow');
+    await expect.element(log('Shape a workflow')).toBeVisible();
+    await page.getByRole('button', {name: 'New chat'}).click();
+
+    await expect.poll(() => backend.sessions.length).toBe(2);
+    expect(backend.sessions).toMatchObject([
+      {projectId: null, workItemId: null},
+      {projectId: null, workItemId: null},
+    ]);
+  });
+
   it('shows the chat picked for the project, or else its newest', async () => {
     const {backend, projectId} = await mountDock(twoChats);
 
@@ -130,6 +160,44 @@ describe('ChatDock', () => {
           view: "the list of the project's tasks",
         },
       ]);
+  });
+
+  it('sends pictures pasted in with a message, and shows them', async () => {
+    const {backend} = await mountDock(twoChats);
+    const dot =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const shot = new File(
+      [Uint8Array.from(atob(dot), c => c.charCodeAt(0))],
+      'shot.png',
+      {type: 'image/png'},
+    );
+    const clipboard = new DataTransfer();
+    clipboard.items.add(shot);
+
+    composer()
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent('paste', {
+          clipboardData: clipboard,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    await expect.element(page.getByText('shot.png')).toBeVisible();
+    await say('What is wrong here?');
+
+    await expect.element(page.getByText('shot.png')).not.toBeInTheDocument();
+    await expect
+      .poll(() => sent(backend))
+      .toEqual([
+        expect.objectContaining({
+          text: 'What is wrong here?',
+          images: [{mimeType: 'image/png', data: dot}],
+        }),
+      ]);
+    await expect
+      .element(log('Review notes').getByRole('img', {name: 'Picture 1'}))
+      .toBeVisible();
   });
 
   it('says nothing of where you are on a page the agent isn’t told of', async () => {

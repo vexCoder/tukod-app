@@ -6,7 +6,7 @@ import {
   TitleInput,
 } from '@tukod/ui';
 import {Pencil, Trash2} from 'lucide-react';
-import {useState} from 'react';
+import {type ReactNode, useState} from 'react';
 import {type BoardWorkItem, messageOf, type Task} from '@/lib/api';
 import {useRemoveWorkItem, useUpdateWorkItem} from '../../api/work-items';
 import {useReadOnly} from '../../hooks/read-only';
@@ -16,10 +16,17 @@ export interface WorkItemHeadProps {
   item: BoardWorkItem;
   /** Runs once it is removed, to leave its page. */
   onRemoved: () => unknown;
+  /** At the right end of the title's row, like Start. */
+  action?: ReactNode;
 }
 
 /** Its key, title and description, edited in place; and removing it. */
-export function WorkItemHead({task, item, onRemoved}: WorkItemHeadProps) {
+export function WorkItemHead({
+  task,
+  item,
+  onRemoved,
+  action,
+}: WorkItemHeadProps) {
   const update = useUpdateWorkItem(task);
   const remove = useRemoveWorkItem(task);
   const readOnly = useReadOnly();
@@ -85,22 +92,18 @@ export function WorkItemHead({task, item, onRemoved}: WorkItemHeadProps) {
               {item.title}
             </h1>
             {!readOnly && (
-              <>
-                <IconButton
-                  icon={Pencil}
-                  label="Edit"
-                  size={14}
-                  onClick={edit}
-                />
-                <span className="flex-1" />
-                <IconButton
-                  icon={Trash2}
-                  label={`Remove W${item.number}`}
-                  size={14}
-                  onClick={() => setRemoving(true)}
-                />
-              </>
+              <IconButton icon={Pencil} label="Edit" size={14} onClick={edit} />
             )}
+            <span className="flex-1" />
+            {!readOnly && (
+              <IconButton
+                icon={Trash2}
+                label={`Remove W${item.number}`}
+                size={14}
+                onClick={() => setRemoving(true)}
+              />
+            )}
+            {action}
           </div>
           {item.description && (
             <p className="whitespace-pre-wrap text-body text-fg-soft transition-opacity duration-180 starting:opacity-0">

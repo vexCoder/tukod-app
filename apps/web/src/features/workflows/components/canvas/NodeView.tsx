@@ -53,7 +53,6 @@ export function NodeView({data, selected}: NodeProps<GraphNode>) {
       selected={selected}
       {...(data.mark && {mark: data.mark})}
       {...(data.tag && {tag: data.tag})}
-      faded={data.faded}
       ports={{
         in: (
           <Handle
@@ -77,7 +76,7 @@ export function NodeView({data, selected}: NodeProps<GraphNode>) {
           style={DROP}
         />
       }
-      className="transition-[border-color,opacity,box-shadow] in-[.dragging]:shadow-[0_14px_28px_#000000cc]"
+      className="transition-[border-color,opacity,box-shadow] in-[.dragging]:shadow-drag"
     >
       {data.line.map((part, at) =>
         'code' in part ? (

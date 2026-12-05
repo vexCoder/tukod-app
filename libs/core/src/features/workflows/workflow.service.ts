@@ -1,5 +1,6 @@
 import type {
   AgentScope,
+  AutoCompact,
   ColumnCategory,
   ColumnChanges,
   ColumnColor,
@@ -28,7 +29,7 @@ import {
   ColumnInUseError,
   ColumnNotFoundError,
   FixedNodeError,
-  NoBoardError,
+  LastWorkflowError,
   NodeNotFoundError,
   UnknownNodeTypeError,
   WireNotFoundError,
@@ -75,7 +76,11 @@ export interface AgentInput {
   effort?: string | null;
   scope?: AgentScope;
   instructions?: string;
-  forkFromAgentId?: string | null;
+  /**
+   * When its coding agent compacts on its own: never, as tuned, or at a
+   * token count; `null` leaves its default.
+   */
+  autoCompact?: AutoCompact | null;
 }
 
 export type AgentEdit = Partial<AgentInput>;
@@ -228,25 +233,14 @@ export class WorkflowService {
 
   /**
    * Deletes a saved workflow, whole. Boards made from it keep their copies.
-   * A board goes only with its task.
+   * A board goes only with its task, and the last saved workflow stays.
    */
   async removeWorkflow(id: string): Promise<void> {
     await this.saved(id);
+    if ((await this.workflowRepository.listWorkflows()).length === 1) {
+      throw new LastWorkflowError(id);
+    }
     await this.workflowRepository.deleteWorkflow(id);
-  }
-
-  /** Saves a copy of the task's board as a new workflow. */
-  async saveBoardAsWorkflow(
-    taskId: string,
-    name: string,
-  ): Promise<WorkflowRecord> {
-    const checked = workflowName(name);
-    const board = await this.workflowRepository.getWorkflowByTask(taskId);
-    if (board === null) throw new NoBoardError(taskId);
-    return this.workflowRepository.copyWorkflow(board.id, {
-      name: checked,
-      taskId: null,
-    });
   }
 
   /**
@@ -336,11 +330,7 @@ export class WorkflowService {
     input: AgentInput,
   ): Promise<WorkflowAgentRecord> {
     const name = textName(input.name, () => new BlankAgentNameError());
-    const {agents} = await this.getWorkflow(workflowId);
-    const forkFrom = input.forkFromAgentId ?? null;
-    if (forkFrom !== null && !agents.some(a => a.id === forkFrom)) {
-      throw new AgentNotFoundError(forkFrom);
-    }
+    await this.exists(workflowId);
     return this.agentRepository.createAgent({
       workflowId,
       name,
@@ -350,7 +340,7 @@ export class WorkflowService {
       effort: blankToNull(input.effort, null),
       scope: input.scope ?? 'item',
       instructions: input.instructions?.trim() ?? '',
-      forkFromAgentId: forkFrom,
+      autoCompact: input.autoCompact ?? null,
     });
   }
 
@@ -358,15 +348,6 @@ export class WorkflowService {
   async updateAgent(agentId: string, edit: AgentEdit): Promise<void> {
     const agent = await this.agentRepository.getAgent(agentId);
     if (agent === null) throw new AgentNotFoundError(agentId);
-    if (edit.forkFromAgentId) {
-      const {agents} = await this.getWorkflow(agent.workflowId);
-      if (
-        edit.forkFromAgentId === agentId ||
-        !agents.some(a => a.id === edit.forkFromAgentId)
-      ) {
-        throw new AgentNotFoundError(edit.forkFromAgentId);
-      }
-    }
     const changes: WorkflowAgentChanges = {
       ...(edit.name !== undefined && {
         name: textName(edit.name, () => new BlankAgentNameError()),
@@ -381,9 +362,7 @@ export class WorkflowService {
       ...(edit.instructions !== undefined && {
         instructions: edit.instructions.trim(),
       }),
-      ...(edit.forkFromAgentId !== undefined && {
-        forkFromAgentId: edit.forkFromAgentId,
-      }),
+      ...(edit.autoCompact !== undefined && {autoCompact: edit.autoCompact}),
     };
     await this.agentRepository.updateAgent(agentId, changes);
   }

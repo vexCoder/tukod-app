@@ -70,7 +70,7 @@ export function Select({
             quiet
               ? 'gap-6 self-end text-small text-muted transition-colors duration-120 hover:text-fg-soft focus-visible:text-fg data-open:text-fg-soft'
               : cn(
-                  'w-full gap-8 border-b pt-4 pb-6 text-body text-fg focus-visible:border-accent data-open:border-accent',
+                  'w-full gap-8 border-b pt-4 pb-6 text-body text-fg focus-visible:border-accent-ink data-open:border-accent-ink',
                   invalid ? 'border-failed' : 'border-edge',
                 ),
           )}
@@ -90,7 +90,7 @@ export function Select({
             >
               {option.before}
               <span className="flex-1">{option.label}</span>
-              <SelectItemIndicator className="inline-flex text-accent">
+              <SelectItemIndicator className="inline-flex text-accent-ink">
                 <Icon icon={Check} size={12} />
               </SelectItemIndicator>
             </SelectItem>

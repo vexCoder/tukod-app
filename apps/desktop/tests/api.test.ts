@@ -15,6 +15,7 @@ import {
   BlankCommentError,
   BlankTaskTitleError,
   BlankWorkflowNameError,
+  ChatStartedError,
   ColumnInUseError,
   ColumnNotFoundError,
   FixedNodeError,
@@ -26,6 +27,9 @@ import {
   WireNotFoundError,
   WorkflowNotFoundError,
   WorkItemNotFoundError,
+  LastWorkflowError,
+  WorktreeRootInProjectError,
+  WorktreeRootNotWritableError,
   TaskNotFoundError,
   BlankProjectNameError,
   BlankFactLabelError,
@@ -40,8 +44,15 @@ import {
   SessionNotFoundError,
   TagNameTakenError,
   UnknownBaseBranchError,
+  UnknownCodingAgentError,
+  NOT_SIGNED_IN,
 } from '@tukod/core';
-import {AgentLoginRequiredError} from '@tukod/infra-agent';
+import {
+  AgentImagesUnsupportedError,
+  AgentLoginRequiredError,
+  AgentLogoutUnsupportedError,
+  UnknownLoginMethodError,
+} from '@tukod/infra-agent';
 import {FakeAgent, SAMPLE_CONTEXT} from '@tukod/infra-agent/testing';
 import {appRouter} from '../src/api/routers/api.router';
 import type {Logger} from '../src/api/trpc/trpc.context';
@@ -55,6 +66,9 @@ let db: Database;
 let picked: string | null;
 /** What the window was asked to do, in order. */
 let windowCalls: string[];
+/** The files shown in their folders, in order. */
+let shown: string[];
+const fileShower = {showInFolder: (path: string) => void shown.push(path)};
 let agent: FakeAgent;
 let logs: Array<{level: 'info' | 'error'; line: string; error?: unknown}>;
 let api: ReturnType<typeof appRouter.createCaller>;
@@ -75,7 +89,10 @@ const noLeftovers = {uncommitted: [], commitsOnNoBranch: 0, unsent: []};
 function app(): Promise<AwilixContainer<Cradle>> {
   return createAppContainer({
     databasePath: ':memory:',
+    appVersion: '0.1.0',
     worktreeRoot: join(dir, 'worktrees'),
+    homeDir: join(dir, 'home'),
+    fileShower,
     folderPicker: {pickFolder: () => Promise.resolve(picked)},
     windowControls: {
       minimize: () => void windowCalls.push('minimize'),
@@ -84,6 +101,13 @@ function app(): Promise<AwilixContainer<Cradle>> {
     },
     logger,
     agentStarter: {agentId: 'fake', start: () => Promise.resolve(agent)},
+    // Two coding agents, both run by the fake agent program.
+    agentCatalog: {
+      list: () => [
+        {id: 'fake', name: 'Fake'},
+        {id: 'gemini', name: 'Gemini'},
+      ],
+    },
   });
 }
 
@@ -223,6 +247,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'tukod-api-'));
   picked = null;
   windowCalls = [];
+  shown = [];
   logs = [];
   agent = new FakeAgent();
   container = await app();
@@ -780,6 +805,7 @@ describe('tasks', () => {
     expect(agent.started[0]?.options.tools?.map(t => t.name)).toEqual([
       'send_to_combined',
       'update_from_combined',
+      'update_from_work_item',
       'run_in_combined',
       'get_task',
       'get_work_item',
@@ -977,6 +1003,30 @@ describe('tasks', () => {
         api.tasks.board.commentOnWorkItem({taskId, number: 1, text: ' '}),
       ),
     ).toStrictEqual({code: 'BAD_REQUEST', cause: new BlankCommentError()});
+
+    const shot = {mimeType: 'image/png' as const, data: 'iVBORw0KGgo='};
+    await api.tasks.board.commentOnWorkItem({
+      taskId,
+      number: 1,
+      text: 'Like this',
+      images: [shot],
+    });
+    expect((await activity(taskId, 1, ['comment'])).map(e => e.data)).toEqual([
+      {text: 'Like this', images: [shot]},
+    ]);
+    expect(
+      (
+        await refusal(
+          api.tasks.board.commentOnWorkItem({
+            taskId,
+            number: 1,
+            text: '',
+            // @ts-expect-error: not a picture
+            images: [{mimeType: 'text/plain', data: 'aGk='}],
+          }),
+        )
+      ).code,
+    ).toBe('BAD_REQUEST');
   });
 
   it('holds back a Send that goes round more than five times, until the person says to keep going', async () => {
@@ -1070,49 +1120,6 @@ describe('tasks', () => {
       ['Schema', 'Service'],
     ]);
     expect(heard.at(-1)?.map(i => i.sessions)).toEqual([[], []]);
-  });
-
-  it('saves a board as a new workflow, which a later task can pick', async () => {
-    const {projectId, task} = await taskIn(repo('linkhq'));
-
-    const saved = await api.tasks.board.saveAsWorkflow({
-      taskId: task.id,
-      name: 'Mine',
-    });
-
-    expect((await api.workflows.listWorkflows()).map(w => w.name)).toEqual([
-      'Default',
-      'Mine',
-    ]);
-    const board = await api.tasks.board.getBoard({taskId: task.id});
-    const copy = await api.workflows.getWorkflow({id: saved.id});
-    expect(copy.columns.map(c => c.name)).toEqual([
-      'To do',
-      'In progress',
-      'Done',
-    ]);
-    expect(copy.agents.map(a => a.name)).toEqual(['Build']);
-    expect(copy.nodes.map(n => n.type)).toEqual(board?.nodes.map(n => n.type));
-    expect(copy.wires).toHaveLength(board?.wires.length ?? -1);
-    // Its nodes name its own columns and agents, not the board's.
-    const own = new Set([...copy.columns, ...copy.agents].map(x => x.id));
-    const named = copy.nodes.flatMap(n =>
-      [n.config.columnId, n.config.agentId].filter(
-        (id): id is string => typeof id === 'string',
-      ),
-    );
-    expect(named.length).toBeGreaterThan(0);
-    expect(named.filter(id => !own.has(id))).toEqual([]);
-
-    const later = await api.tasks.createTask({
-      type: 'feat',
-      projectId,
-      title: 'Boards',
-      workflowId: saved.id,
-    });
-    expect(
-      (await api.tasks.board.getBoard({taskId: later.id}))?.workflow,
-    ).toMatchObject({name: 'Mine', taskId: later.id});
   });
 
   it('asks a question that takes several options, and takes them with own words', async () => {
@@ -1335,9 +1342,15 @@ describe('tasks', () => {
       code: 'NOT_FOUND',
       cause: new WorkflowNotFoundError('nope'),
     });
-    // With no workflow saved, a task has no board, and no column to move to.
+    // The last workflow can't be removed through tukod.
     const [saved] = await api.workflows.listWorkflows();
-    await api.workflows.removeWorkflow({id: saved?.id as string});
+    const id = saved?.id as string;
+    expect(await refusal(api.workflows.removeWorkflow({id}))).toStrictEqual({
+      code: 'BAD_REQUEST',
+      cause: new LastWorkflowError(id),
+    });
+    // With no workflow saved, a task has no board, and no column to move to.
+    await db.workflows.deleteWorkflow(id);
     const bare = await api.tasks.createTask({
       type: 'feat',
       projectId,
@@ -1357,6 +1370,39 @@ describe('tasks', () => {
 });
 
 describe('workflows', () => {
+  it('lets a chat change a workflow, and tells the editor which', async () => {
+    const {id: projectId} = await api.projects.addProject({
+      folder: repo('linkhq'),
+      baseBranch: 'dev',
+    });
+    const chat = await api.sessions.getProjectSession({projectId});
+    await api.sessions.sendMessage({sessionId: chat.id, text: 'hello'});
+    // The tools the chat's agent was given, run as it would run them.
+    const tools = agent.started.at(-1)?.options.tools ?? [];
+    const addColumn = tools.find(t => t.name === 'add_column');
+    const [saved] = await api.workflows.listWorkflows();
+    const heard: string[] = [];
+    const stream = await api.workflows.watchChanges();
+    const reading = (async () => {
+      for await (const id of stream) {
+        heard.push(id);
+        break;
+      }
+    })();
+
+    await addColumn?.run(
+      addColumn.input.parse({workflow: 'Default', name: 'Review'}),
+    );
+    await reading;
+
+    expect(heard).toEqual([saved?.id]);
+    expect(
+      (await api.workflows.getWorkflow({id: saved!.id})).columns.map(
+        c => c.name,
+      ),
+    ).toEqual(['To do', 'In progress', 'Done', 'Review']);
+  });
+
   it('keeps saved workflows, with their columns, named agents, nodes and wires', async () => {
     const {flow, columns, node, wire} = await workflowWith(' Bug fix ', [
       ['Triage', 'unstarted'],
@@ -1388,7 +1434,7 @@ describe('workflows', () => {
       effort: 'high',
       scope: 'task',
       instructions: 'Review it.',
-      forkFromAgentId: fixer.id,
+      autoCompact: 200_000,
     });
     const moved = await node('item_moved');
     const intoFix = await node('column_is', {columnId: fix.id});
@@ -1433,7 +1479,7 @@ describe('workflows', () => {
         effort: null,
         scope: 'item',
         instructions: 'Fix the bug.',
-        forkFromAgentId: null,
+        autoCompact: null,
       },
       {
         name: 'Review',
@@ -1443,7 +1489,7 @@ describe('workflows', () => {
         effort: 'high',
         scope: 'task',
         instructions: 'Review it.',
-        forkFromAgentId: fixer.id,
+        autoCompact: 200_000,
       },
     ]);
     // What a node isn't given is its type's default.
@@ -1471,14 +1517,14 @@ describe('workflows', () => {
       },
     ]);
 
-    // A node goes with its wires; an agent others fork from leaves them fresh.
+    // A node goes with its wires.
     await api.workflows.nodes.removeNode({id: intoFix.id});
     await api.workflows.agents.removeAgent({id: fixer.id});
     await api.workflows.columns.removeColumn({id: fix.id});
     const after = await api.workflows.getWorkflow({id: workflowId});
     expect(after).toMatchObject({
       columns: [{name: 'Triage'}],
-      agents: [{id: reviewer.id, forkFromAgentId: null}],
+      agents: [{id: reviewer.id}],
       wires: [],
     });
     expect(after.nodes.map(n => n.type)).toEqual([
@@ -1537,19 +1583,6 @@ describe('workflows', () => {
       code: 'NOT_FOUND',
       cause: new WorkflowNotFoundError('nope'),
     });
-  });
-
-  it('lists the coding agents a named agent can be, with their modes, models and efforts', async () => {
-    const [claude] = await api.workflows.codingAgents();
-
-    expect(claude).toMatchObject({id: 'claude-code', name: 'Claude Code'});
-    expect(claude?.modes.slice(0, 3).map(m => m.name)).toEqual([
-      'Ask',
-      'Auto',
-      'Plan',
-    ]);
-    expect(claude?.models.map(m => m.id)).toEqual(['opus', 'sonnet', 'haiku']);
-    expect(claude?.efforts.map(e => e.name)).toEqual(['Low', 'Medium', 'High']);
   });
 
   it("previews what a board's Send tells its agent, as a work item gets it", async () => {
@@ -1692,14 +1725,6 @@ describe('workflows', () => {
         new AgentNotFoundError('nope'),
       ],
       [
-        api.workflows.agents.addAgent({
-          workflowId,
-          name: 'Fork',
-          forkFromAgentId: 'nope',
-        }),
-        new AgentNotFoundError('nope'),
-      ],
-      [
         api.workflows.nodes.addNode({workflowId, type: 'deploy', x: 0, y: 0}),
         new UnknownNodeTypeError('deploy'),
       ],
@@ -1770,7 +1795,6 @@ describe('workflows', () => {
       'CONFLICT',
       'BAD_REQUEST',
       'NOT_FOUND',
-      'NOT_FOUND',
       'BAD_REQUEST',
       'BAD_REQUEST',
       'BAD_REQUEST',
@@ -1785,6 +1809,205 @@ describe('workflows', () => {
       (await refusal(api.workflows.columns.addColumn({workflowId, name: ''})))
         .code,
     ).toBe('BAD_REQUEST');
+  });
+});
+
+describe('coding agents', () => {
+  it('lists each with what it offers, as it says itself, and keeps its defaults', async () => {
+    const none = {mode: null, model: null, effort: null, autoCompact: null};
+    // What the fake agent program says it offers.
+    const options = {
+      modes: [
+        {id: 'default', name: 'Ask'},
+        {id: 'auto', name: 'Auto'},
+      ],
+      models: [
+        {id: 'opus', name: 'Opus'},
+        {id: 'sonnet', name: 'Sonnet'},
+      ],
+      efforts: [
+        {id: 'low', name: 'Low'},
+        {id: 'high', name: 'High'},
+      ],
+    };
+    const ready = {
+      status: 'ready',
+      problem: null,
+      options,
+      readAt: expect.any(Date) as Date,
+      logins: [{id: 'fake-login', name: 'Log in', description: null}],
+      canLogOut: true,
+      version: {name: 'fake-agent', version: '1.0.0'},
+      defaults: none,
+    };
+    // Neither was logged in to from tukod yet.
+    const signedOut = {...ready, status: 'login', problem: NOT_SIGNED_IN};
+    expect(await api.codingAgents.listAgents()).toEqual([
+      {id: 'fake', name: 'Fake', ...signedOut},
+      {id: 'gemini', name: 'Gemini', ...signedOut},
+    ]);
+
+    await api.codingAgents.setDefaults({agent: 'gemini', mode: 'auto'});
+    await api.codingAgents.setDefaults({agent: 'gemini', autoCompact: 'off'});
+    // Below 100K tokens it would compact all the time.
+    expect(
+      (
+        await refusal(
+          api.codingAgents.setDefaults({agent: 'gemini', autoCompact: 99_999}),
+        )
+      ).code,
+    ).toBe('BAD_REQUEST');
+
+    expect(
+      (await api.codingAgents.listAgents({fresh: true})).map(a => [
+        a.id,
+        a.defaults,
+      ]),
+    ).toEqual([
+      ['fake', none],
+      ['gemini', {...none, mode: 'auto', autoCompact: 'off'}],
+    ]);
+    expect(
+      await refusal(api.codingAgents.setDefaults({agent: 'codex', mode: 'x'})),
+    ).toStrictEqual({
+      code: 'NOT_FOUND',
+      cause: new UnknownCodingAgentError('codex'),
+    });
+  });
+});
+
+describe('logging in to a coding agent', () => {
+  it('lists how, logs in, and then the agent is ready until a turn is refused for want of a login', async () => {
+    agent.needsLogin = true;
+
+    const [before] = await api.codingAgents.listAgents();
+    await api.codingAgents.login({agent: 'fake', method: 'fake-login'});
+    const [after] = await api.codingAgents.listAgents();
+
+    expect(before).toMatchObject({
+      status: 'login',
+      options: null,
+      logins: [{id: 'fake-login', name: 'Log in', description: null}],
+      version: {name: 'fake-agent', version: '1.0.0'},
+    });
+    expect(agent.loggedInWith).toEqual(['fake-login']);
+    expect(after).toMatchObject({status: 'ready', problem: null});
+    expect(
+      await refusal(api.codingAgents.login({agent: 'fake', method: 'api-key'})),
+    ).toStrictEqual({
+      code: 'BAD_REQUEST',
+      cause: new UnknownLoginMethodError('api-key'),
+    });
+
+    // Its login expires: a turn is refused, and it needs one again.
+    const {id: projectId} = await api.projects.addProject({
+      folder: repo('linkhq'),
+      baseBranch: 'dev',
+    });
+    const session = await api.sessions.getProjectSession({projectId});
+    await refusal(
+      api.sessions.sendMessage({sessionId: session.id, text: 'login'}),
+    );
+    await vi.waitFor(async () =>
+      expect((await api.codingAgents.listAgents())[0]).toMatchObject({
+        status: 'login',
+        problem: NOT_SIGNED_IN,
+      }),
+    );
+  });
+});
+
+describe('logging out of a coding agent', () => {
+  it("logs out, and then the agent needs its login; refuses one that can't be", async () => {
+    await api.codingAgents.login({agent: 'fake', method: 'fake-login'});
+
+    await api.codingAgents.logout({agent: 'fake'});
+
+    expect(agent.loggedOut).toBe(1);
+    expect((await api.codingAgents.listAgents())[0]).toMatchObject({
+      id: 'fake',
+      status: 'login',
+      canLogOut: true,
+    });
+    agent.canLogOut = false;
+    expect(
+      await refusal(api.codingAgents.logout({agent: 'fake'})),
+    ).toStrictEqual({
+      code: 'BAD_REQUEST',
+      cause: new AgentLogoutUnsupportedError(),
+    });
+    expect(
+      (await refusal(api.codingAgents.logout({agent: 'codex'}))).code,
+    ).toBe('NOT_FOUND');
+  });
+});
+
+describe('app settings', () => {
+  it("keeps how tukod looks and where new tasks' folders go, refusing a folder in a project", async () => {
+    const own = join(dir, 'worktrees');
+    const elsewhere = join(dir, 'elsewhere');
+    const folder = repo('linkhq');
+    const project = await api.projects.addProject({folder, baseBranch: 'dev'});
+
+    expect(await api.settings.getSettings()).toEqual({
+      theme: 'dark',
+      textSize: 'normal',
+      reduceMotion: null,
+      worktreeRoot: own,
+      defaultWorktreeRoot: own,
+    });
+    await api.settings.updateLook({theme: 'wove', reduceMotion: true});
+    await api.settings.updateLook({textSize: 'large'});
+    await api.settings.setWorktreeRoot({path: elsewhere});
+    const task = await api.tasks.createTask({
+      type: 'feat',
+      projectId: project.id,
+      title: 'Sessions',
+    });
+
+    expect(await api.settings.getSettings()).toEqual({
+      theme: 'wove',
+      textSize: 'large',
+      reduceMotion: true,
+      worktreeRoot: elsewhere,
+      defaultWorktreeRoot: own,
+    });
+    expect(task.worktreePath).toBe(
+      join(elsewhere, project.key, `${project.key}-1`, 'combined'),
+    );
+    const inside = join(folder, 'worktrees');
+    expect(
+      await refusal(api.settings.setWorktreeRoot({path: inside})),
+    ).toStrictEqual({
+      code: 'BAD_REQUEST',
+      cause: new WorktreeRootInProjectError(inside),
+    });
+    // A file where the folder would be: nothing can be written in it.
+    const file = join(dir, 'not-a-folder');
+    writeFileSync(file, '');
+    expect(
+      await refusal(api.settings.setWorktreeRoot({path: file})),
+    ).toStrictEqual({
+      code: 'FORBIDDEN',
+      cause: new WorktreeRootNotWritableError(file),
+    });
+    expect(
+      (await api.settings.setWorktreeRoot({path: null})).worktreeRoot,
+    ).toBe(own);
+  });
+});
+
+describe('about', () => {
+  it("says tukod's version, where its database is and its own folder, and shows the database in its folder", async () => {
+    expect(await api.about.about()).toEqual({
+      version: '0.1.0',
+      databasePath: ':memory:',
+      homeDir: join(dir, 'home'),
+    });
+
+    await api.about.showDatabase();
+
+    expect(shown).toEqual([':memory:']);
   });
 });
 
@@ -1831,6 +2054,45 @@ describe('sessions', () => {
     return {heard, reading};
   };
 
+  it("lists every project's sessions while they work or wait on you, and tells each change", async () => {
+    const {projectId, session} = await sessionOf(repo('linkhq'));
+    const project = await db.projects.getProject(projectId);
+    const heard: string[][] = [];
+    const stream = await api.sessions.watchRunning();
+    const reading = (async () => {
+      for await (const list of stream) {
+        heard.push(list.map(s => `${s.sessionId} ${s.status}`));
+        // Stopping reading ends the subscription, as the UI does.
+        if (list.some(s => s.status === 'waiting')) break;
+      }
+    })();
+
+    const turn = api.sessions.sendMessage({
+      sessionId: session.id,
+      text: 'ask edit',
+    });
+    await vi.waitFor(async () =>
+      expect(await api.sessions.listRunning()).toEqual([
+        {
+          sessionId: session.id,
+          status: 'waiting',
+          project: {id: projectId, key: project?.key, name: project?.name},
+          task: null,
+          agent: null,
+          workItem: null,
+        },
+      ]),
+    );
+    await api.sessions.stopSession({sessionId: session.id});
+    await turn;
+    await reading;
+
+    expect(await api.sessions.listRunning()).toEqual([]);
+    // It may hear the turn working before it waits, or only once it waits.
+    expect(heard[0]).toEqual([]);
+    expect(heard.at(-1)).toEqual([`${session.id} waiting`]);
+  });
+
   it('gives a project its latest chat, idle, and keeps what the agent does in it', async () => {
     const {projectId, session} = await sessionOf(repo('linkhq'));
 
@@ -1863,6 +2125,53 @@ describe('sessions', () => {
     expect(
       (await refusal(api.sessions.readContext({sessionId: 'nope'}))).code,
     ).toBe('NOT_FOUND');
+  });
+
+  it("sends pictures with a message, and refuses what isn't a picture, or pictures to an agent that can't see them", async () => {
+    const {session} = await sessionOf(repo('linkhq'));
+    const shot = {mimeType: 'image/png' as const, data: 'iVBORw0KGgo='};
+
+    await api.sessions.sendMessage({
+      sessionId: session.id,
+      text: 'what is this',
+      images: [shot],
+    });
+
+    expect(
+      (await logOf(session.id)).filter(([type]) => type === 'prompt'),
+    ).toEqual([
+      [
+        'prompt',
+        expect.objectContaining({text: 'what is this', images: [shot]}),
+      ],
+    ]);
+    expect(
+      (
+        await refusal(
+          api.sessions.sendMessage({
+            sessionId: session.id,
+            text: 'and this',
+            // @ts-expect-error: not a picture
+            images: [{mimeType: 'text/html', data: 'PGI+'}],
+          }),
+        )
+      ).code,
+    ).toBe('BAD_REQUEST');
+
+    const {session: other} = await sessionOf(repo('pixel'));
+    agent.canSeeImages = false;
+    expect(
+      await refusal(
+        api.sessions.sendMessage({
+          sessionId: other.id,
+          text: 'look',
+          images: [shot],
+        }),
+      ),
+    ).toStrictEqual({
+      code: 'BAD_REQUEST',
+      cause: new AgentImagesUnsupportedError(),
+    });
   });
 
   it('tells the agent where the person is before their text, when they have moved', async () => {
@@ -1915,6 +2224,59 @@ describe('sessions', () => {
     }
   });
 
+  it('makes a chat with no project, listed apart from the projects’ chats', async () => {
+    const {projectId, session} = await sessionOf(repo('linkhq'));
+
+    const home = await api.sessions.createProjectSession({projectId: null});
+
+    expect(home).toMatchObject({projectId: null, taskId: null, status: 'idle'});
+    expect(
+      (await api.sessions.listProjectSessions({projectId: null})).map(
+        s => s.id,
+      ),
+    ).toEqual([home.id]);
+    expect(
+      (await api.sessions.listProjectSessions({projectId})).map(s => s.id),
+    ).toEqual([session.id]);
+    expect((await api.sessions.getProjectSession({projectId: null})).id).toBe(
+      home.id,
+    );
+  });
+
+  it('makes a chat on the coding agent asked for, and changes its settings, keeping its coding agent once it has started', async () => {
+    const {projectId} = await sessionOf(repo('linkhq'));
+    await api.codingAgents.setDefaults({agent: 'gemini', model: 'sonnet'});
+
+    const chat = await api.sessions.createProjectSession({
+      projectId,
+      agent: 'gemini',
+    });
+    await api.sessions.updateChat({sessionId: chat.id, effort: 'high'});
+    await api.sessions.sendMessage({sessionId: chat.id, text: 'hello'});
+    await api.sessions.updateChat({sessionId: chat.id, mode: 'auto'});
+
+    expect(agent.started.at(-1)?.options).toMatchObject({
+      model: 'sonnet',
+      effort: 'high',
+    });
+    expect(agent.sessions.at(-1)?.modes).toEqual(['auto']);
+    expect(
+      await refusal(
+        api.sessions.updateChat({sessionId: chat.id, agent: 'fake'}),
+      ),
+    ).toStrictEqual({code: 'CONFLICT', cause: new ChatStartedError(chat.id)});
+    expect(
+      (await api.sessions.listProjectSessions({projectId})).find(
+        s => s.id === chat.id,
+      ),
+    ).toMatchObject({
+      agent: 'gemini',
+      mode: 'auto',
+      model: null,
+      effort: 'high',
+    });
+  });
+
   it("runs the agent in the scope of the session's project", async () => {
     const folder = repo('linkhq');
     const {projectId, session} = await sessionOf(folder);
@@ -1960,6 +2322,24 @@ describe('sessions', () => {
       'get_board',
       'move_work_item',
       'comment_on_work_item',
+      'list_workflows',
+      'get_workflow',
+      'list_node_types',
+      'create_workflow',
+      'duplicate_workflow',
+      'rename_workflow',
+      'remove_workflow',
+      'add_column',
+      'update_column',
+      'remove_column',
+      'add_named_agent',
+      'update_named_agent',
+      'remove_named_agent',
+      'add_node',
+      'update_node',
+      'remove_node',
+      'add_wire',
+      'remove_wire',
     ]);
   });
 

@@ -16,7 +16,7 @@ import type {
 } from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
 
-export function useChats(projectId: string) {
+export function useChats(projectId: string | null) {
   const trpc = useTRPC();
   return useSuspenseQuery(
     trpc.sessions.listProjectSessions.queryOptions({projectId}),
@@ -99,7 +99,8 @@ function firstLine(data: unknown): string | null {
  */
 export function useSessionFeed(
   sessionId: string | null,
-  projectId?: string,
+  /** The chats it is one of: a project's, or `null` for those with no project. */
+  projectId?: string | null,
 ): SessionFeed {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -127,6 +128,18 @@ export function useSessionFeed(
               ? {of: sessionId, feed: withUpdate(old.feed, update)}
               : old,
           );
+          // Its coding agent refused a turn for want of a login: it is
+          // signed out now.
+          if (
+            update.type === 'event' &&
+            update.event.type === 'failed' &&
+            (update.event.data as {reason?: unknown} | null)?.reason ===
+              'login_required'
+          ) {
+            void queryClient.invalidateQueries({
+              queryKey: trpc.codingAgents.listAgents.pathKey(),
+            });
+          }
           // A chat is named by its first message, once it is sent.
           if (
             update.type === 'event' &&

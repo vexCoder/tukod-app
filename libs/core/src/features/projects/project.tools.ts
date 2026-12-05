@@ -51,18 +51,18 @@ export function projectTools(
     defineTool({
       name: 'set_fact',
       description:
-        'Adds a fact about the project, or replaces the one with the same key. The key is lower-case words joined by dots, and its first part is the section: project.about (what the project is, in a sentence or two, shown under its name), glance.language, command.serve, folder.infra-db, rule.no-xero. A rule every agent must follow is a fact in the rule section. Its label is only a short name, its value says it in full. One fact per thing: never gather several into one fact, like the whole stack in one; give each its own key, like glance.language and glance.framework.',
+        'Adds a fact about the project, or replaces the one with the same key. The key is lower-case words joined by dots, and its first part is the section: project.about (what the project is, in a sentence or two, shown under its name), glance.language, command.serve, folder.infra-db, rule.no-xero. A rule every agent must follow is a fact in the rule section. Its label is only a short name, its value says it in full. One fact per thing: never gather several into one fact. In the stack (glance), each fact is one piece of it: the label says what kind of piece, in the singular, and the value names that one piece with its version, nothing more, like Language: TypeScript, Runtime: Node 26, Framework: NestJS 10, Database: Postgres 16. Two of a kind are two facts with the same label and their own keys, like glance.database-postgres and glance.database-mongo, each labelled Database. What a piece is used for, or how to use it, is a rule or another fact, not part of the stack.',
       input: z.object({
         key: z.string(),
         label: z
           .string()
           .describe(
-            'Its short name, 2 to 5 words, never a sentence: like Language, Run HQ locally or No Xero calls. A folder fact is labelled by its path.',
+            'Its short name, 2 to 5 words, never a sentence: like Language or No Xero calls. A stack fact is labelled by the kind of piece, in the singular: like Language, Runtime, Framework, Database, Queue. A folder fact is labelled by its path. A command fact is labelled by the command itself, as typed in a terminal, without backticks: like pnpm dev, cargo build --release or npx nx serve link-hq-be.',
           ),
         value: z
           .string()
           .describe(
-            'The fact in full. For a rule, the rule and then why; for a command, what to run and how, with each command in backticks.',
+            'The fact in full. For a rule, the rule and then why; for a command, what it does and when to run it, like what must be running first, with any other command in backticks.',
           ),
         tags: z
           .array(z.string())

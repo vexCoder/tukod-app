@@ -6,10 +6,9 @@ import {
   LoopStop,
   Outcome,
   SplitLayout,
-  WindowCell,
 } from '@tukod/ui';
-import {FileQuestion, Play, SquareKanban} from 'lucide-react';
-import {type ReactNode, useState} from 'react';
+import {FileQuestion, SquareKanban} from 'lucide-react';
+import {useState} from 'react';
 import {useTask} from '../../api/tasks';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {
@@ -24,21 +23,23 @@ import {
   useHeldLoop,
   useWatchBoard,
   useStartWorkItems,
+  useWorkflowProblems,
 } from '../../api/board';
 import {useWorkItemEvents} from '../../api/work-items';
 import {lockedBy, ReadOnly} from '../../hooks/read-only';
 import {useSessionFeeds} from '../../hooks/use-session-feeds';
 import type {SessionFeed} from '@/api/sessions';
-import {unstarted} from '../../utils/board/board';
 import {itemLineOf, oneLineOf, roundsOf} from '../../utils/board/one-line';
 import {mergedEvents} from '../../utils/work-item/activity';
 import {agentOf} from '../../utils/work-item/properties';
+import {canStart} from '../../utils/work-item/start';
 import {TaskBanner} from '../TaskBanner';
 import {ItemChanges} from './ItemChanges';
 import {TestCases} from './TestCases';
 import {WorkItemActivity} from './WorkItemActivity';
 import {WorkItemHead} from './WorkItemHead';
 import {WorkItemProperties} from './WorkItemProperties';
+import {StartButton} from './StartButton';
 
 /**
  * A work item's page, as an issue: what it is, a loop the workflow stopped,
@@ -71,17 +72,9 @@ export function WorkItemScreen({
 }
 
 /** The window bar's way back to the task's board. */
-function BackToBoard({
-  projectId,
-  taskId,
-  cells,
-}: {
-  projectId: string;
-  taskId: string;
-  cells?: ReactNode;
-}) {
+function BackToBoard({projectId, taskId}: {projectId: string; taskId: string}) {
   return (
-    <ScreenBar cells={cells}>
+    <ScreenBar>
       <BackButton
         to="Board"
         render={
@@ -149,6 +142,7 @@ function ItemPage({
   const {data: listed} = useWorkItemEvents(task.id, item.number);
   const start = useStartWorkItems(task);
   const {keepGoing, stopHere} = useHeldLoop(task);
+  const {data: problems} = useWorkflowProblems(board.workflow.id);
   const [notice, setNotice] = useState<string | null>(null);
 
   const events = mergedEvents(
@@ -165,9 +159,14 @@ function ItemPage({
     oneLineOf({events, statuses: item.sessions.map(s => s.status)}),
   );
   const finished = events.findLast(e => e.type === 'finished');
-  const startable = unstarted(board.columns, [item]).length > 0;
   // A cancelled or approved task's work items can only be read, under its banner.
   const locked = lockedBy(task);
+  const startable = canStart({
+    item,
+    board,
+    problems,
+    locked: locked !== null,
+  });
   const column = board.columns.find(c => c.id === item.columnId);
   const done = board.columns.find(c => c.category === 'done');
   const heldBy = item.held
@@ -175,36 +174,26 @@ function ItemPage({
     : null;
   const which = {taskId: task.id, number: item.number};
 
-  async function startIt(): Promise<void> {
+  /** Starts this item now, as its card's Play does; `true` once it started. */
+  async function startIt(): Promise<boolean> {
     setNotice(null);
     try {
       const [result] = await start.mutateAsync({
         taskId: task.id,
         numbers: [item.number],
       });
-      if (result && !result.started) setNotice(result.reason);
+      if (result?.started) return true;
+      setNotice(result?.reason ?? 'It didn’t start.');
+      return false;
     } catch (e) {
       setNotice(messageOf(e));
+      return false;
     }
   }
 
   return (
     <ReadOnly value={locked}>
-      <BackToBoard
-        projectId={task.projectId}
-        taskId={task.id}
-        cells={
-          <WindowCell
-            icon={Play}
-            label="Start"
-            tone="accent"
-            disabled={locked !== null || !startable}
-            // A locked task's Start is off, and fainter than one with nothing to start.
-            {...(locked !== null && {className: 'data-disabled:opacity-30'})}
-            onClick={startIt}
-          />
-        }
-      />
+      <BackToBoard projectId={task.projectId} taskId={task.id} />
       <SplitLayout
         banner={<TaskBanner task={task} className="px-56" />}
         label={`W${item.number} ${item.title}`}
@@ -222,6 +211,7 @@ function ItemPage({
         <WorkItemHead
           task={task}
           item={item}
+          action={<StartButton shown={startable} onStart={startIt} />}
           onRemoved={() =>
             navigate({
               to: '/projects/$projectId/tasks/$taskId/board',

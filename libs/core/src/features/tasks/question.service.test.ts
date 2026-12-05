@@ -73,6 +73,10 @@ const sessionRecord = (
   agent: 'fake',
   agentSessionId: null,
   clearedAt: null,
+  mode: null,
+  model: null,
+  effort: null,
+  autoCompact: null,
   ...stamped,
 });
 

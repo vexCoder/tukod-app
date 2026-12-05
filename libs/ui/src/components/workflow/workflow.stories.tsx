@@ -17,7 +17,7 @@ import {
   ValidityChip,
   ZoomBar,
 } from './CanvasBars';
-import {EditorTabs, FollowPicker} from './EditorBar';
+import {EditorTabs} from './EditorBar';
 import {GraphNode, NodeCode} from './GraphNode';
 import {
   InspectorField,
@@ -26,8 +26,7 @@ import {
   PromptPreview,
 } from './NodeInspector';
 import {NodePalette} from './NodePalette';
-import {LoopStop} from '../work-item/LoopStop';
-import {ProblemsPanel, RunPanel} from './SidePanels';
+import {ProblemsPanel} from './SidePanels';
 
 const GROUPS: PaletteGroup[] = [
   {
@@ -165,11 +164,6 @@ export const Bars: Story = {
           value="canvas"
           onValueChange={() => {}}
         />
-        <FollowPicker
-          items={[{number: 2, title: 'Users table'}]}
-          value={2}
-          onValueChange={() => {}}
-        />
       </div>
     );
   },
@@ -232,25 +226,6 @@ export const Panels: Story = {
         ]}
         fine={['Start and End are on the canvas']}
       />
-      <RunPanel
-        number="W3"
-        title="Review the schema"
-        column={{name: 'Review', color: 'indigo'}}
-        note="One run of Default, for this item."
-        steps={[
-          {time: '14:02', kind: 'event', name: 'On item moved'},
-          {time: 'now', kind: 'now', name: 'Send', detail: 'to Reviewer'},
-        ]}
-      >
-        <LoopStop
-          rounds={5}
-          note="Keep going allows 5 more rounds."
-          onKeepGoing={() => {}}
-          onStopHere={() => {}}
-        >
-          Reviewer has been sent W3 5 times without you stepping in. Keep going?
-        </LoopStop>
-      </RunPanel>
     </div>
   ),
 };

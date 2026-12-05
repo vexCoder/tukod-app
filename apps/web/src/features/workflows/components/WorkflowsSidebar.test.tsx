@@ -57,21 +57,17 @@ describe('WorkflowsSidebar', () => {
     // A new one has only its Start and End.
     await expect.element(link('Review heavy, 2')).toBeVisible();
     await expect.poll(opened).toEqual(['Default, 14']);
-    await expect
-      .element(sidebar().getByRole('button', {name: 'Task boards'}))
-      .not.toBeInTheDocument();
   });
 
-  it('lists the active tasks’ boards after the saved ones, the open one marked', async () => {
-    await openSidebar(
-      withTask,
-      b => b.workflows.find(w => w.taskId !== null)!.id,
-    );
+  it('never lists a task’s copy of its workflow', async () => {
+    await openSidebar(withTask);
 
-    await expect.poll(opened).toEqual(['LIN-1 Google auth, 14']);
-    await expect
-      .element(sidebar().getByRole('button', {name: 'Task boards'}))
-      .toBeVisible();
+    expect(
+      sidebar()
+        .getByRole('link')
+        .elements()
+        .map(l => l.getAttribute('aria-label')),
+    ).toEqual(['Default, 14']);
   });
 
   it('then offers the node palette, kind by kind, without Start and End', async () => {

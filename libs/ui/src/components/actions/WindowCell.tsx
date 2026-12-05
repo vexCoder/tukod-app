@@ -12,12 +12,12 @@ export type WindowCellTone = 'plain' | 'accent' | 'close';
 
 const TONE: Record<WindowCellTone, string> = {
   plain: 'text-muted hover:bg-hover',
-  accent: 'text-accent hover:bg-hover',
+  accent: 'text-accent-ink hover:bg-hover',
   close: 'text-muted hover:bg-failed hover:text-on-accent',
 };
 
 const CELL =
-  'inline-flex h-bar w-window-cell shrink-0 cursor-default items-center justify-center transition-colors duration-120 outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent data-disabled:opacity-40';
+  'inline-flex h-bar w-window-cell shrink-0 cursor-default items-center justify-center transition-colors duration-120 outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent-ink data-disabled:opacity-40';
 
 export interface WindowCellProps {
   icon: LucideIcon;

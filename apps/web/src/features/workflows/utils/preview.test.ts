@@ -6,7 +6,7 @@ import {
   NO_MESSAGE,
   NO_ROLE,
   sendParts,
-  sendPreviewTitle,
+  SEND_PREVIEW_TITLE,
   TUKOD_LATER,
 } from './preview';
 
@@ -17,9 +17,8 @@ const build = agent('build', {
 });
 
 describe('the preview titles', () => {
-  it('say which work item gets it, or that it is as written', () => {
-    expect(sendPreviewTitle(2)).toBe('Preview · as W2 gets it');
-    expect(sendPreviewTitle(null)).toBe('Preview · as written');
+  it('say a Send’s is as written, and whose a named agent’s is', () => {
+    expect(SEND_PREVIEW_TITLE).toBe('Preview · as written');
     expect(instructionsPreviewTitle('Build')).toBe(
       'Preview · what Build starts with',
     );

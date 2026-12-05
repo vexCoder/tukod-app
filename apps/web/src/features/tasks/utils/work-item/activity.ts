@@ -1,3 +1,4 @@
+import {type Picture, picturesOf} from '@/utils/pictures/pictures';
 // A work item's activity: everything logged for it, from every session that
 // worked on it, as one story told in the chat's style, each part saying who
 // it's from. Its named agents' sessions speak as `Build · Claude Code`; your
@@ -45,6 +46,8 @@ export type ActivityEntry =
       to?: string;
       /** It is the first Send to that agent since the workflow cleared its session: a new conversation. */
       fresh?: boolean;
+      /** The pictures that went with it, if any. */
+      images?: Picture[];
     }
   /** A stretch of one named agent's session: what it said and did. */
   | {
@@ -206,6 +209,7 @@ export function activityOf(
           mine: true,
           text: textOf(data, 'text'),
           at: event.createdAt,
+          ...withPictures(data),
         });
         continue;
       }
@@ -231,6 +235,7 @@ export function activityOf(
         mine: from === '',
         text: textOf(data, 'text'),
         at: event.createdAt,
+        ...withPictures(data),
         ...(sent && {to: event.author, fresh: cleared.has(event.author)}),
       });
       if (sent) cleared.delete(event.author);
@@ -266,4 +271,10 @@ export function activityOf(
     }
   }
   return entries;
+}
+
+/** The pictures an event carried, as an entry keeps them: left out if none. */
+function withPictures(data: Record<string, unknown>): {images?: Picture[]} {
+  const images = picturesOf(data);
+  return images.length > 0 ? {images} : {};
 }

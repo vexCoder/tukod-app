@@ -10,8 +10,10 @@ import type {
 import type {ApplyResult, BinarySize, ChangedPath, Git} from '@tukod/infra-git';
 import type {Shell} from '@tukod/infra-shell';
 import {beforeEach, describe, expect, it, vi} from 'vite-plus/test';
+import {OwnWorkItemError} from '../boards/board.errors';
 import type {Locks} from '../boards/locks';
 import {NoWorktreeError, TaskNotFoundError} from './task.errors';
+import {WorkItemNotFoundError} from './work-item.errors';
 import {
   BIG_FILE_BYTES,
   combinedLock,
@@ -287,6 +289,14 @@ function setup(
       .mockImplementation(id =>
         Promise.resolve(workItems.find(i => i.id === id) ?? null),
       ),
+    getWorkItemByNumber: vi
+      .fn<WorkItemRepository['getWorkItemByNumber']>()
+      .mockImplementation((taskId, number) =>
+        Promise.resolve(
+          workItems.find(i => i.taskId === taskId && i.number === number) ??
+            null,
+        ),
+      ),
     listWorkItemsByTask: vi
       .fn<WorkItemRepository['listWorkItemsByTask']>()
       .mockImplementation(taskId =>
@@ -305,6 +315,13 @@ function setup(
       .fn<(key: string, work: () => Promise<unknown>) => Promise<unknown>>()
       .mockImplementation((_, work) => work()),
   };
+  // Where new tasks' folders go, as Settings has it now.
+  let rootNow = root;
+  const appSettingsService = {
+    worktreeRoot: vi
+      .fn<() => Promise<string>>()
+      .mockImplementation(() => Promise.resolve(rootNow)),
+  };
   const fake = fakeGit();
   // WorktreeService only uses these methods, so only those are mocked; no
   // command is run in these tests.
@@ -315,10 +332,13 @@ function setup(
     projectRepository: projectRepository as unknown as ProjectRepository,
     taskRepository: taskRepository as unknown as TaskRepository,
     workItemRepository: workItemRepository as unknown as WorkItemRepository,
-    worktreeRoot: root,
+    appSettingsService,
   });
   return {
     service,
+    setRoot: (to: string) => {
+      rootNow = to;
+    },
     ...fake,
     taskRepository,
     workItemRepository,
@@ -350,6 +370,17 @@ describe('makeCombined', () => {
     expect(git.addWorktree.mock.calls).toEqual([
       [repo, path, 'k8s-dev-deploy'],
     ]);
+  });
+
+  it('makes it under the folder Settings has for new tasks now', async () => {
+    const {service, git, setRoot} = setup(fresh, [], []);
+    const moved = join('/elsewhere', 'worktrees');
+    setRoot(moved);
+
+    const made = await service.makeCombined(project, fresh, 'dev');
+
+    expect(made).toBe(join(moved, 'TUK', 'TUK-9', 'combined'));
+    expect(git.addWorktree.mock.calls).toEqual([[repo, made, 'dev']]);
   });
 
   it("copies the project folder's git-ignored .env files in, where they are in it", async () => {
@@ -418,6 +449,14 @@ describe('makeItemFolder', () => {
       combinedLock('t1'),
       expect.any(Function),
     );
+  });
+
+  it("makes it beside its task's combined folder, even once new tasks' folders go elsewhere", async () => {
+    const {service, git, setRoot} = setup(task(), [item(2, null)]);
+    setRoot(join('/elsewhere', 'worktrees'));
+
+    expect(await service.makeItemFolder('w2')).toBe(folderOf(2));
+    expect(git.addWorktree.mock.calls[0]?.[1]).toBe(folderOf(2));
   });
 
   it('makes none for a task whose combined folder is gone', async () => {
@@ -532,6 +571,131 @@ describe('sendToCombined', () => {
       new NoWorktreeError('TUK-1'),
     );
     expect(noCombined.git.apply).not.toHaveBeenCalled();
+  });
+});
+
+describe('updateFromWorkItem', () => {
+  /** W1 started from `c-one-base` and is `c-one` now; W2 started from `c-base`. */
+  const ready = (one = item(1)) => {
+    const setUp = setup(task(), [one, item(2)]);
+    setUp.refs.set(ref('W1', 'base'), 'c-one-base');
+    setUp.refs.set(ref('W2', 'base'), 'c-base');
+    setUp.now.set(folderOf(1), 'c-one');
+    setUp.patches.set('c-one-base..c-one', "W1's changes");
+    setUp.changes.set('c-one-base..c-one', ['a.ts', 'b.ts']);
+    return setUp;
+  };
+
+  it("applies the other's changes to its folder, and counts them as where it started and what it sent", async () => {
+    const {service, git, refs, locks} = ready();
+    refs.set(ref('W2', 'sent'), 'c-sent');
+    git.applyToCommit.mockImplementation((_, commit, patch) =>
+      Promise.resolve(patch === "W1's changes" ? `${commit}+W1` : null),
+    );
+
+    expect(await service.updateFromWorkItem('w2', 1)).toEqual({
+      ok: true,
+      conflicts: [],
+      message: null,
+      files: ['a.ts', 'b.ts'],
+    });
+
+    expect(git.apply.mock.calls).toEqual([[folderOf(2), "W1's changes"]]);
+    expect(refs.get(ref('W2', 'base'))).toBe('c-base+W1');
+    expect(refs.get(ref('W2', 'sent'))).toBe('c-sent+W1');
+    // W1 is only read.
+    expect(refs.get(ref('W1', 'base'))).toBe('c-one-base');
+    expect(git.resetHard).not.toHaveBeenCalled();
+    expect(locks.run).toHaveBeenCalledWith(
+      combinedLock('t1'),
+      expect.any(Function),
+    );
+  });
+
+  it("takes them from the other's last snapshot once its folder is gone, and leaves its refs where they can't be moved", async () => {
+    const {service, git, refs} = ready(item(1, null));
+    refs.set(ref('W1', 'snap/100-start'), 'c-old');
+    refs.set(ref('W1', 'snap/200-end'), 'c-one');
+
+    expect((await service.updateFromWorkItem('w2', 1)).files).toEqual([
+      'a.ts',
+      'b.ts',
+    ]);
+
+    expect(git.snapshot).not.toHaveBeenCalled();
+    expect(git.apply.mock.calls).toEqual([[folderOf(2), "W1's changes"]]);
+    expect(refs.get(ref('W2', 'base'))).toBe('c-base');
+    expect(refs.has(ref('W2', 'sent'))).toBe(false);
+  });
+
+  it('moves only where it started when it never sent anything', async () => {
+    const {service, git, refs} = ready();
+    git.applyToCommit.mockImplementation((_, commit) =>
+      Promise.resolve(`${commit}+W1`),
+    );
+
+    await service.updateFromWorkItem('w2', 1);
+
+    expect(refs.get(ref('W2', 'base'))).toBe('c-base+W1');
+    expect(refs.has(ref('W2', 'sent'))).toBe(false);
+    expect(git.applyToCommit.mock.calls).toEqual([
+      [project.path, 'c-base', "W1's changes"],
+    ]);
+  });
+
+  it("brings nothing from one whose folder has no start kept, and doesn't diff it", async () => {
+    const {service, git, refs} = ready();
+    refs.delete(ref('W1', 'base'));
+
+    expect(await service.updateFromWorkItem('w2', 1)).toEqual({
+      ok: true,
+      conflicts: [],
+      message: null,
+      files: [],
+    });
+    expect(git.patch).not.toHaveBeenCalled();
+    expect(git.apply).not.toHaveBeenCalled();
+  });
+
+  it('names the files that clash', async () => {
+    const {service, git} = ready();
+    git.apply.mockResolvedValue({
+      ok: false,
+      conflicts: ['a.ts'],
+      message: null,
+    });
+
+    expect(await service.updateFromWorkItem('w2', 1)).toEqual({
+      ok: false,
+      conflicts: ['a.ts'],
+      message: null,
+      files: ['a.ts', 'b.ts'],
+    });
+  });
+
+  it('brings nothing from one that changed nothing, or never had a folder', async () => {
+    const {service, git, patches} = ready();
+    patches.delete('c-one-base..c-one');
+    const nothing = {ok: true, conflicts: [], message: null, files: []};
+
+    expect(await service.updateFromWorkItem('w2', 1)).toEqual(nothing);
+    const {service: other, git: otherGit} = ready(item(1, null));
+
+    expect(await other.updateFromWorkItem('w2', 1)).toEqual(nothing);
+    expect(git.apply).not.toHaveBeenCalled();
+    expect(otherGit.apply).not.toHaveBeenCalled();
+  });
+
+  it('refuses its own work item, and one the task lacks', async () => {
+    const {service, git} = ready();
+
+    await expect(service.updateFromWorkItem('w2', 2)).rejects.toStrictEqual(
+      new OwnWorkItemError(2),
+    );
+    await expect(service.updateFromWorkItem('w2', 9)).rejects.toStrictEqual(
+      new WorkItemNotFoundError(9),
+    );
+    expect(git.apply).not.toHaveBeenCalled();
   });
 });
 

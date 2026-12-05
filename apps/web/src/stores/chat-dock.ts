@@ -2,6 +2,14 @@ import {DOCK} from '@tukod/ui';
 import {create} from 'zustand';
 import {createJSONStorage, persist} from 'zustand/middleware';
 
+/** Whose chats a dock shows: a project's, by its id, or `null` for those with no project. */
+export type ChatOwner = string | null;
+
+/** The key the dock keeps a project's picks under; the chats with no project have their own. */
+export function ownerKey(owner: ChatOwner): string {
+  return owner ?? ' tukod';
+}
+
 interface ChatDockState {
   /** Whether the chat is docked on the right. */
   open: boolean;
@@ -14,14 +22,21 @@ interface ChatDockState {
   asking: Record<string, string>;
   /** How wide the dock is, one width for every project, kept across restarts. */
   width: number;
+  /**
+   * When each chat was last seen, in ms by chat id: as the dock closed on
+   * it, or as the app first showed it closed. Its replies after are new.
+   */
+  seen: Record<string, number>;
   setOpen: (open: boolean) => void;
   setWidth: (width: number) => void;
   /** Shows this chat in the project's dock, and opens it. */
-  show: (projectId: string, sessionId: string) => void;
+  show: (owner: ChatOwner, sessionId: string) => void;
   /** Opens the dock, about to ask about the fact. */
-  ask: (projectId: string, factKey: string) => void;
+  ask: (owner: ChatOwner, factKey: string) => void;
   /** The next message is about no fact. */
-  stopAsking: (projectId: string) => void;
+  stopAsking: (owner: ChatOwner) => void;
+  /** The chat was seen at `at`, in ms. */
+  markSeen: (chatId: string, at: number) => void;
 }
 
 /** The chat dock: open or not, which of a project's chats it shows, and what it asks about. */
@@ -32,23 +47,26 @@ export const useChatDock = create<ChatDockState>()(
       chats: {},
       asking: {},
       width: DOCK.default,
+      seen: {},
       setOpen: open => set({open}),
       setWidth: width => set({width}),
-      show: (projectId, sessionId) =>
+      show: (owner, sessionId) =>
         set(state => ({
           open: true,
-          chats: {...state.chats, [projectId]: sessionId},
+          chats: {...state.chats, [ownerKey(owner)]: sessionId},
         })),
-      ask: (projectId, factKey) =>
+      ask: (owner, factKey) =>
         set(state => ({
           open: true,
-          asking: {...state.asking, [projectId]: factKey},
+          asking: {...state.asking, [ownerKey(owner)]: factKey},
         })),
-      stopAsking: projectId =>
+      stopAsking: owner =>
         set(state => {
-          const {[projectId]: _, ...rest} = state.asking;
+          const {[ownerKey(owner)]: _, ...rest} = state.asking;
           return {asking: rest};
         }),
+      markSeen: (chatId, at) =>
+        set(state => ({seen: {...state.seen, [chatId]: at}})),
     }),
     {
       name: 'tukod.chat-dock',

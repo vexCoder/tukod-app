@@ -18,7 +18,7 @@ const LOOK: Record<
 > = {
   go: {
     icon: ArrowRight,
-    text: 'font-semibold text-accent hover:text-white',
+    text: 'font-semibold text-accent-ink hover:text-fg',
     size: 14,
     after: true,
   },
@@ -89,7 +89,7 @@ export function TextAction({
       render={render}
       className={cn(
         'group inline-flex w-fit cursor-default items-center gap-6 text-body outline-none transition-colors duration-120',
-        'focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent data-disabled:opacity-40 data-pending:opacity-70',
+        'focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink data-disabled:opacity-40 data-pending:opacity-70',
         text,
         spark && 'relative',
         className,

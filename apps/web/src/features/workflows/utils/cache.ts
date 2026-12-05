@@ -94,14 +94,9 @@ export function withAgentEdit(
   };
 }
 
-/** Without the agent; those that forked from it start fresh. */
+/** Without the agent. */
 export function withoutAgent(workflow: Workflow, id: string): Workflow {
-  return {
-    ...workflow,
-    agents: workflow.agents
-      .filter(a => a.id !== id)
-      .map(a => (a.forkFromAgentId === id ? {...a, forkFromAgentId: null} : a)),
-  };
+  return {...workflow, agents: workflow.agents.filter(a => a.id !== id)};
 }
 
 export function withNode(workflow: Workflow, node: WorkflowNode): Workflow {

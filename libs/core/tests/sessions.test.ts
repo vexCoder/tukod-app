@@ -1,11 +1,16 @@
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {AgentLoginRequiredError, type Agent} from '@tukod/infra-agent';
 import {FakeAgent} from '@tukod/infra-agent/testing';
 import {openDatabase, type Database} from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
+import {homeChatInstructions} from '../src/features/prompts/built-in';
 import {servicesFor} from './services';
 import {
   AgentExitedError,
   AgentHost,
+  ChatStartedError,
+  NOT_SIGNED_IN,
   type LiveSession,
   PermissionRequestNotFoundError,
   ProjectNotFoundError,
@@ -32,13 +37,15 @@ function service(
     start = () => Promise.resolve(withAgent),
   }: {start?: () => Promise<Agent>} = {},
 ): SessionService {
-  const {projectService, agentSessionService} = servicesFor(db);
+  const {projectService, agentSessionService, codingAgentService} =
+    servicesFor(db);
   host = new AgentHost({agentStarter: {agentId: 'fake', start}});
   return new SessionService({
     projectRepository: db.projects,
     sessionScopes: sessionScopes(() => ({
       projectService,
       agentSessionService,
+      codingAgentService,
     })),
     sessionRepository: db.sessions,
     sessionEventRepository: db.sessionEvents,
@@ -100,6 +107,48 @@ describe("a project's session", () => {
     await expect(service().getProjectSession('nope')).rejects.toStrictEqual(
       new ProjectNotFoundError('nope'),
     );
+  });
+});
+
+describe('a chat with no project', () => {
+  it("runs in tukod's own folder with only the workflow tools, listed apart from the projects' chats", async () => {
+    const sessions = service();
+    const own = await sessions.createProjectSession(projectId);
+    const home = await sessions.createProjectSession(null);
+
+    expect(await sessions.send(home.id, 'hello')).toBe('end_turn');
+
+    expect(home).toMatchObject({projectId: null, title: null});
+    expect(
+      (await sessions.listProjectSessions(null)).map(s => [s.id, s.title]),
+    ).toEqual([[home.id, 'hello']]);
+    expect(
+      (await sessions.listProjectSessions(projectId)).map(s => s.id),
+    ).toEqual([own.id]);
+    expect((await sessions.getProjectSession(null)).id).toBe(home.id);
+    const [started] = agent.started;
+    expect(started?.options.cwd).toBe(join(tmpdir(), 'tukod-test-home'));
+    expect(started?.options.systemPrompt?.text).toBe(homeChatInstructions());
+    expect(started?.options.tools?.map(t => t.name)).toEqual([
+      'list_workflows',
+      'get_workflow',
+      'list_node_types',
+      'create_workflow',
+      'duplicate_workflow',
+      'rename_workflow',
+      'remove_workflow',
+      'add_column',
+      'update_column',
+      'remove_column',
+      'add_named_agent',
+      'update_named_agent',
+      'remove_named_agent',
+      'add_node',
+      'update_node',
+      'remove_node',
+      'add_wire',
+      'remove_wire',
+    ]);
   });
 });
 
@@ -181,6 +230,46 @@ describe("a project's chats", () => {
   });
 });
 
+describe("a chat's coding agent and settings", () => {
+  it("starts on its coding agent's defaults with its own settings on top, takes new ones mid-conversation, and keeps its coding agent once started", async () => {
+    const sessions = service();
+    const {codingAgentService} = servicesFor(db);
+    await codingAgentService.setDefaults('fake', {
+      mode: 'auto',
+      model: 'sonnet',
+      autoCompact: 'off',
+    });
+    const chat = await sessions.createProjectSession(projectId);
+    await sessions.updateChat(chat.id, {effort: 'high', autoCompact: 400_000});
+
+    await sessions.send(chat.id, 'hello');
+    const [opened] = agent.sessions;
+    expect(agent.started[0]?.options).toMatchObject({
+      mode: 'auto',
+      model: 'sonnet',
+      effort: 'high',
+      autoCompact: 400_000,
+    });
+    expect([
+      opened?.mode,
+      ...(opened?.settings ?? []).map(s => s.value),
+    ]).toEqual(['auto', 'sonnet', 'high']);
+
+    await sessions.updateChat(chat.id, {model: 'opus', mode: 'default'});
+    expect(opened?.sets).toEqual([['model', 'opus']]);
+    expect(opened?.modes).toEqual(['default']);
+    await expect(
+      sessions.updateChat(chat.id, {agent: 'antigravity'}),
+    ).rejects.toStrictEqual(new ChatStartedError(chat.id));
+    expect(await sessions.getSession(chat.id)).toMatchObject({
+      agent: 'fake',
+      mode: 'default',
+      model: 'opus',
+      effort: 'high',
+    });
+  });
+});
+
 describe('send', () => {
   it("starts the agent with the project's options, and saves everything it does, in order", async () => {
     const sessions = service();
@@ -200,6 +289,19 @@ describe('send', () => {
       ['stop', {stopReason: 'end_turn'}],
     ]);
     expect((await db.sessions.getSession(id))?.agentSessionId).toBe('acp-1');
+  });
+
+  it('gives the agent the pictures sent with the text, and saves them with the prompt', async () => {
+    const sessions = service();
+    const {id} = await sessions.getProjectSession(projectId);
+    const shot = {mimeType: 'image/png', data: 'iVBORw0KGgo='};
+
+    await sessions.send(id, 'what is this', {images: [shot]});
+
+    expect((await log(id))[0]).toEqual([
+      'prompt',
+      {text: 'what is this', images: [shot]},
+    ]);
   });
 
   it('keeps talking to the same agent session after the first message', async () => {
@@ -402,7 +504,75 @@ describe('queueing, interrupting and stopping', () => {
   });
 });
 
+describe('signing in', () => {
+  it('needs a login from tukod first, and again once a turn is refused for want of one', async () => {
+    const {codingAgentService} = servicesFor(db);
+    const sessions = service();
+    const stop = codingAgentService.watchLogins(sessions);
+    const status = async () => (await codingAgentService.listAgents())[0];
+
+    expect(await status()).toMatchObject({
+      status: 'login',
+      problem: NOT_SIGNED_IN,
+    });
+    await codingAgentService.login('fake', 'fake-login');
+    expect(await status()).toMatchObject({status: 'ready', problem: null});
+
+    const {id} = await sessions.getProjectSession(projectId);
+    await sessions.send(id, 'hello');
+    expect((await status())?.status).toBe('ready');
+    await expect(sessions.send(id, 'login')).rejects.toBeInstanceOf(
+      AgentLoginRequiredError,
+    );
+
+    await vi.waitFor(async () =>
+      expect(await status()).toMatchObject({
+        status: 'login',
+        problem: NOT_SIGNED_IN,
+      }),
+    );
+    stop();
+  });
+
+  it('needs a login again once logged out of, and then runs the same chat', async () => {
+    const {codingAgentService} = servicesFor(db);
+    const sessions = service();
+    const status = async () =>
+      (await codingAgentService.listAgents())[0]?.status;
+    const {id} = await sessions.getProjectSession(projectId);
+    await codingAgentService.login('fake', 'fake-login');
+    await sessions.send(id, 'hello');
+
+    await codingAgentService.logout('fake');
+
+    expect(await status()).toBe('login');
+    await codingAgentService.login('fake', 'fake-login');
+    expect(await status()).toBe('ready');
+    await sessions.send(id, 'again');
+    expect((await log(id)).filter(([type]) => type === 'prompt')).toEqual([
+      ['prompt', {text: 'hello'}],
+      ['prompt', {text: 'again'}],
+    ]);
+  });
+});
+
 describe('failed turns', () => {
+  it("are logged with why when the agent can't see the pictures sent", async () => {
+    agent.canSeeImages = false;
+    const sessions = service();
+    const {id} = await sessions.getProjectSession(projectId);
+
+    await expect(
+      sessions.send(id, 'look', {
+        images: [{mimeType: 'image/png', data: 'AAAA'}],
+      }),
+    ).rejects.toThrow("This agent can't see pictures.");
+
+    expect(await log(id)).toEqual([
+      ['failed', {reason: 'error', message: "This agent can't see pictures."}],
+    ]);
+  });
+
   it('are logged with why', async () => {
     const sessions = service();
     const {id} = await sessions.getProjectSession(projectId);

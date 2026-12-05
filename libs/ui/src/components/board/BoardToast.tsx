@@ -62,7 +62,7 @@ export function BoardToast({
             transition: {duration: DURATION.fast, ease: EASE_IN},
           }}
           className={cn(
-            'flex max-w-full items-center gap-8 border border-edge bg-raised px-12 py-8 shadow-[0_8px_20px_#000000aa]',
+            'flex max-w-full items-center gap-8 border border-edge bg-raised px-12 py-8 shadow-menu',
             className,
           )}
         >

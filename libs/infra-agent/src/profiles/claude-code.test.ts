@@ -160,15 +160,70 @@ describe('ClaudeCode’s context', () => {
       },
       request: () =>
         Promise.reject(new Error('Claude Code has no such request.')),
+      lastUsage: () => null,
     };
     const listening = () =>
       [...listeners.values()].reduce((n, set) => n + set.size, 0);
     return {channel, quiet, listening};
   }
 
-  it('asks the adapter for Claude Code’s raw messages as each session opens', () => {
-    expect(new ClaudeCode().sessionMeta()).toEqual({
-      claudeCode: {emitRawSDKMessages: [{type: 'assistant'}]},
+  it('asks the adapter for Claude Code’s raw messages as each session opens, with its instructions and auto-compact when given: off, its own window, or a number of tokens', () => {
+    const claude = new ClaudeCode();
+    const raw = {emitRawSDKMessages: [{type: 'assistant'}]};
+
+    expect(claude.sessionParams({cwd: '/work'}, 'new')).toEqual({
+      _meta: {claudeCode: raw},
+    });
+    expect(
+      claude.sessionParams(
+        {
+          cwd: '/work',
+          systemPrompt: {mode: 'append', text: 'Be brief.'},
+          autoCompact: 'off',
+        },
+        'new',
+      ),
+    ).toEqual({
+      _meta: {
+        claudeCode: {
+          ...raw,
+          options: {settings: {autoCompactEnabled: false}},
+        },
+      },
+      systemPrompt: {
+        mode: 'append',
+        content: [{type: 'text', text: 'Be brief.'}],
+      },
+    });
+    expect(
+      claude.sessionParams(
+        {
+          cwd: '/work',
+          systemPrompt: {mode: 'append', text: 'Be brief.'},
+          autoCompact: 'auto',
+        },
+        'resume',
+      ),
+    ).toEqual({
+      _meta: {
+        claudeCode: {
+          ...raw,
+          options: {
+            settings: {autoCompactEnabled: true, autoCompactWindow: 'auto'},
+          },
+        },
+      },
+    });
+    expect(
+      claude.sessionParams({cwd: '/work', autoCompact: 400_000}, 'new'),
+    ).toMatchObject({
+      _meta: {
+        claudeCode: {
+          options: {
+            settings: {autoCompactEnabled: true, autoCompactWindow: 400_000},
+          },
+        },
+      },
     });
   });
 

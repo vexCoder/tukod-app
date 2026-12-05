@@ -1,6 +1,7 @@
 import {
   RequestError,
   type ClientContext,
+  type ContentBlock,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
@@ -9,6 +10,7 @@ import {ChunkJoiner, type Chunk, type ChunkKind} from './chunks';
 import {toSettings} from './settings';
 import {ToolCalls, type ReadCommand} from './tool-calls';
 import {
+  AgentImagesUnsupportedError,
   AgentLoginRequiredError,
   type PermissionDecision,
   type PermissionRequest,
@@ -80,9 +82,12 @@ export function createSession(
   {
     listen = () => () => {},
     readContext = () => Promise.resolve(null),
+    canSeeImages = false,
   }: {
     listen?: AgentChannel['listen'];
     readContext?: (channel: AgentChannel) => Promise<unknown>;
+    /** Whether the agent takes pictures in a prompt. */
+    canSeeImages?: boolean;
   } = {},
 ): SessionController {
   const toolCalls = new ToolCalls(readCommand);
@@ -96,7 +101,12 @@ export function createSession(
     event: new Listeners<SessionEvent>(),
   };
   const log = (event: SessionEvent) => on.event.emit(event);
+  const setMode = async (modeId: string) => {
+    await peer.request('session/set_mode', {sessionId, modeId});
+    log({type: 'setting', at: new Date(), data: {id: 'mode', value: modeId}});
+  };
   let settings = toSettings(configOptions);
+  let lastUsage: Usage | null = null;
   let decide: Decide | null = null;
   /** A quiet prompt runs: what the agent says on it is neither logged nor streamed. */
   let quiet = false;
@@ -151,6 +161,7 @@ export function createSession(
     },
     listen,
     request: (method, params) => peer.request(method, params),
+    lastUsage: () => lastUsage,
   };
 
   const session: Session = {
@@ -159,22 +170,35 @@ export function createSession(
       return settings;
     },
 
-    async send(text, {context}: PromptOptions = {}) {
+    async send(text, {context, images = []}: PromptOptions = {}) {
+      if (images.length > 0 && !canSeeImages) {
+        throw new AgentImagesUnsupportedError();
+      }
       log({
         type: 'prompt',
         at: new Date(),
-        data: context === undefined ? {text} : {text, context},
+        data: {
+          text,
+          ...(context !== undefined && {context}),
+          ...(images.length > 0 && {images}),
+        },
       });
+      const prompt: ContentBlock[] = [
+        ...(context === undefined
+          ? []
+          : [{type: 'text' as const, text: context}]),
+        {type: 'text', text},
+        ...images.map(({mimeType, data}) => ({
+          type: 'image' as const,
+          mimeType,
+          data,
+        })),
+      ];
       let stopReason;
       try {
         ({stopReason} = await peer.request('session/prompt', {
           sessionId,
-          prompt: [
-            ...(context === undefined
-              ? []
-              : [{type: 'text' as const, text: context}]),
-            {type: 'text', text},
-          ],
+          prompt,
         }));
       } catch (error) {
         flushChunk();
@@ -214,6 +238,8 @@ export function createSession(
       replaceSettings(response.configOptions);
       log({type: 'setting', at: new Date(), data: {id: settingId, value}});
     },
+
+    setMode: modeId => setMode(modeId),
 
     onMessage: listener => on.message.add(listener),
     onChunk: listener => on.chunk.add(listener),
@@ -279,13 +305,14 @@ export function createSession(
           );
           return;
         case 'usage_update':
-          on.usage.emit({
+          lastUsage = {
             used: update.used,
             size: update.size,
             cost: update.cost
               ? {amount: update.cost.amount, currency: update.cost.currency}
               : null,
-          });
+          };
+          on.usage.emit(lastUsage);
           return;
         case 'config_option_update':
           replaceSettings(update.configOptions);
@@ -343,9 +370,6 @@ export function createSession(
         : {outcome: {outcome: 'cancelled'}};
     },
 
-    async setMode(modeId) {
-      await peer.request('session/set_mode', {sessionId, modeId});
-      log({type: 'setting', at: new Date(), data: {id: 'mode', value: modeId}});
-    },
+    setMode,
   };
 }

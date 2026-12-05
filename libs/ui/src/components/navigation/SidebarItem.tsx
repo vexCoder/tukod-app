@@ -15,7 +15,7 @@ import {Count} from '../marks/Count';
 type Render = ComponentProps<typeof Button>['render'];
 
 const ROW =
-  'flex h-sidebar-item w-full min-w-0 cursor-default items-center px-20 text-left text-body transition-colors duration-120 outline-none hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent';
+  'flex h-sidebar-item w-full min-w-0 cursor-default items-center px-20 text-left text-body transition-colors duration-120 outline-none hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent-ink';
 
 export interface SidebarItemProps {
   icon: LucideIcon;

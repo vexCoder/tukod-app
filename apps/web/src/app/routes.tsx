@@ -3,13 +3,15 @@
 import {getRouteApi, Outlet} from '@tanstack/react-router';
 import {EmptyLayout, EmptyState} from '@tukod/ui';
 import {FolderX, Workflow} from 'lucide-react';
-import {useProject, useProjects} from '@/api/projects';
+import {useProject} from '@/api/projects';
 import {FactsScreen} from '@/features/projects/components/facts/FactsScreen';
 import {FoldersScreen} from '@/features/projects/components/folders/FoldersScreen';
 import {FirstLaunch} from '@/features/projects/components/list/FirstLaunch';
 import {OverviewScreen} from '@/features/projects/components/overview/OverviewScreen';
 import {TagsScreen} from '@/features/projects/components/tags/TagsScreen';
 import {SettingsScreen} from '@/features/settings/components/SettingsScreen';
+import {SettingsSidebar} from '@/features/settings/components/SettingsSidebar';
+import {pageOf} from '@/features/settings/utils/pages';
 import {BoardScreen} from '@/features/tasks/components/board/BoardScreen';
 import {ChangesScreen} from '@/features/tasks/components/changes/ChangesScreen';
 import {TasksScreen} from '@/features/tasks/components/list/TasksScreen';
@@ -17,7 +19,6 @@ import {PlanScreen} from '@/features/tasks/components/plan/PlanScreen';
 import {WorkItemScreen} from '@/features/tasks/components/work-item/WorkItemScreen';
 import {WorkflowEditor} from '@/features/workflows/components/WorkflowEditor';
 import {WorkflowsSidebar} from '@/features/workflows/components/WorkflowsSidebar';
-import {usePlaces} from '@/stores/places';
 import {AppFrame} from './layout/AppFrame';
 import {ProjectSidebar} from './layout/ProjectSidebar';
 
@@ -28,6 +29,7 @@ const workItem = getRouteApi(
   '/projects/$projectId/tasks/$taskId/items/$number',
 );
 const workflow = getRouteApi('/workflows/$workflowId');
+const settings = getRouteApi('/settings');
 
 export function FirstLaunchRoute() {
   return (
@@ -104,18 +106,10 @@ export function WorkItemRoute() {
   );
 }
 
-/** The project last open, while it is still there: its chat stays in reach. */
-function useLastProject(): string | undefined {
-  const lastProjectId = usePlaces(s => s.lastProjectId);
-  const {data: projects} = useProjects();
-  return projects.some(p => p.id === lastProjectId)
-    ? (lastProjectId ?? undefined)
-    : undefined;
-}
-
+/** The workflows' pages: their chats have no project. */
 export function WorkflowsLayout() {
   return (
-    <AppFrame chatProjectId={useLastProject()} sidebar={<WorkflowsSidebar />}>
+    <AppFrame chatProjectId={null} sidebar={<WorkflowsSidebar />}>
       <Outlet />
     </AppFrame>
   );
@@ -135,33 +129,15 @@ export function NoWorkflowsRoute() {
 
 export function WorkflowRoute() {
   const {workflowId} = workflow.useParams();
-  const {follow} = workflow.useSearch();
-  const navigate = workflow.useNavigate();
-  return (
-    <WorkflowEditor
-      workflowId={workflowId}
-      follow={follow ?? null}
-      onFollow={next =>
-        void navigate({
-          search: next === null ? {} : {follow: next},
-          replace: true,
-        })
-      }
-    />
-  );
+  return <WorkflowEditor workflowId={workflowId} />;
 }
 
-/** The app's settings, beside the last project's pages and its chat. */
+/** The app's settings, a page at a time, with their own sidebar and no chat. */
 export function SettingsRoute() {
-  const last = useLastProject();
+  const page = pageOf(settings.useSearch().page);
   return (
-    <AppFrame
-      projectId={last}
-      sidebar={
-        last === undefined ? undefined : <ProjectSidebar projectId={last} />
-      }
-    >
-      <SettingsScreen />
+    <AppFrame sidebar={<SettingsSidebar page={page} />}>
+      <SettingsScreen page={page} />
     </AppFrame>
   );
 }

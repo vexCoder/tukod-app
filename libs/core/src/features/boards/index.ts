@@ -20,6 +20,7 @@ export {
   NoWorkItemSessionError,
   OwnWorkItemError,
   UnknownColumnError,
+  WaitLoopError,
   WhichWorkItemError,
 } from './board.errors';
 export {

@@ -4,8 +4,15 @@
 @import '@tukod/ui/styles.css';
 @source './';
 
-:root {
+:root:not([data-theme='wove']) {
   color-scheme: dark;
+}
+
+/* A theme picked in Settings cross-fades the whole window (base, ease-out). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: var(--ease-out);
 }
 
 body {

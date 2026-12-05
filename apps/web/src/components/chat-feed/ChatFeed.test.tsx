@@ -63,6 +63,37 @@ describe('tookOf', () => {
 });
 
 describe('ChatFeed', () => {
+  it('shows the pictures that went with your message, or with what the workflow sent', async () => {
+    const dot = {
+      mimeType: 'image/png' as const,
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+    };
+    await render(
+      <ChatFeed
+        items={[
+          {kind: 'you', id: 'p1', text: '', where: null, at: AT, images: [dot]},
+          {
+            kind: 'board',
+            id: 'p2',
+            text: 'The person commented on W1:',
+            from: 'Workflow',
+            at: AT,
+            images: [dot, dot],
+          },
+        ]}
+      />,
+    );
+
+    const mine = page.getByRole('article', {name: 'You at 14:07'});
+    await expect
+      .element(mine.getByRole('img', {name: 'Picture 1'}))
+      .toBeVisible();
+    const sent = page.getByRole('article', {name: /^Workflow/});
+    await expect
+      .element(sent.getByRole('img', {name: 'Picture 2'}))
+      .toBeVisible();
+  });
+
   it('shows your message with its time, and the fact it asked about, but never the page you were on', async () => {
     await render(
       <ChatFeed
@@ -121,6 +152,26 @@ describe('ChatFeed', () => {
     expect(message.getByRole('figure').elements()).toHaveLength(1);
   });
 
+  it('shows an agent’s Markdown as what it means, as it streams too, and yours as typed', async () => {
+    const text = '| A | B |\n|---|---|\n| **x** | y |\n\n- One';
+    await render(
+      <ChatFeed
+        items={[
+          {kind: 'you', id: 'y1', text, where: null, at: AT},
+          {kind: 'agent', id: 'g1', text, at: null, streaming: true},
+        ]}
+      />,
+    );
+
+    const said = page.getByRole('article', {name: 'Claude Code', exact: true});
+    await expect.element(said.getByRole('table')).toBeVisible();
+    await expect.element(said.getByRole('cell', {name: 'x'})).toBeVisible();
+    await expect.element(said.getByRole('listitem')).toHaveTextContent('One');
+    const yours = page.getByRole('article', {name: 'You at 14:07'});
+    expect(yours.element().querySelector('p')?.textContent).toBe(text);
+    await expect.element(yours.getByRole('table')).not.toBeInTheDocument();
+  });
+
   it('names the agent Claude Code unless told otherwise, and gives no time to words still streaming', async () => {
     await render(
       <ChatFeed
@@ -162,9 +213,10 @@ describe('ChatFeed', () => {
     await expect
       .element(told.getByRole('img', {name: 'Workflow'}))
       .toHaveAttribute('data-kind', 'board');
-    await expect
-      .element(told.getByText('W1 has come into "In progress". Build it.'))
-      .toBeVisible();
+    // Two paragraphs, as written.
+    expect(
+      [...told.element().querySelectorAll('p')].map(p => p.textContent),
+    ).toEqual(['W1 has come into "In progress".', 'Build it.']);
     // Open text, not boxed as yours is.
     expect(told.element().className).not.toContain('flex-row-reverse');
   });

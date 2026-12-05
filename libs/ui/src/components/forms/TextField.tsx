@@ -72,7 +72,7 @@ export function TextField({
   const control = cn(
     'w-full min-w-0 text-fg outline-none placeholder:text-faint',
     box
-      ? 'field-sizing-content min-h-60 border bg-sunken px-12 py-10 leading-[1.5] transition-colors duration-120 focus:border-accent'
+      ? 'field-sizing-content min-h-60 border bg-sunken px-12 py-10 leading-[1.5] transition-colors duration-120 focus:border-accent-ink'
       : 'border-b bg-transparent pt-4 pb-6',
     valueClass(mono),
     error ? 'border-failed motion-safe:animate-shake' : 'border-edge',

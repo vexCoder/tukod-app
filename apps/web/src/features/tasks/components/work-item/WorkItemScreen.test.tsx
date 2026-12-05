@@ -5,6 +5,11 @@ import {renderComponent} from '@/testing/render-component';
 import {addItem, callsTo, type Seeded, seedTask} from '../../testing/seed';
 import {WorkItemScreen} from './WorkItemScreen';
 
+/** The Mono accent a primary button fills with. */
+const ACCENT = 'rgb(230, 230, 232)';
+const box = (element: Element) => element.getBoundingClientRect();
+const styleOf = (element: Element) => getComputedStyle(element);
+
 beforeEach(async () => {
   await page.viewport(1440, 900);
 });
@@ -87,7 +92,7 @@ describe('WorkItemScreen', () => {
     await expect
       .element(page.getByRole('heading', {name: 'TUK-1 has no W7'}))
       .toBeVisible();
-    await expect.element(start()).not.toBeInTheDocument();
+    expect(start().elements()).toEqual([]);
   });
 
   it('shows it as an issue beside its properties, its outcome only once it has one', async () => {
@@ -182,7 +187,6 @@ describe('WorkItemScreen', () => {
       .toHaveTextContent(
         'Approved a moment ago.Its folders are gone; its branches stay.',
       );
-    await expect.element(start()).toBeDisabled();
     await expect
       .element(issue().getByText('The task is approved: its folders are gone.'))
       .toBeVisible();
@@ -194,27 +198,95 @@ describe('WorkItemScreen', () => {
       )
       .toHaveTextContent('FolderGone: the task was approved');
     expect(page.getByRole('textbox').elements()).toEqual([]);
+    expect(start().elements()).toEqual([]);
   });
 
-  it('starts it while it hasn’t started, then can’t again', async () => {
+  it('puts Start, primary, at the right end of the title’s row, and none in the window bar', async () => {
+    await openScreen(1, oneItem());
+
+    await expect.element(start()).toBeVisible();
+    const title = issue().getByRole('heading', {level: 1}).element();
+    const row = title.parentElement!;
+    expect(row.lastElementChild).toBe(start().element());
+    expect(box(start().element()).right).toBe(box(row).right);
+    await expect.element(start()).toHaveTextContent('Start');
+    expect(styleOf(start().element()).backgroundColor).toBe(ACCENT);
+    expect(
+      page
+        .getByRole('banner', {name: 'Window bar'})
+        .getByRole('button')
+        .elements(),
+    ).toEqual([]);
+  });
+
+  it('starts it while it hasn’t started, the play turning to a spinner, then fades Start out', async () => {
     const {backend, taskId} = await openScreen(1, oneItem());
+    const board = backend.api.tasks.board;
+    const startWorkItems = board.startWorkItems;
+    let go!: () => void;
+    const held = new Promise<void>(resolve => (go = resolve));
+    board.startWorkItems = async input => {
+      await held;
+      return startWorkItems(input);
+    };
+    const glyph = () => start().element().querySelector('svg')!;
+    await expect.element(start()).toBeVisible();
+    expect(glyph().classList).toContain('lucide-play');
 
     await start().click();
 
-    await expect.element(start()).toBeDisabled();
+    await expect
+      .poll(() => glyph().classList)
+      .toContain('lucide-loader-circle');
+    expect(styleOf(glyph()).animationName).toBe('spin');
+    go();
+    await expect.element(start()).not.toBeInTheDocument();
     expect(callsTo(backend, 'tasks.board.startWorkItems')).toEqual([
       {taskId, numbers: [1]},
     ]);
     expect(page.getByRole('alert').elements()).toEqual([]);
+    await expect
+      .element(
+        page
+          .getByRole('complementary', {name: 'Properties'})
+          .getByText('In progress'),
+      )
+      .toBeVisible();
   });
 
-  it('can’t start it once it has started', async () => {
+  it('has no Start once it has started', async () => {
     await openScreen(1, oneItem('doing'));
 
-    await expect.element(start()).toBeDisabled();
+    await expect.element(issue()).toBeVisible();
+    expect(start().elements()).toEqual([]);
   });
 
-  it('says why the workflow refused to start it', async () => {
+  it('hides Start while its agent runs, and shows it again once it stops', async () => {
+    const {backend, taskId} = await openScreen(1, oneItem());
+    const build = backend.addWorkItemSession(taskId, 1);
+    backend.setStatus(build.id, 'working');
+
+    await expect.element(start()).not.toBeInTheDocument();
+    backend.setStatus(build.id, 'waiting');
+    await expect.element(issue()).toBeVisible();
+    expect(start().elements()).toEqual([]);
+
+    backend.setStatus(build.id, 'idle');
+    await expect.element(start()).toBeVisible();
+  });
+
+  it('has no Start while the task’s workflow has an error', async () => {
+    await openScreen(1, async (b, seeded) => {
+      await oneItem()(b, seeded);
+      // No done column: the workflow can't finish a work item.
+      b.columns.find(c => c.id === seeded.column.done)!.category = 'started';
+    });
+
+    await expect.element(issue()).toBeVisible();
+    await expect.poll(() => start().elements()).toEqual([]);
+  });
+
+  it('says why the workflow refused to start it, and keeps Start', async () => {
     await openScreen(1, async (b, seeded) => {
       await oneItem()(b, seeded);
       b.refusals.set(
@@ -228,7 +300,10 @@ describe('WorkItemScreen', () => {
     await expect
       .element(issue().getByRole('alert'))
       .toHaveTextContent('In progress takes 3 items at a time');
-    await expect.element(start()).toBeEnabled();
+    await expect.element(start()).toBeVisible();
+    expect(start().element().querySelector('svg')!.classList).toContain(
+      'lucide-play',
+    );
   });
 
   it('says why a start was refused outright, and forgets it on the next try', async () => {
@@ -246,7 +321,7 @@ describe('WorkItemScreen', () => {
     board.startWorkItems = startWorkItems;
     await start().click();
 
-    await expect.element(start()).toBeDisabled();
+    await expect.element(start()).not.toBeInTheDocument();
     expect(issue().getByRole('alert').elements()).toEqual([]);
   });
 

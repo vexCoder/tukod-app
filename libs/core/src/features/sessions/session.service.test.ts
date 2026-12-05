@@ -12,6 +12,7 @@ import {ProjectNotFoundError} from '../projects/project.errors';
 import type {AgentHost} from './agent-host';
 import {LiveSession, type StatusUpdate} from './live-session';
 import {
+  ChatStartedError,
   NotAChatError,
   PermissionRequestNotFoundError,
   SessionNotFoundError,
@@ -52,6 +53,10 @@ const session = (
   agent: 'fake',
   agentSessionId: null,
   clearedAt: null,
+  mode: null,
+  model: null,
+  effort: null,
+  autoCompact: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),
 });
@@ -90,6 +95,7 @@ function liveMock(status: StatusUpdate = {status: 'idle', queued: []}) {
     readContext: vi
       .fn<LiveSession['readContext']>()
       .mockResolvedValue(SAMPLE_CONTEXT),
+    applySettings: vi.fn<LiveSession['applySettings']>().mockResolvedValue(),
   };
 }
 
@@ -125,6 +131,10 @@ function setup(stored: SessionRecord[] = [session()]) {
           agentId: record.agentId ?? null,
           agentSessionId: null,
           clearedAt: null,
+          mode: record.mode ?? null,
+          model: record.model ?? null,
+          effort: record.effort ?? null,
+          autoCompact: record.autoCompact ?? null,
           createdAt: new Date(),
           updatedAt: new Date(),
         };
@@ -260,6 +270,7 @@ function setup(stored: SessionRecord[] = [session()]) {
   });
   return {
     service,
+    projectRepository,
     sessionRepository,
     sessionEventRepository,
     agentHost,
@@ -368,6 +379,40 @@ describe("the project's chats", () => {
     });
   });
 
+  it('makes a chat on the coding agent asked for', async () => {
+    const {service, sessionRepository} = setup();
+
+    expect(
+      await service.createProjectSession('p1', {agent: 'antigravity'}),
+    ).toMatchObject({id: 's-new-2', agent: 'antigravity'});
+    expect(sessionRepository.createSession).toHaveBeenCalledWith({
+      projectId: 'p1',
+      workItemId: null,
+      agent: 'antigravity',
+    });
+  });
+
+  it('makes and lists a chat with no project, without asking for one', async () => {
+    const {service, sessionRepository, projectRepository} = setup();
+
+    const made = await service.createProjectSession(null);
+
+    expect(made).toMatchObject({id: 's-new-2', projectId: null, title: null});
+    expect(sessionRepository.createSession).toHaveBeenCalledWith({
+      projectId: null,
+      workItemId: null,
+      agent: 'fake',
+    });
+    expect((await service.listProjectSessions(null)).map(s => s.id)).toEqual([
+      's-new-2',
+    ]);
+    expect((await service.listProjectSessions('p1')).map(s => s.id)).toEqual([
+      's1',
+    ]);
+    expect(sessionRepository.listSessionsByProject).toHaveBeenCalledWith(null);
+    expect(projectRepository.getProject).not.toHaveBeenCalledWith(null);
+  });
+
   it('refuses a project that does not exist, and makes nothing', async () => {
     const {service, sessionRepository} = setup();
 
@@ -378,6 +423,56 @@ describe("the project's chats", () => {
       new ProjectNotFoundError('nope'),
     );
     expect(sessionRepository.createSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('updateChat', () => {
+  it("changes a chat's coding agent before it starts, and its settings any time, telling a live one", async () => {
+    const {service, sessionRepository, lives} = setup();
+    const live = liveMock();
+    lives.set('s1', live);
+
+    await service.updateChat('s1', {agent: 'antigravity', mode: 'plan'});
+    await service.updateChat('s1', {model: 'sonnet', autoCompact: 500_000});
+
+    expect(sessionRepository.updateSession.mock.calls).toEqual([
+      ['s1', {agent: 'antigravity', mode: 'plan'}],
+      ['s1', {model: 'sonnet', autoCompact: 500_000}],
+    ]);
+    expect(live.applySettings).toHaveBeenCalledTimes(2);
+    expect(await service.getSession('s1')).toMatchObject({
+      agent: 'antigravity',
+      mode: 'plan',
+      model: 'sonnet',
+      autoCompact: 500_000,
+    });
+  });
+
+  it('keeps the coding agent of a chat already started, but takes its settings', async () => {
+    const {service, sessionRepository} = setup([
+      {...session('s1'), agentSessionId: 'acp-1'},
+    ]);
+
+    await expect(
+      service.updateChat('s1', {agent: 'antigravity'}),
+    ).rejects.toStrictEqual(new ChatStartedError('s1'));
+    await service.updateChat('s1', {agent: 'fake', effort: 'high'});
+
+    expect(sessionRepository.updateSession.mock.calls).toEqual([
+      ['s1', {agent: 'fake', effort: 'high'}],
+    ]);
+  });
+
+  it("refuses a task's session, or one that does not exist", async () => {
+    const {service, sessionRepository} = setup([taskSession('s2', null)]);
+
+    await expect(
+      service.updateChat('s2', {mode: 'plan'}),
+    ).rejects.toStrictEqual(new NotAChatError('s2'));
+    await expect(
+      service.updateChat('nope', {mode: 'plan'}),
+    ).rejects.toStrictEqual(new SessionNotFoundError('nope'));
+    expect(sessionRepository.updateSession).not.toHaveBeenCalled();
   });
 });
 
@@ -714,6 +809,29 @@ describe('chats', () => {
     expect((await service.listProjectSessions('p1')).map(c => c.id)).toEqual([
       's2',
     ]);
+  });
+
+  it('deletes a chat only once its stopped turn has ended and saved what it said', async () => {
+    const {service, sessionRepository, lives} = setup([session('s1')]);
+    const live = liveMock({status: 'working', queued: []});
+    let ended!: () => void;
+    live.afterTurn.mockReturnValue(
+      new Promise<void>(resolve => {
+        ended = resolve;
+      }),
+    );
+    lives.set('s1', live);
+
+    const removing = service.removeProjectSession('s1');
+    await vi.waitFor(() => expect(live.afterTurn).toHaveBeenCalledOnce());
+    expect(sessionRepository.deleteSession).not.toHaveBeenCalled();
+    ended();
+    await removing;
+
+    expect(sessionRepository.deleteSession).toHaveBeenCalledWith('s1');
+    expect(live.stop.mock.invocationCallOrder[0]!).toBeLessThan(
+      live.afterTurn.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("refuses a task's session, or one that doesn't exist, deleting nothing", async () => {

@@ -113,7 +113,7 @@ export const NODE_TYPES: Readonly<Record<NodeType, NodeTypeInfo>> = {
   start: event(
     'start',
     'Start',
-    'You press Start: once for each work item in the column it watches.',
+    'You press Play on a work item in the column it watches, or a chat starts it.',
     [],
     {columnId: null},
     true,

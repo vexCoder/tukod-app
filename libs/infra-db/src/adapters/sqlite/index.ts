@@ -1,6 +1,8 @@
 import {DatabaseAdapter} from '../../adapter';
 import {sqliteMigrations} from '../../paths';
 import type {RepositoryContext} from '../../repositories/context';
+import {DrizzleAppSettingsRepository} from '../../repositories/app-settings';
+import {DrizzleCodingAgentRepository} from '../../repositories/coding-agents';
 import {DrizzleColumnRepository} from '../../repositories/columns';
 import {DrizzleCounterRepository} from '../../repositories/counters';
 import {DrizzleFactRepository} from '../../repositories/facts';
@@ -53,6 +55,8 @@ export class SqliteAdapter extends DatabaseAdapter<'sqlite'> {
       workItems: new DrizzleWorkItemRepository(ctx),
       testCases: new DrizzleTestCaseRepository(ctx),
       sessions: new DrizzleSessionRepository(ctx),
+      codingAgents: new DrizzleCodingAgentRepository(ctx),
+      appSettings: new DrizzleAppSettingsRepository(ctx),
       sessionEvents: new DrizzleSessionEventRepository(ctx),
       close: async () => close(),
     };

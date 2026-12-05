@@ -1,5 +1,6 @@
-import type {SessionUpdate} from '@tukod/core';
+import type {RunningSession, SessionUpdate} from '@tukod/core';
 import {z} from 'zod';
+import {autoCompact, images} from '../trpc/inputs';
 import {listen} from '../trpc/listen';
 import {procedure, router} from '../trpc/procedure';
 
@@ -7,23 +8,50 @@ const bySession = z.object({sessionId: z.string()});
 
 /** What the UI can ask of sessions with an agent. Each one hands off to SessionService. */
 export const sessionRouter = router({
-  /** The project's latest chat, made the first time one is asked for, with what it is doing now. */
+  /**
+   * The project's latest chat, made the first time one is asked for, with
+   * what it is doing now. A `null` project is the chats with no project.
+   */
   getProjectSession: procedure
-    .input(z.object({projectId: z.string()}))
+    .input(z.object({projectId: z.string().nullable()}))
     .query(({ctx, input}) =>
       ctx.sessionService.getProjectSession(input.projectId),
     ),
-  /** The project's chats, oldest first, with what each is doing now. */
+  /** The project's chats, or with `null` those with no project, oldest first, with what each is doing now. */
   listProjectSessions: procedure
-    .input(z.object({projectId: z.string()}))
+    .input(z.object({projectId: z.string().nullable()}))
     .query(({ctx, input}) =>
       ctx.sessionService.listProjectSessions(input.projectId),
     ),
-  /** A new chat with the project's agent. */
+  /** A new chat in the project, or with `null` in none, on the coding agent given or Claude Code. */
   createProjectSession: procedure
-    .input(z.object({projectId: z.string()}))
-    .mutation(({ctx, input}) =>
-      ctx.sessionService.createProjectSession(input.projectId),
+    .input(
+      z.object({
+        projectId: z.string().nullable(),
+        agent: z.string().optional(),
+      }),
+    )
+    .mutation(({ctx, input: {projectId, ...options}}) =>
+      ctx.sessionService.createProjectSession(projectId, options),
+    ),
+  /**
+   * Changes a chat's coding agent (only before its first message), mode,
+   * model, effort or auto-compact (taken when its conversation starts).
+   * `null` leaves one to its coding agent's default.
+   */
+  updateChat: procedure
+    .input(
+      z.object({
+        sessionId: z.string(),
+        agent: z.string().optional(),
+        mode: z.string().nullable().optional(),
+        model: z.string().nullable().optional(),
+        effort: z.string().nullable().optional(),
+        autoCompact: autoCompact.optional(),
+      }),
+    )
+    .mutation(({ctx, input: {sessionId, ...changes}}) =>
+      ctx.sessionService.updateChat(sessionId, changes),
     ),
   /**
    * Resolves when the prompt's turn ends. While the agent is on a turn,
@@ -38,6 +66,7 @@ export const sessionRouter = router({
         text: z.string(),
         whenBusy: z.enum(['queue', 'interrupt']).optional(),
         view: z.string().optional(),
+        images,
       }),
     )
     .mutation(({ctx, input: {sessionId, text, ...options}}) =>
@@ -58,6 +87,17 @@ export const sessionRouter = router({
     .mutation(({ctx, input}) => ctx.sessionService.stop(input.sessionId)),
   /** Stops every session's turn, and drops everything queued. */
   stopAllSessions: procedure.mutation(({ctx}) => ctx.sessionService.stopAll()),
+  /** Every project's sessions that work or wait on their person, newest first. */
+  listRunning: procedure.query(({ctx}) =>
+    ctx.runningSessionService.listRunning(),
+  ),
+  /** The running sessions now, then again after each change. */
+  watchRunning: procedure.subscription(async function* ({ctx, signal}) {
+    yield* listen<RunningSession[]>(
+      listener => ctx.runningSessionService.watchRunning(listener),
+      signal ?? new AbortController().signal,
+    );
+  }),
   /**
    * What fills the session's context window, row by row, read from its
    * agent now: once its turn and the prompts before it are done, without

@@ -4,17 +4,15 @@ import {
   NodePalette,
   Sidebar,
   SidebarItem,
-  SidebarSection,
   SlideIn,
   SlideList,
 } from '@tukod/ui';
-import {Plus, SquareKanban, Workflow} from 'lucide-react';
+import {Plus, Workflow} from 'lucide-react';
 import {useState} from 'react';
 import {
   useCreateWorkflow,
   useNodeCounts,
   useNodeTypes,
-  useTaskBoards,
   useWorkflows,
 } from '../api/workflows';
 import {usePalette} from '../stores/palette';
@@ -23,14 +21,12 @@ import {NameDialog} from './WorkflowDialogs';
 
 /**
  * The workflow editor's sidebar (handover §6, The window): the saved
- * workflows, then the active tasks' boards, each with its count of nodes;
- * then the node palette, dragged onto the canvas or clicked to add.
+ * workflows, each with its count of nodes; then the node palette, dragged onto the canvas or clicked to add.
  */
 export function WorkflowsSidebar() {
   const {data: workflows} = useWorkflows();
   const {data: types} = useNodeTypes();
   const counts = useNodeCounts(workflows.map(w => w.id));
-  const boards = useTaskBoards();
   const {workflowId: openId} = useParams({strict: false});
   const [creating, setCreating] = useState(false);
   const create = useCreateWorkflow();
@@ -67,25 +63,6 @@ export function WorkflowsSidebar() {
             </SlideIn>
           ))}
         </SlideList>
-        {boards.length > 0 && (
-          <SidebarSection title="Task boards">
-            <SlideList>
-              {boards.map(({task, workflowId, nodes}) => (
-                <SlideIn key={workflowId}>
-                  <SidebarItem
-                    icon={SquareKanban}
-                    label={`${task.key} ${task.title}`}
-                    count={nodes}
-                    open={workflowId === openId}
-                    render={
-                      <Link to="/workflows/$workflowId" params={{workflowId}} />
-                    }
-                  />
-                </SlideIn>
-              ))}
-            </SlideList>
-          </SidebarSection>
-        )}
         {openId !== undefined && (
           <NodePalette
             groups={paletteOf(types)}

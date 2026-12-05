@@ -1,8 +1,6 @@
-// Workflows through the query cache: the saved ones and the task boards, a
-// workflow whole with what is wrong with it, the node catalog, and every
-// change to one, which shows at once. A task's board is a workflow too, so
-// its changes reach the board's own cache. Following a work item on a
-// board reads its board items and what was logged for it.
+// Workflows through the query cache: the saved ones, a workflow whole with
+// what is wrong with it, the node catalog, and every change to one, which
+// shows at once.
 import {
   useMutation,
   useQueries,
@@ -11,10 +9,8 @@ import {
   useSuspenseQuery,
 } from '@tanstack/react-query';
 import {useSubscription} from '@trpc/tanstack-react-query';
-import {useProjects} from '@/api/projects';
-import type {Task, Workflow} from '@/lib/api';
+import type {Workflow} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
-import {isActive} from '@/utils/task-status';
 import {
   renamed,
   withAgent,
@@ -54,30 +50,13 @@ export function useNodeTypes() {
   });
 }
 
-/** The coding agents a named agent can be, each with its modes, models and efforts. */
-export function useCodingAgents() {
-  const trpc = useTRPC();
-  return useSuspenseQuery({
-    ...trpc.workflows.codingAgents.queryOptions(),
-    staleTime: Number.POSITIVE_INFINITY,
-  });
-}
-
-/**
- * What a Send tells its agent, in the three parts it gets: as the work item
- * numbered `number` gets it on a task's board, or as written without one.
- */
-export function usePreviewSend(
-  workflowId: string,
-  nodeId: string | null,
-  number: number | null,
-) {
+/** What a Send tells its agent, in the three parts it gets, as written. */
+export function usePreviewSend(workflowId: string, nodeId: string | null) {
   const trpc = useTRPC();
   return useQuery({
     ...trpc.workflows.previewSend.queryOptions({
       workflowId,
       nodeId: nodeId ?? '',
-      ...(number !== null && {number}),
     }),
     enabled: nodeId !== null,
   });
@@ -102,54 +81,6 @@ export function useNodeCounts(ids: readonly string[]): Map<string, number> {
   return counts;
 }
 
-/** An active task's board, as the sidebar lists it. */
-export interface TaskBoard {
-  task: Task;
-  workflowId: string;
-  nodes: number;
-}
-
-/** The boards of every project's active tasks, project by project, as they load. */
-export function useTaskBoards(): TaskBoard[] {
-  const trpc = useTRPC();
-  const {data: projects} = useProjects();
-  const lists = useQueries({
-    queries: projects.map(p =>
-      trpc.tasks.listTasks.queryOptions({projectId: p.id}),
-    ),
-  });
-  const tasks = lists.flatMap(list => list.data ?? []).filter(isActive);
-  const boards = useQueries({
-    queries: tasks.map(t =>
-      trpc.tasks.board.getBoard.queryOptions({taskId: t.id}),
-    ),
-  });
-  return tasks.flatMap((task, at) => {
-    const board = boards[at]?.data;
-    return board
-      ? [{task, workflowId: board.workflow.id, nodes: board.nodes.length}]
-      : [];
-  });
-}
-
-/** The task a board is for, once loaded; none for a saved workflow. */
-export function useBoardTask(taskId: string | null) {
-  const trpc = useTRPC();
-  return useQuery({
-    ...trpc.tasks.getTask.queryOptions({id: taskId ?? ''}),
-    enabled: taskId !== null,
-  });
-}
-
-/** The project a board's task is in, once loaded. */
-export function useBoardProject(projectId: string | null) {
-  const trpc = useTRPC();
-  return useQuery({
-    ...trpc.projects.getProject.queryOptions({id: projectId ?? ''}),
-    enabled: projectId !== null,
-  });
-}
-
 /** Puts a new saved workflow in the list. */
 function useRememberWorkflow() {
   const trpc = useTRPC();
@@ -168,15 +99,6 @@ export function useCreateWorkflow() {
   const remember = useRememberWorkflow();
   return useMutation(
     trpc.workflows.createWorkflow.mutationOptions({onSuccess: remember}),
-  );
-}
-
-/** A copy of a task's board, saved as a new workflow. */
-export function useSaveBoardAsWorkflow() {
-  const trpc = useTRPC();
-  const remember = useRememberWorkflow();
-  return useMutation(
-    trpc.tasks.board.saveAsWorkflow.mutationOptions({onSuccess: remember}),
   );
 }
 
@@ -203,6 +125,23 @@ export function useRenameWorkflow() {
           old => (old ? renamed(old, name) : old),
         );
       },
+    }),
+  );
+}
+
+/**
+ * Reads the workflows again when one changes other than from its editor, as
+ * when a chat changes it.
+ */
+export function useWorkflowChanges() {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  useSubscription(
+    trpc.workflows.watchChanges.subscriptionOptions(undefined, {
+      onData: () =>
+        void queryClient.invalidateQueries({
+          queryKey: trpc.workflows.pathKey(),
+        }),
     }),
   );
 }
@@ -439,74 +378,4 @@ export function useRemoveWire(workflow: WorkflowRecord) {
       onSuccess: (_, {id}) => patch(old => withoutWire(old, id)),
     }),
   );
-}
-
-/** A board's work items, each with its sessions and what its loop holds. */
-export function useBoardItems(taskId: string | null) {
-  const trpc = useTRPC();
-  return useQuery({
-    ...trpc.tasks.board.listWorkItems.queryOptions({taskId: taskId ?? ''}),
-    enabled: taskId !== null,
-  });
-}
-
-/**
- * Keeps a board's work items current as the board tells of each change, and
- * asks again for what was logged for the one followed.
- */
-export function useWatchBoardItems(taskId: string | null) {
-  const trpc = useTRPC();
-  const queryClient = useQueryClient();
-  useSubscription(
-    trpc.tasks.board.watchBoard.subscriptionOptions(
-      {taskId: taskId ?? ''},
-      {
-        enabled: taskId !== null,
-        onData: items => {
-          if (taskId === null) return;
-          queryClient.setQueryData(
-            trpc.tasks.board.listWorkItems.queryKey({taskId}),
-            items,
-          );
-          void queryClient.invalidateQueries({
-            queryKey: trpc.tasks.workItems.listEvents.pathKey(),
-          });
-        },
-      },
-    ),
-  );
-}
-
-/** Everything logged for a work item, each with who it's from. */
-export function useItemEvents(taskId: string | null, number: number | null) {
-  const trpc = useTRPC();
-  return useQuery({
-    ...trpc.tasks.workItems.listEvents.queryOptions({
-      taskId: taskId ?? '',
-      number: number ?? 1,
-    }),
-    enabled: taskId !== null && number !== null,
-  });
-}
-
-/** Answers a stopped loop: Keep going sends what it held, Stop here drops it. */
-export function useLoopAnswer(taskId: string) {
-  const trpc = useTRPC();
-  const queryClient = useQueryClient();
-  const refresh = () =>
-    Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: trpc.tasks.board.listWorkItems.queryKey({taskId}),
-      }),
-      queryClient.invalidateQueries({
-        queryKey: trpc.tasks.workItems.listEvents.pathKey(),
-      }),
-    ]);
-  const keepGoing = useMutation(
-    trpc.tasks.board.keepGoing.mutationOptions({onSuccess: refresh}),
-  );
-  const stopHere = useMutation(
-    trpc.tasks.board.stopHere.mutationOptions({onSuccess: refresh}),
-  );
-  return {keepGoing, stopHere};
 }

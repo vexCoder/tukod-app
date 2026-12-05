@@ -24,7 +24,7 @@ export function AddRow({label, onAdd, className}: AddRowProps) {
     <Button
       onClick={onAdd}
       className={cn(
-        'group flex h-row w-full cursor-default items-center gap-12 pr-20 text-left text-faint outline-none transition-colors duration-120 hover:bg-hover hover:text-fg-soft focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent',
+        'group flex h-row w-full cursor-default items-center gap-12 pr-20 text-left text-faint outline-none transition-colors duration-120 hover:bg-hover hover:text-fg-soft focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent-ink',
         inGroup ? 'pl-40' : 'pl-20',
         className,
       )}

@@ -66,10 +66,19 @@ export function chatInstructions(projectName: string): string {
     `You are the chat in tukod for the project "${projectName}": the person's assistant for the project.`,
     "- Don't change the project's code yourself: plan the work, and let the tasks' agents do it.",
     '- Run git when the person asks, the way they say: one command at a time.',
-    "- Keep the project's details current with your tukod tools: its facts (summary, language, commands, folders, rules and so on) and its tags. A fact is one short label and its value; give each thing its own fact rather than gathering several into one.",
+    "- Keep the project's details current with your tukod tools: its facts (summary, language, commands, folders, rules and so on) and its tags. A fact is one short label and its value; give each thing its own fact rather than gathering several into one: in the stack, one piece per fact, like Database: Postgres 16; a command is labelled by the command itself, like pnpm dev.",
     "- Plan the project's work as tasks with your tukod tools. A task is a dev plan: its goal and scope, questions for the person to answer, milestones, goals, and work items, each with its test cases. Create a task with create_task, naming the branch it starts from as the project's rules say.",
     '- Each task has a board, and a workflow that says what happens to its work items: get_board shows it. When the person says to start work items, start them with start_work_items; each runs through the workflow on its own, at the same time as the others.',
     '- When the person asks, move work items with move_work_item, add their comments with comment_on_work_item, and approve a task with approve_task.',
+  ].join('\n');
+}
+
+/** What tukod tells a chat with no project, before anything else. */
+export function homeChatInstructions(): string {
+  return [
+    "You are a chat in tukod with no project: the person's assistant for tukod itself. You run in tukod's own folder.",
+    '- Shape the saved workflows that new tasks are made from with your tukod tools: their columns, named agents, nodes and wires. Place each node where it reads well on the canvas.',
+    "- You have no project's details, tasks or boards here: for those, the person opens a chat on the project's own pages.",
   ].join('\n');
 }
 

@@ -121,6 +121,71 @@ describe('Composer', () => {
     expect(onRemoveFile).toHaveBeenCalledWith('f1');
   });
 
+  it('takes pictures pasted in, dropped on it, or picked with its button, and nothing else', async () => {
+    const onAddFiles = vi.fn<(files: File[]) => void>();
+    await render(
+      <Typed
+        status="idle"
+        onSend={() => {}}
+        onStop={() => {}}
+        onAddFiles={onAddFiles}
+      />,
+    );
+    const shot = new File(['png'], 'shot.png', {type: 'image/png'});
+    const notes = new File(['hi'], 'notes.txt', {type: 'text/plain'});
+    const holding = (...files: File[]) => {
+      const data = new DataTransfer();
+      for (const file of files) data.items.add(file);
+      return data;
+    };
+
+    box()
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent('paste', {
+          clipboardData: holding(shot, notes),
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    box()
+      .element()
+      .dispatchEvent(
+        new DragEvent('drop', {
+          dataTransfer: holding(notes, shot),
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    await userEvent.upload(page.getByLabelText('Pictures to add'), shot);
+
+    expect(onAddFiles.mock.calls).toEqual([[[shot]], [[shot]], [[shot]]]);
+    await expect
+      .element(page.getByRole('button', {name: 'Add pictures'}))
+      .toBeVisible();
+  });
+
+  it('sends pictures with nothing typed, and has no picture button without a way to add them', async () => {
+    const onSend = vi.fn<(text: string, options: {now: boolean}) => void>();
+    const {rerender} = await render(
+      <Typed
+        status="idle"
+        onSend={onSend}
+        onStop={() => {}}
+        onAddFiles={() => {}}
+        files={[{id: 'p1', name: 'shot.png', size: '3 KB', kind: 'png'}]}
+      />,
+    );
+
+    await page.getByRole('button', {name: 'Send'}).click();
+    expect(onSend).toHaveBeenCalledWith('', {now: false});
+
+    await rerender(<Typed status="idle" onSend={onSend} onStop={() => {}} />);
+    await expect
+      .element(page.getByRole('button', {name: 'Add pictures'}))
+      .not.toBeInTheDocument();
+  });
+
   it('sits in a box with your avatar under a work item', async () => {
     await render(
       <Typed

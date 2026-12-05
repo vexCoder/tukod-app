@@ -89,6 +89,30 @@ export function agentTools(
                 : `Updated, but your unsent changes didn't all apply: ${result.message ?? ''}`;
             },
           }),
+          defineTool({
+            name: 'update_from_work_item',
+            description:
+              "Brings another work item's changes into your folder, straight from its folder as it is now, keeping your own changes. Where they clash, your folder gets conflict markers to fix. Its changes stay its own: your diff, and what you send to the combined folder, are still only yours. If it is still working, wait_for_work_item first.",
+            input: z.object({
+              number: number.describe('The work item, by number.'),
+            }),
+            run: async ({number: n}) => {
+              const result = await worktreeService.updateFromWorkItem(
+                workItemId,
+                n,
+              );
+              if (result.files.length === 0) {
+                return `W${n} has no changes to bring in.`;
+              }
+              const files = result.files.join(', ');
+              if (result.ok) {
+                return `Updated: your folder has W${n}'s changes to ${files}, with yours kept.`;
+              }
+              return result.conflicts.length > 0
+                ? `Updated with W${n}'s changes to ${files}, with conflicts to fix in: ${result.conflicts.join(', ')}.`
+                : `W${n}'s changes didn't all apply: ${result.message ?? ''}`;
+            },
+          }),
         ];
 
   return [
@@ -239,12 +263,26 @@ export function agentTools(
     defineTool({
       name: 'send_to_work_item',
       description:
-        "Tells the agent working on another of the task's work items something, like what you changed that it depends on. It hears it once its current turn ends.",
+        "Tells the agent working on another of the task's work items something, like what you changed that it depends on. It hears it once its current turn ends. With reply, you wait for its answer and get it back.",
       input: z.object({
         number: number.describe('The work item, by number.'),
         text: z.string(),
+        reply: z
+          .boolean()
+          .optional()
+          .describe(
+            `Wait for its answer: what its agent says last in the turn your message starts. Gives up after ${WAIT_MINUTES} minutes.`,
+          ),
       }),
-      run: async ({number: n, text}) => {
+      run: async ({number: n, text, reply}) => {
+        if (reply) {
+          return agentSessionService.askWorkItem(
+            taskId,
+            await ownNumber(),
+            n,
+            text,
+          );
+        }
         await agentSessionService.sendToWorkItem(
           taskId,
           await ownNumber(),

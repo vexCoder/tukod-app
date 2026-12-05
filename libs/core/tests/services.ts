@@ -9,16 +9,21 @@ import {Shell} from '@tukod/infra-shell';
 import {
   AgentHost,
   AgentSessionService,
+  AppSettingsService,
   BoardEvents,
   BoardService,
+  WorkflowEvents,
+  CodingAgentService,
   FactService,
   GoalService,
   GraphRunner,
   type LiveSession,
   Locks,
   MilestoneService,
+  NodeFolderAccess,
   ProjectService,
   QuestionService,
+  RunningSessionService,
   SessionService,
   sessionScopes,
   TagService,
@@ -33,10 +38,12 @@ export interface ServicesOptions {
   /** The agent program sessions run in. Defaults to a fake one. */
   agent?: Agent;
   /**
-   * Where tasks' folders go. Defaults to one in the system's temp folder;
-   * a test that makes tasks gives its own.
+   * Where tasks' folders go until Settings says otherwise. Defaults to one
+   * in the system's temp folder; a test that makes tasks gives its own.
    */
   worktreeRoot?: string;
+  /** tukod's own folder, where a chat with no project runs. */
+  homeDir?: string;
 }
 
 /**
@@ -60,6 +67,7 @@ export function servicesFor(
   {
     agent = new FakeAgent(),
     worktreeRoot = join(tmpdir(), 'tukod-test-worktrees'),
+    homeDir = join(tmpdir(), 'tukod-test-home'),
   }: ServicesOptions = {},
 ) {
   const repositories = {
@@ -80,11 +88,14 @@ export function servicesFor(
     testCaseRepository: db.testCases,
     sessionRepository: db.sessions,
     sessionEventRepository: db.sessionEvents,
+    codingAgentRepository: db.codingAgents,
+    appSettingsRepository: db.appSettings,
   };
   const git = new Git();
   const shell = new Shell();
   const locks = new Locks();
   const boardEvents = new BoardEvents();
+  const workflowEvents = new WorkflowEvents();
 
   let projectService: ProjectService | null = null;
   let agentSessionService: AgentSessionService | null = null;
@@ -104,21 +115,32 @@ export function servicesFor(
   const workflowService = new WorkflowService(repositories);
   const milestoneService = new MilestoneService(repositories);
   const goalService = new GoalService(repositories);
+  const appSettingsService = new AppSettingsService({
+    ...repositories,
+    folderAccess: new NodeFolderAccess(),
+    worktreeRoot,
+  });
   const worktreeService = new WorktreeService({
     ...repositories,
     git,
     shell,
     locks,
-    worktreeRoot,
+    appSettingsService,
   });
   const agentHost = new AgentHost<LiveSession>({
     agentStarter: {agentId: 'fake', start: () => Promise.resolve(agent)},
+  });
+  const codingAgentService = new CodingAgentService({
+    ...repositories,
+    agentHost,
+    agentCatalog: {list: () => [{id: 'fake', name: 'Fake'}]},
   });
   const sessionService = new SessionService({
     ...repositories,
     sessionScopes: sessionScopes(() => ({
       projectService: lazy.projectService,
       agentSessionService: lazy.agentSessionService,
+      codingAgentService,
     })),
     agentHost,
   });
@@ -184,6 +206,9 @@ export function servicesFor(
     taskService,
     boardService,
     sessionService,
+    workflowEvents,
+    boardEvents,
+    homeDir,
   });
   agentSessionService = new AgentSessionService({
     ...repositories,
@@ -195,7 +220,18 @@ export function servicesFor(
     boardService,
     graphRunner,
   });
-  const stopListening = graphRunner.listen();
+  const runningSessionService = new RunningSessionService({
+    ...repositories,
+    sessionService,
+  });
+  const stopRunning = runningSessionService.listen();
+  const stopGraph = graphRunner.listen();
+  const stopLogins = codingAgentService.watchLogins(sessionService);
+  const stopListening = () => {
+    stopGraph();
+    stopRunning();
+    stopLogins();
+  };
   return {
     projectService,
     factService,
@@ -213,7 +249,11 @@ export function servicesFor(
     graphRunner,
     worktreeService,
     agentHost,
+    codingAgentService,
+    appSettingsService,
+    runningSessionService,
     boardEvents,
+    workflowEvents,
     stopListening,
   };
 }

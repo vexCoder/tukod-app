@@ -1,19 +1,22 @@
 import {
   Activity,
   ChatEvent,
-  CodeBlock,
   ColumnMark,
   Command,
   FactTag,
+  Markdown,
   Message,
   Mono,
   Output,
   PermissionPrompt,
+  Pictures,
   PlanSteps,
   Thinking,
   Took,
   Verb,
 } from '@tukod/ui';
+import {useNow} from '@/hooks/use-now';
+import {sourceOf} from '@/utils/pictures/pictures';
 import {
   Brain,
   Check,
@@ -37,7 +40,7 @@ import {
   ArrowRight,
   X,
 } from 'lucide-react';
-import {Fragment, type ReactNode} from 'react';
+import {Fragment} from 'react';
 import type {
   ActivityItem,
   ColumnRef,
@@ -71,33 +74,6 @@ export function tookOf(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000));
   if (seconds < 60) return `${seconds}s`;
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
-
-/** An agent's words, with its fenced code shown as code. */
-function Said({text}: {text: string}) {
-  const parts = text.split(/```([\w-]*)\n([\s\S]*?)```/g);
-  const out: ReactNode[] = [];
-  for (let at = 0; at < parts.length; at += 3) {
-    const words = parts[at]?.trim();
-    if (words) {
-      out.push(
-        <p key={`t${at}`} className="whitespace-pre-wrap">
-          {words}
-        </p>,
-      );
-    }
-    const code = parts[at + 2];
-    if (code !== undefined) {
-      out.push(
-        <CodeBlock
-          key={`c${at}`}
-          code={code.replace(/\n$/, '')}
-          language={parts[at + 1] || undefined}
-        />,
-      );
-    }
-  }
-  return <div className="flex flex-col gap-8">{out}</div>;
 }
 
 /** A column an event names: its colour's mark beside its name, when the event says it. */
@@ -454,7 +430,15 @@ export function ChatFeed({
                   ) : undefined
                 }
               >
-                <p className="whitespace-pre-wrap">{item.text}</p>
+                {item.text !== '' && (
+                  <p className="whitespace-pre-wrap">{item.text}</p>
+                )}
+                {item.images && (
+                  <Pictures
+                    sources={item.images.map(sourceOf)}
+                    className="mt-6"
+                  />
+                )}
               </Message>
             );
           case 'board':
@@ -466,7 +450,13 @@ export function ChatFeed({
                 about="instructions"
                 time={clockOf(item.at)}
               >
-                <Said text={item.text} />
+                <Markdown text={item.text} />
+                {item.images && (
+                  <Pictures
+                    sources={item.images.map(sourceOf)}
+                    className="mt-6"
+                  />
+                )}
               </Message>
             );
           case 'agent':
@@ -480,20 +470,13 @@ export function ChatFeed({
                 time={item.at ? clockOf(item.at) : undefined}
                 thinking={item.streaming}
               >
-                <Said text={item.text} />
+                <Markdown text={item.text} />
               </Message>
             );
           case 'thinking':
             return (
               <Activity key={item.id}>
-                <Thinking
-                  took={
-                    item.since
-                      ? tookOf(Date.now() - item.since.getTime())
-                      : undefined
-                  }
-                  thought={item.text}
-                />
+                <ThinkingNow since={item.since} thought={item.text} />
               </Activity>
             );
           case 'activity':
@@ -513,5 +496,18 @@ export function ChatFeed({
         }
       })}
     </>
+  );
+}
+
+/** The agent thinking, its time counting up each second. */
+function ThinkingNow({since, thought}: {since: Date | null; thought: string}) {
+  const now = useNow(1000);
+  return (
+    <Thinking
+      took={
+        since ? tookOf(Math.max(0, now.getTime() - since.getTime())) : undefined
+      }
+      thought={thought}
+    />
   );
 }

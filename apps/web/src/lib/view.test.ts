@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vite-plus/test';
-import {viewOf} from './view';
+import {viewOf, workflowNameOf} from './view';
 
 describe('viewOf', () => {
   it("names a project's pages by the route they are on", () => {
@@ -27,6 +27,17 @@ describe('viewOf', () => {
     ).toBe('W3 of TUK-12');
   });
 
+  it('names the saved workflow open in the editor', () => {
+    expect(
+      viewOf('/workflows/$workflowId', {
+        workflow: 'the saved workflow "Default"',
+      }),
+    ).toBe('the saved workflow "Default" in the workflow editor');
+    expect(viewOf('/workflows/$workflowId')).toBe(
+      'a workflow in the workflow editor',
+    );
+  });
+
   it('says the task or work item plainly while its name is not known', () => {
     expect(viewOf('/projects/$projectId/tasks/$taskId/board')).toBe(
       "the task's board",
@@ -38,5 +49,17 @@ describe('viewOf', () => {
     expect(viewOf('/settings')).toBeUndefined();
     expect(viewOf('/nope')).toBeUndefined();
     expect(viewOf(undefined)).toBeUndefined();
+  });
+});
+
+describe('workflowNameOf', () => {
+  it("names a saved workflow by its name, as the chat's tools do", () => {
+    expect(workflowNameOf({name: 'Default'})).toBe(
+      'the saved workflow "Default"',
+    );
+  });
+
+  it('names nothing while the workflow is not known', () => {
+    expect(workflowNameOf(undefined)).toBeUndefined();
   });
 });

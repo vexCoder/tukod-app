@@ -31,6 +31,14 @@ describe('factIcon', () => {
     expect(factIcon({key: 'glance.hosting'})).toBe(Layers);
   });
 
+  it('shows one of two of a kind as what it is', () => {
+    expect(factIcon({key: 'glance.database-postgres'})).toBe(Database);
+    expect(factIcon({key: 'glance.database-mongo'})).toBe(Database);
+    // Its own whole name first: package-manager is a package.
+    expect(factIcon({key: 'glance.package-manager'})).toBe(Package);
+    expect(factIcon({key: 'glance.hosting-aws'})).toBe(Layers);
+  });
+
   it('is the section’s icon for any other fact', () => {
     expect(factIcon({key: 'rule.no-xero'})).toBe(ScrollText);
     expect(factIcon({key: 'command.build'})).toBe(Terminal);
@@ -43,6 +51,7 @@ describe('overviewItem', () => {
   it('shows any fact by its short label, with what it says in full under it', () => {
     expect(
       overviewItem({
+        key: 'rule.no-xero',
         label: 'No Xero calls',
         value: 'Don’t run anything that might call Xero: it is production.',
       }),
@@ -50,16 +59,33 @@ describe('overviewItem', () => {
       label: 'No Xero calls',
       value: 'Don’t run anything that might call Xero: it is production.',
     });
+  });
+
+  it('shows a command by the command, and a folder by its path, as code without backticks', () => {
     expect(
       overviewItem({
-        label: 'Run HQ locally',
-        value: '`npx nx serve link-hq-be`',
+        key: 'command.serve',
+        label: '`npx nx serve link-hq-be`',
+        value: 'Serves HQ on port 3333; start redis first.',
       }),
-    ).toEqual({label: 'Run HQ locally', value: '`npx nx serve link-hq-be`'});
+    ).toEqual({
+      label: 'npx nx serve link-hq-be',
+      value: 'Serves HQ on port 3333; start redis first.',
+      mono: true,
+    });
+    expect(
+      overviewItem({key: 'folder.infra-db', label: 'libs/infra-db', value: ''}),
+    ).toEqual({label: 'libs/infra-db', mono: true});
+    // Only the code labels lose their backticks.
+    expect(
+      overviewItem({key: 'glance.tool', label: '`vp` CLI', value: ''}),
+    ).toEqual({label: '`vp` CLI'});
   });
 
   it('shows one with no value by its label alone', () => {
-    expect(overviewItem({label: 'Lint', value: ' '})).toEqual({label: 'Lint'});
+    expect(
+      overviewItem({key: 'command.lint', label: 'pnpm lint', value: ' '}),
+    ).toEqual({label: 'pnpm lint', mono: true});
   });
 });
 
@@ -71,15 +97,16 @@ describe('fieldNamesOf', () => {
     });
   });
 
-  it('names a folder’s, its path in mono, and a command’s', () => {
+  it('names a folder’s and a command’s, each in mono', () => {
     expect(fieldNamesOf('folder')).toEqual({
       label: 'Folder',
       value: 'What it is for',
       labelMono: true,
     });
     expect(fieldNamesOf('command')).toEqual({
-      label: 'Name',
-      value: 'What to run, and how',
+      label: 'Command',
+      value: 'What it does, and when',
+      labelMono: true,
     });
   });
 

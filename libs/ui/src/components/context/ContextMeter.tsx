@@ -181,7 +181,7 @@ export function ContextChip({
             : 'Context, not known yet'
         }
         className={cn(
-          'inline-flex cursor-default items-center outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent',
+          'inline-flex cursor-default items-center outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink',
           className,
         )}
       >

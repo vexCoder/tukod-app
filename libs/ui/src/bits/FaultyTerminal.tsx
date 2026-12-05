@@ -4,6 +4,7 @@
 // the middle, so words over it read. With reduced motion it is one still frame.
 import {useEffect, useRef, useState} from 'react';
 import {cn} from '../utils/cn';
+import {prefersReducedMotion} from '../utils/motion';
 
 const VERTEX = `
 attribute vec2 position;
@@ -124,7 +125,7 @@ export default function FaultyTerminal({
     };
     parent.addEventListener('pointermove', onMove);
 
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const still = prefersReducedMotion();
     const start = performance.now();
     let frame: number | null = null;
     const draw = (now: number) => {

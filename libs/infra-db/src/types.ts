@@ -221,8 +221,11 @@ export interface WorkflowAgentRecord extends Timestamps {
   scope: AgentScope;
   /** Its role, added to what every agent is told. */
   instructions: string;
-  /** The named agent whose conversation its session starts from, if any. */
-  forkFromAgentId: string | null;
+  /**
+   * Whether its coding agent compacts the conversation on its own as it
+   * fills. `null` leaves the coding agent's default.
+   */
+  autoCompact: AutoCompact | null;
 }
 
 export type NewWorkflowAgent = Omit<
@@ -317,12 +320,7 @@ export interface WireRepository {
  */
 export interface WorkflowShape {
   columns: Array<Omit<NewColumn, 'workflowId'> & {ref: string}>;
-  agents: Array<
-    Omit<NewWorkflowAgent, 'workflowId' | 'forkFromAgentId'> & {
-      ref: string;
-      forkFrom: string | null;
-    }
-  >;
+  agents: Array<Omit<NewWorkflowAgent, 'workflowId'> & {ref: string}>;
   nodes: Array<Omit<NewWorkflowNode, 'workflowId'> & {ref: string}>;
   wires: Array<{from: string; port: NodePort; to: string}>;
 }
@@ -581,6 +579,8 @@ export interface HeldSend {
   nodeId: string;
   agentId: string;
   text: string;
+  /** Pictures it sends with the text, in base64. */
+  images?: Array<{mimeType: string; data: string}>;
   /** When it was held. */
   at: string;
 }
@@ -661,7 +661,8 @@ export interface WorkItemRepository {
  */
 export interface SessionRecord extends Timestamps {
   id: string;
-  projectId: string;
+  /** The project it belongs to. `null` for a chat with no project. */
+  projectId: string | null;
   /** The task it belongs to. `null` for one of the project's chats. */
   taskId: string | null;
   /**
@@ -680,20 +681,111 @@ export interface SessionRecord extends Timestamps {
    * session, and the agent starts a new one. `null` while it isn't.
    */
   clearedAt: Date | null;
+  /** A chat's own mode. `null` takes its coding agent's default. */
+  mode: string | null;
+  /** A chat's own model. `null` takes its coding agent's default. */
+  model: string | null;
+  /** A chat's own effort. `null` takes its coding agent's default. */
+  effort: string | null;
+  /** A chat's own auto-compact. `null` takes its coding agent's default. */
+  autoCompact: AutoCompact | null;
+}
+
+/**
+ * When an agent compacts its conversation on its own: never; where it's
+ * tuned to for its model; or once it holds this many tokens.
+ */
+export type AutoCompact = 'off' | 'auto' | number;
+
+/** The colours tukod draws in. */
+export type Theme = 'dark' | 'wove';
+
+/** Every text size, a pixel smaller, as it is, or a pixel larger. */
+export type TextSize = 'small' | 'normal' | 'large';
+
+/** tukod's own settings, for every project. `null` is one never set. */
+export interface AppSettingsRecord {
+  theme: Theme | null;
+  textSize: TextSize | null;
+  /** `null` goes by the system's. */
+  reduceMotion: boolean | null;
+  /** Where new tasks' folders go; `null` is tukod's own folder. */
+  worktreeRoot: string | null;
+}
+
+export type AppSettingsChanges = Partial<AppSettingsRecord>;
+
+export interface AppSettingsRepository {
+  /** Every one `null` while none was ever set. */
+  getSettings(): Promise<AppSettingsRecord>;
+  /** Sets what is given, leaving the rest as it was. */
+  setSettings(changes: AppSettingsChanges): Promise<void>;
+}
+
+/**
+ * What a coding agent does unless a chat or a named agent says otherwise,
+ * and whether tukod saw it signed in.
+ */
+export interface CodingAgentDefaults {
+  /** The coding agent, like `claude-code`. */
+  agent: string;
+  mode: string | null;
+  model: string | null;
+  effort: string | null;
+  autoCompact: AutoCompact | null;
+  /** A login from tukod worked, and no turn was refused for want of one since. */
+  signedIn: boolean;
+  updatedAt: Date;
+}
+
+export type CodingAgentChanges = Partial<
+  Omit<CodingAgentDefaults, 'agent' | 'updatedAt'>
+>;
+
+export interface CodingAgentRepository {
+  /** `null` while none were ever set for it. */
+  getDefaults(agent: string): Promise<CodingAgentDefaults | null>;
+  /** By the coding agent's id. */
+  listDefaults(): Promise<CodingAgentDefaults[]>;
+  /** Sets what is given, leaving the rest as it was. */
+  setDefaults(agent: string, changes: CodingAgentChanges): Promise<void>;
 }
 
 export type NewSession = Pick<SessionRecord, 'projectId' | 'agent'> &
-  Partial<Pick<SessionRecord, 'taskId' | 'workItemId' | 'agentId'>>;
+  Partial<
+    Pick<
+      SessionRecord,
+      | 'taskId'
+      | 'workItemId'
+      | 'agentId'
+      | 'mode'
+      | 'model'
+      | 'effort'
+      | 'autoCompact'
+    >
+  >;
 
 export type SessionChanges = Partial<
-  Pick<SessionRecord, 'agentSessionId' | 'clearedAt'>
+  Pick<
+    SessionRecord,
+    | 'agentSessionId'
+    | 'clearedAt'
+    | 'agent'
+    | 'mode'
+    | 'model'
+    | 'effort'
+    | 'autoCompact'
+  >
 >;
 
 export interface SessionRepository {
   createSession(session: NewSession): Promise<SessionRecord>;
   getSession(id: string): Promise<SessionRecord | null>;
-  /** The project's chats, not its tasks' sessions, in the order they were made. */
-  listSessionsByProject(projectId: string): Promise<SessionRecord[]>;
+  /**
+   * The project's chats, not its tasks' sessions, in the order they were
+   * made; with `null`, the chats with no project.
+   */
+  listSessionsByProject(projectId: string | null): Promise<SessionRecord[]>;
   /** The task's sessions, in the order they were made. */
   listSessionsByTask(taskId: string): Promise<SessionRecord[]>;
   /** The sessions tied to the work item, in the order they were made. */
@@ -784,6 +876,8 @@ export interface Database {
   readonly testCases: TestCaseRepository;
   readonly sessions: SessionRepository;
   readonly sessionEvents: SessionEventRepository;
+  readonly codingAgents: CodingAgentRepository;
+  readonly appSettings: AppSettingsRepository;
   close(): Promise<void>;
 }
 

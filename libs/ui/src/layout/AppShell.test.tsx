@@ -100,7 +100,7 @@ describe('AppShell', () => {
     expect(content.element().contains(onDivider)).toBe(false);
   });
 
-  it('crops the chat from its left while it slides in, never squeezing it or spilling over the page', async () => {
+  it("slides the chat itself in with the dock's edge, never squeezing it or spilling over the page", async () => {
     function Docking() {
       const [open, setOpen] = useState(false);
       return (
@@ -135,9 +135,11 @@ describe('AppShell', () => {
     expect(dock.width).toBeLessThan(360);
     const content = page.getByTestId('chat-content').element();
 
-    // It keeps its full width, its left cut off by the dock's edge.
+    // It keeps its full width and moves with the dock's edge, just inside
+    // the divider; the part not in yet is past the window's right.
     expect(box(content).width).toBe(359);
-    expect(box(content).right).toBe(dock.right);
+    expect(box(content).left).toBe(dock.left + 1);
+    expect(box(content).right).toBeGreaterThan(dock.right);
     const y = dock.top + 200;
     expect(content.contains(document.elementFromPoint(dock.left - 4, y))).toBe(
       false,

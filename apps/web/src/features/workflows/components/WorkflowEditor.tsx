@@ -4,7 +4,6 @@ import {
   CanvasLayout,
   DURATION,
   EditorTabs,
-  FollowPicker,
   Icon,
   NodeInspector,
   PageTitle,
@@ -14,33 +13,23 @@ import {ReactFlowProvider} from '@xyflow/react';
 import {MousePointerClick} from 'lucide-react';
 import {motion} from 'motion/react';
 import {useEffect, useRef, useState} from 'react';
+import {useCodingAgents} from '@/api/coding-agents';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {
-  type BoardWorkItem,
-  messageOf,
-  type NodeTypeInfo,
-  type Workflow,
-} from '@/lib/api';
+import {messageOf, type NodeTypeInfo, type Workflow} from '@/lib/api';
 import {
   useAddNode,
   useAddWire,
-  useBoardItems,
-  useBoardTask,
-  useCodingAgents,
   useDuplicateWorkflow,
   useForgetWorkflow,
-  useItemEvents,
-  useLoopAnswer,
   useNodeTypes,
   useProblems,
   useRemoveNode,
   useRemoveWire,
   useRemoveWorkflow,
   useRenameWorkflow,
-  useSaveBoardAsWorkflow,
   useUpdateNode,
-  useWatchBoardItems,
   useWorkflow,
+  useWorkflowChanges,
   useWorkflows,
 } from '../api/workflows';
 import {usePalette} from '../stores/palette';
@@ -53,9 +42,7 @@ import {
   paletteOf,
 } from '../utils/catalog';
 import type {Point} from '../utils/geometry';
-import type {Follow} from '../utils/graph';
 import {errorCount} from '../utils/problems';
-import {followOf} from '../utils/run';
 import {CanvasZoom} from './CanvasZoom';
 import {
   type Connection,
@@ -65,7 +52,7 @@ import {
 import {NodeFields} from './inspector/NodeFields';
 import {AgentsTab} from './lists/AgentsTab';
 import {ColumnsTab} from './lists/ColumnsTab';
-import {ProblemsSide, RunSide} from './RunSide';
+import {ProblemsSide} from './ProblemsSide';
 import {NameDialog, RemoveWorkflowDialog} from './WorkflowDialogs';
 
 /** The editor's views, in the window bar. */
@@ -79,50 +66,38 @@ const TABS: ReadonlyArray<{value: EditorTab; label: string}> = [
 
 export interface WorkflowEditorProps {
   workflowId: string;
-  /** The work item followed on a task's board, by number. */
-  follow?: number | null;
-  onFollow?: (number: number | null) => void;
 }
 
 /**
- * A saved workflow or a task's board (handover §6): its graph on a canvas,
- * its columns and its named agents, each a tab; the inspector for the node
- * picked, what is wrong with it, or a followed work item's run.
+ * A saved workflow (handover §6): its graph on a canvas, its columns and its
+ * named agents, each a tab; the inspector for the node picked, or what is
+ * wrong with it.
  */
-export function WorkflowEditor({
-  workflowId,
-  follow = null,
-  onFollow,
-}: WorkflowEditorProps) {
+export function WorkflowEditor({workflowId}: WorkflowEditorProps) {
   const {data: whole} = useWorkflow(workflowId);
   const {data: types} = useNodeTypes();
+  // A chat may change it while it's open.
+  useWorkflowChanges();
   // The Send inspector and the Agents tab name things in the coding agents' words.
   useCodingAgents();
   // Another workflow starts with nothing picked, at its own fit.
   return (
     <ReactFlowProvider key={workflowId}>
-      <Editor
-        whole={whole}
-        types={types}
-        follow={follow}
-        onFollow={onFollow ?? (() => {})}
-      />
+      <Editor whole={whole} types={types} />
     </ReactFlowProvider>
   );
 }
 
-type Asking = 'rename' | 'remove' | 'save' | null;
+type Asking = 'rename' | 'remove' | null;
 
 interface EditorProps {
   whole: Workflow;
   types: readonly NodeTypeInfo[];
-  follow: number | null;
-  onFollow: (number: number | null) => void;
 }
 
-function Editor({whole, types, follow: followed, onFollow}: EditorProps) {
+function Editor({whole, types}: EditorProps) {
   const {workflow} = whole;
-  const taskId = workflow.taskId;
+  const {data: saved} = useWorkflows();
   const [tab, setTab] = useState<EditorTab>('canvas');
   const [picked, setPicked] = useState<Picked>(null);
   const [showProblems, setShowProblems] = useState(false);
@@ -140,13 +115,6 @@ function Editor({whole, types, follow: followed, onFollow}: EditorProps) {
   const removeWire = useRemoveWire(workflow);
   const groups = paletteOf(types);
 
-  // Following a work item on a task's board.
-  useWatchBoardItems(taskId);
-  const {data: items = []} = useBoardItems(taskId);
-  const item = items.find(i => i.number === followed);
-  const {data: events} = useItemEvents(taskId, item ? item.number : null);
-  const follow: Follow | null =
-    item && events ? followOf(item, events, whole) : null;
   const navigate = useNavigate();
   const duplicate = useDuplicateWorkflow();
 
@@ -243,7 +211,6 @@ function Editor({whole, types, follow: followed, onFollow}: EditorProps) {
             node={node}
             whole={whole}
             types={types}
-            follow={item ? item.number : null}
             onConfig={config =>
               attempt(() => updateNode.mutateAsync({id: node.id, config}))
             }
@@ -268,64 +235,34 @@ function Editor({whole, types, follow: followed, onFollow}: EditorProps) {
         }}
       />
     );
-  } else if (item && events && follow && taskId) {
-    side = (
-      <FollowedRun
-        taskId={taskId}
-        whole={whole}
-        types={types}
-        item={item}
-        events={events}
-        follow={follow}
-        others={items.map(i => i.number)}
-        onRefused={setNotice}
-      />
-    );
   }
 
   return (
     <>
-      <EditorBar
-        whole={whole}
-        tab={tab}
-        onTab={setTab}
-        items={items}
-        follow={followed}
-        onFollow={onFollow}
-      />
+      <EditorBar whole={whole} tab={tab} onTab={setTab} />
       {tab === 'canvas' && (
         <CanvasLayout
           label="Canvas"
           topLeft={
-            workflow.taskId === null ? (
-              <CanvasActions
-                groups={groups}
-                onAddNode={addAtCentre}
-                onRename={() => setAsking('rename')}
-                onDuplicate={() =>
-                  attempt(async () => {
-                    const made = await duplicate.mutateAsync({
-                      id: workflow.id,
-                    });
-                    await navigate({
-                      to: '/workflows/$workflowId',
-                      params: {workflowId: made.id},
-                    });
-                  })
-                }
-                onRemove={() => setAsking('remove')}
-                faded={busy}
-              />
-            ) : (
-              // A board goes with its task: it is saved as a workflow of its own.
-              <CanvasActions
-                board
-                groups={groups}
-                onAddNode={addAtCentre}
-                onSaveAs={() => setAsking('save')}
-                faded={busy}
-              />
-            )
+            <CanvasActions
+              groups={groups}
+              onAddNode={addAtCentre}
+              onRename={() => setAsking('rename')}
+              onDuplicate={() =>
+                attempt(async () => {
+                  const made = await duplicate.mutateAsync({
+                    id: workflow.id,
+                  });
+                  await navigate({
+                    to: '/workflows/$workflowId',
+                    params: {workflowId: made.id},
+                  });
+                })
+              }
+              onRemove={() => setAsking('remove')}
+              lastOne={saved.length <= 1}
+              faded={busy}
+            />
           }
           hint={
             <p className="flex items-center gap-6 text-small text-faint">
@@ -341,7 +278,6 @@ function Editor({whole, types, follow: followed, onFollow}: EditorProps) {
             whole={whole}
             types={types}
             problems={problems}
-            follow={follow}
             picked={picked}
             onPick={pick}
             fresh={fresh}
@@ -367,9 +303,7 @@ function Editor({whole, types, follow: followed, onFollow}: EditorProps) {
         </CanvasLayout>
       )}
       {tab === 'columns' && <ColumnsTab whole={whole} />}
-      {tab === 'agents' && (
-        <AgentsTab whole={whole} follow={item ? item.number : null} />
-      )}
+      {tab === 'agents' && <AgentsTab whole={whole} />}
       <WorkflowAsks
         whole={whole}
         asking={asking}
@@ -379,65 +313,20 @@ function Editor({whole, types, follow: followed, onFollow}: EditorProps) {
   );
 }
 
-/** A followed item's run, asking whether its stopped loop goes on. */
-function FollowedRun({
-  taskId,
-  onRefused,
-  ...run
-}: Omit<Parameters<typeof RunSide>[0], 'onKeepGoing' | 'onStopHere'> & {
-  taskId: string;
-  onRefused: (message: string) => void;
-}) {
-  const {keepGoing, stopHere} = useLoopAnswer(taskId);
-  const answer = (mutate: typeof keepGoing.mutateAsync) => () =>
-    mutate({taskId, number: run.item.number}).catch(e =>
-      onRefused(messageOf(e)),
-    );
-  return (
-    <RunSide
-      {...run}
-      onKeepGoing={answer(keepGoing.mutateAsync)}
-      onStopHere={answer(stopHere.mutateAsync)}
-    />
-  );
-}
-
-/** The window bar: the workflow's name and what it is, its tabs, and on a board, the work item followed. */
+/** The window bar: the workflow's name and what it is, and its tabs. */
 function EditorBar({
   whole: {workflow},
   tab,
   onTab,
-  items,
-  follow,
-  onFollow,
 }: {
   whole: Workflow;
   tab: EditorTab;
   onTab: (tab: EditorTab) => void;
-  items: readonly BoardWorkItem[];
-  follow: number | null;
-  onFollow: (number: number | null) => void;
 }) {
-  const {data: task} = useBoardTask(workflow.taskId);
   const {data: saved} = useWorkflows();
-  const board = workflow.taskId !== null;
   return (
-    <ScreenBar
-      cells={
-        board ? (
-          <div className="flex items-center pr-12">
-            <FollowPicker
-              items={items.map(i => ({number: i.number, title: i.title}))}
-              value={follow}
-              onValueChange={onFollow}
-            />
-          </div>
-        ) : undefined
-      }
-    >
-      <PageTitle
-        title={board && task ? `${task.key} ${task.title}` : workflow.name}
-      >
+    <ScreenBar>
+      <PageTitle title={workflow.name}>
         <span className="text-small text-faint">
           {workflowLine(workflow, saved)}
         </span>
@@ -447,7 +336,7 @@ function EditorBar({
   );
 }
 
-/** The questions the canvas's actions ask: a new name, whether to remove it, or a name to save a board as. */
+/** The questions the canvas's actions ask: a new name, or whether to remove it. */
 function WorkflowAsks({
   whole: {workflow},
   asking,
@@ -461,7 +350,6 @@ function WorkflowAsks({
   const rename = useRenameWorkflow();
   const remove = useRemoveWorkflow();
   const forget = useForgetWorkflow();
-  const saveAs = useSaveBoardAsWorkflow();
 
   if (asking === 'rename') {
     return (
@@ -485,23 +373,6 @@ function WorkflowAsks({
           await navigate({to: '/workflows'});
           forget(workflow.id);
         }}
-      />
-    );
-  }
-  if (asking === 'save' && workflow.taskId !== null) {
-    const taskId = workflow.taskId;
-    return (
-      <NameDialog
-        title="Save as workflow"
-        confirmLabel="Save workflow"
-        onSave={async name => {
-          const made = await saveAs.mutateAsync({taskId, name});
-          await navigate({
-            to: '/workflows/$workflowId',
-            params: {workflowId: made.id},
-          });
-        }}
-        onClose={onClose}
       />
     );
   }

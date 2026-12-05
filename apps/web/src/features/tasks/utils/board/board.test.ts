@@ -14,7 +14,6 @@ import {
   refusalWords,
   shownColumns,
   statusOf,
-  unstarted,
   workersOf,
 } from './board';
 
@@ -51,7 +50,7 @@ function agent(id: string, name: string): WorkflowAgent {
     effort: null,
     scope: 'item',
     instructions: '',
-    forkFromAgentId: null,
+    autoCompact: null,
     ...stamps,
   };
 }
@@ -237,19 +236,6 @@ describe('refusalWords', () => {
     expect(
       refusalWords(2, 'Review', '  it takes 3 items at a time.  ').toast,
     ).toBe('W2 can’t move to Review: it takes 3 items at a time.');
-  });
-});
-
-describe('unstarted', () => {
-  it('gives the work items in a column not started yet', () => {
-    expect(
-      unstarted(COLUMNS, [
-        {number: 1, columnId: 'done'},
-        {number: 4, columnId: 'todo'},
-        {number: 3, columnId: 'doing'},
-        {number: 6, columnId: 'todo'},
-      ]),
-    ).toEqual([4, 6]);
   });
 });
 

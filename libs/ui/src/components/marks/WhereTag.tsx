@@ -45,7 +45,7 @@ export function WhereTag({
         <Button
           aria-label="Don't say where you are"
           onClick={onRemove}
-          className="inline-flex outline-none hover:text-muted focus-visible:outline-1 focus-visible:outline-accent"
+          className="inline-flex outline-none hover:text-muted focus-visible:outline-1 focus-visible:outline-accent-ink"
         >
           <Icon icon={X} size={12} />
         </Button>

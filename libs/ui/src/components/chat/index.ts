@@ -19,4 +19,6 @@ export {
 export {ChatScroll, type ChatScrollProps} from './ChatScroll';
 export {CodeBlock, type CodeBlockProps} from './CodeBlock';
 export {Composer, type ComposerFile, type ComposerProps} from './Composer';
+export {Markdown, type MarkdownProps} from './Markdown';
 export {Message, type MessageProps} from './Message';
+export {Pictures, type PicturesProps} from './Pictures';

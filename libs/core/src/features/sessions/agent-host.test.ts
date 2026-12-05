@@ -64,6 +64,54 @@ describe('run', () => {
   });
 });
 
+describe('runs of each coding agent', () => {
+  it("starts each coding agent's own program, once while it runs, the default one when none is named", async () => {
+    const claude = new FakeAgent();
+    const gemini = new FakeAgent();
+    const start = vi
+      .fn<(agentId: string) => Promise<Agent>>()
+      .mockImplementation(id =>
+        Promise.resolve(id === 'antigravity' ? gemini : claude),
+      );
+    const host = new AgentHost({agentStarter: {agentId: 'claude-code', start}});
+
+    const own = host.run('antigravity');
+    expect(host.run('antigravity')).toBe(own);
+    expect(await own.agent).toBe(gemini);
+    expect(await host.run().agent).toBe(claude);
+    expect(await host.run('claude-code').agent).toBe(claude);
+    expect(start.mock.calls).toEqual([['antigravity'], ['claude-code']]);
+
+    await host.close();
+    expect([claude.closed, gemini.closed]).toEqual([true, true]);
+  });
+
+  it('starts again only the coding agent whose program exited', async () => {
+    const claude = new FakeAgent();
+    const gemini = new FakeAgent();
+    const again = new FakeAgent();
+    const start = vi
+      .fn<(agentId: string) => Promise<Agent>>()
+      .mockResolvedValueOnce(claude)
+      .mockResolvedValueOnce(gemini)
+      .mockResolvedValueOnce(again);
+    const host = new AgentHost({agentStarter: {agentId: 'claude-code', start}});
+    const first = host.run('claude-code');
+    await first.agent;
+    await host.run('antigravity').agent;
+
+    gemini.exit(1);
+
+    expect(host.run('claude-code')).toBe(first);
+    expect(await host.run('antigravity').agent).toBe(again);
+    expect(start.mock.calls.map(([id]) => id)).toEqual([
+      'claude-code',
+      'antigravity',
+      'antigravity',
+    ]);
+  });
+});
+
 describe('live sessions', () => {
   it('makes one per session with create, the first time it is asked for', () => {
     const {host} = setup();

@@ -98,7 +98,7 @@ export function TagPicker({
                   className="flex h-28 cursor-default items-center gap-8 px-8 text-body text-fg-soft outline-none data-highlighted:bg-hover data-selected:text-fg"
                 >
                   <span className="flex-1">{tag.label}</span>
-                  <ComboboxItemIndicator className="inline-flex text-accent">
+                  <ComboboxItemIndicator className="inline-flex text-accent-ink">
                     <Icon icon={Check} size={12} />
                   </ComboboxItemIndicator>
                 </ComboboxItem>

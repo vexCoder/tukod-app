@@ -49,6 +49,10 @@ const session = (
   agentId: workItemId === null ? null : 'build',
   agent: 'fake',
   clearedAt: null,
+  mode: null,
+  model: null,
+  effort: null,
+  autoCompact: null,
   agentSessionId,
   createdAt: new Date(0),
   updatedAt: new Date(0),
@@ -61,7 +65,7 @@ const session = (
 function hostFor(agent: FakeAgent, start: () => Promise<Agent>) {
   let current: (AgentRun & {hasExited: boolean}) | null = null;
   let failed = false;
-  const run = vi.fn<() => AgentRun>(() => {
+  const run = vi.fn<(agentId?: string) => AgentRun>(() => {
     if (current && !current.hasExited && !failed) return current;
     failed = false;
     let exit!: (error: Error) => void;
@@ -93,13 +97,10 @@ function setup(
     agent = new FakeAgent(),
     start = () => Promise.resolve(agent),
     sessionOptions = options,
-    forkSource,
   }: {
     agent?: FakeAgent;
     start?: () => Promise<Agent>;
     sessionOptions?: SessionOptions;
-    /** What the scope says a new session forks from; no fork without it. */
-    forkSource?: SessionScopes['forkSource'];
   } = {},
 ) {
   const sessions = [...stored];
@@ -111,13 +112,8 @@ function setup(
       .mockImplementation(record =>
         record.projectId === 'p1'
           ? Promise.resolve(sessionOptions)
-          : Promise.reject(new ProjectNotFoundError(record.projectId)),
+          : Promise.reject(new ProjectNotFoundError(record.projectId ?? '')),
       ),
-    ...(forkSource && {
-      forkSource: vi
-        .fn<NonNullable<SessionScopes['forkSource']>>()
-        .mockImplementation(forkSource),
-    }),
   };
   const sessionRepository = {
     getSession: vi
@@ -271,6 +267,21 @@ describe('send', () => {
       ['message', {text: 'You said: Looks odd', messageId: null}],
       ['prompt', {text: 'Review it.', source: {from: 'Workflow'}}],
       ['message', {text: 'You said: Review it.', messageId: null}],
+    ]);
+  });
+
+  it('gives the agent the pictures sent with a prompt, even one that waited its turn', async () => {
+    const {live, events} = setup();
+    const shot = {mimeType: 'image/png', data: 'iVBORw0KGgo='};
+
+    await Promise.all([
+      live.send('first'),
+      live.send('this one', {images: [shot]}),
+    ]);
+
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'first'},
+      {text: 'this one', images: [shot]},
     ]);
   });
 
@@ -1156,67 +1167,62 @@ describe('turn hooks', () => {
   });
 });
 
-describe('forking', () => {
-  it("forks the conversation its scope names when it has no agent session yet, and keeps the fork's id", async () => {
-    const agent = new FakeAgent();
-    agent.known.add('acp-parent');
-    const {live, sessionRepository, sessionScopes} = setup([session()], {
-      agent,
-      forkSource: () => Promise.resolve('acp-parent'),
-    });
-
-    expect(await live.send('hello')).toBe('end_turn');
-
-    expect(sessionScopes.forkSource).toHaveBeenCalledWith(session());
-    expect(agent.started).toEqual([
-      {how: 'fork', id: 'acp-1', options, forkedFrom: 'acp-parent'},
-    ]);
-    expect(sessionRepository.updateSession.mock.calls).toEqual([
-      ['s1', {agentSessionId: 'acp-1'}],
-    ]);
-  });
-
-  it('resumes its own conversation once it has one, without asking what to fork', async () => {
-    const agent = new FakeAgent();
-    agent.known.add('acp-own');
-    agent.known.add('acp-parent');
-    const {live, sessionScopes} = setup([session('acp-own')], {
-      agent,
-      forkSource: () => Promise.resolve('acp-parent'),
-    });
+describe('coding agent and settings', () => {
+  it('runs on its own coding agent', async () => {
+    const {live, run} = setup([{...session(), agent: 'antigravity'}]);
 
     await live.send('hello');
 
-    expect(sessionScopes.forkSource).not.toHaveBeenCalled();
-    expect(agent.started.map(s => [s.how, s.id])).toEqual([
-      ['resume', 'acp-own'],
-    ]);
+    expect(run).toHaveBeenCalledWith('antigravity');
   });
 
-  it('starts fresh when its scope names nothing to fork', async () => {
-    const {live, agent} = setup([session()], {
-      forkSource: () => Promise.resolve(null),
-    });
-
+  it('gives a conversation already going the model, effort and mode its session is set to now', async () => {
+    const {live, agent, sessionScopes} = setup();
     await live.send('hello');
+    sessionScopes.sessionOptions.mockResolvedValue({
+      ...options,
+      mode: 'auto',
+      model: 'sonnet',
+      effort: 'high',
+    });
 
-    expect(agent.started.map(s => [s.how, s.id])).toEqual([['new', 'acp-1']]);
+    await live.applySettings();
+
+    const [opened] = agent.sessions;
+    expect(sessionScopes.sessionOptions).toHaveBeenLastCalledWith(
+      session('acp-1'),
+    );
+    expect(opened?.sets).toEqual([
+      ['model', 'sonnet'],
+      ['effort', 'high'],
+    ]);
+    expect(opened?.modes).toEqual(['auto']);
   });
 
-  it('starts fresh when the fork fails, keeping the new id, and logs why first', async () => {
-    const {live, agent, events, sessionRepository} = setup([session()], {
-      forkSource: () => Promise.resolve('acp-gone'),
+  it("leaves alone what it's already on and what its agent doesn't offer", async () => {
+    const {live, agent, sessionScopes} = setup();
+    await live.send('hello');
+    sessionScopes.sessionOptions.mockResolvedValue({
+      ...options,
+      mode: 'plan',
+      model: 'opus',
+      effort: 'xhigh',
     });
 
-    expect(await live.send('hello')).toBe('end_turn');
+    await live.applySettings();
 
-    expect(agent.started.map(s => [s.how, s.id])).toEqual([['new', 'acp-1']]);
-    expect(sessionRepository.updateSession.mock.calls).toEqual([
-      ['s1', {agentSessionId: 'acp-1'}],
-    ]);
-    expect(events[0]).toMatchObject({
-      type: 'fork_failed',
-      data: {message: 'No conversation found with session ID: acp-gone'},
-    });
+    const [opened] = agent.sessions;
+    expect(opened?.sets).toEqual([]);
+    expect(opened?.modes).toEqual([]);
+    expect(opened?.settings.map(s => s.value)).toEqual(['opus', 'low']);
+  });
+
+  it('leaves a conversation not started yet to take them when it starts', async () => {
+    const {live, agent, sessionScopes} = setup();
+
+    await live.applySettings();
+
+    expect(sessionScopes.sessionOptions).not.toHaveBeenCalled();
+    expect(agent.sessions).toEqual([]);
   });
 });

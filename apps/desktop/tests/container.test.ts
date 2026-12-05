@@ -10,11 +10,13 @@ import {createAppContainer, type Cradle} from '../src/main/container';
 
 const silent = {info: () => {}, error: () => {}};
 const windowControls = {minimize() {}, toggleMaximize() {}, close() {}};
+const fileShower = {showInFolder() {}};
 let agent: FakeAgent;
 const agentStarter = {
   agentId: 'fake',
   start: () => Promise.resolve(agent),
 };
+const agentCatalog = {list: () => [{id: 'fake', name: 'Fake'}]};
 
 let dir: string;
 let container: AwilixContainer<Cradle> | null;
@@ -49,11 +51,15 @@ describe('the app container', () => {
   it('serves every API call from its cradle', async () => {
     container = await createAppContainer({
       databasePath: join(dir, 'tukod.db'),
+      appVersion: '0.1.0',
       worktreeRoot: join(dir, 'worktrees'),
+      homeDir: dir,
+      fileShower,
       folderPicker: {pickFolder: () => Promise.resolve('W:\\work\\app')},
       windowControls,
       logger: silent,
       agentStarter,
+      agentCatalog,
     });
     const api = appRouter.createCaller(container.cradle);
     const folder = repo('linkhq');
@@ -93,11 +99,15 @@ describe('the app container', () => {
   it("gives the board its work items' test counts, and tells its watchers when a test case changes", async () => {
     container = await createAppContainer({
       databasePath: join(dir, 'tukod.db'),
+      appVersion: '0.1.0',
       worktreeRoot: join(dir, 'worktrees'),
+      homeDir: dir,
+      fileShower,
       folderPicker: {pickFolder: () => Promise.resolve(null)},
       windowControls,
       logger: silent,
       agentStarter,
+      agentCatalog,
     });
     const api = appRouter.createCaller(container.cradle);
     const project = await api.projects.addProject({
@@ -134,11 +144,15 @@ describe('the app container', () => {
   it('hands every call the same services', async () => {
     container = await createAppContainer({
       databasePath: ':memory:',
+      appVersion: '0.1.0',
       worktreeRoot: join(dir, 'worktrees'),
+      homeDir: dir,
+      fileShower,
       folderPicker: {pickFolder: () => Promise.resolve(null)},
       windowControls,
       logger: silent,
       agentStarter,
+      agentCatalog,
     });
 
     expect(container.cradle.projectService).toBe(
@@ -152,11 +166,15 @@ describe('the app container', () => {
   it('closes the database when disposed', async () => {
     container = await createAppContainer({
       databasePath: join(dir, 'tukod.db'),
+      appVersion: '0.1.0',
       worktreeRoot: join(dir, 'worktrees'),
+      homeDir: dir,
+      fileShower,
       folderPicker: {pickFolder: () => Promise.resolve(null)},
       windowControls,
       logger: silent,
       agentStarter,
+      agentCatalog,
     });
     const api = appRouter.createCaller(container.cradle);
     await api.projects.listProjects();
@@ -170,11 +188,15 @@ describe('the app container', () => {
   it("starts the workflows listening, so a named agent's turn that ends moves its work item on", async () => {
     container = await createAppContainer({
       databasePath: join(dir, 'tukod.db'),
+      appVersion: '0.1.0',
       worktreeRoot: join(dir, 'worktrees'),
+      homeDir: dir,
+      fileShower,
       folderPicker: {pickFolder: () => Promise.resolve(null)},
       windowControls,
       logger: silent,
       agentStarter,
+      agentCatalog,
     });
     const api = appRouter.createCaller(container.cradle);
     const project = await api.projects.addProject({
@@ -211,11 +233,15 @@ describe('the app container', () => {
   it('closes the agent program when disposed, and keeps one host for every call', async () => {
     container = await createAppContainer({
       databasePath: join(dir, 'tukod.db'),
+      appVersion: '0.1.0',
       worktreeRoot: join(dir, 'worktrees'),
+      homeDir: dir,
+      fileShower,
       folderPicker: {pickFolder: () => Promise.resolve(null)},
       windowControls,
       logger: silent,
       agentStarter,
+      agentCatalog,
     });
     expect(container.cradle.agentHost).toBe(container.cradle.agentHost);
     const api = appRouter.createCaller(container.cradle);

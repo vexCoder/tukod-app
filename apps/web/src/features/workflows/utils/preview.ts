@@ -8,8 +8,7 @@ import type {PromptPart} from '@tukod/ui';
 import type {SendPreview, WorkflowAgent} from '@/lib/api';
 
 /** Said in tukod's part when there is no work item to build it for. */
-export const TUKOD_LATER =
-  'Added when the agent starts on a work item. Follow one on a task’s board to see it.';
+export const TUKOD_LATER = 'Added when the agent starts on a work item.';
 
 /** Said in the agent's part when it has no role. */
 export const NO_ROLE = 'No role yet: write one in the Agents tab.';
@@ -17,12 +16,8 @@ export const NO_ROLE = 'No role yet: write one in the Agents tab.';
 /** Said in the message's part when it has no text yet. */
 export const NO_MESSAGE = 'Nothing yet.';
 
-/** The title over a Send's preview: as the followed item gets it, or as written. */
-export function sendPreviewTitle(number: number | null): string {
-  return number === null
-    ? 'Preview · as written'
-    : `Preview · as W${number} gets it`;
-}
+/** The title over a Send's preview. */
+export const SEND_PREVIEW_TITLE = 'Preview · as written';
 
 /** The title over a named agent's preview, like `Preview · what Build starts with`. */
 export function instructionsPreviewTitle(name: string): string {

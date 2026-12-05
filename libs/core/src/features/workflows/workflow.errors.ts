@@ -9,21 +9,21 @@ export class WorkflowNotFoundError extends Error {
   }
 }
 
+/** It's the only saved workflow: new tasks need one to make their board from. */
+export class LastWorkflowError extends Error {
+  override readonly name = 'LastWorkflowError';
+
+  constructor(readonly id: string) {
+    super("The last workflow can't be removed.");
+  }
+}
+
 /** The name is empty, or only spaces. */
 export class BlankWorkflowNameError extends Error {
   override readonly name = 'BlankWorkflowNameError';
 
   constructor() {
     super('A workflow needs a name.');
-  }
-}
-
-/** The task has no board: no workflow was saved when it was made. */
-export class NoBoardError extends Error {
-  override readonly name = 'NoBoardError';
-
-  constructor(readonly taskId: string) {
-    super("The task has no board, so it can't be saved as a workflow.");
   }
 }
 

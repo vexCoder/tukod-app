@@ -1,13 +1,18 @@
 // Test helpers: a fake agent with saved answers, for other packages' tests.
 import {
+  AgentImagesUnsupportedError,
   AgentLoginRequiredError,
+  AgentLogoutUnsupportedError,
+  UnknownLoginMethodError,
   type Agent,
+  type AgentOptions,
   type PermissionDecision,
   type PermissionRequest,
   type PromptOptions,
   type Session,
   type SessionEvent,
   type SessionOptions,
+  type Setting,
   type StopReason,
   type TextChunk,
   type ToolCall,
@@ -68,21 +73,32 @@ export class FakeAgent implements Agent {
   context: ContextReport | null = SAMPLE_CONTEXT;
   readonly info = {name: 'fake-agent', version: '1.0.0'};
   readonly started: Array<{
-    how: 'new' | 'resume' | 'fork';
+    how: 'new' | 'resume';
     id: string;
     options: SessionOptions;
-    /** The session a fork started from. */
-    forkedFrom?: string;
   }> = [];
   /** The ids `resumeSession` still knows. */
   readonly known = new Set<string>();
   /** Every session it opened, in order. */
   readonly sessions: FakeSession[] = [];
   closed = false;
+  /** As an agent not logged in: it opens no session until `login`. */
+  needsLogin = false;
+  /** Its one login, as an agent names it. */
+  readonly logins = [{id: 'fake-login', name: 'Log in', description: null}];
+  /** Each login it was asked for, in order. */
+  readonly loggedInWith: string[] = [];
+  /** As an agent with a logout of its own, or without. */
+  canLogOut = true;
+  /** As an agent that takes pictures in a prompt, or not. */
+  canSeeImages = true;
+  /** How many times it was logged out of. */
+  loggedOut = 0;
   private count = 0;
   private readonly exitListeners = new Set<(code: number | null) => void>();
 
   newSession(options: SessionOptions): Promise<Session> {
+    if (this.needsLogin) return this.refused();
     this.count += 1;
     const id = `acp-${this.count}`;
     this.known.add(id);
@@ -91,6 +107,7 @@ export class FakeAgent implements Agent {
   }
 
   resumeSession(id: string, options: SessionOptions): Promise<Session> {
+    if (this.needsLogin) return this.refused();
     if (!this.known.has(id)) {
       return Promise.reject(
         new Error(`No conversation found with session ID: ${id}`),
@@ -100,18 +117,50 @@ export class FakeAgent implements Agent {
     return Promise.resolve(this.open(id, options));
   }
 
-  /** Forks a session it knows; `started` says where the fork came from. */
-  forkSession(fromId: string, options: SessionOptions): Promise<Session> {
-    if (!this.known.has(fromId)) {
-      return Promise.reject(
-        new Error(`No conversation found with session ID: ${fromId}`),
-      );
+  /** What a fake agent offers: Ask and Auto, two models, two efforts. */
+  options(cwd: string): Promise<AgentOptions> {
+    void cwd;
+    if (this.needsLogin) return this.refused();
+    return Promise.resolve({
+      modes: [
+        {id: 'default', name: 'Ask'},
+        {id: 'auto', name: 'Auto'},
+      ],
+      models: [
+        {id: 'opus', name: 'Opus'},
+        {id: 'sonnet', name: 'Sonnet'},
+      ],
+      efforts: [
+        {id: 'low', name: 'Low'},
+        {id: 'high', name: 'High'},
+      ],
+    });
+  }
+
+  /** Logs in at once, as if the person finished in the browser. */
+  login(methodId: string): Promise<void> {
+    if (!this.logins.some(l => l.id === methodId)) {
+      return Promise.reject(new UnknownLoginMethodError(methodId));
     }
-    this.count += 1;
-    const id = `acp-${this.count}`;
-    this.known.add(id);
-    this.started.push({how: 'fork', id, options, forkedFrom: fromId});
-    return Promise.resolve(this.open(id, options));
+    this.loggedInWith.push(methodId);
+    this.needsLogin = false;
+    return Promise.resolve();
+  }
+
+  /** Logs out at once: it needs its login again. */
+  logout(): Promise<void> {
+    if (!this.canLogOut) {
+      return Promise.reject(new AgentLogoutUnsupportedError());
+    }
+    this.loggedOut += 1;
+    this.needsLogin = true;
+    return Promise.resolve();
+  }
+
+  private refused(): Promise<never> {
+    return Promise.reject(
+      new AgentLoginRequiredError('Authentication required'),
+    );
   }
 
   onExit(listener: (code: number | null) => void): () => void {
@@ -133,6 +182,7 @@ export class FakeAgent implements Agent {
 
   private open(id: string, options: SessionOptions): FakeSession {
     const session = FakeSession.with(id, options, () => this.context);
+    session.canSeeImages = this.canSeeImages;
     this.sessions.push(session);
     return session;
   }
@@ -145,8 +195,40 @@ interface Turn {
   abort: (error: Error) => void;
 }
 
+/**
+ * What a fake session offers, as `options()` says: a model and an effort,
+ * starting on Opus and Low.
+ */
+function offeredSettings(): Setting[] {
+  const choice = (value: string, name: string) => ({
+    value,
+    name,
+    description: null,
+  });
+  return [
+    {
+      id: 'model',
+      name: 'Model',
+      description: null,
+      category: 'model',
+      value: 'opus',
+      choices: [choice('opus', 'Opus'), choice('sonnet', 'Sonnet')],
+    },
+    {
+      id: 'effort',
+      name: 'Effort',
+      description: null,
+      category: 'thought_level',
+      value: 'low',
+      choices: [choice('low', 'Low'), choice('high', 'High')],
+    },
+  ];
+}
+
 export class FakeSession implements Session {
-  readonly settings = [];
+  readonly settings: Setting[] = offeredSettings();
+  /** Its mode: what it opened with, then what `setMode` last set. */
+  mode = 'default';
   private decide: Decide | null = null;
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private readonly chunkListeners = new Set<(chunk: TextChunk) => void>();
@@ -154,6 +236,8 @@ export class FakeSession implements Session {
 
   /** How many times its context was read. */
   contextReads = 0;
+  /** As a session of an agent that takes pictures, or not. */
+  canSeeImages = true;
 
   constructor(
     readonly id: string,
@@ -168,6 +252,20 @@ export class FakeSession implements Session {
   ): FakeSession {
     const session = new FakeSession(id, context);
     if (options.canUseTool) session.onPermission(options.canUseTool);
+    // Like infra-agent's, it opens on the mode, model and effort asked for,
+    // as far as it offers them.
+    if (options.mode === 'default' || options.mode === 'auto') {
+      session.mode = options.mode;
+    }
+    for (const [category, value] of [
+      ['model', options.model],
+      ['thought_level', options.effort],
+    ] as const) {
+      const setting = session.settings.find(s => s.category === category);
+      if (setting?.choices.some(c => c.value === value)) {
+        setting.value = value as string;
+      }
+    }
     return session;
   }
 
@@ -182,11 +280,21 @@ export class FakeSession implements Session {
     return Promise.resolve(usage);
   }
 
-  async send(text: string, {context}: PromptOptions = {}): Promise<StopReason> {
+  async send(
+    text: string,
+    {context, images = []}: PromptOptions = {},
+  ): Promise<StopReason> {
+    if (images.length > 0 && !this.canSeeImages) {
+      throw new AgentImagesUnsupportedError();
+    }
     this.emit({
       type: 'prompt',
       at: new Date(),
-      data: context === undefined ? {text} : {text, context},
+      data: {
+        text,
+        ...(context !== undefined && {context}),
+        ...(images.length > 0 && {images}),
+      },
     });
     if (text === 'fail') throw new Error('The agent hit an error.');
     if (text === 'login') {
@@ -267,7 +375,28 @@ export class FakeSession implements Session {
     this.turn?.abort(new Error('The agent exited.'));
   }
 
-  set(): Promise<void> {
+  /** Each setting it was set to after it opened, in order. */
+  readonly sets: Array<[settingId: string, value: string | boolean]> = [];
+
+  set(settingId: string, value: string | boolean): Promise<void> {
+    const setting = this.settings.find(s => s.id === settingId);
+    if (!setting) {
+      return Promise.reject(new Error(`Unknown setting: ${settingId}`));
+    }
+    this.sets.push([settingId, value]);
+    setting.value = value;
+    return Promise.resolve();
+  }
+
+  /** Each mode it was set to after it opened, in order. */
+  readonly modes: string[] = [];
+
+  setMode(modeId: string): Promise<void> {
+    if (modeId !== 'default' && modeId !== 'auto') {
+      return Promise.reject(new Error(`Unknown mode: ${modeId}`));
+    }
+    this.modes.push(modeId);
+    this.mode = modeId;
     return Promise.resolve();
   }
 

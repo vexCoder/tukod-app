@@ -4,6 +4,8 @@
 
 import {useEffect, useRef} from 'react';
 import type {CSSProperties, ReactNode} from 'react';
+import {prefersReducedMotion} from '../utils/motion';
+import {useTheme} from '../utils/theme';
 
 type Easing = 'smooth' | 'linear' | 'snappy';
 type Trigger = 'loop' | 'hover' | 'view';
@@ -118,8 +120,8 @@ const blend = (from: Rgba, to: Rgba, amount: number) => {
 const ShinyText = ({
   text,
   children,
-  color = '#b5b5b5',
-  shineColor = '#ffffff',
+  color: givenColor,
+  shineColor: givenShine,
   speed = 2,
   delay = 0,
   angle = 120,
@@ -137,6 +139,10 @@ const ShinyText = ({
   className = '',
   style,
 }: ShinyTextProps) => {
+  // On paper the shine darkens rather than lights.
+  const wove = useTheme() === 'wove';
+  const color = givenColor ?? (wove ? '#66625a' : '#b5b5b5');
+  const shineColor = givenShine ?? (wove ? '#17150f' : '#ffffff');
   const rootRef = useRef<HTMLSpanElement>(null);
   const glowRef = useRef<HTMLSpanElement>(null);
   const settingsRef = useRef<Settings | null>(null);
@@ -172,8 +178,7 @@ const ShinyText = ({
     const root = rootRef.current;
     if (!root) return undefined;
 
-    const reduce =
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const reduce = prefersReducedMotion();
     const state = {
       pos: null as number | null,
       vel: 0,

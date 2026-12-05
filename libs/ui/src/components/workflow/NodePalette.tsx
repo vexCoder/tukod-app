@@ -118,7 +118,7 @@ function PaletteRow({
       onDragStart={start}
       onClick={() => void onAdd?.(node.type)}
       onKeyDown={key}
-      className="flex h-22 cursor-grab items-center gap-8 pr-20 pl-36 text-body text-fg-soft outline-none transition-colors duration-120 select-none hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent active:cursor-grabbing"
+      className="flex h-22 cursor-grab items-center gap-8 pr-20 pl-36 text-body text-fg-soft outline-none transition-colors duration-120 select-none hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent-ink active:cursor-grabbing"
     >
       <Icon icon={node.icon} size={12} className={KIND_TEXT[kind]} />
       <span className="truncate">{node.label}</span>

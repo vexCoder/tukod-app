@@ -69,17 +69,12 @@ export class DrizzleWorkflowAgentRepository implements WorkflowAgentRepository {
 
   async deleteAgent(id: string): Promise<boolean> {
     const {workflowAgents} = this.ctx.tables;
-    return this.ctx.transaction(async db => {
-      // Agents that forked from it start fresh instead.
-      await db
-        .update(workflowAgents)
-        .set({forkFromAgentId: null, updatedAt: new Date()})
-        .where(eq(workflowAgents.forkFromAgentId, id));
-      const deleted = await db
+    const deleted = await this.ctx.transaction(db =>
+      db
         .delete(workflowAgents)
         .where(eq(workflowAgents.id, id))
-        .returning({id: workflowAgents.id});
-      return deleted.length > 0;
-    });
+        .returning({id: workflowAgents.id}),
+    );
+    return deleted.length > 0;
   }
 }

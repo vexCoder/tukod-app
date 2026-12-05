@@ -103,7 +103,7 @@ export function ChatHeader({
       <Popover open={open} onOpenChange={openChange}>
         <PopoverTrigger
           aria-label={`Chat: ${shown?.title ?? 'none'}`}
-          className="group -mx-6 flex h-28 min-w-0 cursor-default items-center gap-8 px-6 text-body font-semibold text-fg outline-none transition-colors duration-120 hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent data-open:bg-hover"
+          className="group -mx-6 flex h-28 min-w-0 cursor-default items-center gap-8 px-6 text-body font-semibold text-fg outline-none transition-colors duration-120 hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent-ink data-open:bg-hover"
         >
           <span
             title={shown?.title}
@@ -127,7 +127,7 @@ export function ChatHeader({
           alignOffset={8}
           sideOffset={4}
           initialFocus="input"
-          className="flex max-h-(--available-height) w-[calc(var(--anchor-width)-16px)] flex-col border border-edge bg-raised shadow-[0_10px_28px_#00000099] outline-none origin-(--transform-origin) transition-[opacity,scale] duration-180 ease-out data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-120 data-ending-style:ease-in"
+          className="flex max-h-(--available-height) w-[calc(var(--anchor-width)-16px)] flex-col border border-edge bg-raised shadow-menu outline-none origin-(--transform-origin) transition-[opacity,scale] duration-180 ease-out data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-120 data-ending-style:ease-in"
         >
           <PopoverTitle className="sr-only">Chats</PopoverTitle>
           <Command
@@ -186,7 +186,7 @@ export function ChatHeader({
       <Button
         aria-label="New chat"
         onClick={onNewChat}
-        className="flex size-control cursor-default items-center justify-center text-muted outline-none hover:bg-hover hover:text-fg-soft focus-visible:outline-1 focus-visible:outline-accent"
+        className="flex size-control cursor-default items-center justify-center text-muted outline-none hover:bg-hover hover:text-fg-soft focus-visible:outline-1 focus-visible:outline-accent-ink"
       >
         <Icon icon={Plus} size={16} />
       </Button>
@@ -236,7 +236,7 @@ function ChatRow({chat, current, actions}: ChatRowProps) {
           icon={Check}
           size={12}
           label="shown"
-          className="-ml-2 text-accent"
+          className="-ml-2 text-accent-ink"
         />
       )}
       <span className="flex-1" />

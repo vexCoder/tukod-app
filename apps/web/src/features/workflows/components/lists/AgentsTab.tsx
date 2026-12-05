@@ -8,10 +8,12 @@ import {
   RowMeta,
   Segmented,
   Select,
+  type SelectOption,
   TextField,
 } from '@tukod/ui';
-import {Bot, Pencil, Send, Trash2} from 'lucide-react';
+import {Bot, Pencil, Send, Trash2, TriangleAlert} from 'lucide-react';
 import {useState} from 'react';
+import {useCodingAgents} from '@/api/coding-agents';
 import {
   type CodingAgent,
   messageOf,
@@ -19,32 +21,40 @@ import {
   type WorkflowAgent,
 } from '@/lib/api';
 import {
+  type AutoCompact,
+  autoCompactChoices,
+  autoCompactFromKey,
+  autoCompactKey,
+  autoCompactName,
+  choicesOf,
+  compactsItself,
+  defaultNote,
+  goneFromAgent,
+  isGone,
+  nameOf,
+  type Setting,
+  SETTING_NAMES,
+  SETTINGS,
+} from '@/utils/coding-agents';
+import {
   useAddAgent,
-  useCodingAgents,
   usePreviewSend,
   useRemoveAgent,
   useUpdateAgent,
 } from '../../api/workflows';
-import {
-  agentLine,
-  counted,
-  firstSendTo,
-  forkChoices,
-  sendsTo,
-} from '../../utils/lists';
+import {agentLine, counted, firstSendTo, sendsTo} from '../../utils/lists';
 import {instructionsParts, instructionsPreviewTitle} from '../../utils/preview';
 
 /**
- * A Select's or Segmented's value for "the coding agent's own default",
- * kept as none; no coding agent's ids start with a colon.
+ * A Select's value for Default: left to the coding agent's default from
+ * Settings, kept as none. No coding agent's ids start with a colon.
  */
-const OWN = ':own';
-/** The Mode segment for a mode past the first three, picked under it. */
-const OTHER = ':other';
-/** The modes shown side by side: Ask, Auto and Plan for Claude Code. */
-const MAIN_MODES = 3;
+const DEFAULT = ':default';
 
-/** An agent's setup, as its editor holds it; `null` is the coding agent's own default. */
+/**
+ * An agent's setup, as its editor holds it; `null` is the coding agent's
+ * default from Settings.
+ */
 interface AgentDraft {
   name: string;
   agent: string;
@@ -52,38 +62,32 @@ interface AgentDraft {
   mode: string | null;
   model: string | null;
   effort: string | null;
+  autoCompact: AutoCompact | null;
   instructions: string;
-  forkFromAgentId: string | null;
 }
 
-/** A new agent is Claude Code in auto, one per work item, as the backend makes one. */
+/** A new agent is Claude Code, one per work item, on Settings' defaults. */
 function draftOf(agent: WorkflowAgent | null): AgentDraft {
   return {
     name: agent?.name ?? '',
     agent: agent?.agent ?? 'claude-code',
     scope: agent?.scope ?? 'item',
-    mode: agent ? agent.mode : 'auto',
+    mode: agent?.mode ?? null,
     model: agent?.model ?? null,
     effort: agent?.effort ?? null,
+    autoCompact: agent?.autoCompact ?? null,
     instructions: agent?.instructions ?? '',
-    forkFromAgentId: agent?.forkFromAgentId ?? null,
   };
 }
 
-/** One of the coding agent's choices, as an option. */
-const optionOf = (choice: {id: string; name: string}) => ({
-  value: choice.id,
-  label: choice.name,
-});
-
 /** The options, with what is set now among them even when it isn't one of them. */
-function withCurrent<T extends {value: string; label: string}>(
-  options: T[],
+function withCurrent(
+  options: SelectOption[],
   value: string | null,
-): T[] {
+): SelectOption[] {
   return value === null || options.some(o => o.value === value)
     ? options
-    : [...options, {value, label: value} as T];
+    : [...options, {value, label: value}];
 }
 
 /**
@@ -92,14 +96,7 @@ function withCurrent<T extends {value: string; label: string}>(
  * ending in Add agent. An agent is only a definition: it starts on the
  * first Send to it.
  */
-export function AgentsTab({
-  whole,
-  follow = null,
-}: {
-  whole: Workflow;
-  /** The work item followed on a task's board, by number: the previews show what its agents get. */
-  follow?: number | null;
-}) {
+export function AgentsTab({whole}: {whole: Workflow}) {
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const {data: codingAgents} = useCodingAgents();
@@ -124,7 +121,6 @@ export function AgentsTab({
               whole={whole}
               agent={agent}
               codingAgents={codingAgents}
-              follow={follow}
               onDone={() => setEditing(null)}
             />
           ) : (
@@ -178,7 +174,6 @@ export function AgentsTab({
           whole={whole}
           agent={null}
           codingAgents={codingAgents}
-          follow={follow}
           onDone={() => setEditing(null)}
         />
       ) : (
@@ -192,22 +187,15 @@ interface AgentEditorProps {
   whole: Workflow;
   agent: WorkflowAgent | null;
   codingAgents: readonly CodingAgent[];
-  follow: number | null;
   onDone: () => void;
 }
 
 /**
- * A named agent opened in place: its name, its coding agent and how that
- * runs it, its role, what its conversation starts with, and whom it forks
- * from.
+ * A named agent opened in place: its name, its coding agent and the options
+ * that agent offers, each on Default until picked, its role, and what its
+ * conversation starts with.
  */
-function AgentEditor({
-  whole,
-  agent,
-  codingAgents,
-  follow,
-  onDone,
-}: AgentEditorProps) {
+function AgentEditor({whole, agent, codingAgents, onDone}: AgentEditorProps) {
   const [draft, setDraft] = useState<AgentDraft>(() => draftOf(agent));
   const [error, setError] = useState<string | null>(null);
   const add = useAddAgent(whole.workflow);
@@ -216,19 +204,19 @@ function AgentEditor({
     <K extends keyof AgentDraft>(key: K) =>
     (value: AgentDraft[K]) =>
       setDraft(d => ({...d, [key]: value}));
-  /** Its own default is kept as none. */
-  const setOwn =
-    (key: 'model' | 'effort' | 'forkFromAgentId') => (value: string) =>
-      setDraft(d => ({...d, [key]: value === OWN ? null : value}));
   const coding = codingAgents.find(c => c.id === draft.agent);
   const named = agent?.name ?? (draft.name.trim() || null);
   const name = named ?? 'This agent';
-  const modes = coding?.modes ?? [];
-  const main = modes.slice(0, MAIN_MODES);
-  const others = modes.slice(MAIN_MODES);
-  let modeSegment = OTHER;
-  if (draft.mode === null) modeSegment = OWN;
-  else if (main.some(m => m.id === draft.mode)) modeSegment = draft.mode;
+  // What the coding agent offers; while it can't say, what is set already.
+  const settings = SETTINGS.filter(setting =>
+    coding?.options
+      ? choicesOf(coding, setting).length > 0
+      : draft[setting] !== null,
+  );
+  const compacts = !compactsItself(draft.agent);
+  const gone = settings.find(setting =>
+    isGone(coding, setting, draft[setting]),
+  );
 
   async function save(): Promise<void> {
     setError(null);
@@ -260,9 +248,12 @@ function AgentEditor({
       />
       <Select
         label="Coding agent"
-        options={withCurrent(codingAgents.map(optionOf), draft.agent)}
+        options={withCurrent(
+          codingAgents.map(c => ({value: c.id, label: c.name})),
+          draft.agent,
+        )}
         value={draft.agent}
-        // Another coding agent has its own modes, models and efforts, and others to fork from.
+        // Another coding agent has its own options: each starts on Default.
         onValueChange={value =>
           setDraft(d => ({
             ...d,
@@ -270,7 +261,7 @@ function AgentEditor({
             mode: null,
             model: null,
             effort: null,
-            forkFromAgentId: null,
+            autoCompact: null,
           }))
         }
       />
@@ -289,52 +280,50 @@ function AgentEditor({
           turn tagged with its item.
         </span>
       </div>
-      <div className="flex flex-col gap-8">
-        <Segmented
-          label="Mode"
-          options={[
-            ...main.map(optionOf),
-            ...(others.length > 0 ? [{value: OTHER, label: 'Other'}] : []),
-          ]}
-          value={modeSegment}
-          onValueChange={value => {
-            if (value !== OTHER) set('mode')(value);
-            else if (modeSegment !== OTHER) set('mode')(others[0]!.id);
-          }}
-        />
-        {modeSegment === OTHER && (
-          <Select
-            label="Other mode"
-            options={withCurrent(others.map(optionOf), draft.mode)}
-            value={draft.mode}
-            onValueChange={set('mode')}
-          />
-        )}
+      <div className="flex flex-col gap-10">
+        <div className="flex flex-wrap gap-x-16 gap-y-12">
+          {settings.map(setting => (
+            <OptionSelect
+              key={setting}
+              coding={coding}
+              setting={setting}
+              value={draft[setting]}
+              onValueChange={set(setting)}
+            />
+          ))}
+          {compacts && (
+            <Select
+              label="Auto-compact"
+              options={[
+                {value: DEFAULT, label: 'Default'},
+                ...autoCompactChoices(draft.autoCompact).map(c => ({
+                  value: autoCompactKey(c),
+                  label: autoCompactName(c),
+                })),
+              ]}
+              value={
+                draft.autoCompact === null
+                  ? DEFAULT
+                  : autoCompactKey(draft.autoCompact)
+              }
+              onValueChange={key =>
+                set('autoCompact')(
+                  key === DEFAULT ? null : autoCompactFromKey(key),
+                )
+              }
+              hint={
+                draft.autoCompact === null ? autoCompactNote(coding) : undefined
+              }
+              className="w-200"
+            />
+          )}
+        </div>
+        <p
+          className={gone ? 'text-small text-fg-soft' : 'text-small text-faint'}
+        >
+          {optionsLine(coding, draft, name, gone, compacts)}
+        </p>
       </div>
-      <Select
-        label="Model"
-        options={withCurrent(
-          [
-            {value: OWN, label: "Default · the coding agent's own"},
-            ...(coding?.models ?? []).map(optionOf),
-          ],
-          draft.model,
-        )}
-        value={draft.model ?? OWN}
-        onValueChange={setOwn('model')}
-      />
-      <Segmented
-        label="Effort"
-        options={withCurrent(
-          [
-            {value: OWN, label: 'Default'},
-            ...(coding?.efforts ?? []).map(optionOf),
-          ],
-          draft.effort,
-        )}
-        value={draft.effort ?? OWN}
-        onValueChange={setOwn('effort')}
-      />
       <TextField
         label="Role"
         value={draft.instructions}
@@ -352,23 +341,85 @@ function AgentEditor({
           agent !== null &&
           draft.instructions.trim() !== agent.instructions.trim()
         }
-        follow={follow}
-      />
-      <Select
-        label="Fork from"
-        options={[
-          {value: OWN, label: 'None · same coding agent only'},
-          ...forkChoices(agent, draft.agent, whole).map(a => ({
-            value: a.id,
-            label: a.name,
-          })),
-        ]}
-        value={draft.forkFromAgentId ?? OWN}
-        onValueChange={setOwn('forkFromAgentId')}
-        hint="Its session starts from that agent's conversation."
       />
     </ListEditor>
   );
+}
+
+/**
+ * One of the options a coding agent offers, as it names them, starting with
+ * Default, beside it what Default is from Settings. A value it no longer
+ * offers stays picked, in orange.
+ */
+function OptionSelect({
+  coding,
+  setting,
+  value,
+  onValueChange,
+}: {
+  coding: CodingAgent | undefined;
+  setting: Setting;
+  value: string | null;
+  onValueChange: (value: string | null) => void;
+}) {
+  const gone = isGone(coding, setting, value);
+  const options: SelectOption[] = [
+    {value: DEFAULT, label: 'Default'},
+    ...choicesOf(coding, setting).map(c => ({value: c.id, label: c.name})),
+  ];
+  if (value !== null && !options.some(o => o.value === value)) {
+    options.push({
+      value,
+      label: `${nameOf(coding, setting, value)} · no longer offered`,
+      before: (
+        <TriangleAlert
+          size={12}
+          strokeWidth={1.75}
+          className="shrink-0 text-needs-you"
+          aria-hidden
+        />
+      ),
+    });
+  }
+  return (
+    <Select
+      label={SETTING_NAMES[setting]}
+      options={options}
+      value={value ?? DEFAULT}
+      onValueChange={next => onValueChange(next === DEFAULT ? null : next)}
+      hint={value === null ? defaultNote(coding, setting) : undefined}
+      className={
+        gone
+          ? 'w-200 [&_button]:border-needs-you [&_button>span]:text-needs-you'
+          : 'w-200'
+      }
+    />
+  );
+}
+
+/** What Default is for Auto-compact: Settings' value, or the coding agent's own. */
+function autoCompactNote(coding: CodingAgent | undefined): string {
+  const set = coding?.defaults.autoCompact ?? null;
+  if (set === null) return `${coding?.name ?? 'The agent'}'s own default`;
+  return `${autoCompactName(set)}, from Settings`;
+}
+
+/** The line under the options: where they come from, or what is no longer offered. */
+function optionsLine(
+  coding: CodingAgent | undefined,
+  draft: AgentDraft,
+  name: string,
+  gone: Setting | undefined,
+  compacts: boolean,
+): string {
+  if (!coding) return `tukod doesn't know the coding agent "${draft.agent}".`;
+  if (gone) return goneFromAgent(coding, gone, draft[gone]!, name);
+  if (!coding.options) {
+    return `${coding.name} can't say what it offers right now. Default follows Settings.`;
+  }
+  return compacts
+    ? `Options read from ${coding.name}. Default follows Settings; Auto-compact is fixed when ${name}'s conversation starts.`
+    : `Options read from ${coding.name}. Default follows Settings.`;
 }
 
 interface InstructionsPreviewProps {
@@ -377,24 +428,21 @@ interface InstructionsPreviewProps {
   name: string;
   /** Its role was changed and isn't saved yet. */
   changed: boolean;
-  follow: number | null;
 }
 
 /**
  * What the agent's conversation starts with, as saved: tukod's own
- * instructions and its role, nothing else, as its first Send gives them to
- * the followed work item, or as written. An agent no Send goes to is told
- * nothing yet.
+ * instructions and its role, nothing else, as its first Send gives them. An
+ * agent no Send goes to is told nothing yet.
  */
 function InstructionsPreview({
   whole,
   agent,
   name,
   changed,
-  follow,
 }: InstructionsPreviewProps) {
   const sendId = agent ? firstSendTo(agent.id, whole.nodes) : null;
-  const {data: preview} = usePreviewSend(whole.workflow.id, sendId, follow);
+  const {data: preview} = usePreviewSend(whole.workflow.id, sendId);
   const title = instructionsPreviewTitle(name);
   if (sendId === null || agent === null) {
     return (

@@ -1,4 +1,4 @@
-import type {SessionOptions} from '@tukod/infra-agent';
+import type {PromptImage, SessionOptions} from '@tukod/infra-agent';
 import type {
   ColumnRecord,
   ProjectRecord,
@@ -37,7 +37,9 @@ import {
   NotAnAgentSessionError,
   OwnWorkItemError,
   UnknownColumnError,
+  WaitLoopError,
 } from './board.errors';
+import type {CodingAgentService} from '../agents/coding-agent.service';
 import {agentTools} from './agent.tools';
 import {fillTemplate, itemValues} from './fill-ins';
 
@@ -116,6 +118,8 @@ export class AgentSessionService {
   private readonly boardService: BoardService;
   private readonly graphRunner: GraphRunner;
   private readonly textServices: TaskTextServices;
+  /** The work item each work item's agent waits on now, by `task:number`. */
+  private readonly waits = new Map<string, number>();
 
   constructor({
     projectService,
@@ -174,6 +178,7 @@ export class AgentSessionService {
         taskId: task.id,
         agentId: agent.id,
         workItemId: tiedTo?.id ?? null,
+        agent: agent.agent,
       })
     );
   }
@@ -189,11 +194,16 @@ export class AgentSessionService {
     item: WorkItemRecord | null,
     text: string,
     source: PromptSource,
+    images: PromptImage[] = [],
   ): Promise<SessionState> {
     const session = await this.sessionFor(task, agent, item);
     const said = aboutItem(agent, item, text);
     this.sessionService
-      .send(session.id, said, {source, workItemId: item?.id ?? null})
+      .send(session.id, said, {
+        source,
+        workItemId: item?.id ?? null,
+        ...(images.length > 0 && {images}),
+      })
       .catch(() => {});
     return session;
   }
@@ -324,10 +334,7 @@ export class AgentSessionService {
     if (agent.scope === 'item' && folder === null) {
       throw new NoWorktreeError(`W${item?.number ?? '?'} of ${task.key}`);
     }
-    const settings: Record<string, string> = {
-      ...(agent.model && {model: agent.model}),
-      ...(agent.effort && {effort: agent.effort}),
-    };
+    // Its mode, model, effort and auto-compact are the session scope's.
     return {
       cwd: folder ?? combined,
       additionalDirectories: [
@@ -335,8 +342,6 @@ export class AgentSessionService {
         project.path,
         ...project.folders,
       ],
-      ...(agent.mode && {mode: agent.mode}),
-      settings,
       systemPrompt: {
         mode: 'append',
         text: await this.instructionsOf(project, task, agent, item).then(told =>
@@ -388,26 +393,6 @@ export class AgentSessionService {
       // Sends say, as `{project}`, `{rules}`, `{task}` and `{item}`.
       agent: roleOf(agent),
     };
-  }
-
-  /**
-   * The agent's own id of the session a new one forks from: the session its
-   * named agent forks from keeps for the same work item, or for the task.
-   * `null` when it forks from none, or that one never started.
-   */
-  async forkSource(session: SessionRecord): Promise<string | null> {
-    const {agent, item} = await this.scope(session);
-    if (agent.forkFromAgentId === null) return null;
-    const board = await this.textServices.workflowService.getBoard(
-      session.taskId as string,
-    );
-    const source = board?.agents.find(a => a.id === agent.forkFromAgentId);
-    if (!source) return null;
-    const theirs = await this.sessionService.findAgentSession(
-      source.id,
-      source.scope === 'item' ? (item?.id ?? null) : null,
-    );
-    return theirs?.agentSessionId ?? null;
   }
 
   /**
@@ -537,22 +522,120 @@ export class AgentSessionService {
     number: number,
     text: string,
   ): Promise<void> {
-    if (fromNumber === number) throw new OwnWorkItemError(number);
-    const to = await this.taskItem(taskId, number);
-    const sessions = (
-      await this.sessionService.listWorkItemSessions(to.id)
-    ).filter(s => s.agentId !== null);
-    const latest = sessions.at(-1);
-    if (!latest) throw new NoWorkItemSessionError(number);
-    const from =
-      fromNumber === null
-        ? 'an agent working on the task'
-        : `the agent working on W${fromNumber}`;
+    const {session, item} = await this.listener(taskId, fromNumber, number);
     this.sessionService
-      .send(latest.id, `A message from ${from}:\n\n${text.trim()}`, {
-        workItemId: to.id,
-      })
+      .send(
+        session.id,
+        `A message from ${senderOf(fromNumber)}:\n\n${text.trim()}`,
+        {workItemId: item.id},
+      )
       .catch(() => {});
+  }
+
+  /**
+   * Asks the agents of another work item something, as `sendToWorkItem`
+   * tells them, and waits for the answer: what its agent says last in the
+   * turn the question starts. Gives up after `waitMinutes`. Refused when the
+   * other is waiting on this one already, as both would be stuck.
+   */
+  async askWorkItem(
+    taskId: string,
+    fromNumber: number | null,
+    number: number,
+    text: string,
+    waitMinutes = WAIT_MINUTES,
+  ): Promise<string> {
+    const {session, item} = await this.listener(taskId, fromNumber, number);
+    const question = `A message from ${senderOf(fromNumber)}, who waits for your answer:\n\n${text.trim()}\n\nWhat you say last this turn goes back to them as your answer.`;
+    return this.waitingOn(taskId, fromNumber, number, async () => {
+      const turn = this.sessionService
+        .send(session.id, question, {workItemId: item.id})
+        .then(
+          stopReason => ({stopReason}),
+          () => ({stopReason: null}),
+        );
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<'late'>(resolve => {
+        timer = setTimeout(() => resolve('late'), waitMinutes * 60_000);
+      });
+      const ended = await Promise.race([turn, late]);
+      clearTimeout(timer);
+      if (ended === 'late') {
+        return `No answer from W${number} after ${waitMinutes} minutes. Its agent still gets your message; what it says will be in get_work_item_events.`;
+      }
+      if (ended.stopReason === null) {
+        return `W${number}'s agent's turn failed before it answered.`;
+      }
+      if (ended.stopReason === 'cancelled') {
+        return `W${number}'s agent was stopped before it answered.`;
+      }
+      if (ended.stopReason !== 'end_turn') {
+        return `W${number}'s agent's turn ended with "${ended.stopReason}" before it answered.`;
+      }
+      // Its turn is from the question to the next prompt: the workflow may
+      // have started another turn already.
+      const events = await this.sessionService.listEvents(session.id);
+      const textIn = (event: SessionEventRecord | undefined) =>
+        textOf((event?.data ?? {}) as Record<string, unknown>, 'text');
+      let start = -1;
+      events.forEach((event, at) => {
+        if (event.type === 'prompt' && textIn(event) === question) start = at;
+      });
+      const rest = start === -1 ? [] : events.slice(start + 1);
+      const next = rest.findIndex(event => event.type === 'prompt');
+      const turnEvents = next === -1 ? rest : rest.slice(0, next);
+      const said = textIn(
+        turnEvents.filter(event => event.type === 'message').at(-1),
+      ).trim();
+      return said === ''
+        ? `W${number}'s agent ended its turn without an answer.`
+        : `W${number}'s agent answered:\n\n${said}`;
+    });
+  }
+
+  /** The named agent working on another work item most lately, to tell it something. */
+  private async listener(
+    taskId: string,
+    fromNumber: number | null,
+    number: number,
+  ): Promise<{session: SessionState; item: WorkItemRecord}> {
+    if (fromNumber === number) throw new OwnWorkItemError(number);
+    const item = await this.taskItem(taskId, number);
+    const sessions = (
+      await this.sessionService.listWorkItemSessions(item.id)
+    ).filter(s => s.agentId !== null);
+    const session = sessions.at(-1);
+    if (!session) throw new NoWorkItemSessionError(number);
+    return {session, item};
+  }
+
+  /**
+   * Runs `work` while the work item's agent waits on another, refusing it
+   * when the other waits, maybe through others, on this one already.
+   */
+  private async waitingOn<T>(
+    taskId: string,
+    fromNumber: number | null,
+    number: number,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    if (fromNumber === null) return work();
+    const seen = new Set<number>();
+    for (
+      let at: number | undefined = number;
+      at !== undefined && !seen.has(at);
+      at = this.waits.get(`${taskId}:${at}`)
+    ) {
+      if (at === fromNumber) throw new WaitLoopError(number);
+      seen.add(at);
+    }
+    const key = `${taskId}:${fromNumber}`;
+    this.waits.set(key, number);
+    try {
+      return await work();
+    } finally {
+      this.waits.delete(key);
+    }
   }
 
   /**
@@ -586,6 +669,20 @@ export class AgentSessionService {
       }
     }
     const goal = wanted;
+    return this.waitingOn(taskId, fromNumber, number, () =>
+      this.watchFor(taskId, number, target, goal, nameOf, waitMinutes),
+    );
+  }
+
+  /** Watches the board until the work item is idle, or in `goal`. */
+  private watchFor(
+    taskId: string,
+    number: number,
+    target: WorkItemRecord,
+    goal: ColumnRecord | null,
+    nameOf: (id: string | null) => string,
+    waitMinutes: number,
+  ): Promise<string> {
     return new Promise(resolve => {
       let last: BoardWorkItem | null = null;
       let done = false;
@@ -640,28 +737,47 @@ export class AgentSessionService {
 }
 
 /**
- * Each session's options and where it forks from: a task's named agent's,
- * or else its project's chat's. `services` is asked on each call, so they
- * can depend on sessions themselves.
+ * Each session's options: a task's named agent's, or else its project's
+ * chat's, with the mode, model, effort and auto-compact the session or its
+ * named agent sets, else its coding agent's defaults. `services` is asked on
+ * each call, so they can depend on sessions themselves.
  */
 export function sessionScopes(
   services: () => {
     projectService: ProjectService;
     agentSessionService: AgentSessionService;
+    codingAgentService: CodingAgentService;
   },
 ): SessionScopes {
   return {
-    sessionOptions: session =>
-      session.taskId === null
-        ? services().projectService.sessionOptions(
-            session.projectId,
-            session.id,
-          )
-        : services().agentSessionService.sessionOptions(session),
-    forkSource: async session =>
-      session.taskId === null
-        ? null
-        : services().agentSessionService.forkSource(session),
+    async sessionOptions(session) {
+      const {projectService, agentSessionService, codingAgentService} =
+        services();
+      // A chat's own settings are its; a named agent's session's, its agent's.
+      const [base, own] =
+        session.taskId === null
+          ? [
+              await projectService.sessionOptions(
+                session.projectId,
+                session.id,
+              ),
+              session,
+            ]
+          : [
+              await agentSessionService.sessionOptions(session),
+              (await agentSessionService.scope(session)).agent,
+            ];
+      const {mode, model, effort, autoCompact} = own;
+      return {
+        ...base,
+        ...(await codingAgentService.settingsFor(session.agent, {
+          mode,
+          model,
+          effort,
+          autoCompact,
+        })),
+      };
+    },
   };
 }
 
@@ -689,6 +805,13 @@ function stamp(at: Date): string {
 }
 
 /** The string at `key`, or `''`. */
+/** Who a message from another work item's agent says it is from. */
+function senderOf(fromNumber: number | null): string {
+  return fromNumber === null
+    ? 'an agent working on the task'
+    : `the agent working on W${fromNumber}`;
+}
+
 function textOf(data: Record<string, unknown>, key: string): string {
   const value = data[key];
   return typeof value === 'string' ? value : '';
@@ -763,10 +886,6 @@ function storyLine(
     case 'resume_failed':
       return [
         `its earlier conversation couldn't be resumed: ${text('message')}`,
-      ];
-    case 'fork_failed':
-      return [
-        `it couldn't start from the other conversation: ${text('message')}`,
       ];
     case 'moved':
       return [

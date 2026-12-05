@@ -8,7 +8,7 @@ import type {
 } from '@tukod/infra-db';
 import type {Git} from '@tukod/infra-git';
 import {boardTools} from '../boards/board.tools';
-import {chatInstructions} from '../prompts/built-in';
+import {chatInstructions, homeChatInstructions} from '../prompts/built-in';
 import type {SessionService} from '../sessions/session.service';
 import {taskTools, type TaskToolServices} from '../tasks/task.tools';
 import type {FactService} from './fact.service';
@@ -22,6 +22,9 @@ import {
   ProjectNotFoundError,
   UnknownBaseBranchError,
 } from './project.errors';
+import type {BoardEvents} from '../boards/board-events';
+import type {WorkflowEvents} from '../workflows/workflow-events';
+import {workflowTools} from '../workflows/workflow.tools';
 import {projectTools} from './project.tools';
 import type {TagService} from './tag.service';
 
@@ -34,6 +37,10 @@ export interface ProjectServiceDeps extends Omit<
   factService: FactService;
   tagService: TagService;
   sessionService: SessionService;
+  workflowEvents: WorkflowEvents;
+  boardEvents: BoardEvents;
+  /** tukod's own folder, where a chat with no project runs. */
+  homeDir: string;
 }
 
 /** A folder's repo, as seen before it's added. */
@@ -75,6 +82,9 @@ export class ProjectService {
   private readonly sessionService: SessionService;
   /** What the session's task tools work through. */
   private readonly taskToolServices: TaskToolServices;
+  private readonly workflowEvents: WorkflowEvents;
+  private readonly boardEvents: BoardEvents;
+  private readonly homeDir: string;
 
   constructor({
     projectRepository,
@@ -90,7 +100,13 @@ export class ProjectService {
     testCaseService,
     boardService,
     sessionService,
+    workflowEvents,
+    boardEvents,
+    homeDir,
   }: ProjectServiceDeps) {
+    this.homeDir = homeDir;
+    this.workflowEvents = workflowEvents;
+    this.boardEvents = boardEvents;
     this.projectRepository = projectRepository;
     this.sessionService = sessionService;
     this.git = git;
@@ -262,14 +278,22 @@ export class ProjectService {
   /**
    * How the project's chats start: in the project's folder, told what tukod
    * tells every chat and the project's details, with the tools to keep the
-   * details and plan and run tasks. It runs in whatever mode the person
-   * picks; tukod answers nothing for them.
+   * details and plan and run tasks. A chat with no project, `null`, starts
+   * in tukod's own folder with only the workflow tools. It runs in whatever
+   * mode the person picks; tukod answers nothing for them.
    */
   async sessionOptions(
-    projectId: string,
+    projectId: string | null,
     /** The chat starting, which asks the questions and hears their answers. */
     sessionId: string | null = null,
   ): Promise<SessionOptions> {
+    if (projectId === null) {
+      return {
+        cwd: this.homeDir,
+        systemPrompt: {mode: 'append', text: homeChatInstructions()},
+        tools: this.workflowTools(),
+      };
+    }
     const project = await this.projectRepository.getProject(projectId);
     if (project === null) throw new ProjectNotFoundError(projectId);
     return {
@@ -296,8 +320,17 @@ export class ProjectService {
         ),
         ...taskTools(this.taskToolServices, projectId, sessionId),
         ...boardTools(this.taskToolServices, projectId),
+        ...this.workflowTools(),
       ],
     };
+  }
+
+  /** The tools a chat shapes the saved workflows with. */
+  private workflowTools() {
+    return workflowTools({
+      workflowService: this.taskToolServices.workflowService,
+      workflowEvents: this.workflowEvents,
+    });
   }
 
   /**

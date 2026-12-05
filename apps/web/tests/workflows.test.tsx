@@ -314,7 +314,7 @@ describe('the workflow editor', () => {
     await expect
       .element(preview.getByRole('region', {name: 'tukod · always'}))
       .toHaveTextContent(
-        'tukod · alwaysAdded when the agent starts on a work item. Follow one on a task’s board to see it.',
+        'tukod · alwaysAdded when the agent starts on a work item.',
       );
     await expect
       .element(preview.getByRole('region', {name: 'This message'}))
@@ -484,7 +484,8 @@ describe('the workflow editor', () => {
     await page.getByRole('button', {name: 'Add agent'}).click();
     await page.getByRole('textbox', {name: 'Name'}).fill('Reviewer');
     await page.getByRole('radio', {name: 'per task'}).click();
-    await page.getByRole('radio', {name: 'Plan'}).click();
+    await page.getByRole('combobox', {name: 'Mode'}).click();
+    await page.getByRole('option', {name: 'Plan', exact: true}).click();
     await page.getByRole('button', {name: 'Add agent'}).click();
 
     await expect
@@ -499,136 +500,31 @@ describe('the workflow editor', () => {
         mode: 'plan',
         model: null,
         effort: null,
+        autoCompact: null,
         instructions: '',
-        forkFromAgentId: null,
       },
     ]);
   });
 });
 
-describe('following a work item on a task’s board', () => {
-  it('lights up its path, tags where it is, and shows its run', async () => {
+describe('a task’s copy of its workflow', () => {
+  it('is never opened in the editor: its link opens the saved workflows', async () => {
+    let copy = '';
     await openEditor(async b => {
-      const {task, board, nodeOf} = await withTask(b);
-      const doIt = nodeOf('send', 0);
-      b.workflowRan(task.id, 1, 'item_moved', [
-        nodeOf('item_moved').id,
-        nodeOf('column_is').id,
-        doIt.id,
-      ]);
-      const build = b.workflowSent(task.id, 1, doIt.id, 'Do W1');
-      b.setStatus(build.id, 'working');
-      // The board names the saved workflow it was copied from as it is now.
-      await b.api.workflows.renameWorkflow({
-        id: board.copiedFromId!,
-        name: 'Main',
-      });
-      return `/workflows/${board.id}?follow=1`;
+      const {board} = await withTask(b);
+      copy = board.id;
+      return `/workflows/${board.id}`;
     });
 
     await expect
-      .element(bar().getByRole('combobox', {name: 'Follow a work item'}))
-      .toHaveTextContent('FollowingW1Users table');
-    await expect.element(bar()).toMatchTextContent(/board · copied from Main/);
-    const here = canvas()
-      .getByRole('group', {name: /^Send: the four blocks, “Do W/})
-      .first();
-    await expect
-      .element(here.getByRole('status'))
-      .toHaveTextContent('W1 is here · Build is working');
-    const faded = (label: string) =>
-      node(label)
-        .element()
-        .querySelector('[data-kind]')!
-        .hasAttribute('data-faded');
-    await expect.poll(() => faded(START)).toBe(true);
-    expect(faded(INTO_DOING)).toBe(false);
-    const run = page.getByRole('complementary', {name: 'W1 Users table'});
-    await expect
-      .element(run)
-      .toMatchTextContent(
-        /Next: when Build finishes, On session finished → Column is: In progress → Move → Done\.$/,
-      );
-  });
-
-  it('previews what a Send and its agent tell the followed work item', async () => {
-    let key = '';
-    await openEditor(async b => {
-      const {task, board} = await withTask(b);
-      key = (await b.api.tasks.getTask({id: task.id}))!.key;
-      return `/workflows/${board.id}?follow=1`;
-    });
-
-    await canvas()
-      .getByRole('group', {name: /^Send: the four blocks, “Do W/})
-      .first()
-      .click();
-    const preview = inspector('Send').getByRole('group', {
-      name: 'Preview · as W1 gets it',
-    });
-    await expect
-      .element(preview.getByRole('region', {name: 'tukod · always'}))
-      .toHaveTextContent(
-        `tukod · alwaysYou are Build, an agent in tukod, on ${key}.`,
-      );
-    await expect
-      .element(preview.getByRole('region', {name: 'This message'}))
-      .toMatchTextContent(
-        `This message# Project: linkhq # Rules of linkhq # Task ${key}: Google auth # W1 of ${key} Title: Users table Do W1, "Users table": make the change in your folder`,
-      );
-    await expect
-      .element(preview.getByRole('region', {name: 'Build · Role'}))
-      .toHaveTextContent(
-        "Build · Role## Your role as Build You build work items: make the change, run its tests in the combined folder, and fix what fails until they pass. Follow the project's rules.",
-      );
-    await tab('Agents').click();
-    await page
-      .getByRole('list', {name: 'Agents'})
-      .getByRole('button', {name: 'Build', exact: true})
-      .click();
-    await page
-      .getByRole('button', {
-        name: 'Preview · what Build starts with',
-      })
-      .click();
-
-    await expect
-      .element(page.getByRole('region', {name: 'tukod · always'}))
-      .toHaveTextContent(
-        `tukod · alwaysYou are Build, an agent in tukod, on ${key}.`,
-      );
-  });
-
-  it('asks whether a stopped loop goes on, and keeps going', async () => {
-    const {backend} = await openEditor(async b => {
-      const {task, board, nodeOf} = await withTask(b);
-      const doIt = nodeOf('send', 0);
-      for (let round = 0; round < 5; round += 1)
-        b.workflowSent(task.id, 1, doIt.id, `Do W1, round ${round + 1}`);
-      b.stopLoop(task.id, 1, doIt.id, 5);
-      return `/workflows/${board.id}?follow=1`;
-    });
-
-    const stop = page.getByRole('region', {name: 'Stopped after 5 rounds'});
-    await expect
-      .element(stop)
-      .toMatchTextContent(
-        /Build has been sent W1 5 times without you stepping in\. It's held in To do\. Keep going\?/,
-      );
-    await expect
-      .element(
-        canvas()
-          .getByRole('group', {name: /^Send: the four blocks, “Do W/})
-          .first()
-          .getByRole('status'),
-      )
-      .toHaveTextContent('Stopped after 5 rounds');
-    await stop.getByRole('button', {name: 'Keep going'}).click();
-
-    const {task} = {task: backend.tasks[0]!};
-    expect(inputsOf(backend, 'tasks.board.keepGoing')).toEqual([
-      {taskId: task.id, number: 1},
-    ]);
-    await expect.element(stop).not.toBeInTheDocument();
+      .element(bar())
+      .toMatchTextContent(/Defaultworkflow · used by 1 task/);
+    expect(location.pathname).not.toContain(copy);
+    expect(
+      sidebar()
+        .getByRole('link')
+        .elements()
+        .map(l => l.getAttribute('aria-label')),
+    ).toEqual(['Default, 14']);
   });
 });

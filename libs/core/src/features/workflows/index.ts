@@ -21,7 +21,7 @@ export {
   ColumnInUseError,
   ColumnNotFoundError,
   FixedNodeError,
-  NoBoardError,
+  LastWorkflowError,
   NodeNotFoundError,
   UnknownNodeTypeError,
   WireNotFoundError,
@@ -43,3 +43,5 @@ export {
   WorkflowService,
   type WorkflowServiceDeps,
 } from './workflow.service';
+export {WorkflowEvents} from './workflow-events';
+export {workflowTools, type WorkflowToolServices} from './workflow.tools';

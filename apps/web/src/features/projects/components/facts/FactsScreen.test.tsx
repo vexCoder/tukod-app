@@ -211,6 +211,32 @@ describe('FactsScreen', () => {
     expect(page.getByText(gone).elements()).toEqual([]);
   });
 
+  it('shows a command by the command and a folder by its path, as code', async () => {
+    await openFacts(async (b, projectId) => {
+      await twoFacts(b, projectId);
+      // Wrapped in backticks, the way an agent may write it.
+      await b.api.projects.facts.setFact({
+        projectId,
+        key: 'command.dev',
+        label: '`pnpm dev`',
+        value: 'Runs the desktop app with the web hot-reloading.',
+      });
+      await b.api.projects.facts.setFact({
+        projectId,
+        key: 'folder.infra-db',
+        label: 'libs/infra-db',
+        value: 'The database',
+      });
+    });
+
+    const font = (text: string) =>
+      getComputedStyle(page.getByText(text, {exact: true}).element())
+        .fontFamily;
+    expect(font('pnpm dev')).toMatch(/Iosevka/);
+    expect(font('libs/infra-db')).toMatch(/Iosevka/);
+    expect(font('Never call Xero')).not.toMatch(/Iosevka/);
+  });
+
   it('fades the value saved in its editor in as its row comes back, instead of playing it in', async () => {
     await openFacts(twoFacts);
     const value = 'SQLite, in one file';

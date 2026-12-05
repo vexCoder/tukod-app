@@ -25,8 +25,6 @@ export interface NodeFieldsProps {
   node: WorkflowNode;
   whole: Workflow;
   types: readonly NodeTypeInfo[];
-  /** The work item followed on a task's board, by number: a Send shows what its agent gets. */
-  follow: number | null;
   /** Lays these settings over the node's. A refusal shows where it was made. */
   onConfig: (config: Record<string, unknown>) => Promise<unknown>;
 }

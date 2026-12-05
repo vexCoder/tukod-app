@@ -88,6 +88,8 @@ export interface OverviewItemProps {
   icon: LucideIcon;
   /** Its short name, 2–5 words, like `Language` or `No Xero calls`. */
   label: string;
+  /** Its label is code, like a command (`pnpm dev`) or a path, shown mono. */
+  mono?: boolean;
   /** What it says in full, under its name, wrapping: `code` reads as code. */
   value?: string;
   /** Its tags, quiet after its name, wrapping under it on a short line. */
@@ -108,6 +110,7 @@ export interface OverviewItemProps {
 export function OverviewItem({
   icon,
   label,
+  mono,
   value,
   tags = [],
   onAsk,
@@ -130,7 +133,14 @@ export function OverviewItem({
       <div className="flex min-h-20 items-start gap-8">
         <Icon icon={icon} size={14} className="mt-3 shrink-0 text-muted" />
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-8 gap-y-4">
-          <span className="min-w-0 text-body text-fg">{label}</span>
+          <span
+            className={cn(
+              'min-w-0 text-fg',
+              mono ? 'font-mono text-small' : 'text-body',
+            )}
+          >
+            {label}
+          </span>
           {tags.map(tag => (
             <Tag key={tag} name={tag} quiet />
           ))}

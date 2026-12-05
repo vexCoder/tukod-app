@@ -10,7 +10,7 @@ import {Icon} from '../base/Icon';
 
 /** The square both kinds share, outlined until picked. */
 const BOX =
-  'mt-2 inline-flex size-14 shrink-0 cursor-default items-center justify-center border border-control-line outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent data-checked:border-accent';
+  'mt-2 inline-flex size-14 shrink-0 cursor-default items-center justify-center border border-control-line outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink data-checked:border-accent-ink';
 
 const ROW = 'flex cursor-default items-start gap-10 text-body';
 

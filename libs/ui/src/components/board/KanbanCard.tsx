@@ -3,6 +3,7 @@ import {FileDiff, FlaskConical, Gauge} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 import {BorderGlow} from '../../bits/BorderGlow';
 import {cn} from '../../utils/cn';
+import {useTheme} from '../../utils/theme';
 import {Icon} from '../base/Icon';
 import {Count} from '../marks/Count';
 import {nearFull, shareOf} from '../context/context';
@@ -10,15 +11,27 @@ import {nearFull, shareOf} from '../context/context';
 /** idle: nothing runs. working: its agent works, the glow runs round. failed: it hit an error, the glow is still and red. */
 export type CardState = 'idle' | 'working' | 'failed';
 
-/** The glows, in the status colours (styles.css). */
+/** The glows, in each theme's status colours (styles.css). */
 const GLOW = {
-  working: {
-    glowColor: '42 74 59',
-    colors: ['#e4b64b', '#f0cd7a', '#c99a2e'],
+  dark: {
+    working: {
+      glowColor: '42 74 59',
+      colors: ['#e4b64b', '#f0cd7a', '#c99a2e'],
+    },
+    failed: {
+      glowColor: '3 75 60',
+      colors: ['#e5534b', '#ee8a84', '#c43c35'],
+    },
   },
-  failed: {
-    glowColor: '3 75 60',
-    colors: ['#e5534b', '#ee8a84', '#c43c35'],
+  wove: {
+    working: {
+      glowColor: '41 64 53',
+      colors: ['#d4a33a', '#e2bd68', '#bc8a24'],
+    },
+    failed: {
+      glowColor: '3 71 41',
+      colors: ['#b3261e', '#d0605a', '#8f1e18'],
+    },
   },
 } as const;
 
@@ -72,6 +85,7 @@ export function KanbanCard({
   render,
   className,
 }: KanbanCardProps) {
+  const theme = useTheme();
   // How full its context is, only once near full.
   const share = context ? shareOf(context.used, context.size) : 0;
   const full = context && nearFull(share) ? share : null;
@@ -81,7 +95,7 @@ export function KanbanCard({
         <Button
           onClick={onOpen}
           render={render}
-          className="line-clamp-2 min-w-0 flex-1 cursor-default text-left text-heading font-semibold wrap-anywhere text-fg outline-none after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:outline-accent"
+          className="line-clamp-2 min-w-0 flex-1 cursor-default text-left text-heading font-semibold wrap-anywhere text-fg outline-none after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:outline-accent-ink"
         >
           {title}
         </Button>
@@ -177,7 +191,7 @@ export function KanbanCard({
       <BorderGlow
         motion={state === 'working' ? 'spin' : 'still'}
         backgroundColor="var(--color-raised)"
-        {...GLOW[state]}
+        {...GLOW[theme][state]}
       >
         {body}
       </BorderGlow>

@@ -13,6 +13,7 @@ import type {
   Milestone,
   Project,
   Question,
+  RunningSession,
   SessionEvent,
   SessionStatus,
   SessionUpdate,
@@ -34,6 +35,8 @@ import type {
   WorkItemEvent,
   CodingAgent,
   SendPreview,
+  AppSettings,
+  About,
 } from '@/lib/api';
 import type {ApiImplementation, Emit} from './fake-link';
 
@@ -42,32 +45,106 @@ type TaskRecord = Omit<Task, 'key' | 'status'>;
 /** The commit every fake task and work item starts at. */
 export const FAKE_BASE = '3f9c2a1e8b7d6c5f4a3b2c1d0e9f8a7b6c5d4e3f';
 
-/** The coding agents, as the real list gives them. */
-const CODING_AGENTS: CodingAgent[] = [
-  {
-    id: 'claude-code',
-    name: 'Claude Code',
-    modes: [
-      {id: 'default', name: 'Ask'},
-      {id: 'auto', name: 'Auto'},
-      {id: 'plan', name: 'Plan'},
-      {id: 'acceptEdits', name: 'Accept edits'},
-      {id: 'dontAsk', name: "Don't ask"},
-      {id: 'bypassPermissions', name: 'Bypass permissions'},
-    ],
-    models: [
-      {id: 'opus', name: 'Opus'},
-      {id: 'sonnet', name: 'Sonnet'},
-      {id: 'haiku', name: 'Haiku'},
-    ],
-    efforts: [
-      {id: 'low', name: 'Low'},
-      {id: 'medium', name: 'Medium'},
-      {id: 'high', name: 'High'},
-    ],
-  },
-];
+/** A list of choices from ids and names, as a coding agent offers them. */
+const choices = (...pairs: Array<[string, string]>) =>
+  pairs.map(([id, name]) => ({id, name}));
+
+/**
+ * The coding agents, as the real list gives them when both run and nothing
+ * is set in Settings: what each offers, as each says it itself.
+ */
+export function codingAgents(readAt = new Date()): CodingAgent[] {
+  const none = {mode: null, model: null, effort: null, autoCompact: null};
+  return [
+    {
+      id: 'claude-code',
+      name: 'Claude Code',
+      status: 'ready',
+      problem: null,
+      options: {
+        modes: choices(
+          ['default', 'Ask'],
+          ['acceptEdits', 'Accept edits'],
+          ['plan', 'Plan'],
+          ['auto', 'Auto'],
+          ['bypassPermissions', 'Bypass permissions'],
+        ),
+        models: choices(
+          ['default', 'Default (recommended)'],
+          ['opus', 'Opus'],
+          ['fable', 'Fable'],
+          ['sonnet', 'Sonnet'],
+          ['haiku', 'Haiku'],
+          ['claude-opus-5', 'Opus 5'],
+          ['claude-opus-5-5', 'Opus 5.5'],
+          ['claude-sonnet-5', 'Sonnet 5'],
+          ['claude-sonnet-5-5', 'Sonnet 5.5'],
+          ['claude-haiku-5', 'Haiku 5'],
+        ),
+        efforts: choices(
+          ['default', 'Default (recommended)'],
+          ['low', 'Low'],
+          ['medium', 'Medium'],
+          ['high', 'High'],
+          ['xhigh', 'Extra high'],
+          ['max', 'Max'],
+        ),
+      },
+      readAt,
+      logins: [
+        {id: 'claude-ai-login', name: 'Claude Subscription', description: null},
+        {id: 'console-login', name: 'Anthropic Console', description: null},
+      ],
+      canLogOut: true,
+      defaults: {...none},
+      version: {
+        name: '@agentclientprotocol/claude-agent-acp',
+        version: '0.113.0',
+      },
+    },
+    {
+      id: 'antigravity',
+      name: 'Antigravity',
+      status: 'ready',
+      problem: null,
+      options: {
+        modes: choices(
+          ['default', 'Default'],
+          ['accept-edits', 'Accept edits'],
+          ['auto', 'Auto'],
+          ['plan', 'Plan'],
+        ),
+        models: choices(
+          ['gemini-4-neon', 'Gemini 4 Neon'],
+          ['gemini-4-carbon', 'Gemini 4 Carbon'],
+          ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
+          ['gemini-pro-orchestrator-neon', 'Gemini Pro Orchestrator (Neon)'],
+          ['gemini-pro-orchestrator', 'Gemini Pro Orchestrator'],
+          ['gemini-pro-orchestrator-argon', 'Gemini Pro Orchestrator (Argon)'],
+          ['claude-opus-5-5', 'Claude Opus 5.5'],
+          ['claude-sonnet-5-5', 'Claude Sonnet 5.5'],
+        ),
+        efforts: choices(
+          ['low', 'Low'],
+          ['medium', 'Medium'],
+          ['high', 'High'],
+          ['xhigh', 'Extra'],
+        ),
+      },
+      readAt,
+      logins: [
+        {id: 'oauth-personal', name: 'Log in with Google', description: null},
+      ],
+      canLogOut: true,
+      defaults: {...none},
+      version: {name: 'Antigravity ACP Server', version: '1.5.22'},
+    },
+  ];
+}
 type SessionRecord = Omit<Chat, 'status' | 'queued' | 'title'>;
+
+/** A session's own settings while it leaves every one to Settings. */
+const UNSET = {mode: null, model: null, effort: null, autoCompact: null};
 
 /**
  * The events a work item's failure is read from, as the real board reads
@@ -125,7 +202,7 @@ export const DEFAULT_AGENTS: Array<
     scope: 'item',
     instructions:
       "You build work items: make the change, run its tests in the combined folder, and fix what fails until they pass. Follow the project's rules.",
-    forkFromAgentId: null,
+    autoCompact: null,
   },
 ];
 
@@ -325,7 +402,7 @@ export const NODE_TYPES: NodeTypeInfo[] = [
   event(
     'start',
     'Start',
-    'You press Start: once for each work item in the column it watches.',
+    'You press Play on a work item in the column it watches, or a chat starts it.',
     [],
     {columnId: null},
     true,
@@ -459,6 +536,16 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
 
+/**
+ * Whether `path` is `folder` itself or inside it, as Windows compares
+ * paths: by letters in any case, either slash.
+ */
+function isWithin(folder: string, path: string): boolean {
+  const plain = (p: string) => p.replaceAll('/', '\\').replace(/\\+$/, '');
+  const [within, at] = [plain(folder).toLowerCase(), plain(path).toLowerCase()];
+  return at === within || at.startsWith(`${within}\\`);
+}
+
 /** A project's key from its name, like TUK from tukod, as the real one makes it. */
 function keyFrom(name: string): string {
   const letters = name.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -517,6 +604,36 @@ export class FakeBackend {
   readonly testCases: TestCase[] = [];
   readonly sessions: SessionRecord[] = [];
   readonly events: SessionEvent[] = [];
+  /**
+   * The coding agents: whether each runs, what it offers and its defaults.
+   * A test changes them as an agent would, like signing it out.
+   */
+  readonly codingAgents: CodingAgent[] = codingAgents();
+  /** tukod's own settings, as saved: `null` is not set, so its default applies. */
+  readonly settings: {
+    theme: AppSettings['theme'] | null;
+    textSize: AppSettings['textSize'] | null;
+    reduceMotion: boolean | null;
+    worktreeRoot: string | null;
+  } = {theme: null, textSize: null, reduceMotion: null, worktreeRoot: null};
+  /** tukod's own folder for tasks' folders, as `%APPDATA%\tukod\worktrees` is. */
+  readonly defaultWorktreeRoot =
+    'C:\\Users\\you\\AppData\\Roaming\\tukod\\worktrees';
+  /** Folders tukod can't write to. Set by a test. */
+  readonly unwritable = new Set<string>();
+  /** tukod itself, as About shows it. */
+  readonly about: About = {
+    version: '0.1.0',
+    databasePath: 'C:\\Users\\you\\AppData\\Roaming\\tukod\\tukod.db',
+    homeDir: 'C:\\Users\\you\\AppData\\Roaming\\tukod',
+  };
+  /** The files shown in their folder, in order. */
+  readonly shownInFolder: string[] = [];
+  /** Logins waiting on the person in the browser, by coding agent. */
+  private readonly loggingIn = new Map<
+    string,
+    {resolve: () => void; reject: (error: Error) => void}
+  >();
   /** What a session's agent says fills its context; `null` as one that can't say. */
   context: ContextReport | null = {
     model: 'claude-opus-5-5',
@@ -555,6 +672,11 @@ export class FakeBackend {
     string,
     Set<Emit<SessionUpdate>>
   >();
+  /** The sessions running, by when each started: a Map keeps that order. */
+  private readonly running = new Map<string, 'working' | 'waiting'>();
+  private readonly runningWatchers = new Set<Emit<RunningSession[]>>();
+  /** Who hears a workflow changed other than from its editor. */
+  private readonly workflowWatchers = new Set<Emit<string>>();
   private readonly boardWatchers = new Map<
     string,
     Set<Emit<BoardWorkItem[]>>
@@ -573,6 +695,39 @@ export class FakeBackend {
   /** A folder that is a git repo with these branches. */
   addRepo(root: string, branches: string[] = ['main', 'dev']): void {
     this.repos.push({root, branches});
+  }
+
+  /**
+   * The coding agent needs its login, as the real list says it: it runs,
+   * but can't say what it offers.
+   */
+  signOut(agentId: string): void {
+    Object.assign(this.codingAgent(agentId), {
+      status: 'login',
+      problem: 'Authentication required',
+      options: null,
+      readAt: null,
+    });
+  }
+
+  /** The person finished logging in in the browser: the agent runs again. */
+  finishLogin(agentId: string): void {
+    const agent = this.codingAgent(agentId);
+    const fresh = codingAgents().find(a => a.id === agentId)!;
+    Object.assign(agent, {
+      status: 'ready',
+      problem: null,
+      options: fresh.options,
+      readAt: new Date(),
+    });
+    this.loggingIn.get(agentId)?.resolve();
+    this.loggingIn.delete(agentId);
+  }
+
+  /** The login didn't finish: it fails with what the agent printed. */
+  failLogin(agentId: string, said: string): void {
+    this.loggingIn.get(agentId)?.reject(new Error(said));
+    this.loggingIn.delete(agentId);
   }
 
   /** A project, as if added from a repo. */
@@ -669,6 +824,12 @@ export class FakeBackend {
   }
 
   /** Something the agent does now, outside a turn the person started. */
+  /** Says a workflow changed other than from its editor, as a chat's tools do. */
+  workflowChanged(workflowId: string): void {
+    // A copy, so a watcher that stops while it is told doesn't change who hears.
+    for (const emit of Array.from(this.workflowWatchers)) emit(workflowId);
+  }
+
   agentDoes(sessionId: string, step: AgentStep): void {
     void this.runStep(sessionId, step);
   }
@@ -735,6 +896,7 @@ export class FakeBackend {
       agent: 'claude-code',
       agentSessionId: null,
       clearedAt: null,
+      ...UNSET,
       ...this.stamps(),
     };
     this.sessions.push(session);
@@ -750,6 +912,7 @@ export class FakeBackend {
   ): void {
     this.status.set(sessionId, {status, queued});
     this.emitSession(sessionId, {type: 'status', status, queued});
+    this.runningChanged(sessionId, status);
     const session = this.session(sessionId);
     if (session.taskId !== null) this.boardChanged(session.taskId);
   }
@@ -1020,6 +1183,82 @@ export class FakeBackend {
           }),
         },
       },
+      settings: {
+        getSettings: call('settings.getSettings', () => this.appSettings()),
+        updateLook: call('settings.updateLook', changes => {
+          for (const [key, value] of Object.entries(changes)) {
+            if (value !== undefined) {
+              Object.assign(this.settings, {[key]: value});
+            }
+          }
+          return this.appSettings();
+        }),
+        setWorktreeRoot: call('settings.setWorktreeRoot', ({path}) => {
+          // As the real one: a folder in a project, or one tukod can't
+          // write to, is refused, and nothing changes.
+          if (path !== null) {
+            if (this.projects.some(p => isWithin(p.path, path))) {
+              throw new Error('Pick a folder outside your projects.');
+            }
+            if (this.unwritable.has(path)) {
+              throw new Error("tukod can't write to that folder.");
+            }
+          }
+          this.settings.worktreeRoot = path;
+          return this.appSettings();
+        }),
+      },
+      about: {
+        about: call('about.about', () => this.about),
+        showDatabase: call('about.showDatabase', () => {
+          this.shownInFolder.push(this.about.databasePath);
+        }),
+      },
+      codingAgents: {
+        listAgents: call('codingAgents.listAgents', input => {
+          // Asked afresh, each agent that runs says again what it offers.
+          if (input?.fresh) {
+            for (const agent of this.codingAgents) {
+              if (agent.status === 'ready') agent.readAt = new Date();
+            }
+          }
+          return this.codingAgents.map(agent => ({
+            ...agent,
+            defaults: {...agent.defaults},
+          }));
+        }),
+        login: call('codingAgents.login', ({agent: agentId, method}) => {
+          // As the real one: a way the agent lists, then it waits on the
+          // person in the browser until a test finishes or fails it.
+          const agent = this.codingAgent(agentId);
+          if (!agent.logins.some(l => l.id === method)) {
+            throw new Error(`No login ${method}`);
+          }
+          return new Promise<void>((resolve, reject) =>
+            this.loggingIn.set(agentId, {resolve, reject}),
+          );
+        }),
+        logout: call('codingAgents.logout', ({agent: agentId}) => {
+          if (!this.codingAgent(agentId).canLogOut) {
+            throw new Error("This agent can't be logged out of from tukod.");
+          }
+          this.signOut(agentId);
+        }),
+        setDefaults: call(
+          'codingAgents.setDefaults',
+          ({agent: agentId, ...changes}) => {
+            const agent = this.codingAgents.find(a => a.id === agentId);
+            if (!agent) {
+              throw new Error(`tukod knows no coding agent "${agentId}".`);
+            }
+            for (const [key, value] of Object.entries(changes)) {
+              if (value !== undefined) {
+                Object.assign(agent.defaults, {[key]: value});
+              }
+            }
+          },
+        ),
+      },
       sessions: {
         getProjectSession: call('sessions.getProjectSession', ({projectId}) => {
           const chats = this.chatsOf(projectId);
@@ -1031,8 +1270,30 @@ export class FakeBackend {
         ),
         createProjectSession: call(
           'sessions.createProjectSession',
-          ({projectId}) => this.newChat(projectId),
+          ({projectId, agent}) => this.newChat(projectId, agent),
         ),
+        updateChat: call('sessions.updateChat', ({sessionId, ...changes}) => {
+          // As the real one: only a chat, and its agent only until it starts.
+          const session = this.session(sessionId);
+          if (session.taskId !== null) {
+            throw new Error(
+              `Session ${sessionId} is a work item's, not one of the project's chats.`,
+            );
+          }
+          if (
+            changes.agent !== undefined &&
+            changes.agent !== session.agent &&
+            session.agentSessionId !== null
+          ) {
+            throw new Error(
+              'This chat has started with its coding agent. Start a new chat for another one.',
+            );
+          }
+          for (const [key, value] of Object.entries(changes)) {
+            if (value !== undefined) Object.assign(session, {[key]: value});
+          }
+          session.updatedAt = new Date();
+        }),
         sendMessage: call('sessions.sendMessage', input => this.send(input)),
         removeSession: call('sessions.removeSession', ({sessionId}) => {
           // As the real one: only a chat, its turn stopped first, its log gone.
@@ -1056,6 +1317,13 @@ export class FakeBackend {
         stopAllSessions: call('sessions.stopAllSessions', () => {
           for (const session of this.sessions) this.stop(session.id);
         }),
+        listRunning: call('sessions.listRunning', () => this.runningNow()),
+        watchRunning: (_input, emit) => {
+          this.calls.push({path: 'sessions.watchRunning', input: undefined});
+          emit(structuredClone(this.runningNow()));
+          this.runningWatchers.add(emit);
+          return () => this.runningWatchers.delete(emit);
+        },
         readContext: call('sessions.readContext', ({sessionId}) => {
           this.session(sessionId);
           // As the real one, the agent's answer is kept in the log.
@@ -1600,13 +1868,16 @@ export class FakeBackend {
           ),
           commentOnWorkItem: call(
             'tasks.board.commentOnWorkItem',
-            ({taskId, number, text}) => {
+            ({taskId, number, text, images = []}) => {
               const item = this.workItem(taskId, number);
               const said = text.trim();
-              if (said === '')
+              if (said === '' && images.length === 0)
                 throw new Error('A comment needs something to say.');
               item.sendCounts = {};
-              this.log(this.storyOf(item), 'comment', {text: said});
+              this.log(this.storyOf(item), 'comment', {
+                text: said,
+                ...(images.length > 0 && {images}),
+              });
               this.boardChanged(taskId);
             },
           ),
@@ -1633,21 +1904,6 @@ export class FakeBackend {
             item.sendCounts = {};
             this.boardChanged(taskId);
           }),
-          saveAsWorkflow: call(
-            'tasks.board.saveAsWorkflow',
-            ({taskId, name}) => {
-              if (name.trim() === '')
-                throw new Error('A workflow needs a name.');
-              const board = this.boardOf(taskId);
-              if (!board) throw new Error(`There is no workflow "${taskId}".`);
-              const copy = this.copyWorkflow(
-                board.workflow.id,
-                null,
-                name.trim(),
-              );
-              return copy.workflow;
-            },
-          ),
         },
       },
       workflows: {
@@ -1672,7 +1928,6 @@ export class FakeBackend {
             name?.trim() ?? `${workflow.name} copy`,
           ).workflow;
         }),
-        codingAgents: call('workflows.codingAgents', () => CODING_AGENTS),
         previewSend: call(
           'workflows.previewSend',
           ({workflowId, nodeId, number}) =>
@@ -1685,6 +1940,11 @@ export class FakeBackend {
           this.problemsOf(this.workflowOf(id)),
         ),
         nodeTypes: call('workflows.nodeTypes', () => NODE_TYPES),
+        watchChanges: (_input, emit) => {
+          this.calls.push({path: 'workflows.watchChanges', input: undefined});
+          this.workflowWatchers.add(emit);
+          return () => this.workflowWatchers.delete(emit);
+        },
         createWorkflow: call('workflows.createWorkflow', ({name}) => {
           if (name.trim() === '') throw new Error('A workflow needs a name.');
           const workflow = {
@@ -1721,6 +1981,9 @@ export class FakeBackend {
           // A board goes only with its task.
           if (workflow.taskId !== null) {
             throw new Error(`There is no workflow "${id}".`);
+          }
+          if (this.workflows.filter(w => w.taskId === null).length === 1) {
+            throw new Error("The last workflow can't be removed.");
           }
           this.dropWorkflow(id);
         }),
@@ -1806,7 +2069,7 @@ export class FakeBackend {
                 effort: input.effort?.trim() || null,
                 scope: input.scope ?? 'item',
                 instructions: input.instructions?.trim() ?? '',
-                forkFromAgentId: input.forkFromAgentId ?? null,
+                autoCompact: input.autoCompact ?? null,
                 ...this.stamps(),
               };
               this.agents.push(agent);
@@ -1838,9 +2101,6 @@ export class FakeBackend {
             const agent = this.agents.find(a => a.id === id);
             if (!agent) throw new Error(`The workflow has no agent "${id}".`);
             this.remove(this.agents, agent);
-            for (const other of this.agents) {
-              if (other.forkFromAgentId === id) other.forkFromAgentId = null;
-            }
           }),
         },
         nodes: {
@@ -2211,11 +2471,6 @@ export class FakeBackend {
         ...this.stamps(),
       });
     }
-    for (const agent of this.agents.filter(a => a.workflowId === workflow.id)) {
-      if (agent.forkFromAgentId !== null) {
-        agent.forkFromAgentId = ids.get(agent.forkFromAgentId) ?? null;
-      }
-    }
     for (const node of from.nodes) {
       const id = this.id('node');
       ids.set(node.id, id);
@@ -2390,6 +2645,7 @@ export class FakeBackend {
       agent: 'claude-code',
       agentSessionId: null,
       clearedAt: null,
+      ...UNSET,
       ...this.stamps(),
     };
     this.sessions.push(session);
@@ -2466,6 +2722,23 @@ export class FakeBackend {
 
   // Sessions.
 
+  /** The settings as they apply now: each as saved, or its default. */
+  private appSettings(): AppSettings {
+    return {
+      theme: this.settings.theme ?? 'dark',
+      textSize: this.settings.textSize ?? 'normal',
+      reduceMotion: this.settings.reduceMotion,
+      worktreeRoot: this.settings.worktreeRoot ?? this.defaultWorktreeRoot,
+      defaultWorktreeRoot: this.defaultWorktreeRoot,
+    };
+  }
+
+  private codingAgent(id: string): CodingAgent {
+    const agent = this.codingAgents.find(a => a.id === id);
+    if (!agent) throw new Error(`tukod knows no coding agent "${id}".`);
+    return agent;
+  }
+
   private session(id: string): SessionRecord {
     const session = this.sessions.find(s => s.id === id);
     if (!session) throw new Error(`There is no session "${id}".`);
@@ -2474,6 +2747,50 @@ export class FakeBackend {
 
   private statusOf(sessionId: string) {
     return this.status.get(sessionId) ?? {status: 'idle' as const, queued: []};
+  }
+
+  /**
+   * As the real one: a session that starts running goes after the others,
+   * keeps its place while it runs, and leaves when it goes idle. Watchers
+   * hear the list after each change.
+   */
+  private runningChanged(sessionId: string, status: SessionStatus): void {
+    if (status === 'idle') this.running.delete(sessionId);
+    else this.running.set(sessionId, status);
+    if (this.runningWatchers.size === 0) return;
+    const now = this.runningNow();
+    for (const emit of this.runningWatchers) emit(structuredClone(now));
+  }
+
+  /** Every running session, newest first. One deleted since is left out. */
+  private runningNow(): RunningSession[] {
+    return [...this.running].reverse().flatMap(([sessionId, status]) => {
+      const session = this.sessions.find(s => s.id === sessionId);
+      const project =
+        this.projects.find(p => p.id === session?.projectId) ?? null;
+      // One whose project is gone is gone with it.
+      if (!session || (session.projectId !== null && !project)) return [];
+      const task = this.tasks.find(t => t.id === session.taskId);
+      const agent = this.agents.find(a => a.id === session.agentId);
+      const item = this.workItems.find(i => i.id === session.workItemId);
+      return [
+        {
+          sessionId,
+          status,
+          project: project && {
+            id: project.id,
+            key: project.key,
+            name: project.name,
+          },
+          task:
+            task && project
+              ? {id: task.id, key: `${project.key}-${task.number}`}
+              : null,
+          agent: agent?.name ?? null,
+          workItem: item?.number ?? null,
+        },
+      ];
+    });
   }
 
   /** As the real one: named by the first line of its first message. */
@@ -2492,24 +2809,26 @@ export class FakeBackend {
     return {...session, ...this.statusOf(session.id), title};
   }
 
-  private chatsOf(projectId: string): Chat[] {
-    this.project(projectId);
+  /** The project's chats, or with `null` those with no project. */
+  private chatsOf(projectId: string | null): Chat[] {
+    if (projectId !== null) this.project(projectId);
     return this.sessions
       .filter(s => s.projectId === projectId && s.taskId === null)
       .map(s => this.chatOf(s));
   }
 
-  private newChat(projectId: string): Chat {
-    this.project(projectId);
+  private newChat(projectId: string | null, agent = 'claude-code'): Chat {
+    if (projectId !== null) this.project(projectId);
     const session: SessionRecord = {
       id: this.id('session'),
       projectId,
       taskId: null,
       workItemId: null,
       agentId: null,
-      agent: 'claude-code',
+      agent,
       agentSessionId: null,
       clearedAt: null,
+      ...UNSET,
       ...this.stamps(),
     };
     this.sessions.push(session);
@@ -2535,6 +2854,20 @@ export class FakeBackend {
         this.sessions.find(s => s.id === sessionId)?.workItemId ?? null,
     } as SessionEvent;
     this.events.push(event);
+    // A turn refused for want of a login signs its coding agent out.
+    if (
+      type === 'failed' &&
+      (data as {reason?: unknown} | null)?.reason === 'login_required'
+    ) {
+      const agentId = this.sessions.find(s => s.id === sessionId)?.agent;
+      const agent = this.codingAgents.find(a => a.id === agentId);
+      if (agent) {
+        Object.assign(agent, {
+          status: 'login',
+          problem: 'Log in from tukod to use it.',
+        });
+      }
+    }
     // These end the text streamed so far, as the real log's do.
     if (['message', 'thought', 'stop', 'failed'].includes(type)) {
       this.drafts.delete(sessionId);
@@ -2606,9 +2939,12 @@ export class FakeBackend {
     text: string;
     whenBusy?: 'queue' | 'interrupt' | undefined;
     view?: string | undefined;
+    images?: Array<{mimeType: string; data: string}> | undefined;
   }) {
-    const {sessionId, text, view} = input;
-    this.session(sessionId);
+    const {sessionId, text, view, images = []} = input;
+    const session = this.session(sessionId);
+    // Its first message starts the agent's conversation.
+    session.agentSessionId ??= `agent-${sessionId}`;
     const {status, queued} = this.statusOf(sessionId);
     if (status !== 'idle') {
       if (input.whenBusy === 'interrupt') this.stop(sessionId);
@@ -2621,11 +2957,11 @@ export class FakeBackend {
     const told = this.toldViews.get(sessionId);
     const tell = view !== undefined && view !== told;
     if (tell) this.toldViews.set(sessionId, view);
-    this.log(
-      sessionId,
-      'prompt',
-      tell ? {text, context: `The person is looking at ${view}.`} : {text},
-    );
+    this.log(sessionId, 'prompt', {
+      text,
+      ...(tell && {context: `The person is looking at ${view}.`}),
+      ...(images.length > 0 && {images}),
+    });
     this.setStatus(sessionId, 'working');
     const turn = this.turns.get(sessionId)?.shift() ?? {steps: [], held: false};
     for (const step of turn.steps) await this.runStep(sessionId, step);

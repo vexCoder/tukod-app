@@ -1,29 +1,38 @@
 import {
   AgentHost,
   AgentSessionService,
+  AppSettingsService,
   BoardEvents,
   BoardService,
+  CodingAgentService,
   FactService,
   GoalService,
   GraphRunner,
   Locks,
   MilestoneService,
+  NodeFolderAccess,
   ProjectService,
   QuestionService,
+  RunningSessionService,
   SessionService,
   sessionScopes,
   TagService,
   TaskService,
   TestCaseService,
+  WorkflowEvents,
   WorkflowService,
   WorkItemService,
   WorktreeService,
   type AgentStarter,
+  type CodingAgentCatalog,
+  type FolderAccess,
   type LiveSession,
   type SessionScopes,
 } from '@tukod/core';
 import {
   openDatabase,
+  type AppSettingsRepository,
+  type CodingAgentRepository,
   type ColumnRepository,
   type CounterRepository,
   type Database,
@@ -55,6 +64,7 @@ import {
 } from 'awilix';
 import type {
   ApiContext,
+  FileShower,
   FolderPicker,
   Logger,
   WindowControls,
@@ -71,7 +81,9 @@ export interface Cradle extends ApiContext {
   shell: Shell;
   locks: Locks;
   boardEvents: BoardEvents;
+  workflowEvents: WorkflowEvents;
   worktreeRoot: string;
+  homeDir: string;
   projectRepository: ProjectRepository;
   counterRepository: CounterRepository;
   factRepository: FactRepository;
@@ -92,19 +104,31 @@ export interface Cradle extends ApiContext {
   sessionScopes: SessionScopes;
   agentStarter: AgentStarter;
   agentHost: AgentHost<LiveSession>;
+  codingAgentRepository: CodingAgentRepository;
+  agentCatalog: CodingAgentCatalog;
+  appSettingsRepository: AppSettingsRepository;
+  folderAccess: FolderAccess;
 }
 
 export interface AppContainerOptions {
   databasePath: string;
-  /** Where tasks' worktrees go, outside every repo. */
+  /** tukod's version, as About shows it. */
+  appVersion: string;
+  /** Where tasks' worktrees go, outside every repo, until Settings says otherwise. */
   worktreeRoot: string;
+  /** tukod's own folder, where a chat with no project runs. */
+  homeDir: string;
   /** The platform's own, like Electron's dialog. */
   folderPicker: FolderPicker;
+  /** The platform's own, like Electron's shell. */
+  fileShower: FileShower;
   /** The window's own buttons, like Electron's window. */
   windowControls: WindowControls;
   logger: Logger;
-  /** Starts the agent program that sessions run in. */
+  /** Starts each coding agent's program that sessions run in. */
   agentStarter: AgentStarter;
+  /** The coding agents it can start. */
+  agentCatalog: CodingAgentCatalog;
 }
 
 /**
@@ -114,11 +138,15 @@ export interface AppContainerOptions {
  */
 export async function createAppContainer({
   databasePath,
+  appVersion,
   worktreeRoot,
+  homeDir,
   folderPicker,
+  fileShower,
   windowControls,
   logger,
   agentStarter,
+  agentCatalog,
 }: AppContainerOptions): Promise<AwilixContainer<Cradle>> {
   const database = await openDatabase({kind: 'sqlite', path: databasePath});
   const container = createContainer<Cradle>({
@@ -145,7 +173,9 @@ export async function createAppContainer({
     shell: asClass(Shell).singleton(),
     locks: asClass(Locks).singleton(),
     boardEvents: asClass(BoardEvents).singleton(),
+    workflowEvents: asClass(WorkflowEvents).singleton(),
     worktreeRoot: asValue(worktreeRoot),
+    homeDir: asValue(homeDir),
     logger: asValue(logger),
 
     // Projects
@@ -242,12 +272,34 @@ export async function createAppContainer({
       .singleton()
       .disposer(host => host.close()),
     sessionService: asClass(SessionService).singleton(),
+    runningSessionService: asClass(RunningSessionService).singleton(),
+
+    // Coding agents
+    codingAgentRepository: asFunction(
+      ({database}: Cradle) => database.codingAgents,
+    ).singleton(),
+    agentCatalog: asValue(agentCatalog),
+    codingAgentService: asClass(CodingAgentService).singleton(),
+
+    // Settings
+    appSettingsRepository: asFunction(
+      ({database}: Cradle) => database.appSettings,
+    ).singleton(),
+    folderAccess: asClass(NodeFolderAccess).singleton(),
+    appSettingsService: asClass(AppSettingsService).singleton(),
+    appInfo: asValue({version: appVersion, databasePath, homeDir}),
 
     // The platform's own
     folderPicker: asValue(folderPicker),
+    fileShower: asValue(fileShower),
     windowControls: asValue(windowControls),
   });
   await container.cradle.workflowService.seedDefaultWorkflow();
+  container.cradle.runningSessionService.listen();
+  // A turn refused for want of a login signs its coding agent out.
+  container.cradle.codingAgentService.watchLogins(
+    container.cradle.sessionService,
+  );
   runner = container.cradle.graphRunner;
   runner.listen();
   return container;

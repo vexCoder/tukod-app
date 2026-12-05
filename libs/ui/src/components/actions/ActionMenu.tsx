@@ -75,7 +75,7 @@ export function MoreMenu({label, actions, small, className}: MoreMenuProps) {
       <MenuTrigger
         aria-label={label}
         className={cn(
-          'relative inline-flex shrink-0 cursor-default items-center justify-center text-muted outline-none transition-colors duration-120 hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent data-open:bg-hover data-open:text-fg',
+          'relative inline-flex shrink-0 cursor-default items-center justify-center text-muted outline-none transition-colors duration-120 hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent-ink data-open:bg-hover data-open:text-fg',
           small ? 'size-22' : 'size-28',
           className,
         )}

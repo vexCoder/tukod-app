@@ -3,6 +3,7 @@
 // canvas over the parent, a little past its edges; it never takes a click.
 import {useEffect, useRef} from 'react';
 import {cn} from '../utils/cn';
+import {prefersReducedMotion} from '../utils/motion';
 
 interface Spark {
   x: number;
@@ -12,7 +13,7 @@ interface Spark {
 }
 
 export interface ClickSparkProps {
-  /** A text colour class for the sparks, like `text-accent`. */
+  /** A text colour class for the sparks, like `text-accent-ink`. */
   tone?: string;
   /** How long each spark is, at the start. */
   size?: number;
@@ -28,7 +29,7 @@ export interface ClickSparkProps {
 
 /** Put it inside what is pressed; that element needs `position: relative`. */
 export default function ClickSpark({
-  tone = 'text-accent',
+  tone = 'text-accent-ink',
   size = 6,
   radius = 18,
   count = 8,
@@ -77,7 +78,7 @@ export default function ClickSpark({
     };
 
     const onPress = (event: PointerEvent) => {
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (prefersReducedMotion()) return;
       const box = canvas.getBoundingClientRect();
       const ratio = window.devicePixelRatio || 1;
       canvas.width = Math.round(box.width * ratio);

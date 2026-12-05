@@ -1,15 +1,19 @@
 import type {
   AgentSessionService,
+  AppSettingsService,
   BoardService,
+  CodingAgentService,
   FactService,
   GoalService,
   MilestoneService,
   ProjectService,
   QuestionService,
+  RunningSessionService,
   SessionService,
   TagService,
   TaskService,
   TestCaseService,
+  WorkflowEvents,
   WorkflowService,
   WorkItemService,
   WorktreeService,
@@ -32,6 +36,20 @@ export interface WindowControls {
   close(): void;
 }
 
+/** Shows a file in the system's file manager. Each platform brings its own. */
+export interface FileShower {
+  /** Opens its folder with the file picked. */
+  showInFolder(path: string): void;
+}
+
+/** What tukod is, and where it keeps its data. */
+export interface AppInfo {
+  version: string;
+  databasePath: string;
+  /** tukod's own folder, where a chat with no project runs. */
+  homeDir: string;
+}
+
 /** Where the API writes what happened, one line per call. */
 export interface Logger {
   info(line: string): void;
@@ -48,6 +66,7 @@ export interface ApiContext {
   factService: FactService;
   tagService: TagService;
   workflowService: WorkflowService;
+  workflowEvents: WorkflowEvents;
   taskService: TaskService;
   questionService: QuestionService;
   milestoneService: MilestoneService;
@@ -58,7 +77,12 @@ export interface ApiContext {
   sessionService: SessionService;
   worktreeService: WorktreeService;
   agentSessionService: AgentSessionService;
+  codingAgentService: CodingAgentService;
+  appSettingsService: AppSettingsService;
+  runningSessionService: RunningSessionService;
+  appInfo: AppInfo;
   folderPicker: FolderPicker;
+  fileShower: FileShower;
   windowControls: WindowControls;
   logger: Logger;
 }

@@ -74,8 +74,7 @@ export interface BoardProps {
 }
 
 // A column's lane, faint at its head and fading out down it.
-const LANE =
-  'bg-[linear-gradient(to_bottom,#ffffff06,#ffffff03_60%,transparent)]';
+const LANE = 'bg-[linear-gradient(to_bottom,var(--color-hunk),transparent)]';
 
 /** Tells of a card picked up and put down, as the board's draft changes. */
 function Moving({
@@ -221,11 +220,11 @@ export function Board({
                     className={cn(
                       'relative touch-none select-none',
                       // Moved by keys: it stays in view, outlined, holding focus.
-                      'data-moving:outline-1 data-moving:outline-offset-2 data-moving:outline-accent',
+                      'data-moving:outline-1 data-moving:outline-offset-2 data-moving:outline-accent-ink',
                       // Dragged: the card shows faint where it lands, under the copy.
                       'data-dragging:opacity-30 data-dragging:outline-none',
                       // The copy: narrower, tipped and lifted.
-                      'data-drag-preview:w-236 data-drag-preview:-rotate-3 data-drag-preview:opacity-100 data-drag-preview:shadow-[0_14px_28px_#000000cc]',
+                      'data-drag-preview:w-236 data-drag-preview:-rotate-3 data-drag-preview:opacity-100 data-drag-preview:shadow-drag',
                     )}
                   >
                     {renderCard(card)}

@@ -3,9 +3,9 @@
 // Sends go to it.
 import type {
   CodingAgent,
+  CodingAgentChoice,
   Column,
   ColumnColor,
-  Workflow,
   WorkflowAgent,
   WorkflowNode,
 } from '@/lib/api';
@@ -66,7 +66,7 @@ export function agentLine(
 ): string {
   const coding = codingAgents.find(c => c.id === agent.agent);
   const named = (
-    choices: CodingAgent['modes'] | undefined,
+    choices: readonly CodingAgentChoice[] | undefined,
     id: string | null,
   ): string | null =>
     id === null
@@ -74,8 +74,8 @@ export function agentLine(
       : (choices?.find(c => c.id === id)?.name.toLowerCase() ?? id);
   return [
     coding?.name ?? agent.agent,
-    named(coding?.modes, agent.mode),
-    named(coding?.efforts, agent.effort),
+    named(coding?.options?.modes, agent.mode),
+    named(coding?.options?.efforts, agent.effort),
     agent.scope === 'item' ? 'one per item' : 'one per task',
   ]
     .filter((part): part is string => part !== null && part !== '')
@@ -126,13 +126,4 @@ export function othersToStart(
   return columns
     .filter(c => c.id !== columnId && c.category === 'unstarted')
     .map(c => c.id);
-}
-
-/** The agents another can fork from: the others with the same coding agent. */
-export function forkChoices(
-  agent: Pick<WorkflowAgent, 'id' | 'agent'> | null,
-  profile: string,
-  whole: Workflow,
-): WorkflowAgent[] {
-  return whole.agents.filter(a => a.id !== agent?.id && a.agent === profile);
 }

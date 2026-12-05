@@ -29,19 +29,6 @@ export function firstColumn(columns: readonly Column[]): Column | undefined {
   return columns.find(c => c.category === 'unstarted') ?? columns[0];
 }
 
-/** The work items Start starts: those in a column not started yet. */
-export function unstarted(
-  columns: readonly Column[],
-  items: ReadonlyArray<Pick<BoardWorkItem, 'number' | 'columnId'>>,
-): number[] {
-  const waiting = new Set(
-    columns.filter(c => c.category === 'unstarted').map(c => c.id),
-  );
-  return items
-    .filter(i => i.columnId !== null && waiting.has(i.columnId))
-    .map(i => i.number);
-}
-
 /**
  * Who works each column, by its id: the named agent a Send tells when a
  * work item moves into it ([On item moved] → [Column is: moving to it] →

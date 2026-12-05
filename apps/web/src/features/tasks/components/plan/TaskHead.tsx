@@ -43,7 +43,7 @@ export function TaskHead({task}: {task: Task}) {
     <header className="flex flex-col gap-10">
       <div className="flex items-center gap-8 font-mono text-small">
         <span className="text-faint">{task.key}</span>
-        <span className="text-accent">{task.type}</span>
+        <span className="text-accent-ink">{task.type}</span>
         {task.cancelledAt !== null ? (
           <span className="flex items-center gap-4 font-sans text-caption text-faint">
             <Icon icon={CircleX} size={12} />

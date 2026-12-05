@@ -9,6 +9,7 @@ describe('toSettings', () => {
           id: 'model',
           name: 'Model',
           description: 'Which model to use',
+          category: 'model',
           type: 'select',
           currentValue: 'opus',
           options: [
@@ -22,6 +23,7 @@ describe('toSettings', () => {
         id: 'model',
         name: 'Model',
         description: 'Which model to use',
+        category: 'model',
         value: 'opus',
         choices: [
           {value: 'opus', name: 'Opus', description: 'Most capable'},
@@ -61,7 +63,14 @@ describe('toSettings', () => {
         {id: 'fast', name: 'Fast', type: 'boolean', currentValue: true},
       ]),
     ).toEqual([
-      {id: 'fast', name: 'Fast', description: null, value: true, choices: []},
+      {
+        id: 'fast',
+        name: 'Fast',
+        description: null,
+        category: null,
+        value: true,
+        choices: [],
+      },
     ]);
   });
 });

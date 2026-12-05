@@ -82,7 +82,7 @@ const callsTo = (backend: FakeBackend, path: string) =>
   backend.calls.filter(c => c.path === path).map(c => c.input);
 
 const cancelled = () => main().getByRole('region', {name: 'Cancelled'});
-const start = () => page.getByRole('button', {name: 'Start'});
+const start = () => page.getByRole('button', {name: 'Start', exact: true});
 /** The board's columns and cards, which a cancelled task's dims. */
 const columns = () =>
   document.querySelector<HTMLElement>('[aria-roledescription="board"]')!;
@@ -119,8 +119,7 @@ describe('cancelling a task', () => {
     await expect
       .element(main().getByRole('button', {name: 'Answer'}))
       .toBeDisabled();
-    await expect.element(start()).toBeDisabled();
-    expect(getComputedStyle(start().element()).opacity).toBe('0.3');
+    expect(start().elements()).toEqual([]);
   });
 
   it('restores it from its banner, and the plan can be edited again', async () => {
@@ -134,15 +133,13 @@ describe('cancelling a task', () => {
     await expect
       .element(main().getByRole('button', {name: 'Add goal'}))
       .toBeInTheDocument();
-    await expect.element(start()).toBeEnabled();
   });
 
   it('shows its board dimmed under its banner: nothing on it glows, asks, moves, starts or is added', async () => {
     await openTask(board, {cancelled: true, asking: true});
 
     await expect.element(cancelled()).toHaveTextContent(BANNER);
-    await expect.element(start()).toBeDisabled();
-    expect(getComputedStyle(start().element()).opacity).toBe('0.3');
+    expect(start().elements()).toEqual([]);
     const w1 = page.getByRole('article', {name: 'W1 End the sessions'});
     await expect.element(w1).toBeVisible();
     await expect.element(w1).not.toHaveAttribute('data-state', 'working');
@@ -215,8 +212,7 @@ describe('a cancelled task’s work item', () => {
     await openTask(item, {cancelled: true, asking: true});
 
     await expect.element(cancelled()).toHaveTextContent(BANNER);
-    await expect.element(start()).toBeDisabled();
-    expect(getComputedStyle(start().element()).opacity).toBe('0.3');
+    expect(start().elements()).toEqual([]);
     await expect
       .element(main().getByRole('heading', {name: 'End the sessions'}))
       .toBeVisible();

@@ -7,6 +7,7 @@ import {
   FactNotFoundError,
   projectTools,
   taskTools,
+  workflowTools,
   TagNotFoundError,
 } from '../src/index';
 
@@ -185,6 +186,7 @@ describe("a project's session options", () => {
       ...tools.map(t => t.name),
       ...taskTools(services, projectId).map(t => t.name),
       ...boardTools(services, projectId).map(t => t.name),
+      ...workflowTools(services).map(t => t.name),
     ]);
     // tukod answers nothing for the person: the agent's own mode decides,
     // and what it asks goes to the person.

@@ -15,7 +15,7 @@ export type RailActivity = 'working' | 'needs-you';
 const SLOT =
   'relative flex h-rail-slot w-full shrink-0 cursor-default items-center justify-center outline-none';
 const BADGE =
-  'flex size-rail-badge items-center justify-center rounded-full group-focus-visible:outline-1 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent';
+  'flex size-rail-badge items-center justify-center rounded-full group-focus-visible:outline-1 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent-ink';
 
 export interface RailProjectProps {
   /** Its key, like `TUK`, on the badge. */

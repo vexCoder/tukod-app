@@ -5,6 +5,7 @@ import type {
   StopReason,
 } from '@tukod/infra-agent';
 import type {
+  AutoCompact,
   ProjectRepository,
   SessionEventRecord,
   SessionEventRepository,
@@ -21,6 +22,7 @@ import {
   type Watcher,
 } from './live-session';
 import {
+  ChatStartedError,
   NotAChatError,
   PermissionRequestNotFoundError,
   SessionNotFoundError,
@@ -29,11 +31,6 @@ import {
 /** How each session starts, by what it belongs to: a project, or a task's named agent. */
 export interface SessionScopes {
   sessionOptions(session: SessionRecord): Promise<SessionOptions>;
-  /**
-   * The agent's own id of the session a new one starts from, when it starts
-   * from another's conversation; `null` when it starts fresh.
-   */
-  forkSource?(session: SessionRecord): Promise<string | null>;
 }
 
 /** A session of one of a task's named agents, to make. */
@@ -44,6 +41,19 @@ export interface NewTaskSession {
   agentId: string | null;
   /** The work item it's tied to; `null` for one for the whole task. */
   workItemId: string | null;
+  /** The coding agent it runs on; the host's own when not given. */
+  agent?: string;
+}
+
+/** What a chat can change about itself. */
+export interface ChatChanges {
+  /** Its coding agent: only until its first message. */
+  agent?: string;
+  mode?: string | null;
+  model?: string | null;
+  effort?: string | null;
+  /** Taken when its conversation starts, not by one already going. */
+  autoCompact?: AutoCompact | null;
 }
 
 /** Hears a turn start, before the agent does; the turn waits for it. */
@@ -126,20 +136,22 @@ export class SessionService {
     this.agentHost = agentHost;
   }
 
-  /** The project's latest chat, made the first time one is asked for. */
-  async getProjectSession(projectId: string): Promise<ChatState> {
+  /**
+   * The project's latest chat, made the first time one is asked for; with
+   * `null`, the latest chat with no project.
+   */
+  async getProjectSession(projectId: string | null): Promise<ChatState> {
     const chats = await this.listProjectSessions(projectId);
     return chats.at(-1) ?? this.createProjectSession(projectId);
   }
 
   /**
-   * The project's chats, oldest first, each named by its first message. Its
-   * work items' sessions aren't among them.
+   * The project's chats, oldest first, each named by its first message; with
+   * `null`, the chats with no project. Its work items' sessions aren't among
+   * them.
    */
-  async listProjectSessions(projectId: string): Promise<ChatState[]> {
-    if ((await this.projectRepository.getProject(projectId)) === null) {
-      throw new ProjectNotFoundError(projectId);
-    }
+  async listProjectSessions(projectId: string | null): Promise<ChatState[]> {
+    await this.known(projectId);
     const chats = await this.sessionRepository.listSessionsByProject(projectId);
     return Promise.all(
       chats.map(async session => ({
@@ -153,21 +165,53 @@ export class SessionService {
     );
   }
 
-  /** A new chat with the project's agent, untitled until its first message. */
-  async createProjectSession(projectId: string): Promise<ChatState> {
-    if ((await this.projectRepository.getProject(projectId)) === null) {
-      throw new ProjectNotFoundError(projectId);
-    }
+  /**
+   * A new chat in the project, or with `null` in none, on the coding agent
+   * given or the host's own, untitled until its first message.
+   */
+  async createProjectSession(
+    projectId: string | null,
+    {agent}: {agent?: string} = {},
+  ): Promise<ChatState> {
+    await this.known(projectId);
     return {
       ...this.stateOf(
         await this.sessionRepository.createSession({
           projectId,
           workItemId: null,
-          agent: this.agentHost.agentId,
+          agent: agent ?? this.agentHost.agentId,
         }),
       ),
       title: null,
     };
+  }
+
+  /** Throws unless the project is there; `null`, no project, always is. */
+  private async known(projectId: string | null): Promise<void> {
+    if (projectId === null) return;
+    if ((await this.projectRepository.getProject(projectId)) === null) {
+      throw new ProjectNotFoundError(projectId);
+    }
+  }
+
+  /**
+   * Changes a chat's coding agent, mode, model, effort or auto-compact. Its
+   * coding agent can change only until its conversation has started; the
+   * rest reach a conversation already going.
+   */
+  async updateChat(sessionId: string, changes: ChatChanges): Promise<void> {
+    const session = await this.sessionRepository.getSession(sessionId);
+    if (session === null) throw new SessionNotFoundError(sessionId);
+    if (session.taskId !== null) throw new NotAChatError(sessionId);
+    if (
+      changes.agent !== undefined &&
+      changes.agent !== session.agent &&
+      session.agentSessionId !== null
+    ) {
+      throw new ChatStartedError(sessionId);
+    }
+    await this.sessionRepository.updateSession(sessionId, changes);
+    await this.agentHost.findLiveSession(sessionId)?.applySettings();
   }
 
   /**
@@ -179,7 +223,10 @@ export class SessionService {
     const session = await this.sessionRepository.getSession(sessionId);
     if (session === null) throw new SessionNotFoundError(sessionId);
     if (session.taskId !== null) throw new NotAChatError(sessionId);
-    await this.agentHost.findLiveSession(sessionId)?.stop();
+    const live = this.agentHost.findLiveSession(sessionId);
+    await live?.stop();
+    // What the stopped turn says last is saved before the chat goes.
+    await live?.afterTurn();
     this.agentHost.forget(sessionId);
     await this.sessionRepository.deleteSession(sessionId);
   }
@@ -204,7 +251,7 @@ export class SessionService {
     return this.stateOf(
       await this.sessionRepository.createSession({
         ...session,
-        agent: this.agentHost.agentId,
+        agent: session.agent ?? this.agentHost.agentId,
       }),
     );
   }

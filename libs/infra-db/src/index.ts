@@ -14,6 +14,13 @@ export function openDatabase(config: DatabaseConfig): Promise<Database> {
 
 export type {
   AgentScope,
+  AppSettingsChanges,
+  AppSettingsRecord,
+  AppSettingsRepository,
+  AutoCompact,
+  CodingAgentChanges,
+  CodingAgentDefaults,
+  CodingAgentRepository,
   ColumnCategory,
   ColumnChanges,
   ColumnColor,
@@ -72,6 +79,8 @@ export type {
   TestCaseRecord,
   TestCaseRepository,
   TestStatus,
+  TextSize,
+  Theme,
   Timestamps,
   WireRecord,
   WireRepository,

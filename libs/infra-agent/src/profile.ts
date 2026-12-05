@@ -1,5 +1,5 @@
 import {startProcess} from './connect';
-import type {Agent, AgentChannel, AgentChoice, AgentCommand} from './types';
+import type {Agent, AgentChannel, AgentCommand, SessionOptions} from './types';
 
 /**
  * Everything that differs between coding agents. Each agent gets one subclass
@@ -9,14 +9,14 @@ export abstract class AgentProfile {
   /** The id settings use, like `claude-code`. */
   abstract readonly id: string;
   abstract readonly name: string;
-  /** The modes a session can run in, the agent's own default first. */
-  readonly modes: AgentChoice[] = [];
-  /** The models it can use. */
-  readonly models: AgentChoice[] = [];
-  /** How hard it can think. */
-  readonly efforts: AgentChoice[] = [];
   /** How to run the agent program. */
   abstract command(): AgentCommand;
+
+  /**
+   * The logins it offers that tukod offers too, by id, in the order to show
+   * them. `null`, the default, offers every one.
+   */
+  readonly loginMethods: readonly string[] | null = null;
 
   /**
    * Reads the command line out of an `execute` tool call. ACP has no standard
@@ -35,9 +35,24 @@ export abstract class AgentProfile {
     return `mcp__${server}__${tool}`;
   }
 
-  /** What a session opens with in its `_meta`, which ACP leaves to each agent. */
-  sessionMeta(): Record<string, unknown> | undefined {
-    return undefined;
+  /**
+   * What a session opens with beyond ACP's own fields: its `_meta`, which
+   * ACP leaves to each agent, and tukod's instructions where the agent takes
+   * them. By default, the instructions go in ACP's `systemPrompt`, to a new
+   * session only: one picked up again keeps the ones it started with.
+   */
+  sessionParams(
+    options: SessionOptions,
+    how: 'new' | 'resume',
+  ): Record<string, unknown> {
+    const {systemPrompt} = options;
+    if (how !== 'new' || !systemPrompt) return {};
+    return {
+      systemPrompt: {
+        mode: systemPrompt.mode,
+        content: [{type: 'text', text: systemPrompt.text}],
+      },
+    };
   }
 
   /**

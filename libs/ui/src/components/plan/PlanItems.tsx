@@ -226,7 +226,7 @@ export function PlanWorkItem({
         onClick={onOpen}
         render={render}
         className={cn(
-          'min-w-0 flex-1 cursor-default truncate text-left text-body outline-none after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:outline-accent',
+          'min-w-0 flex-1 cursor-default truncate text-left text-body outline-none after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:outline-accent-ink',
           done ? 'text-muted' : 'text-fg',
         )}
       >

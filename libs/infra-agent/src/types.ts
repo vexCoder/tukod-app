@@ -82,6 +82,8 @@ export interface AgentChannel {
   listen(method: string, handler: (params: unknown) => void): () => void;
   /** Sends the agent an extension request, and resolves with its answer. */
   request(method: string, params?: unknown): Promise<unknown>;
+  /** What the session last said fills its context, if it said. */
+  lastUsage(): Usage | null;
 }
 
 export interface PlanEntry {
@@ -101,6 +103,8 @@ export interface Setting {
   id: string;
   name: string;
   description: string | null;
+  /** What kind of setting it is, as ACP names it: `model`, `thought_level`, `mode`, … */
+  category: string | null;
   value: string | boolean;
   /** Allowed values for a choice setting. Empty for on/off settings. */
   choices: SettingChoice[];
@@ -134,7 +138,7 @@ interface Logged<Type extends string, Data> {
  * chunks are merged; every other agent update is kept exactly as it was sent.
  */
 export type SessionEvent =
-  | Logged<'prompt', {text: string; context?: string}>
+  | Logged<'prompt', {text: string; context?: string; images?: PromptImage[]}>
   | Logged<'message' | 'thought', {text: string; messageId: string | null}>
   | Logged<
       | 'tool_call'
@@ -171,6 +175,14 @@ export interface PromptOptions {
    * it apart from the text.
    */
   context?: string;
+  /** Pictures sent after the text, like a pasted screenshot. */
+  images?: PromptImage[];
+}
+
+/** A picture in a prompt: its type, like `image/png`, and its bytes in base64. */
+export interface PromptImage {
+  mimeType: string;
+  data: string;
 }
 
 export interface Session {
@@ -182,6 +194,8 @@ export interface Session {
   /** Cancels the current turn. A permission request still waiting is answered as cancelled. */
   stop(): Promise<void>;
   set(settingId: string, value: string | boolean): Promise<void>;
+  /** Changes the mode it runs in, like `auto` or `plan`. */
+  setMode(modeId: string): Promise<void>;
 
   /** Whole messages from the agent, not chunks. */
   onMessage(listener: (text: string) => void): Unsubscribe;
@@ -236,13 +250,20 @@ export interface SessionOptions {
    * Relative paths still start from `cwd`.
    */
   additionalDirectories?: string[];
-  /** Applied right after the session opens, e.g. `{ model: 'opus', effort: 'high' }`. */
-  settings?: Record<string, string | boolean>;
   /**
    * The agent's mode to run in, like `auto` or `plan`, set right after the
    * session opens. Left out, the agent runs in its own default.
    */
   mode?: string;
+  /** Its model, set right after it opens, if the agent offers it. */
+  model?: string;
+  /** How hard it thinks, set right after it opens, if the agent offers it. */
+  effort?: string;
+  /**
+   * When the agent compacts the conversation on its own as it fills, where
+   * it can be told when a session opens. Left out, its own default.
+   */
+  autoCompact?: AutoCompact;
   systemPrompt?: {mode: 'append' | 'override'; text: string};
   mcpServers?: McpServer[];
   tools?: AgentTool[];
@@ -265,11 +286,27 @@ export interface Agent {
    */
   resumeSession(id: string, options: SessionOptions): Promise<Session>;
   /**
-   * A new session that starts with everything the session `fromId` said and
-   * heard, then goes its own way: in its own folder, with its own system
-   * prompt and tools.
+   * The modes, models and efforts it offers, from a session it opens in
+   * `cwd` for that and closes again.
    */
-  forkSession(fromId: string, options: SessionOptions): Promise<Session>;
+  options(cwd: string): Promise<AgentOptions>;
+  /** The ways to log in to it that tukod offers, its preferred first. */
+  readonly logins: LoginMethod[];
+  /**
+   * Logs in to it one of those ways, as its own login does: in the browser,
+   * by the agent itself or by its program run for that. Resolves once it is
+   * logged in.
+   */
+  login(methodId: string): Promise<void>;
+  /** Whether it can be logged out of. */
+  readonly canLogOut: boolean;
+  /** Whether it can see pictures sent with a prompt. */
+  readonly canSeeImages: boolean;
+  /**
+   * Logs out of it, so its account is forgotten everywhere its program runs
+   * on this computer, not only in tukod. Resolves once it is logged out.
+   */
+  logout(): Promise<void>;
   /** Called when the agent program exits or the connection closes. */
   onExit(listener: (code: number | null) => void): Unsubscribe;
   close(): Promise<void>;
@@ -280,11 +317,31 @@ export interface AgentSummary {
   /** Pass this to `startAgent`. */
   id: string;
   name: string;
-  /** The modes a session can run in, the agent's own default first. */
+}
+
+/**
+ * When an agent compacts its conversation on its own: never; where it's
+ * tuned to for its model; or once it holds this many tokens, at least
+ * {@link MIN_AUTO_COMPACT}.
+ */
+export type AutoCompact = 'off' | 'auto' | number;
+
+/** The fewest tokens an agent can be told to compact at. */
+export const MIN_AUTO_COMPACT = 100_000;
+
+/** A way to log in to an agent, as the agent names it. */
+export interface LoginMethod {
+  id: string;
+  name: string;
+  description: string | null;
+}
+
+/** What an agent's sessions can be set to, as the agent offers it. */
+export interface AgentOptions {
+  /** Its modes, its own default first. */
   modes: AgentChoice[];
-  /** The models it can use. None given is the agent's own default. */
   models: AgentChoice[];
-  /** How hard it can think. None given is the agent's own default. */
+  /** How hard it can think. */
   efforts: AgentChoice[];
 }
 
@@ -306,4 +363,33 @@ export interface AgentCommand {
 /** The agent needs its user to log in before it can work. */
 export class AgentLoginRequiredError extends Error {
   override name = 'AgentLoginRequiredError';
+}
+
+/** A login the agent doesn't offer, or tukod doesn't. */
+export class UnknownLoginMethodError extends Error {
+  override name = 'UnknownLoginMethodError';
+  constructor(readonly methodId: string) {
+    super(`No login ${methodId}`);
+  }
+}
+
+/** The agent has no logout of its own. */
+export class AgentLogoutUnsupportedError extends Error {
+  override name = 'AgentLogoutUnsupportedError';
+  constructor() {
+    super("This agent can't be logged out of from tukod.");
+  }
+}
+
+/** The login didn't finish, with what the agent said. */
+/** Pictures sent to an agent that can't take them. */
+export class AgentImagesUnsupportedError extends Error {
+  override name = 'AgentImagesUnsupportedError';
+  constructor() {
+    super("This agent can't see pictures.");
+  }
+}
+
+export class AgentLoginFailedError extends Error {
+  override name = 'AgentLoginFailedError';
 }

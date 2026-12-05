@@ -67,7 +67,7 @@ export function describeDatabaseContract(
       effort: null,
       scope: 'item',
       instructions: '',
-      forkFromAgentId: null,
+      autoCompact: null,
       ...changes,
     });
 
@@ -757,7 +757,7 @@ export function describeDatabaseContract(
             effort: 'low',
             scope: 'task',
             instructions: 'You review.',
-            forkFromAgentId: build.id,
+            autoCompact: 'off',
           }),
         );
 
@@ -772,7 +772,7 @@ export function describeDatabaseContract(
           effort: 'low',
           scope: 'task',
           instructions: 'You review.',
-          forkFromAgentId: build.id,
+          autoCompact: 'off',
           createdAt: t(1),
           updatedAt: t(1),
         });
@@ -782,16 +782,13 @@ export function describeDatabaseContract(
         expect(await db.workflowAgents.getAgent('nope')).toBeNull();
       });
 
-      it('changes a named agent, and deleting one lets the agents that forked from it start fresh', async () => {
+      it('changes and deletes a named agent', async () => {
         const workflow = await db.workflows.createWorkflow({
           name: 'Default',
           taskId: null,
         });
         const build = await db.workflowAgents.createAgent(
           agent(workflow.id, 'Build'),
-        );
-        const reviewer = await db.workflowAgents.createAgent(
-          agent(workflow.id, 'Reviewer', {forkFromAgentId: build.id}),
         );
         clockAt(2);
 
@@ -800,19 +797,18 @@ export function describeDatabaseContract(
             name: 'Builder',
             mode: null,
             instructions: 'You build.',
+            autoCompact: 'auto',
           }),
         ).toBe(true);
         expect(await db.workflowAgents.getAgent(build.id)).toMatchObject({
           name: 'Builder',
           mode: null,
           instructions: 'You build.',
+          autoCompact: 'auto',
           updatedAt: t(2),
         });
         expect(await db.workflowAgents.deleteAgent(build.id)).toBe(true);
         expect(await db.workflowAgents.getAgent(build.id)).toBeNull();
-        expect(
-          (await db.workflowAgents.getAgent(reviewer.id))?.forkFromAgentId,
-        ).toBeNull();
         expect(await db.workflowAgents.deleteAgent(build.id)).toBe(false);
         expect(await db.workflowAgents.updateAgent('nope', {name: 'x'})).toBe(
           false,
@@ -954,7 +950,7 @@ export function describeDatabaseContract(
           agent(saved.id, 'Build', {instructions: 'You build.'}),
         );
         const review = await db.workflowAgents.createAgent(
-          agent(saved.id, 'Reviewer', {forkFromAgentId: build.id}),
+          agent(saved.id, 'Reviewer', {autoCompact: 'off'}),
         );
         const moved = await db.workflowNodes.createNode(
           node(saved.id, 'item_moved', {x: 5}),
@@ -1035,10 +1031,10 @@ export function describeDatabaseContract(
         ).toBe(true);
         expect(columns.map(c => c.id)).not.toContain(todo.id);
         expect(
-          agents.map(a => [a.name, a.instructions, a.forkFromAgentId]),
+          agents.map(a => [a.name, a.instructions, a.autoCompact]),
         ).toEqual([
           ['Build', 'You build.', null],
-          ['Reviewer', '', agents[0]?.id],
+          ['Reviewer', '', 'off'],
         ]);
         expect(agents.map(a => a.id)).not.toContain(review.id);
         expect(nodes.map(n => [n.type, n.x, n.config])).toEqual([
@@ -1081,7 +1077,7 @@ export function describeDatabaseContract(
               effort: null,
               scope: 'item',
               instructions: '',
-              forkFrom: null,
+              autoCompact: null,
             },
           ],
           nodes: [
@@ -1917,6 +1913,82 @@ export function describeDatabaseContract(
       });
     });
 
+    describe("coding agents' defaults", () => {
+      it('keeps each coding agent its defaults, setting only what is given, and lists them by agent', async () => {
+        expect(await db.codingAgents.getDefaults('claude-code')).toBeNull();
+        expect(await db.codingAgents.listDefaults()).toEqual([]);
+
+        await db.codingAgents.setDefaults('claude-code', {
+          mode: 'auto',
+          model: 'opus',
+        });
+        clockAt(1);
+        await db.codingAgents.setDefaults('claude-code', {effort: 'high'});
+        await db.codingAgents.setDefaults('antigravity', {
+          model: 'gemini-4-neon',
+          autoCompact: 400_000,
+          signedIn: true,
+        });
+        clockAt(2);
+        await db.codingAgents.setDefaults('antigravity', {model: null});
+
+        expect(await db.codingAgents.getDefaults('claude-code')).toEqual({
+          agent: 'claude-code',
+          mode: 'auto',
+          model: 'opus',
+          effort: 'high',
+          autoCompact: null,
+          signedIn: false,
+          updatedAt: t(1),
+        });
+        expect(await db.codingAgents.listDefaults()).toEqual([
+          {
+            agent: 'antigravity',
+            mode: null,
+            model: null,
+            effort: null,
+            autoCompact: 400_000,
+            signedIn: true,
+            updatedAt: t(2),
+          },
+          await db.codingAgents.getDefaults('claude-code'),
+        ]);
+      });
+    });
+
+    describe('app settings', () => {
+      it('has none set at first, then keeps each as set, setting only what is given', async () => {
+        expect(await db.appSettings.getSettings()).toEqual({
+          theme: null,
+          textSize: null,
+          reduceMotion: null,
+          worktreeRoot: null,
+        });
+
+        await db.appSettings.setSettings({theme: 'wove', reduceMotion: false});
+        await db.appSettings.setSettings({
+          textSize: 'large',
+          worktreeRoot: 'D:\\worktrees',
+        });
+        await db.appSettings.setSettings({theme: 'dark'});
+
+        expect(await db.appSettings.getSettings()).toEqual({
+          theme: 'dark',
+          textSize: 'large',
+          reduceMotion: false,
+          worktreeRoot: 'D:\\worktrees',
+        });
+
+        await db.appSettings.setSettings({worktreeRoot: null});
+        expect(await db.appSettings.getSettings()).toEqual({
+          theme: 'dark',
+          textSize: 'large',
+          reduceMotion: false,
+          worktreeRoot: null,
+        });
+      });
+    });
+
     describe('sessions', () => {
       it("creates a project's session, stamped now, and finds it again", async () => {
         const app = await newProject('app');
@@ -1936,6 +2008,10 @@ export function describeDatabaseContract(
           agent: 'claude-code',
           agentSessionId: null,
           clearedAt: null,
+          mode: null,
+          model: null,
+          effort: null,
+          autoCompact: null,
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -1956,6 +2032,59 @@ export function describeDatabaseContract(
             (await newProject('other')).id,
           ),
         ).toEqual([]);
+      });
+
+      it('keeps a chat with no project, listed apart from every project’s', async () => {
+        const app = await newProject('app');
+        const own = await db.sessions.createSession({
+          projectId: app.id,
+          agent: 'claude-code',
+        });
+        clockAt(1);
+        const home = await db.sessions.createSession({
+          projectId: null,
+          agent: 'claude-code',
+        });
+
+        expect(home.projectId).toBeNull();
+        expect(await db.sessions.getSession(home.id)).toEqual(home);
+        expect(await db.sessions.listSessionsByProject(null)).toEqual([home]);
+        expect(await db.sessions.listSessionsByProject(app.id)).toEqual([own]);
+      });
+
+      it("keeps a chat's own coding agent, mode, model, effort and auto-compact, and changes them", async () => {
+        const app = await newProject('app');
+        const chat = await db.sessions.createSession({
+          projectId: app.id,
+          agent: 'antigravity',
+          mode: 'plan',
+          model: 'gemini-4-neon',
+        });
+        clockAt(3);
+
+        expect(chat).toMatchObject({
+          agent: 'antigravity',
+          mode: 'plan',
+          model: 'gemini-4-neon',
+          effort: null,
+          autoCompact: null,
+        });
+        expect(
+          await db.sessions.updateSession(chat.id, {
+            agent: 'claude-code',
+            mode: null,
+            effort: 'high',
+            autoCompact: 'off',
+          }),
+        ).toBe(true);
+        expect(await db.sessions.getSession(chat.id)).toMatchObject({
+          agent: 'claude-code',
+          mode: null,
+          model: 'gemini-4-neon',
+          effort: 'high',
+          autoCompact: 'off',
+          updatedAt: t(3),
+        });
       });
 
       it("finds a named agent's session for a work item, or for the whole task", async () => {

@@ -3,6 +3,7 @@ import {
   type ContextReport,
   type PermissionDecision,
   type PermissionRequest,
+  type PromptImage,
   type Session,
   type SessionEvent,
   type StopReason,
@@ -100,6 +101,8 @@ export interface SendOptions {
    * it. Left out, the one the session is tied to, if any.
    */
   workItemId?: string | null;
+  /** Pictures sent with the text, like a pasted screenshot. */
+  images?: PromptImage[];
 }
 
 /** Why a turn failed: what a `failed` event in the log says. */
@@ -118,6 +121,7 @@ type Queued =
   | {
       kind: 'prompt';
       text: string;
+      images: PromptImage[];
       view: string | undefined;
       source: PromptSource | undefined;
       workItemId: string | null | undefined;
@@ -232,13 +236,28 @@ export class LiveSession {
    */
   send(
     text: string,
-    {whenBusy = 'queue', view, source, workItemId}: SendOptions = {},
+    {
+      whenBusy = 'queue',
+      view,
+      source,
+      workItemId,
+      images = [],
+    }: SendOptions = {},
   ): Promise<StopReason> {
     // It joins the queue at once, so prompts and stops keep the order they
     // were called in.
     let item!: Queued;
     const done = new Promise<StopReason>((resolve, reject) => {
-      item = {kind: 'prompt', text, view, source, workItemId, resolve, reject};
+      item = {
+        kind: 'prompt',
+        text,
+        images,
+        view,
+        source,
+        workItemId,
+        resolve,
+        reject,
+      };
     });
     if (whenBusy === 'interrupt' && this.turnRunning) {
       this.queue.unshift(item);
@@ -330,6 +349,35 @@ export class LiveSession {
     return new Promise(resolve => this.turnEnds.push(resolve));
   }
 
+  /**
+   * Gives a conversation already going the mode, model and effort its
+   * session is set to now, as far as its agent offers them. A conversation
+   * not started yet gets them when it starts.
+   */
+  async applySettings(): Promise<void> {
+    const conversation = this.conversation;
+    if (!conversation || conversation.run.hasExited) return;
+    const {mode, model, effort} = await this.sessionScopes.sessionOptions(
+      await this.record(),
+    );
+    const {session} = conversation;
+    for (const [category, value] of [
+      ['model', model],
+      ['thought_level', effort],
+    ] as const) {
+      if (value === undefined) continue;
+      const setting = session.settings.find(s => s.category === category);
+      if (
+        setting &&
+        setting.value !== value &&
+        setting.choices.some(c => c.value === value)
+      ) {
+        await session.set(setting.id, value);
+      }
+    }
+    if (mode !== undefined) await session.setMode(mode).catch(() => {});
+  }
+
   /** The app is closing: queued prompts resolve `cancelled`, and no failure is logged. */
   close(): void {
     this.closing = true;
@@ -368,6 +416,7 @@ export class LiveSession {
           try {
             const stopReason = await this.runTurn(
               next.text,
+              next.images,
               next.view,
               next.source,
             );
@@ -400,6 +449,7 @@ export class LiveSession {
 
   private runTurn(
     text: string,
+    images: PromptImage[],
     view: string | undefined,
     source: PromptSource | undefined,
   ): Promise<StopReason> {
@@ -408,10 +458,10 @@ export class LiveSession {
       // The agent logs the prompt as it sends it, which is where it gets
       // its source.
       this.turnSource = source;
-      const sending = session.send(
-        text,
-        context === undefined ? {} : {context},
-      );
+      const sending = session.send(text, {
+        ...(context !== undefined && {context}),
+        ...(images.length > 0 && {images}),
+      });
       this.prompted = true;
       // Stopped before the agent had the prompt, as while it was starting:
       // it stops now that it has.
@@ -437,7 +487,8 @@ export class LiveSession {
     // A session that doesn't exist fails before the agent starts or the log
     // hears of it.
     const record = current ? null : await this.record();
-    const run = current?.run ?? this.agentHost.run();
+    const run =
+      current?.run ?? this.agentHost.run((record as SessionRecord).agent);
     const turn = (async () => {
       const session =
         current?.session ?? (await this.open(record as SessionRecord, run));
@@ -483,27 +534,6 @@ export class LiveSession {
     };
 
     let session: Session | null = null;
-    // A named agent that starts from another's conversation forks it.
-    const forkFrom =
-      record.agentSessionId === null
-        ? ((await this.sessionScopes.forkSource?.(record)) ?? null)
-        : null;
-    if (forkFrom !== null) {
-      try {
-        session = await agent.forkSession(forkFrom, scoped);
-        await this.sessionRepository.updateSession(this.sessionId, {
-          agentSessionId: session.id,
-        });
-      } catch (error) {
-        void this.save({
-          type: 'fork_failed',
-          at: new Date(),
-          data: {
-            message: error instanceof Error ? error.message : String(error),
-          },
-        });
-      }
-    }
     if (session === null && record.agentSessionId !== null) {
       try {
         session = await agent.resumeSession(record.agentSessionId, scoped);

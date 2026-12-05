@@ -69,6 +69,23 @@ describe('OverviewSection and OverviewItem', () => {
     expect(styleOf(value).paddingLeft).toBe('21px');
   });
 
+  it('shows a name that is code, like a command, mono and small', async () => {
+    await render(
+      <>
+        <OverviewItem icon={Terminal} label="pnpm dev" mono />
+        <OverviewItem icon={Terminal} label="Language" />
+      </>,
+    );
+
+    const command = page.getByText('pnpm dev').element();
+    expect(styleOf(command).fontFamily).toMatch(/Iosevka/);
+    const plain = page.getByText('Language').element();
+    expect(styleOf(plain).fontFamily).not.toMatch(/Iosevka/);
+    expect(parseFloat(styleOf(command).fontSize)).toBeLessThan(
+      parseFloat(styleOf(plain).fontSize),
+    );
+  });
+
   it('shows its actions while hovered, at the end of its name’s line, never wrapping', async () => {
     const onAsk = vi.fn<() => void>();
     const onEdit = vi.fn<() => void>();

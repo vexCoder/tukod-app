@@ -108,6 +108,10 @@ const session = (
   agent: 'claude-code',
   agentSessionId: null,
   clearedAt: null,
+  mode: null,
+  model: null,
+  effort: null,
+  autoCompact: null,
   status: 'idle',
   queued: [],
   ...stamped,
@@ -678,13 +682,35 @@ describe('commentOnWorkItem', () => {
       [
         't1',
         'comment_added',
-        {item: item(2, 'todo'), values: {comment: 'Use the keychain.'}},
+        {
+          item: item(2, 'todo'),
+          values: {comment: 'Use the keychain.'},
+          images: [],
+        },
       ],
     ]);
     expect(graphRunner.personActed.mock.calls).toEqual([['w2']]);
     expect(graphRunner.personActed.mock.invocationCallOrder[0]).toBeLessThan(
       graphRunner.fire.mock.invocationCallOrder[0] as number,
     );
+  });
+
+  it('takes pictures with the comment, which may be pictures only, and passes them to the chains', async () => {
+    const {service, graphRunner, logged} = setup();
+    const shot = {mimeType: 'image/png', data: 'iVBORw0KGgo='};
+
+    await service.commentOnWorkItem('t1', 2, ' ', [shot]);
+
+    expect(logged).toEqual([
+      ['story-w2', 'comment', {text: '', images: [shot]}, undefined],
+    ]);
+    expect(graphRunner.fire.mock.calls).toEqual([
+      [
+        't1',
+        'comment_added',
+        {item: item(2, 'todo'), values: {comment: ''}, images: [shot]},
+      ],
+    ]);
   });
 
   it('refuses a blank comment, and one on a work item the task lacks', async () => {

@@ -46,6 +46,10 @@ describe('the chat dock', () => {
         agent: 'claude-code',
         agentSessionId: null,
         clearedAt: null,
+        mode: null,
+        model: null,
+        effort: null,
+        autoCompact: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
@@ -315,5 +319,160 @@ describe('the chat dock', () => {
     expect(
       backend.calls.filter(c => c.path === 'sessions.readContext'),
     ).toEqual([{path: 'sessions.readContext', input: {sessionId: chat!.id}}]);
+  });
+
+  it('picks its coding agent before the first message, then names it in the head', async () => {
+    await page.viewport(1440, 900);
+    const {backend} = await openDock();
+    await expect
+      .element(dock().getByRole('button', {name: 'Coding agent: Claude Code'}))
+      .toBeVisible();
+
+    await dock()
+      .getByRole('button', {name: 'Coding agent: Claude Code'})
+      .click();
+    await page.getByRole('menuitemradio', {name: 'Antigravity'}).click();
+
+    await expect
+      .element(composer())
+      .toHaveAttribute('placeholder', 'Message Antigravity…');
+    expect(backend.sessions[0]).toMatchObject({agent: 'antigravity'});
+    await composer().fill('Look around');
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .element(dock().getByRole('button', {name: /^Coding agent/}))
+      .not.toBeInTheDocument();
+    await expect
+      .element(dock().getByText('Antigravity', {exact: true}))
+      .toBeVisible();
+    expect(
+      dock()
+        .getByRole('group', {name: 'Chat settings'})
+        .getByRole('button')
+        .elements()
+        .map(e => e.getAttribute('aria-label')),
+    ).toEqual([
+      'Mode: Default mode',
+      'Model: Default model',
+      'Effort: Default effort',
+    ]);
+  });
+
+  it('changes the mode and model between messages, applied from the next', async () => {
+    await page.viewport(1440, 900);
+    const {backend} = await openDock(b => {
+      b.codingAgents[0]!.defaults.model = 'opus';
+    });
+    const [chat] = backend.sessions;
+    await composer().fill('First');
+    await userEvent.keyboard('{Enter}');
+    await expect.element(log().getByText('First')).toBeVisible();
+
+    await dock().getByRole('button', {name: 'Model: Opus'}).click();
+    await page
+      .getByRole('menuitemradio', {name: 'Sonnet', exact: true})
+      .click();
+    await dock().getByRole('button', {name: 'Mode: Default mode'}).click();
+    await page.getByRole('menuitemradio', {name: 'Plan', exact: true}).click();
+
+    await expect
+      .element(dock().getByRole('button', {name: 'Mode: Plan'}))
+      .toBeVisible();
+    await expect
+      .element(dock().getByRole('button', {name: 'Model: Sonnet'}))
+      .toBeVisible();
+    expect(backend.calls.filter(c => c.path === 'sessions.updateChat')).toEqual(
+      [
+        {
+          path: 'sessions.updateChat',
+          input: {sessionId: chat!.id, model: 'sonnet'},
+        },
+        {
+          path: 'sessions.updateChat',
+          input: {sessionId: chat!.id, mode: 'plan'},
+        },
+      ],
+    );
+    expect(backend.sessions[0]).toMatchObject({
+      agent: 'claude-code',
+      mode: 'plan',
+      model: 'sonnet',
+    });
+  });
+
+  it('says a started chat can’t go on while its agent isn’t signed in, and opens Settings', async () => {
+    await page.viewport(1440, 900);
+    const {history} = await openDock((b, projectId) => {
+      b.sessions.push({
+        id: 'chat-1',
+        projectId,
+        taskId: null,
+        workItemId: null,
+        agentId: null,
+        agent: 'antigravity',
+        agentSessionId: 'agy-1',
+        clearedAt: null,
+        mode: null,
+        model: null,
+        effort: null,
+        autoCompact: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      Object.assign(b.codingAgents[1]!, {
+        status: 'login',
+        options: null,
+        readAt: null,
+      });
+    });
+
+    await expect
+      .element(dock())
+      .toMatchTextContent(
+        /Antigravity isn't signed in\. Log in to Antigravity first, then come back to this chat\.Open Settings →$/,
+      );
+    await expect.element(composer()).not.toBeInTheDocument();
+    await dock().getByRole('link', {name: 'Open Settings →'}).click();
+
+    await expect.poll(() => history.location.pathname).toBe('/settings');
+  });
+
+  it('sends a new chat’s agent that isn’t signed in to Settings to log in', async () => {
+    await page.viewport(1440, 900);
+    const {history} = await openDock(b => b.signOut('antigravity'));
+
+    await dock()
+      .getByRole('button', {name: 'Coding agent: Claude Code'})
+      .click();
+    await page.getByRole('menuitem', {name: 'Log in in Settings'}).click();
+
+    await expect.poll(() => history.location.pathname).toBe('/settings');
+  });
+});
+
+describe('which chats the dock holds', () => {
+  it('on a project’s pages, the project’s; on the workflows’, those with no project', async () => {
+    const {backend, projectId} = await openDock();
+    await expect
+      .element(dock().getByRole('note', {name: 'Where this chat runs'}))
+      .toHaveTextContent('linkhq·W:\\work\\linkhq');
+
+    await page.getByRole('link', {name: 'Workflows'}).click();
+    await expect
+      .element(dock().getByRole('note', {name: 'Where this chat runs'}))
+      .toHaveTextContent('tukod·C:\\Users\\you\\AppData\\Roaming\\tukod');
+    // An empty chat is opened again rather than another made.
+    await composer().fill('Shape a workflow');
+    await userEvent.keyboard('{Enter}');
+    await expect.element(log().getByText('Shape a workflow')).toBeVisible();
+    await dock().getByRole('button', {name: 'New chat'}).click();
+
+    await expect.poll(() => backend.sessions.length).toBe(3);
+    expect(backend.sessions.map(s => s.projectId)).toEqual([
+      projectId,
+      null,
+      null,
+    ]);
   });
 });

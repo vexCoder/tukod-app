@@ -23,7 +23,7 @@ export interface ChatDeletion {
  * the one the dock shows.
  */
 export function useChatDeletion(
-  projectId: string,
+  projectId: string | null,
   chats: readonly Chat[],
   shownId: string | undefined,
 ): ChatDeletion {

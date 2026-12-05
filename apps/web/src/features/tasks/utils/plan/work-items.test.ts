@@ -5,7 +5,7 @@ import {
   boardColumn as column,
   boardItem as item,
 } from '../../testing/records';
-import {columnOf, sessionOf, turnEnded, unstarted} from './work-items';
+import {columnOf, sessionOf, turnEnded} from './work-items';
 
 const at = new Date('2026-11-30T14:04:00');
 
@@ -55,23 +55,6 @@ describe('columnOf', () => {
     expect(columnOf(item(1, {columnId: 'doing'}), board)?.id).toBe('doing');
     expect(columnOf(item(1), board)).toBeNull();
     expect(columnOf(item(1, {columnId: 'doing'}), null)).toBeNull();
-  });
-});
-
-describe('unstarted', () => {
-  it('is the work items in a column not started yet, by number', () => {
-    expect(
-      unstarted(
-        [
-          item(3, {columnId: 'todo'}),
-          item(1, {columnId: 'doing'}),
-          item(2, {columnId: 'todo'}),
-          item(4, {columnId: 'done'}),
-          item(5),
-        ],
-        board,
-      ),
-    ).toEqual([2, 3]);
   });
 });
 

@@ -1,3 +1,4 @@
+import type {PromptImage} from '@tukod/infra-agent';
 import type {
   HeldSend,
   TaskRepository,
@@ -253,23 +254,29 @@ export class BoardService {
 
   /**
    * The person comments on a work item: it's in its story, and the
-   * workflow's On comment added chains get it.
+   * workflow's On comment added chains get it. Pictures on it go with it,
+   * and a comment may be pictures only.
    */
   async commentOnWorkItem(
     taskId: string,
     number: number,
     text: string,
+    images: PromptImage[] = [],
   ): Promise<void> {
     const said = text.trim();
-    if (said === '') throw new BlankCommentError();
+    if (said === '' && images.length === 0) throw new BlankCommentError();
     const item = await this.item(taskId, number);
     await this.graphRunner.personActed(item.id);
     const story = await this.agentSessionService.storyOf(item);
-    await this.sessionService.log(story.id, 'comment', {text: said});
+    await this.sessionService.log(story.id, 'comment', {
+      text: said,
+      ...(images.length > 0 && {images}),
+    });
     this.boardEvents.changed(taskId);
     await this.graphRunner.fire(taskId, 'comment_added', {
       item,
       values: {comment: said},
+      images,
     });
   }
 

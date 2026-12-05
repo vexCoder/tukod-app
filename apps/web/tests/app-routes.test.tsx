@@ -37,7 +37,7 @@ describe('the app’s own pages', () => {
       .toBeVisible();
   });
 
-  it('show the settings beside the last project’s pages, open on the rail', async () => {
+  it('show the settings with their own sidebar and no chat', async () => {
     await renderApp('/', b => withProject(b));
     // Opening the app opens the project, which becomes the last one.
     await expect
@@ -47,11 +47,14 @@ describe('the app’s own pages', () => {
     await page.getByRole('link', {name: 'Settings'}).click();
 
     await expect
-      .element(page.getByRole('navigation', {name: 'linkhq pages'}))
+      .element(page.getByRole('navigation', {name: 'Settings pages'}))
       .toBeVisible();
     await expect
+      .element(page.getByRole('navigation', {name: 'linkhq pages'}))
+      .not.toBeInTheDocument();
+    await expect
       .element(page.getByRole('button', {name: 'Chat'}))
-      .toBeVisible();
+      .not.toBeInTheDocument();
   });
 });
 

@@ -39,7 +39,7 @@ export function ListGroup({
         aria-label={[title, count, note]
           .filter(p => p !== undefined)
           .join(', ')}
-        className="group flex h-band w-full cursor-default items-center gap-8 bg-band px-20 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent"
+        className="group flex h-band w-full cursor-default items-center gap-8 bg-band px-20 text-left outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent-ink"
       >
         <Icon
           icon={ChevronRight}

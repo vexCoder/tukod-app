@@ -44,7 +44,7 @@ export function CancelledBanner({
       <Way
         icon={RotateCcw}
         onClick={onRestore}
-        className="font-semibold text-accent hover:text-white"
+        className="font-semibold text-accent-ink hover:text-fg"
       >
         Restore
       </Way>
@@ -75,7 +75,7 @@ function Way({
     <Button
       onClick={onClick}
       className={cn(
-        'inline-flex shrink-0 cursor-default items-center gap-6 text-small leading-16 outline-none transition-colors duration-120 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent',
+        'inline-flex shrink-0 cursor-default items-center gap-6 text-small leading-16 outline-none transition-colors duration-120 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink',
         className,
       )}
     >

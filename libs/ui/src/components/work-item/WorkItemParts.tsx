@@ -9,6 +9,7 @@ import {type ReactNode, useEffect, useRef, useState} from 'react';
 import ShinyText from '../../bits/ShinyText';
 import {cn} from '../../utils/cn';
 import {EASE_OUT} from '../../utils/motion';
+import {useRoleColor} from '../../utils/theme';
 import {Icon} from '../base/Icon';
 import {Count} from '../marks/Count';
 
@@ -193,6 +194,8 @@ const LIT_FADE = 1;
  * removes, and fades back, so you see what the agent just touched.
  */
 export function Changes({files, live, open = []}: ChangesProps) {
+  const muted = useRoleColor('muted');
+  const fg = useRoleColor('fg');
   const added = files.reduce((sum, f) => sum + f.added, 0);
   const removed = files.reduce((sum, f) => sum + f.removed, 0);
   const lit = useLit(files);
@@ -206,19 +209,15 @@ export function Changes({files, live, open = []}: ChangesProps) {
         </span>
         <span className="flex-1" />
         {live && (
-          // The muted and fg tokens: Shiny Text can't read CSS variables.
-          <ShinyText
-            color="#8a8b91"
-            shineColor="#e6e6e8"
-            className="text-caption"
-          >
+          // The muted and fg roles: Shiny Text can't read CSS variables.
+          <ShinyText color={muted} shineColor={fg} className="text-caption">
             updating as {live} works
           </ShinyText>
         )}
       </div>
       {files.map(file => (
         <Collapsible key={file.path} defaultOpen={open.includes(file.path)}>
-          <CollapsibleTrigger className="group flex h-26 w-full cursor-default items-center gap-8 text-left outline-none focus-visible:outline-1 focus-visible:outline-accent">
+          <CollapsibleTrigger className="group flex h-26 w-full cursor-default items-center gap-8 text-left outline-none focus-visible:outline-1 focus-visible:outline-accent-ink">
             <Icon
               icon={ChevronRight}
               size={12}

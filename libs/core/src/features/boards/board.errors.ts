@@ -56,6 +56,17 @@ export class OwnWorkItemError extends Error {
   }
 }
 
+/** The other work item waits on this one already: waiting on it too, neither could go on. */
+export class WaitLoopError extends Error {
+  override readonly name = 'WaitLoopError';
+
+  constructor(readonly number: number) {
+    super(
+      `W${number} is waiting on you already: if you wait on it too, neither of you can go on.`,
+    );
+  }
+}
+
 /** The board has no column by that name. */
 export class UnknownColumnError extends Error {
   override readonly name = 'UnknownColumnError';

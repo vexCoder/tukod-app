@@ -22,3 +22,10 @@ export {
   WindowBar,
   type WindowBarProps,
 } from './WindowBar';
+export {
+  CellDot,
+  type CellDotProps,
+  SessionsButton,
+  type SessionsButtonProps,
+  type SessionRow,
+} from './SessionsButton';

@@ -1,3 +1,22 @@
+CREATE TABLE `app_settings` (
+	`id` text PRIMARY KEY,
+	`theme` text,
+	`text_size` text,
+	`reduce_motion` integer,
+	`worktree_root` text,
+	`updated_at` integer NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `coding_agents` (
+	`agent` text PRIMARY KEY,
+	`mode` text,
+	`model` text,
+	`effort` text,
+	`auto_compact` text,
+	`signed_in` integer DEFAULT false NOT NULL,
+	`updated_at` integer NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE `workflow_columns` (
 	`id` text PRIMARY KEY,
 	`workflow_id` text NOT NULL,
@@ -105,13 +124,17 @@ CREATE TABLE `session_events` (
 --> statement-breakpoint
 CREATE TABLE `sessions` (
 	`id` text PRIMARY KEY,
-	`project_id` text NOT NULL,
+	`project_id` text,
 	`task_id` text,
 	`work_item_id` text,
 	`agent_id` text,
 	`agent` text NOT NULL,
 	`agent_session_id` text,
 	`cleared_at` integer,
+	`mode` text,
+	`model` text,
+	`effort` text,
+	`auto_compact` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_sessions_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE,
@@ -220,7 +243,7 @@ CREATE TABLE `workflow_agents` (
 	`effort` text,
 	`scope` text NOT NULL,
 	`instructions` text NOT NULL,
-	`fork_from_agent_id` text,
+	`auto_compact` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_workflow_agents_workflow_id_workflows_id_fk` FOREIGN KEY (`workflow_id`) REFERENCES `workflows`(`id`) ON DELETE CASCADE

@@ -3,7 +3,7 @@ import {dirname, join} from 'node:path';
 import {z} from 'zod';
 import {InvalidContextReportError} from '../context-report';
 import {AgentProfile} from '../profile';
-import type {AgentChannel, AgentCommand} from '../types';
+import type {AgentChannel, AgentCommand, SessionOptions} from '../types';
 
 const tokens = z.number();
 
@@ -112,25 +112,14 @@ export function toReport(params: unknown, sessionId: string): unknown {
 export class ClaudeCode extends AgentProfile {
   readonly id = 'claude-code';
   readonly name = 'Claude Code';
-  // The modes its ACP adapter takes; Ask is Claude Code's own default.
-  override readonly modes = [
-    {id: 'default', name: 'Ask'},
-    {id: 'auto', name: 'Auto'},
-    {id: 'plan', name: 'Plan'},
-    {id: 'acceptEdits', name: 'Accept edits'},
-    {id: 'dontAsk', name: "Don't ask"},
-    {id: 'bypassPermissions', name: 'Bypass permissions'},
-  ];
-  // Claude Code takes these names for its newest of each.
-  override readonly models = [
-    {id: 'opus', name: 'Opus'},
-    {id: 'sonnet', name: 'Sonnet'},
-    {id: 'haiku', name: 'Haiku'},
-  ];
-  override readonly efforts = [
-    {id: 'low', name: 'Low'},
-    {id: 'medium', name: 'Medium'},
-    {id: 'high', name: 'High'},
+  /**
+   * The Claude subscription's login in the browser (`claude-login` where
+   * the adapter thinks there's no browser), then the Console's.
+   */
+  override readonly loginMethods = [
+    'claude-ai-login',
+    'claude-login',
+    'console-login',
   ];
   constructor(private readonly options: {env?: NodeJS.ProcessEnv} = {}) {
     super();
@@ -162,10 +151,32 @@ export class ClaudeCode extends AgentProfile {
 
   /**
    * Asks the adapter for Claude Code's assistant messages as they are, among
-   * them `/context`'s report. It sends nothing else that way.
+   * them `/context`'s report, which it sends nothing else that way; and gives
+   * Claude Code its auto-compact, as its own setting.
    */
-  override sessionMeta(): Record<string, unknown> {
-    return {claudeCode: {emitRawSDKMessages: [{type: 'assistant'}]}};
+  override sessionParams(
+    options: SessionOptions,
+    how: 'new' | 'resume',
+  ): Record<string, unknown> {
+    const {autoCompact} = options;
+    return {
+      ...super.sessionParams(options, how),
+      _meta: {
+        claudeCode: {
+          emitRawSDKMessages: [{type: 'assistant'}],
+          // Claude Code's own settings for the session, as its --settings:
+          // its window is "auto" or a number of tokens.
+          ...(autoCompact !== undefined && {
+            options: {
+              settings:
+                autoCompact === 'off'
+                  ? {autoCompactEnabled: false}
+                  : {autoCompactEnabled: true, autoCompactWindow: autoCompact},
+            },
+          }),
+        },
+      },
+    };
   }
 
   /**

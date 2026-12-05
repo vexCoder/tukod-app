@@ -37,10 +37,33 @@ describe('AgentProfile', () => {
         used.push('request');
         return Promise.resolve(null);
       },
+      lastUsage: () => {
+        used.push('lastUsage');
+        return null;
+      },
     };
 
     expect(await new Plain().readContext(channel)).toBeNull();
     expect(used).toEqual([]);
-    expect(new Plain().sessionMeta()).toBeUndefined();
+    expect(new Plain().sessionParams({cwd: '/work'}, 'new')).toEqual({});
+    // tukod's instructions go where ACP's own field takes them.
+    expect(
+      new Plain().sessionParams(
+        {cwd: '/work', systemPrompt: {mode: 'append', text: 'Be brief.'}},
+        'new',
+      ),
+    ).toEqual({
+      systemPrompt: {
+        mode: 'append',
+        content: [{type: 'text', text: 'Be brief.'}],
+      },
+    });
+    // A session picked up again keeps the instructions it started with.
+    expect(
+      new Plain().sessionParams(
+        {cwd: '/work', systemPrompt: {mode: 'append', text: 'Be brief.'}},
+        'resume',
+      ),
+    ).toEqual({});
   });
 });

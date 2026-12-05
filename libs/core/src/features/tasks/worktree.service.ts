@@ -11,9 +11,12 @@ import type {
 } from '@tukod/infra-db';
 import type {BinarySize, Git} from '@tukod/infra-git';
 import type {CommandResult, Shell} from '@tukod/infra-shell';
+import {OwnWorkItemError} from '../boards/board.errors';
 import type {Locks} from '../boards/locks';
 import {ProjectNotFoundError} from '../projects/project.errors';
+import type {AppSettingsService} from '../settings/app-settings.service';
 import {NoWorktreeError, TaskNotFoundError} from './task.errors';
+import {WorkItemNotFoundError} from './work-item.errors';
 
 export interface WorktreeServiceDeps {
   git: Git;
@@ -22,8 +25,8 @@ export interface WorktreeServiceDeps {
   projectRepository: ProjectRepository;
   taskRepository: TaskRepository;
   workItemRepository: WorkItemRepository;
-  /** Where tasks' folders go: one folder per project key inside it. */
-  worktreeRoot: string;
+  /** Where new tasks' folders go: one folder per project key inside it. */
+  appSettingsService: Pick<AppSettingsService, 'worktreeRoot'>;
 }
 
 /** Files bigger than this are left out of work items' folders. */
@@ -77,7 +80,7 @@ export class WorktreeService {
   private readonly projectRepository: ProjectRepository;
   private readonly taskRepository: TaskRepository;
   private readonly workItemRepository: WorkItemRepository;
-  private readonly worktreeRoot: string;
+  private readonly appSettingsService: Pick<AppSettingsService, 'worktreeRoot'>;
 
   constructor({
     git,
@@ -86,7 +89,7 @@ export class WorktreeService {
     projectRepository,
     taskRepository,
     workItemRepository,
-    worktreeRoot,
+    appSettingsService,
   }: WorktreeServiceDeps) {
     this.git = git;
     this.shell = shell;
@@ -94,25 +97,22 @@ export class WorktreeService {
     this.projectRepository = projectRepository;
     this.taskRepository = taskRepository;
     this.workItemRepository = workItemRepository;
-    this.worktreeRoot = worktreeRoot;
-  }
-
-  /** Where a task's folders go: `<root>/<project key>/<task key>`. */
-  taskFolder(project: ProjectRecord, task: TaskRecord): string {
-    return join(this.worktreeRoot, project.key, keyOf(project, task));
+    this.appSettingsService = appSettingsService;
   }
 
   /**
    * Makes the task's combined folder from the tip of `from`, with the
-   * project folder's git-ignored .env files copied in. Resolves with where
-   * it is.
+   * project folder's git-ignored .env files copied in. Its folders go in
+   * `<root>/<project key>/<task key>`, the root as it is set now, and stay
+   * there. Resolves with where it is.
    */
   async makeCombined(
     project: ProjectRecord,
     task: TaskRecord,
     from: string,
   ): Promise<string> {
-    const path = join(this.taskFolder(project, task), 'combined');
+    const root = await this.appSettingsService.worktreeRoot();
+    const path = join(root, project.key, keyOf(project, task), 'combined');
     await this.git.addWorktree(project.path, path, from);
     await this.copyEnv(project, path);
     await this.git.setRef(
@@ -125,8 +125,9 @@ export class WorktreeService {
 
   /**
    * Makes the work item's own folder from the combined folder as it is now,
-   * uncommitted work and all, leaving big files out. Saves where it is on
-   * the work item. Does nothing for a task without a combined folder.
+   * uncommitted work and all, leaving big files out, beside the combined
+   * folder. Saves where it is on the work item. Does nothing for a task
+   * without a combined folder.
    */
   async makeItemFolder(itemId: string): Promise<string | null> {
     const {project, task, item} = await this.scope(itemId);
@@ -144,7 +145,7 @@ export class WorktreeService {
         base,
         BIG_FILE_BYTES,
       );
-      const path = join(this.taskFolder(project, task), `W${item.number}`);
+      const path = join(dirname(combined), `W${item.number}`);
       await this.git.addWorktree(project.path, path, base, {leaveOut});
       await this.workItemRepository.updateWorkItem(item.id, {
         worktreePath: path,
@@ -340,6 +341,57 @@ export class WorktreeService {
         conflicts: result.conflicts,
         message: result.message,
       };
+    });
+  }
+
+  /**
+   * Brings another work item's changes into the work item's folder, as that
+   * folder is now (or, once it is gone, its last snapshot), keeping the work
+   * item's own changes; where they clash, its files get conflict markers.
+   * They stay the other's: the work item's diff, and what it sends, are
+   * still its own changes only. `files` are the ones the other changed.
+   */
+  async updateFromWorkItem(
+    itemId: string,
+    number: number,
+  ): Promise<SendResult & {files: string[]}> {
+    const {project, task, item} = await this.scope(itemId);
+    if (number === item.number) throw new OwnWorkItemError(number);
+    const other = await this.workItemRepository.getWorkItemByNumber(
+      task.id,
+      number,
+    );
+    if (other === null) throw new WorkItemNotFoundError(number);
+    const {folder} = this.folders(project, task, item);
+    return this.locks.run(combinedLock(task.id), async () => {
+      const theirs = `W${number}`;
+      const from = await this.git.resolveRef(
+        project.path,
+        this.ref(project, task, theirs, 'base'),
+      );
+      const to =
+        other.worktreePath !== null && existsSync(other.worktreePath)
+          ? await this.git.snapshot(
+              other.worktreePath,
+              this.ref(project, task, theirs, 'now'),
+            )
+          : await this.latest(project, task, theirs);
+      const nothing = {ok: true, conflicts: [], message: null, files: []};
+      if (from === null || to === null) return nothing;
+      const patch = await this.git.patch(project.path, from, to);
+      if (patch.trim() === '') return nothing;
+      const files = await this.git.changedBetween(project.path, from, to);
+      const result = await this.git.apply(folder, patch);
+      // Counted as where the work item started, so they aren't its own.
+      const w = `W${item.number}`;
+      for (const name of ['base', 'sent']) {
+        const ref = this.ref(project, task, w, name);
+        const at = await this.git.resolveRef(project.path, ref);
+        if (at === null) continue;
+        const moved = await this.git.applyToCommit(project.path, at, patch);
+        if (moved !== null) await this.git.setRef(project.path, ref, moved);
+      }
+      return {...result, files};
     });
   }
 

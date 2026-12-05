@@ -20,8 +20,11 @@ import {
 import type {FactService} from './fact.service';
 import {ProjectService} from './project.service';
 import type {TagService} from './tag.service';
+import type {BoardEvents} from '../boards/board-events';
 import type {BoardService} from '../boards/board.service';
-import {chatInstructions} from '../prompts/built-in';
+import type {WorkflowEvents} from '../workflows/workflow-events';
+import {chatInstructions, homeChatInstructions} from '../prompts/built-in';
+import {workflowTools} from '../workflows/workflow.tools';
 import type {
   GoalService,
   MilestoneService,
@@ -115,6 +118,9 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     workflowService: {} as WorkflowService,
     testCaseService: {} as TestCaseService,
     boardService: {} as BoardService,
+    workflowEvents: {} as WorkflowEvents,
+    boardEvents: {} as BoardEvents,
+    homeDir: '/home/tukod',
   });
 
   /** Makes git see a repo at `root`, with these branches. */
@@ -816,7 +822,46 @@ describe('sessionOptions', () => {
       'get_board',
       'move_work_item',
       'comment_on_work_item',
+      'list_workflows',
+      'get_workflow',
+      'list_node_types',
+      'create_workflow',
+      'duplicate_workflow',
+      'rename_workflow',
+      'remove_workflow',
+      'add_column',
+      'update_column',
+      'remove_column',
+      'add_named_agent',
+      'update_named_agent',
+      'remove_named_agent',
+      'add_node',
+      'update_node',
+      'remove_node',
+      'add_wire',
+      'remove_wire',
     ]);
+  });
+
+  it("runs a chat with no project in tukod's own folder, with only the workflow tools", async () => {
+    const {service, projectRepository} = setup();
+
+    const options = await service.sessionOptions(null);
+
+    expect(options.cwd).toBe('/home/tukod');
+    expect(options.additionalDirectories).toBeUndefined();
+    expect(options.systemPrompt).toEqual({
+      mode: 'append',
+      text: homeChatInstructions(),
+    });
+    expect(options.tools?.map(t => t.name)).toEqual(
+      workflowTools({
+        workflowService: {} as WorkflowService,
+        workflowEvents: {} as WorkflowEvents,
+      }).map(t => t.name),
+    );
+    expect(options.tools?.map(t => t.name)).not.toContain('get_board');
+    expect(projectRepository.getProject).not.toHaveBeenCalled();
   });
 
   it('refuses a project that does not exist', async () => {

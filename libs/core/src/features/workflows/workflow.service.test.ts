@@ -27,7 +27,7 @@ import {
   ColumnInUseError,
   ColumnNotFoundError,
   FixedNodeError,
-  NoBoardError,
+  LastWorkflowError,
   NodeNotFoundError,
   UnknownNodeTypeError,
   WireNotFoundError,
@@ -85,7 +85,7 @@ const agent = (
   effort: null,
   scope: 'item',
   instructions: '',
-  forkFromAgentId: null,
+  autoCompact: null,
   ...stamped,
   ...changes,
 });
@@ -464,10 +464,14 @@ describe('saved workflows', () => {
     );
   });
 
-  it('removes a saved one, but never a board', async () => {
+  it('removes a saved one, but never a board or the last one', async () => {
     const {service, workflowRepository} = setup();
+    await service.createWorkflow('Bug fix');
 
     await service.removeWorkflow('wf1');
+    await expect(service.removeWorkflow('wf-new')).rejects.toStrictEqual(
+      new LastWorkflowError('wf-new'),
+    );
     await expect(service.removeWorkflow('board')).rejects.toStrictEqual(
       new WorkflowNotFoundError('board'),
     );
@@ -532,22 +536,6 @@ describe('boards', () => {
     await expect(service.makeBoard('t2', 'board')).rejects.toStrictEqual(
       new WorkflowNotFoundError('board'),
     );
-  });
-
-  it('saves a board as a new workflow, and refuses a task with no board or a blank name', async () => {
-    const {service, workflowRepository} = setup();
-
-    await service.saveBoardAsWorkflow('t1', ' Mine ');
-    await expect(service.saveBoardAsWorkflow('t2', 'x')).rejects.toStrictEqual(
-      new NoBoardError('t2'),
-    );
-    await expect(service.saveBoardAsWorkflow('t1', ' ')).rejects.toStrictEqual(
-      new BlankWorkflowNameError(),
-    );
-
-    expect(workflowRepository.copyWorkflow.mock.calls).toEqual([
-      ['board', {name: 'Mine', taskId: null}],
-    ]);
   });
 });
 
@@ -640,7 +628,7 @@ describe('named agents', () => {
       effort: 'high',
       scope: 'task',
       instructions: ' Review the diff. ',
-      forkFromAgentId: 'build',
+      autoCompact: 'off',
     });
     await service.addAgent('wf1', {name: 'Quiet', mode: ' ', model: ''});
 
@@ -655,7 +643,7 @@ describe('named agents', () => {
           effort: null,
           scope: 'item',
           instructions: '',
-          forkFromAgentId: null,
+          autoCompact: null,
         },
       ],
       [
@@ -668,7 +656,7 @@ describe('named agents', () => {
           effort: 'high',
           scope: 'task',
           instructions: 'Review the diff.',
-          forkFromAgentId: 'build',
+          autoCompact: 'off',
         },
       ],
       [
@@ -681,21 +669,18 @@ describe('named agents', () => {
           effort: null,
           scope: 'item',
           instructions: '',
-          forkFromAgentId: null,
+          autoCompact: null,
         },
       ],
     ]);
   });
 
-  it("refuses a blank name, a fork from an agent the workflow doesn't have, or a workflow that does not exist", async () => {
+  it('refuses a blank name, or a workflow that does not exist', async () => {
     const {service, workflowAgentRepository} = setup();
 
     await expect(service.addAgent('wf1', {name: ' '})).rejects.toStrictEqual(
       new BlankAgentNameError(),
     );
-    await expect(
-      service.addAgent('wf1', {name: 'x', forkFromAgentId: 'theirs'}),
-    ).rejects.toStrictEqual(new AgentNotFoundError('theirs'));
     await expect(service.addAgent('nope', {name: 'x'})).rejects.toStrictEqual(
       new WorkflowNotFoundError('nope'),
     );
@@ -712,8 +697,8 @@ describe('named agents', () => {
       scope: 'task',
       instructions: ' Look closely. ',
     });
-    await service.updateAgent('review', {forkFromAgentId: 'build'});
-    await service.updateAgent('review', {forkFromAgentId: null});
+    await service.updateAgent('review', {autoCompact: 'auto'});
+    await service.updateAgent('review', {autoCompact: null});
 
     expect(workflowAgentRepository.updateAgent.mock.calls).toEqual([
       ['review', {name: 'Reviewer', mode: null}],
@@ -726,23 +711,17 @@ describe('named agents', () => {
           instructions: 'Look closely.',
         },
       ],
-      ['review', {forkFromAgentId: 'build'}],
-      ['review', {forkFromAgentId: null}],
+      ['review', {autoCompact: 'auto'}],
+      ['review', {autoCompact: null}],
     ]);
   });
 
-  it("refuses a blank name, a fork from itself or from an agent its workflow doesn't have, or an agent that does not exist", async () => {
+  it('refuses a blank name, or an agent that does not exist', async () => {
     const {service, workflowAgentRepository} = setup();
 
     await expect(
       service.updateAgent('review', {name: ' '}),
     ).rejects.toStrictEqual(new BlankAgentNameError());
-    await expect(
-      service.updateAgent('review', {forkFromAgentId: 'review'}),
-    ).rejects.toStrictEqual(new AgentNotFoundError('review'));
-    await expect(
-      service.updateAgent('review', {forkFromAgentId: 'theirs'}),
-    ).rejects.toStrictEqual(new AgentNotFoundError('theirs'));
     await expect(
       service.updateAgent('nope', {name: 'x'}),
     ).rejects.toStrictEqual(new AgentNotFoundError('nope'));
@@ -1049,12 +1028,11 @@ describe('problemsOf', () => {
         position: at + 1,
         ...stamped,
       })),
-      agents: shape.agents.map(({ref, forkFrom, ...a}, at) => ({
+      agents: shape.agents.map(({ref, ...a}, at) => ({
         ...a,
         id: ref,
         workflowId: 'default',
         position: at + 1,
-        forkFromAgentId: forkFrom,
         ...stamped,
       })),
       nodes: shape.nodes.map(({ref, ...n}) => ({

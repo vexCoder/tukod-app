@@ -13,6 +13,7 @@ import {
   useState,
   type CSSProperties,
 } from 'react';
+import {prefersReducedMotion} from '../utils/motion';
 
 type Easing = 'easeOut' | 'linear' | 'expo' | 'spring';
 
@@ -468,7 +469,7 @@ export default function CountUp({
       latestRef.current?.onEnd?.();
     };
 
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (prefersReducedMotion()) {
       finish();
       return undefined;
     }

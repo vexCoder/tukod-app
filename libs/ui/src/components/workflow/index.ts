@@ -8,14 +8,7 @@ export {
   ZoomBar,
   type ZoomBarProps,
 } from './CanvasBars';
-export {
-  type EditorTab,
-  EditorTabs,
-  type EditorTabsProps,
-  type FollowItem,
-  FollowPicker,
-  type FollowPickerProps,
-} from './EditorBar';
+export {type EditorTab, EditorTabs, type EditorTabsProps} from './EditorBar';
 export {
   GraphNode,
   type GraphNodeProps,
@@ -46,13 +39,7 @@ export {
   type NodePaletteProps,
 } from './NodePalette';
 export {
-  type LoopRound,
-  LoopRounds,
-  type LoopRoundsProps,
   type ProblemCard,
   ProblemsPanel,
   type ProblemsPanelProps,
-  RunPanel,
-  type RunPanelProps,
-  type RunStep,
 } from './SidePanels';

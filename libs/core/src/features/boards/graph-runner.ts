@@ -1,3 +1,4 @@
+import type {PromptImage} from '@tukod/infra-agent';
 import type {
   ProjectRepository,
   QuestionRepository,
@@ -58,6 +59,8 @@ export interface EventInput {
   agentId?: string | null;
   /** Blanks a Send after it can fill in, like `reply`. */
   values?: Record<string, string>;
+  /** Pictures a Send after it sends with its text, like a comment's. */
+  images?: PromptImage[];
 }
 
 /** How a move went. */
@@ -295,10 +298,14 @@ export class GraphRunner {
       const board = await this.workflowService.getBoard(item.taskId);
       const agent = board?.agents.find(a => a.id === held.agentId);
       if (task === null || !agent) return;
-      await this.agentSessionService.send(task, agent, item, held.text, {
-        from: 'Workflow',
-        nodeId: held.nodeId,
-      });
+      await this.agentSessionService.send(
+        task,
+        agent,
+        item,
+        held.text,
+        {from: 'Workflow', nodeId: held.nodeId},
+        held.images ?? [],
+      );
     });
   }
 
@@ -659,6 +666,7 @@ export class GraphRunner {
       by: run.input.by ?? '',
       ...run.input.values,
     });
+    const images = run.input.images ?? [];
     if (item !== null) {
       const now = await this.workItemRepository.getWorkItem(item.id);
       if (now === null) return;
@@ -669,6 +677,7 @@ export class GraphRunner {
             nodeId: node.id,
             agentId: agent.id,
             text,
+            ...(images.length > 0 && {images}),
             at: new Date().toISOString(),
           },
         });
@@ -684,10 +693,14 @@ export class GraphRunner {
         sendCounts: {...now.sendCounts, [node.id]: count + 1},
       });
     }
-    await this.agentSessionService.send(task, agent, item, text, {
-      from: 'Workflow',
-      nodeId: node.id,
-    });
+    await this.agentSessionService.send(
+      task,
+      agent,
+      item,
+      text,
+      {from: 'Workflow', nodeId: node.id},
+      images,
+    );
     this.boardEvents.changed(run.taskId);
   }
 

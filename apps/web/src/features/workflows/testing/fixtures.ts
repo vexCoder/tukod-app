@@ -11,38 +11,18 @@ import type {
   WorkflowAgent,
   WorkflowNode,
 } from '@/lib/api';
-import {NODE_TYPES} from '@/testing/fake-backend';
+import {codingAgents, NODE_TYPES} from '@/testing/fake-backend';
 
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
 
 /** Every kind of node, as the catalog has them. */
 export const TYPES: NodeTypeInfo[] = NODE_TYPES;
 
-/** The coding agents, as the backend lists them: Claude Code's modes, models and efforts. */
-export const CODING_AGENTS: CodingAgent[] = [
-  {
-    id: 'claude-code',
-    name: 'Claude Code',
-    modes: [
-      {id: 'default', name: 'Ask'},
-      {id: 'auto', name: 'Auto'},
-      {id: 'plan', name: 'Plan'},
-      {id: 'acceptEdits', name: 'Accept edits'},
-      {id: 'dontAsk', name: "Don't ask"},
-      {id: 'bypassPermissions', name: 'Bypass permissions'},
-    ],
-    models: [
-      {id: 'opus', name: 'Opus'},
-      {id: 'sonnet', name: 'Sonnet'},
-      {id: 'haiku', name: 'Haiku'},
-    ],
-    efforts: [
-      {id: 'low', name: 'Low'},
-      {id: 'medium', name: 'Medium'},
-      {id: 'high', name: 'High'},
-    ],
-  },
-];
+/**
+ * The coding agents, as the backend lists them when both run and nothing is
+ * set in Settings: Claude Code's and Antigravity's modes, models and efforts.
+ */
+export const CODING_AGENTS: CodingAgent[] = codingAgents(new Date(0));
 
 export function column(id: string, fields: Partial<Column> = {}): Column {
   return {
@@ -72,7 +52,7 @@ export function agent(
     effort: null,
     scope: 'item',
     instructions: '',
-    forkFromAgentId: null,
+    autoCompact: null,
     ...stamped,
     ...fields,
   };

@@ -83,7 +83,7 @@ export function ChangesList({
       aria-selected={picked === value}
       tabIndex={tabStop === value ? 0 : -1}
       onClick={() => pick(value)}
-      className="group flex h-36 shrink-0 cursor-default items-center gap-10 pr-12 pl-16 outline-none transition-colors duration-120 hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent aria-selected:bg-hover"
+      className="group flex h-36 shrink-0 cursor-default items-center gap-10 pr-12 pl-16 outline-none transition-colors duration-120 hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent-ink aria-selected:bg-hover"
     >
       {children}
     </div>

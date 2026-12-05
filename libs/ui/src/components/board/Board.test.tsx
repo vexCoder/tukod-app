@@ -356,15 +356,13 @@ describe('Board’s lanes', () => {
       style.paddingBottom,
       style.paddingLeft,
     ]).toEqual(['8px', '8px', '10px', '8px']);
-    // White at 6/255 at its head, 3/255 at 60% down, then nothing.
+    // The hunk fill, white at 6/255, at its head, fading to nothing.
     const lane = style.backgroundImage;
     expect(lane.startsWith('linear-gradient(')).toBe(true);
     const stops = lane.match(/rgba?\([^)]*\)( \d+%)?/g) ?? [];
-    expect(stops).toHaveLength(3);
+    expect(stops).toHaveLength(2);
     expect(sameColor(stops[0]!, '#ffffff06')).toBe(true);
-    expect(sameColor(stops[1]!, '#ffffff03')).toBe(true);
-    expect(stops[1]!.endsWith(' 60%')).toBe(true);
-    expect(sameColor(stops[2]!, '#00000000')).toBe(true);
+    expect(sameColor(stops[1]!, '#00000000')).toBe(true);
   });
 });
 

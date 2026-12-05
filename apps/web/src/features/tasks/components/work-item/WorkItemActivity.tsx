@@ -4,6 +4,8 @@ import {
   ColumnMark,
   Composer,
   Icon,
+  Markdown,
+  Pictures,
   Message,
   OpenQuestion,
   Verb,
@@ -23,6 +25,8 @@ import {
   useStopSession,
 } from '@/api/sessions';
 import {ChatFeed, clockOf} from '@/components/chat-feed/ChatFeed';
+import {usePictureDraft} from '@/hooks/use-picture-draft';
+import {sourceOf} from '@/utils/pictures/pictures';
 import {
   type BoardWorkItem,
   messageOf,
@@ -204,7 +208,16 @@ function Entries({
           })}
           time={clockOf(entry.at)}
         >
-          <p className="whitespace-pre-wrap">{entry.text}</p>
+          {entry.mine ? (
+            entry.text !== '' && (
+              <p className="whitespace-pre-wrap">{entry.text}</p>
+            )
+          ) : (
+            <Markdown text={entry.text} />
+          )}
+          {entry.images && (
+            <Pictures sources={entry.images.map(sourceOf)} className="mt-6" />
+          )}
         </Message>,
       );
       continue;
@@ -244,6 +257,7 @@ export function WorkItemActivity({
   const locked = useLockedBy();
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const draft = usePictureDraft(item.id, setError);
   const thread = useRef<HTMLDivElement>(null);
   useFollowBottom(thread);
 
@@ -375,14 +389,23 @@ export function WorkItemActivity({
           onValueChange={setText}
           placeholder="Leave a comment…"
           workingHint="it goes in at once; the workflow passes it on"
+          files={draft.files}
+          onRemoveFile={draft.remove}
+          onAddFiles={files => {
+            setError(null);
+            void draft.add(files);
+          }}
           onSend={async said => {
             setError(null);
+            const images = draft.pictures;
             try {
               await comment.mutateAsync({
                 taskId: task.id,
                 number: item.number,
                 text: said,
+                ...(images.length > 0 && {images}),
               });
+              draft.clear();
             } catch (e) {
               fail(e);
             }

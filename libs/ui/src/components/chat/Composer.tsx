@@ -3,12 +3,19 @@ import {Textarea} from '@ui-sdk/react/textarea';
 import {
   ArrowUp,
   FileText,
+  ImagePlus,
   ListPlus,
   type LucideIcon,
   Square,
   X,
 } from 'lucide-react';
-import {type KeyboardEvent, type ReactNode, useState} from 'react';
+import {
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useRef,
+  useState,
+} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {Avatar} from '../marks/Avatar';
@@ -50,6 +57,11 @@ export interface ComposerProps {
   /** Files pasted in, to go with it. */
   files?: readonly ComposerFile[];
   onRemoveFile?: (id: string) => void;
+  /**
+   * Pictures pasted in, dropped on it, or picked with its picture button.
+   * Left out, it takes none and has no picture button.
+   */
+  onAddFiles?: (files: File[]) => void;
   /** In a box with your avatar, as under a work item's comments. */
   boxed?: boolean;
   /** The hint while the agent works and nothing is typed. */
@@ -62,6 +74,11 @@ const WORD: Record<ChatStatus, string> = {
   working: 'working',
   waiting: 'waiting for you',
 };
+
+/** The pictures among `files`. */
+function picturesIn(files: FileList | null | undefined): File[] {
+  return [...(files ?? [])].filter(file => file.type.startsWith('image/'));
+}
 
 /** What the one button does now. */
 type Action = 'send' | 'now' | 'queue' | 'stop';
@@ -113,12 +130,16 @@ export function Composer({
   where,
   files = [],
   onRemoveFile,
+  onAddFiles,
   boxed,
   workingHint,
   className,
 }: ComposerProps) {
   const [sending, setSending] = useState(false);
-  const typed = value.trim() !== '';
+  const [dragging, setDragging] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  // Pictures alone can be sent, with nothing typed.
+  const typed = value.trim() !== '' || files.length > 0;
   const action = actionOf(status, typed, interrupts);
   const mode = interrupts ? 'interrupts' : 'queues';
   const hint =
@@ -154,14 +175,36 @@ export function Composer({
     );
   }
 
+  function add(found: File[]): void {
+    if (found.length > 0) onAddFiles?.(found);
+  }
+
+  /** Files dragged over it can be dropped, when it takes pictures. */
+  function dragOver(event: DragEvent<HTMLDivElement>): void {
+    if (!onAddFiles || !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    setDragging(true);
+  }
+
+  function drop(event: DragEvent<HTMLDivElement>): void {
+    setDragging(false);
+    if (!onAddFiles) return;
+    event.preventDefault();
+    add(picturesIn(event.dataTransfer.files));
+  }
+
   const {icon, label, size} = BUTTON[action];
   const box = (
     <div
+      onDragOver={dragOver}
+      onDragLeave={() => setDragging(false)}
+      onDrop={drop}
       className={cn(
         'flex flex-col',
         boxed
           ? 'min-w-0 flex-1 border border-edge bg-raised'
           : 'border-t border-line bg-app',
+        dragging && 'outline-1 -outline-offset-1 outline-accent-ink',
         !boxed && className,
       )}
     >
@@ -221,9 +264,39 @@ export function Composer({
           value={value}
           onValueChange={next => onValueChange(next)}
           onKeyDown={keydown}
+          onPaste={event => {
+            const found = picturesIn(event.clipboardData.files);
+            if (!onAddFiles || found.length === 0) return;
+            event.preventDefault();
+            add(found);
+          }}
           className="field-sizing-content max-h-200 min-h-20 resize-none bg-transparent text-body text-fg outline-none placeholder:text-faint"
         />
         <div className="flex h-control items-center gap-8">
+          {onAddFiles && (
+            <>
+              <Button
+                aria-label="Add pictures"
+                title="Add pictures · or paste or drop them in"
+                onClick={() => picker.current?.click()}
+                className="-ml-4 flex size-control shrink-0 cursor-default items-center justify-center text-faint outline-none hover:text-muted focus-visible:text-fg"
+              >
+                <Icon icon={ImagePlus} size={16} />
+              </Button>
+              <input
+                ref={picker}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                aria-label="Pictures to add"
+                onChange={event => {
+                  add(picturesIn(event.currentTarget.files));
+                  event.currentTarget.value = '';
+                }}
+              />
+            </>
+          )}
           <span className="text-caption text-muted">{WORD[status]}</span>
           <span className="flex-1 truncate text-caption text-faint">
             {hint}
@@ -234,7 +307,7 @@ export function Composer({
             disabled={action === 'send' && (!typed || sending)}
             onClick={press}
             className={cn(
-              'flex size-control shrink-0 cursor-default items-center justify-center outline-none focus-visible:outline-1 focus-visible:outline-accent',
+              'flex size-control shrink-0 cursor-default items-center justify-center outline-none focus-visible:outline-1 focus-visible:outline-accent-ink',
               action === 'stop'
                 ? 'bg-control text-fg-soft hover:bg-chip'
                 : 'bg-accent text-on-accent data-disabled:bg-control data-disabled:text-faint',

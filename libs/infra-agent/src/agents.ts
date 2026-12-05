@@ -1,20 +1,15 @@
 import type {AgentProfile} from './profile';
+import {Antigravity} from './profiles/antigravity';
 import {ClaudeCode} from './profiles/claude-code';
 import type {Agent, AgentSummary} from './types';
 
 // Every agent tukod knows. Only this file names them; the rest of tukod picks
 // one by id, from settings.
-const profiles: AgentProfile[] = [new ClaudeCode()];
+const profiles: AgentProfile[] = [new ClaudeCode(), new Antigravity()];
 
 /** The agents tukod can start, e.g. for a settings dropdown. */
 export function listAgents(): AgentSummary[] {
-  return profiles.map(({id, name, modes, models, efforts}) => ({
-    id,
-    name,
-    modes,
-    models,
-    efforts,
-  }));
+  return profiles.map(({id, name}) => ({id, name}));
 }
 
 /** Starts the agent with this id, like `claude-code`. */

@@ -3,7 +3,7 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
-import {EditorTabs, FollowPicker} from './EditorBar';
+import {EditorTabs} from './EditorBar';
 
 const TEXT = '#e6e6e8';
 const MUTED = '#8a8b91';
@@ -42,43 +42,5 @@ describe('EditorTabs', () => {
     await expect
       .poll(() => styleOf(tab('Columns').element()).color)
       .toBe(rgb(TEXT));
-  });
-});
-
-describe('FollowPicker', () => {
-  const items = [
-    {number: 1, title: 'Sign in with Google'},
-    {number: 2, title: 'Users table'},
-  ];
-
-  it('says which work item it follows, and follows another picked', async () => {
-    const onValueChange = vi.fn<(number: number | null) => void>();
-    await render(
-      <FollowPicker items={items} value={2} onValueChange={onValueChange} />,
-    );
-    const picker = page.getByRole('combobox', {name: 'Follow a work item'});
-
-    await expect.element(picker).toHaveTextContent('FollowingW2Users table');
-    await picker.click();
-    await page.getByRole('option', {name: 'W1 Sign in with Google'}).click();
-
-    expect(onValueChange.mock.calls).toEqual([[1]]);
-  });
-
-  it('asks to follow one while none is, and stops following', async () => {
-    const onValueChange = vi.fn<(number: number | null) => void>();
-    const screen = await render(
-      <FollowPicker items={items} value={null} onValueChange={onValueChange} />,
-    );
-    const picker = page.getByRole('combobox', {name: 'Follow a work item'});
-    await expect.element(picker).toHaveTextContent('Follow a work item');
-
-    await screen.rerender(
-      <FollowPicker items={items} value={1} onValueChange={onValueChange} />,
-    );
-    await picker.click();
-    await page.getByRole('option', {name: 'Follow nothing'}).click();
-
-    expect(onValueChange.mock.calls).toEqual([[null]]);
   });
 });

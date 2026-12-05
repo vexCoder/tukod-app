@@ -1,6 +1,7 @@
 import {COLUMN_COLORS, NODE_TYPES} from '@tukod/core';
-import {listAgents} from '@tukod/infra-agent';
 import {z} from 'zod';
+import {autoCompact} from '../trpc/inputs';
+import {listen} from '../trpc/listen';
 import {procedure, router} from '../trpc/procedure';
 
 const byId = z.object({id: z.string()});
@@ -13,9 +14,12 @@ const columnFields = {
   color: z.enum(COLUMN_COLORS),
 };
 
-/** How a named agent runs. A blank setting is the agent's own default. */
+/**
+ * How a named agent runs. A setting left `null` is its coding agent's
+ * default, from Settings.
+ */
 const agentFields = {
-  /** The agent profile, like `claude-code`. */
+  /** The coding agent it runs on, like `claude-code`. */
   agent: z.string(),
   mode: z.string().nullable(),
   model: z.string().nullable(),
@@ -24,8 +28,8 @@ const agentFields = {
   scope: z.enum(['item', 'task']),
   /** Its role, added to what every agent is told. */
   instructions: z.string(),
-  /** The named agent whose conversation its session starts from. */
-  forkFromAgentId: z.string().nullable(),
+  /** When its conversations compact themselves, taken as each one starts. */
+  autoCompact,
 };
 
 const config = z.record(z.string(), z.unknown());
@@ -49,8 +53,13 @@ export const workflowRouter = router({
     .query(({ctx, input}) => ctx.workflowService.problems(input.id)),
   /** Every kind of node a workflow can have, for the palette and the inspector. */
   nodeTypes: procedure.query(() => Object.values(NODE_TYPES)),
-  /** The coding agents a named agent can be, with the modes, models and efforts each takes. */
-  codingAgents: procedure.query(() => listAgents()),
+  /** The id of each workflow or board changed other than from its editor, as by a chat. */
+  watchChanges: procedure.subscription(async function* ({ctx, signal}) {
+    yield* listen<string>(
+      listener => ctx.workflowEvents.watch(listener),
+      signal ?? new AbortController().signal,
+    );
+  }),
   /**
    * What a Send node tells its named agent, in the three parts it gets: as
    * the work item numbered `number` gets it, on a task's board.

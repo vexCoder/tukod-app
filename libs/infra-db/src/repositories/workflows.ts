@@ -126,7 +126,7 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
           effort: agent.effort,
           scope: agent.scope,
           instructions: agent.instructions,
-          forkFrom: agent.forkFromAgentId,
+          autoCompact: agent.autoCompact,
         })),
         nodes: nodes.map(node => ({
           ref: node.id,
@@ -194,13 +194,11 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
     if (madeColumns.length > 0) await db.insert(columns).values(madeColumns);
 
     const madeAgents: WorkflowAgentRecord[] = shape.agents.map(
-      ({ref, forkFrom, ...agent}, index) => ({
+      ({ref, ...agent}, index) => ({
         ...agent,
         id: idOf(ids.agent, ref, 'agent'),
         workflowId: record.id,
         position: index + 1,
-        forkFromAgentId:
-          forkFrom === null ? null : idOf(ids.agent, forkFrom, 'agent'),
         createdAt: at,
         updatedAt: at,
       }),

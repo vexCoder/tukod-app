@@ -55,20 +55,14 @@ describe('blanksFor', () => {
 });
 
 describe('thenOf', () => {
-  it('says the followed item waits at a Send nothing is wired after, until its agent finishes', () => {
-    expect(thenOf('lone', whole, TYPES, 2)).toBe(
-      'The item goes on along its arrow; nothing is wired after this Send, so W2 waits here until Build finishes.',
-    );
-  });
-
-  it('says the item waits there when none is followed', () => {
-    expect(thenOf('lone', whole, TYPES, null)).toBe(
+  it('says the item waits at a Send nothing is wired after, until its agent finishes', () => {
+    expect(thenOf('lone', whole, TYPES)).toBe(
       'The item goes on along its arrow; nothing is wired after this Send, so the item waits here until Build finishes.',
     );
   });
 
   it('says where it goes on to when something is wired after', () => {
-    expect(thenOf('do', whole, TYPES, null)).toBe(
+    expect(thenOf('do', whole, TYPES)).toBe(
       'The item goes on along its arrow to Move, while Build works.',
     );
   });

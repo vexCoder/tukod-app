@@ -644,51 +644,37 @@ describe('adding a work item', () => {
   });
 });
 
-describe('starting the board', () => {
-  it('starts the work items in To do from the window bar', async () => {
+describe('starting a work item', () => {
+  const start = () => page.getByRole('button', {name: 'Start', exact: true});
+
+  it('has no Start in the window bar: a work item starts from its own page', async () => {
     const {backend, taskId} = await openBoard();
+    await expect
+      .poll(() => cardsIn('To do'))
+      .toEqual([
+        'W4 Callback route and state check',
+        'W5 Store refresh tokens',
+      ]);
+    expect(start().elements()).toEqual([]);
 
-    await page.getByRole('button', {name: 'Start'}).click();
+    await page
+      .getByRole('link', {name: 'Callback route and state check'})
+      .click();
+    await start().click();
+    await expect.element(start()).not.toBeInTheDocument();
+    await page.getByRole('link', {name: 'Back to Board'}).click();
 
-    await expect.poll(() => cardsIn('To do')).toEqual([]);
-    expect(cardsIn('In progress')).toEqual([
-      'W2 Users table',
-      'W3 Google OAuth client',
+    await expect
+      .poll(() => cardsIn('To do'))
+      .toEqual(['W5 Store refresh tokens']);
+    expect(cardsIn('In progress')).toContain(
       'W4 Callback route and state check',
-      'W5 Store refresh tokens',
-    ]);
+    );
     expect(
-      backend.calls.find(c => c.path === 'tasks.board.startWorkItems')?.input,
-    ).toEqual({taskId, numbers: [4, 5]});
-    await expect
-      .element(page.getByRole('button', {name: 'Start'}))
-      .toBeDisabled();
-  });
-
-  it('says which work items didn’t start, and why', async () => {
-    await openBoard((b, {column: columns}) => {
-      b.refusals.set(columns.doing, 'In progress takes 3 items at a time.');
-    });
-
-    await page.getByRole('button', {name: 'Start'}).click();
-
-    await expect
-      .element(page.getByRole('main').getByRole('alert'))
-      .toHaveTextContent(
-        'W4: In progress takes 3 items at a time.W5: In progress takes 3 items at a time.',
-      );
-    expect(cardsIn('To do')).toHaveLength(2);
-  });
-
-  it('has nothing to start once nothing is in To do', async () => {
-    await openBoard((b, {taskId, column: columns}) => {
-      b.changeWorkItem(taskId, 4, {columnId: columns.doing});
-      b.changeWorkItem(taskId, 5, {columnId: columns.doing});
-    });
-
-    await expect
-      .element(page.getByRole('button', {name: 'Start'}))
-      .toBeDisabled();
+      backend.calls
+        .filter(c => c.path === 'tasks.board.startWorkItems')
+        .map(c => c.input),
+    ).toEqual([{taskId, numbers: [4]}]);
   });
 });
 
@@ -789,9 +775,9 @@ describe('an empty board', () => {
         }),
       )
       .toBeVisible();
-    await expect
-      .element(page.getByRole('button', {name: 'Start'}))
-      .toBeDisabled();
+    expect(
+      page.getByRole('button', {name: 'Start', exact: true}).elements(),
+    ).toEqual([]);
 
     await todo.getByRole('link', {name: 'Open the plan'}).click();
 

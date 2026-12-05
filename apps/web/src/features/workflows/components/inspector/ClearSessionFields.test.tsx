@@ -17,7 +17,6 @@ function Fields({workflowId, nodeId}: {workflowId: string; nodeId: string}) {
         node={node}
         whole={whole}
         types={types}
-        follow={null}
         onConfig={config => update.mutateAsync({id: node.id, config})}
       />
     </div>

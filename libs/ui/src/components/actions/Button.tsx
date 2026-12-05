@@ -48,7 +48,7 @@ export function buttonClass(kind: ButtonKind = 'plain'): string {
   return cn(
     'inline-flex h-control cursor-default items-center gap-8 px-12 text-body outline-none select-none',
     'transition-[background-color,color,opacity,scale] duration-120 motion-safe:active:scale-98 motion-safe:active:duration-80',
-    'focus-visible:outline-1 focus-visible:outline-accent data-disabled:opacity-40 data-pending:opacity-70',
+    'focus-visible:outline-1 focus-visible:outline-accent-ink data-disabled:opacity-40 data-pending:opacity-70',
     KINDS[kind],
   );
 }

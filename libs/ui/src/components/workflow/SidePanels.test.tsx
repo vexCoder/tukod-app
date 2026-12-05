@@ -2,14 +2,10 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
-import {LoopRounds, ProblemsPanel, RunPanel} from './SidePanels';
+import {ProblemsPanel} from './SidePanels';
 
 const RED = '#e5534b';
 const ORANGE = '#e5734f';
-const AMBER = '#e4b64b';
-const TEAL = '#2ba8a8';
-const BLUE = '#4c8df6';
-const FAINT = '#5a5b61';
 
 describe('ProblemsPanel', () => {
   it('gives each problem a card with why and its fix, then what is fine', async () => {
@@ -75,90 +71,5 @@ describe('ProblemsPanel', () => {
     await expect
       .element(page.getByRole('complementary', {name: 'Problems'}))
       .toMatchTextContent(/^Problems1Tasks can run on this workflow\./);
-  });
-});
-
-describe('RunPanel', () => {
-  it('heads a followed item’s run with its column, then each step marked by its kind, the one now in amber', async () => {
-    await render(
-      <RunPanel
-        number="W2"
-        title="Users table"
-        column={{name: 'In progress', color: 'amber'}}
-        note="One run of Default, for this item."
-        steps={[
-          {
-            time: '14:02',
-            kind: 'event',
-            name: 'On item moved',
-            detail: 'to In progress',
-          },
-          {
-            time: '14:02',
-            kind: 'condition',
-            name: 'Column is',
-            detail: 'moved to In progress',
-          },
-          {time: 'now', kind: 'now', name: 'Send', detail: 'to Build'},
-        ]}
-        next="Next: when Build finishes, On session finished → Move."
-      />,
-    );
-    const panel = page.getByRole('complementary', {name: 'W2 Users table'});
-
-    await expect
-      .element(panel)
-      .toMatchTextContent(
-        /^W2 Users tableIn progressOne run of Default, for this item\./,
-      );
-    const steps = panel
-      .getByRole('list', {name: 'Its run'})
-      .getByRole('listitem');
-    expect(steps.elements().map(e => e.textContent)).toEqual([
-      '14:02On item movedto In progress',
-      '14:02Column ismoved to In progress',
-      'nowSendto Build',
-    ]);
-    const [first, second, now] = steps.elements();
-    expect(
-      styleOf(first!.querySelector('[aria-hidden] span')!).backgroundColor,
-    ).toBe(rgb(TEAL));
-    expect(
-      styleOf(second!.querySelector('[aria-hidden] span')!).backgroundColor,
-    ).toBe(rgb(BLUE));
-    expect(styleOf(now!.querySelector('span')!).color).toBe(rgb(AMBER));
-    expect(styleOf(now!.querySelector('svg')!).color).toBe(rgb(AMBER));
-    await expect
-      .element(panel)
-      .toMatchTextContent(
-        /Next: when Build finishes, On session finished → Move\.$/,
-      );
-  });
-});
-
-describe('LoopRounds', () => {
-  it('lists each round, the last in orange', async () => {
-    await render(
-      <LoopRounds
-        rounds={[
-          {label: 'round 1', text: 'Build was sent W3'},
-          {label: 'round 2', text: 'Build was sent W3 again'},
-        ]}
-      />,
-    );
-    const rounds = page
-      .getByRole('list', {name: 'Rounds'})
-      .getByRole('listitem');
-
-    expect(rounds.elements().map(e => e.textContent)).toEqual([
-      'round 1Build was sent W3',
-      'round 2Build was sent W3 again',
-    ]);
-    expect(styleOf(rounds.first().element().querySelector('span')!).color).toBe(
-      rgb(FAINT),
-    );
-    expect(styleOf(rounds.last().element().querySelector('span')!).color).toBe(
-      rgb(ORANGE),
-    );
   });
 });

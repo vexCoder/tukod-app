@@ -1,5 +1,5 @@
 import {InspectorField, Select} from '@tukod/ui';
-import {useCodingAgents} from '../../api/workflows';
+import {useCodingAgents} from '@/api/coding-agents';
 import {clearsWhat, clearThen} from '../../utils/clear';
 import {agentLine} from '../../utils/lists';
 import {textIn} from '../../utils/summary';

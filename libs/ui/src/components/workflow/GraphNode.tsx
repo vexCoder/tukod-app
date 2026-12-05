@@ -172,7 +172,7 @@ export function GraphNode({
       className={cn(
         'relative flex flex-col border bg-raised transition-[border-color,opacity] duration-180',
         narrow ? 'w-165' : 'w-180',
-        selected ? 'border-accent' : mark ? EDGE[mark] : 'border-edge',
+        selected ? 'border-accent-ink' : mark ? EDGE[mark] : 'border-edge',
         faded && 'opacity-40',
         className,
       )}

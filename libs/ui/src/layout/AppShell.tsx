@@ -85,9 +85,10 @@ export function AppShell({
                     onWidthChange={onChatWidthChange}
                   />
                 )}
-                {/* Inside the divider, the chat keeps its whole width while
-                    the dock slides, cropped from its left, never squeezed. */}
-                <div className="flex min-w-0 flex-1 justify-end overflow-hidden">
+                {/* Inside the divider, the chat keeps its whole width and
+                    moves with the dock's edge as it slides, never squeezed:
+                    what isn't in yet is past the window's right. */}
+                <div className="flex min-w-0 flex-1 justify-start overflow-hidden">
                   <div
                     className="flex shrink-0 flex-col overflow-hidden"
                     style={{width: chatWidth - DIVIDER}}

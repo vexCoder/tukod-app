@@ -707,9 +707,9 @@ describe('its approved task', () => {
     await expect
       .element(property('Move to'))
       .toHaveTextContent('Move toNothing moves once the task is approved');
-    await expect
-      .element(page.getByRole('button', {name: 'Start'}))
-      .toBeDisabled();
+    expect(
+      page.getByRole('button', {name: 'Start', exact: true}).elements(),
+    ).toEqual([]);
     expect(page.getByRole('textbox', {name: 'Message'}).elements()).toEqual([]);
   });
 });
@@ -763,10 +763,14 @@ describe('moving it from its page', () => {
       );
   });
 
-  it('starts it from the window bar when it hasn’t started', async () => {
+  it('starts it from Start on its title’s row when it hasn’t started', async () => {
     const {backend, taskId} = await openItem(4);
+    const title = page.getByRole('heading', {level: 1}).element();
+    const start = page.getByRole('button', {name: 'Start', exact: true});
+    await expect.element(start).toBeVisible();
+    expect(title.parentElement!.contains(start.element())).toBe(true);
 
-    await page.getByRole('button', {name: 'Start'}).click();
+    await start.click();
 
     await expect
       .element(property('Status'))
@@ -776,9 +780,7 @@ describe('moving it from its page', () => {
     expect(callsTo(backend, 'tasks.board.startWorkItems')).toEqual([
       {taskId, numbers: [4]},
     ]);
-    await expect
-      .element(page.getByRole('button', {name: 'Start'}))
-      .toBeDisabled();
+    await expect.element(start).not.toBeInTheDocument();
   });
 });
 

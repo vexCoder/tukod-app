@@ -65,6 +65,9 @@ async function openActivity(
 }
 
 const activity = () => page.getByRole('region', {name: 'Activity'});
+/** A one-pixel PNG, in base64. */
+const DOT =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 const thread = () => activity().getByRole('log', {name: 'Thread'});
 const composer = () => activity().getByRole('textbox', {name: 'Message'});
 /** Who each message in the thread is from, in order. */
@@ -249,6 +252,43 @@ describe('WorkItemActivity', () => {
       .element(thread().getByText('Drop the debug line.'))
       .toBeVisible();
     expect(authors()).toEqual(['You']);
+  });
+
+  it('sends pictures with a comment, even with nothing typed, shows them, and says why a file is refused', async () => {
+    const {backend, taskId} = await openActivity();
+    const shot = new File(
+      [Uint8Array.from(atob(DOT), c => c.charCodeAt(0))],
+      'shot.png',
+      {
+        type: 'image/png',
+      },
+    );
+    const logo = new File(['<svg/>'], 'logo.svg', {type: 'image/svg+xml'});
+    const picker = activity().getByLabelText('Pictures to add');
+
+    await userEvent.upload(picker, logo);
+    await expect
+      .element(activity().getByRole('alert'))
+      .toHaveTextContent('logo.svg isn’t a PNG, JPEG, GIF or WebP picture.');
+    await userEvent.upload(picker, shot);
+    await expect.element(activity().getByText('shot.png')).toBeVisible();
+    await activity().getByRole('button', {name: 'Send'}).click();
+
+    await expect
+      .element(activity().getByText('shot.png'))
+      .not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.board.commentOnWorkItem')).toEqual([
+      {
+        taskId,
+        number: 1,
+        text: '',
+        images: [{mimeType: 'image/png', data: DOT}],
+      },
+    ]);
+    await expect
+      .element(thread().getByRole('img', {name: 'Picture 1'}))
+      .toBeVisible();
+    await expect.element(activity().getByRole('alert')).not.toBeInTheDocument();
   });
 
   it('says why a comment was refused, until one is sent', async () => {

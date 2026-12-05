@@ -1,6 +1,12 @@
 import {useMutation} from '@tanstack/react-query';
 import {useRouterState} from '@tanstack/react-router';
-import {AppShell, WindowBar, WindowCell, WindowToggle} from '@tukod/ui';
+import {
+  AppShell,
+  CellDot,
+  WindowBar,
+  WindowCell,
+  WindowToggle,
+} from '@tukod/ui';
 import {MessageSquare, Minus, Square, X} from 'lucide-react';
 import {type ReactNode, useEffect} from 'react';
 import {
@@ -11,6 +17,8 @@ import {
 import {ChatDock} from '@/features/chats/components/ChatDock';
 import {AddProjectDialog} from '@/features/projects/components/list/AddProjectDialog';
 import {ProjectRail} from '@/features/projects/components/list/ProjectRail';
+import {SessionsCell} from '@/features/sessions/components/SessionsCell';
+import {useChatDot} from '@/features/sessions/hooks/use-chat-dot';
 import {NewTaskDialog} from '@/features/tasks/components/list/NewTaskDialog';
 import {useTRPC} from '@/lib/trpc';
 import {useChatDock} from '@/stores/chat-dock';
@@ -19,8 +27,11 @@ import {usePlaces} from '@/stores/places';
 export interface AppFrameProps {
   /** The project shown, open on the rail, whose chat the dock holds. */
   projectId?: string;
-  /** The project whose chat the dock holds on a page of the app's own, like the workflows. */
-  chatProjectId?: string;
+  /**
+   * Whose chats the dock holds: the project shown's, or `null` for the chats
+   * with no project, as on the workflows' pages. None without either.
+   */
+  chatProjectId?: string | null;
   /** The open project's pages, or the workflows'. */
   sidebar?: ReactNode;
   children: ReactNode;
@@ -69,8 +80,11 @@ export function AppFrame({
   );
 }
 
-/** The window bar: the screen's part, the chat's toggle, and the window's buttons. */
-function AppBar({projectId}: {projectId?: string}) {
+/**
+ * The window bar: the screen's part, the sessions, the chat's toggle, and
+ * the window's buttons.
+ */
+function AppBar({projectId}: {projectId?: string | null}) {
   const trpc = useTRPC();
   const {open, setOpen} = useChatDock();
   const minimize = useMutation(trpc.window.minimize.mutationOptions());
@@ -81,12 +95,12 @@ function AppBar({projectId}: {projectId?: string}) {
       cells={
         <>
           <BarCellsSlot />
+          <SessionsCell />
           {projectId !== undefined && (
-            <WindowToggle
-              icon={MessageSquare}
-              label="Chat"
-              pressed={open}
-              onPressedChange={setOpen}
+            <ChatToggle
+              projectId={projectId}
+              open={open}
+              onOpenChange={setOpen}
             />
           )}
           <WindowCell
@@ -110,5 +124,31 @@ function AppBar({projectId}: {projectId?: string}) {
     >
       <BarStartSlot />
     </WindowBar>
+  );
+}
+
+/**
+ * The chat's toggle, with a dot while the dock is closed: the project's chat
+ * replied since you saw it, or waits on you.
+ */
+function ChatToggle({
+  projectId,
+  open,
+  onOpenChange,
+}: {
+  projectId: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const dot = useChatDot(projectId);
+  return (
+    <CellDot dot={dot}>
+      <WindowToggle
+        icon={MessageSquare}
+        label="Chat"
+        pressed={open}
+        onPressedChange={onOpenChange}
+      />
+    </CellDot>
   );
 }

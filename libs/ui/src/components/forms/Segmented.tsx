@@ -52,7 +52,7 @@ export function Segmented<T extends string>({
           value={option.value}
           className={cn(
             'inline-flex cursor-default items-center gap-6 px-12 py-6 text-small text-muted outline-none',
-            'hover:text-fg-soft focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent',
+            'hover:text-fg-soft focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent-ink',
             'transition-colors duration-120 data-checked:text-fg',
             mono && 'font-mono',
           )}

@@ -30,6 +30,30 @@ describe('whereOf', () => {
 });
 
 describe('feedOf', () => {
+  it('shows the pictures sent with your words, or with what the workflow sent', () => {
+    const shot = {mimeType: 'image/png', data: 'AQID'};
+    const items = feedOf([
+      ev('prompt', {text: 'This one', images: [shot]}, 0),
+      ev(
+        'prompt',
+        {
+          text: 'The person commented on W1: ',
+          images: [shot],
+          source: {from: 'Workflow'},
+        },
+        5,
+      ),
+      ev('prompt', {text: 'No picture'}, 9),
+    ]);
+
+    expect(items).toMatchObject([
+      {kind: 'you', text: 'This one', images: [shot]},
+      {kind: 'board', text: 'The person commented on W1: ', images: [shot]},
+      {kind: 'you', text: 'No picture'},
+    ]);
+    expect(items[2]).not.toHaveProperty('images');
+  });
+
   it('shows your words and the agent’s as messages, in order', () => {
     const items = feedOf([
       ev('prompt', {text: 'How does the board pick a session?'}, 0),
@@ -60,6 +84,50 @@ describe('feedOf', () => {
       "TUK-12's board",
       'the project’s facts',
     ]);
+  });
+
+  it('shows the agent thinking while it works with nothing streaming, timed from the last thing it did', () => {
+    const items = feedOf([ev('prompt', {text: 'Go'}, 3)], null, true);
+
+    expect(items.at(-1)).toEqual({
+      kind: 'thinking',
+      id: 'working',
+      text: '',
+      since: new Date(Date.UTC(2026, 10, 30, 14, 7, 3)),
+    });
+    expect(feedOf([ev('prompt', {text: 'Go'}, 3)]).map(i => i.kind)).toEqual([
+      'you',
+    ]);
+  });
+
+  it('shows no thinking while a tool runs, or while words stream in', () => {
+    const running = feedOf(
+      [
+        ev('prompt', {text: 'Go'}, 0),
+        ev(
+          'tool_call',
+          {
+            sessionUpdate: 'tool_call',
+            toolCallId: 't1',
+            title: 'grep',
+            kind: 'search',
+            status: 'in_progress',
+            rawInput: {pattern: 'x'},
+          },
+          2,
+        ),
+      ],
+      null,
+      true,
+    );
+    const streaming = feedOf(
+      [ev('prompt', {text: 'Go'}, 0)],
+      {kind: 'message', text: 'Lo', messageId: null},
+      true,
+    );
+
+    expect(running.map(i => i.kind)).toEqual(['you', 'activity']);
+    expect(streaming.map(i => i.kind)).toEqual(['you', 'agent']);
   });
 
   it('puts what happened between messages in one run of activity', () => {

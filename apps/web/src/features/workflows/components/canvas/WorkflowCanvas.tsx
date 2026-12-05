@@ -37,7 +37,6 @@ import {
 import {
   type FiresEdge as FiresEdgeType,
   firesFrom,
-  type Follow,
   type GraphNode,
   nodesFrom,
   type WireEdge as WireEdgeType,
@@ -52,7 +51,7 @@ const EDGE_TYPES = {wire: WireEdge, fires: FiresEdge} satisfies EdgeTypes;
 
 /** A node let go glides onto the grid; while held it follows the pointer. */
 const NODE_CLASS =
-  'outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent transition-transform duration-180 ease-out [&.dragging]:transition-none';
+  'outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink transition-transform duration-180 ease-out [&.dragging]:transition-none';
 
 // React Flow's own colours, set to the theme's.
 const THEME = {'--xy-background-color': 'var(--color-app)'} as CSSProperties;
@@ -71,8 +70,6 @@ export interface WorkflowCanvasProps {
   whole: Workflow;
   types: readonly NodeTypeInfo[];
   problems: readonly WorkflowProblem[];
-  /** The followed work item's run, lit up. */
-  follow: Follow | null;
   picked: Picked;
   onPick: (picked: Picked) => void;
   /** Wires just made, which draw themselves in. */
@@ -105,7 +102,6 @@ export function WorkflowCanvas({
   whole,
   types,
   problems,
-  follow,
   picked,
   onPick,
   fresh,
@@ -119,12 +115,10 @@ export function WorkflowCanvas({
 }: WorkflowCanvasProps) {
   const {screenToFlowPosition, setCenter, getInternalNode} = useReactFlow();
   const box = useRef<HTMLDivElement>(null);
-  const [nodes, setNodes] = useState(() =>
-    nodesFrom(whole, types, problems, follow),
-  );
+  const [nodes, setNodes] = useState(() => nodesFrom(whole, types, problems));
   useEffect(() => {
-    setNodes(drawn => nodesFrom(whole, types, problems, follow, drawn));
-  }, [whole, types, problems, follow]);
+    setNodes(drawn => nodesFrom(whole, types, problems, drawn));
+  }, [whole, types, problems]);
   const dragging = useRef(false);
 
   // It opens fitted to the graph, once React Flow has measured itself.
@@ -176,14 +170,14 @@ export function WorkflowCanvas({
   );
   const edges = useMemo<Array<WireEdgeType | FiresEdgeType>>(
     () => [
-      ...firesFrom(whole, follow),
-      ...wiresFrom(whole, follow).map(edge => ({
+      ...firesFrom(whole),
+      ...wiresFrom(whole).map(edge => ({
         ...edge,
         selected: picked?.kind === 'wire' && picked.id === edge.id,
-        data: {...edge.data!, fresh: fresh?.has(edge.id) ?? false},
+        data: {fresh: fresh?.has(edge.id) ?? false},
       })),
     ],
-    [whole, follow, picked, fresh],
+    [whole, picked, fresh],
   );
 
   const onNodesChange: OnNodesChange<GraphNode> = changes => {

@@ -10,7 +10,6 @@ import {
 import {
   CircleCheck,
   CircleX,
-  Copy,
   CopyPlus,
   type LucideIcon,
   Maximize,
@@ -43,7 +42,7 @@ export interface PaletteGroup {
 
 /** A floating bar on the canvas: raised, outlined, with its own shadow. */
 const BAR =
-  'flex items-center gap-2 border border-edge bg-raised p-4 shadow-[0_6px_18px_#000000aa]';
+  'flex items-center gap-2 border border-edge bg-raised p-4 shadow-menu';
 /** One tool on it: its icon muted, its words soft. */
 const TOOL =
   'flex cursor-default items-center gap-6 px-10 py-6 text-small text-fg-soft outline-none transition-colors duration-120 hover:bg-hover focus-visible:bg-hover data-open:bg-hover data-disabled:opacity-40';
@@ -53,36 +52,34 @@ const SEPARATOR = 'h-16 w-1 bg-edge';
 const MENU =
   'max-h-[70vh] w-208 overflow-y-auto border border-edge bg-raised p-4 outline-none origin-(--transform-origin) transition-[opacity,scale] duration-180 ease-out data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-120 data-ending-style:ease-in';
 
-interface SavedWorkflowActions {
-  board?: false;
+export interface CanvasActionsProps {
   onRename: () => unknown;
   /** Makes a saved copy of it. */
   onDuplicate: () => unknown;
   onRemove: () => unknown;
-}
-
-interface BoardActions {
-  /** A task's board goes with its task: it is saved as a workflow, not renamed or removed. */
-  board: true;
-  onSaveAs: () => unknown;
-}
-
-export type CanvasActionsProps = (SavedWorkflowActions | BoardActions) & {
+  /** It's the only saved workflow, so it can't be removed. */
+  lastOne?: boolean;
   /** What + Node offers, kind by kind. */
   groups: readonly PaletteGroup[];
   /** Adds a node of this type, where the canvas puts a new one. */
   onAddNode: (type: string) => unknown;
   /** Something is being dragged on the canvas: the bar fades out of the way. */
   faded?: boolean;
-};
+}
 
 /**
  * The canvas's own actions, floating at its top left: + Node, then rename,
- * duplicate or remove the workflow, or, on a task's board, save it as a
- * workflow.
+ * duplicate or remove the workflow.
  */
-export function CanvasActions(props: CanvasActionsProps) {
-  const {groups, onAddNode, faded} = props;
+export function CanvasActions({
+  groups,
+  onAddNode,
+  onRename,
+  onDuplicate,
+  onRemove,
+  lastOne,
+  faded,
+}: CanvasActionsProps) {
   return (
     <div
       role="toolbar"
@@ -128,27 +125,23 @@ export function CanvasActions(props: CanvasActionsProps) {
         </MenuContent>
       </Menu>
       <span aria-hidden className={SEPARATOR} />
-      {props.board ? (
-        <Button onClick={props.onSaveAs} className={TOOL}>
-          <Icon icon={Copy} className="text-muted" />
-          Save as workflow
-        </Button>
-      ) : (
-        <>
-          <Button onClick={props.onRename} className={TOOL}>
-            <Icon icon={Pencil} className="text-muted" />
-            Rename
-          </Button>
-          <Button onClick={props.onDuplicate} className={TOOL}>
-            <Icon icon={CopyPlus} className="text-muted" />
-            Duplicate
-          </Button>
-          <Button onClick={props.onRemove} className={TOOL}>
-            <Icon icon={Trash2} className="text-muted" />
-            Remove
-          </Button>
-        </>
-      )}
+      <Button onClick={onRename} className={TOOL}>
+        <Icon icon={Pencil} className="text-muted" />
+        Rename
+      </Button>
+      <Button onClick={onDuplicate} className={TOOL}>
+        <Icon icon={CopyPlus} className="text-muted" />
+        Duplicate
+      </Button>
+      <Button
+        onClick={onRemove}
+        disabled={lastOne}
+        title={lastOne ? "The last workflow can't be removed" : undefined}
+        className={TOOL}
+      >
+        <Icon icon={Trash2} className="text-muted" />
+        Remove
+      </Button>
     </div>
   );
 }

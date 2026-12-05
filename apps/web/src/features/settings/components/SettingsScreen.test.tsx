@@ -1,73 +1,61 @@
 import {describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
-import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
+import type {SettingsPage} from '../utils/pages';
 import {SettingsScreen} from './SettingsScreen';
 
-const turns = () => page.getByRole('region', {name: 'Turns'});
-const stopAll = () => turns().getByRole('button', {name: 'Stop all turns'});
-const stops = (backend: FakeBackend) =>
-  backend.calls.filter(call => call.path === 'sessions.stopAllSessions');
+const bar = () => page.getByRole('banner', {name: 'Window bar'});
 
-/** Settings, over a backend whose next stopping of every turn is refused with `refusal`. */
-async function openSettings(refusal?: string) {
-  const mounted = await renderComponent(backend => {
-    if (refusal !== undefined) {
-      const stop = backend.api.sessions.stopAllSessions;
-      let refused = false;
-      backend.api.sessions.stopAllSessions = async input => {
-        if (refused) return stop(input);
-        refused = true;
-        backend.calls.push({path: 'sessions.stopAllSessions', input});
-        throw new Error(refusal);
-      };
-    }
-    return <SettingsScreen />;
-  });
-  await expect.element(stopAll()).toBeVisible();
+/** Settings open on `open`. */
+async function openScreen(open: SettingsPage) {
+  const mounted = await renderComponent(() => <SettingsScreen page={open} />);
+  await expect.element(bar().getByRole('heading', {level: 1})).toBeVisible();
   return mounted;
 }
 
 describe('SettingsScreen', () => {
-  it('names itself in the window bar', async () => {
-    await openSettings();
+  it('names each page in the window bar, with its note', async () => {
+    const said: string[] = [];
+    for (const open of ['agents', 'folders', 'appearance', 'about'] as const) {
+      const {screen} = await openScreen(open);
+      said.push(bar().element().textContent ?? '');
+      await screen.unmount();
+    }
 
-    await expect
-      .element(
-        page
-          .getByRole('banner', {name: 'Window bar'})
-          .getByRole('heading', {level: 1}),
-      )
-      .toHaveTextContent('Settings');
-  });
-
-  it('stops every turn once for each press, asking nothing else', async () => {
-    const {backend} = await openSettings();
-
-    await stopAll().click();
-    await expect.poll(() => stops(backend)).toHaveLength(1);
-    await stopAll().click();
-
-    await expect.poll(() => stops(backend)).toHaveLength(2);
-    expect(
-      backend.calls.filter(call => call.path !== 'workflows.listWorkflows'),
-    ).toEqual([
-      {path: 'sessions.stopAllSessions', input: undefined},
-      {path: 'sessions.stopAllSessions', input: undefined},
+    expect(said).toEqual([
+      'Agentsthe defaults every chat and named agent starts from, in every project',
+      "Folderswhere tukod keeps tasks' worktrees",
+      'Appearancefor every project',
+      'Abouttukod and its coding agents',
     ]);
-    expect(turns().getByRole('alert').elements()).toEqual([]);
   });
 
-  it('says why stopping was refused, until it is pressed again and works', async () => {
-    const {backend} = await openSettings('Claude Code isn’t answering.');
-
-    await stopAll().click();
+  it('shows the page open', async () => {
+    await openScreen('agents');
     await expect
-      .element(turns().getByRole('alert'))
-      .toHaveTextContent('Claude Code isn’t answering.');
-    await stopAll().click();
+      .element(page.getByRole('list', {name: 'Coding agents'}))
+      .toBeVisible();
+  });
 
-    await expect.poll(() => stops(backend)).toHaveLength(2);
-    await expect.element(turns().getByRole('alert')).not.toBeInTheDocument();
+  it('shows Folders, Appearance and About as their pages', async () => {
+    const shown: string[] = [];
+    for (const open of ['folders', 'appearance', 'about'] as const) {
+      const {screen} = await openScreen(open);
+      await expect.element(page.getByRole('region').first()).toBeVisible();
+      shown.push(
+        page
+          .getByRole('heading', {level: 2})
+          .elements()
+          .map(h => h.textContent)
+          .join(', '),
+      );
+      await screen.unmount();
+    }
+
+    expect(shown).toEqual([
+      'Worktrees',
+      'Theme, Text size, Reduce motion',
+      'tukod, Database, Claude Code, Antigravity',
+    ]);
   });
 });

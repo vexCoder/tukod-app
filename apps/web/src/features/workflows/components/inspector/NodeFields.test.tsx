@@ -43,7 +43,6 @@ function Fields({
         node={shown}
         whole={whole}
         types={TYPES}
-        follow={null}
         onConfig={async edit => {
           setConfig(was => ({...was, ...edit}));
           return onConfig(edit);

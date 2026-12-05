@@ -10,10 +10,10 @@ import {
   BlankAgentNameError,
   BlankColumnNameError,
   BlankWorkflowNameError,
+  LastWorkflowError,
   ColumnInUseError,
   ColumnNotFoundError,
   FixedNodeError,
-  NoBoardError,
   NodeNotFoundError,
   UnknownNodeTypeError,
   WireNotFoundError,
@@ -121,7 +121,7 @@ describe('the Default workflow', () => {
         model: null,
         effort: null,
         scope: 'item',
-        forkFromAgentId: null,
+        autoCompact: null,
       },
     ]);
     expect(wiresOf(workflow)).toEqual([
@@ -362,7 +362,7 @@ describe('editing a workflow', () => {
       model: 'o5',
       effort: 'high',
       scope: 'task',
-      forkFromAgentId: build.id,
+      autoCompact: 'off',
     });
 
     expect(build).toMatchObject({
@@ -373,7 +373,7 @@ describe('editing a workflow', () => {
       effort: null,
       scope: 'item',
       instructions: 'Build it.',
-      forkFromAgentId: null,
+      autoCompact: null,
       position: 1,
     });
     expect(review).toMatchObject({
@@ -383,7 +383,7 @@ describe('editing a workflow', () => {
       model: 'o5',
       effort: 'high',
       scope: 'task',
-      forkFromAgentId: build.id,
+      autoCompact: 'off',
       position: 2,
     });
 
@@ -393,7 +393,7 @@ describe('editing a workflow', () => {
       scope: 'task',
       instructions: 'Only plan.',
     });
-    await workflowService.updateAgent(review.id, {forkFromAgentId: null});
+    await workflowService.updateAgent(review.id, {autoCompact: null});
     expect(
       (await workflowService.getWorkflow(mine.id)).agents.map(a => [
         a.name,
@@ -401,18 +401,12 @@ describe('editing a workflow', () => {
         a.model,
         a.scope,
         a.instructions,
-        a.forkFromAgentId,
+        a.autoCompact,
       ]),
     ).toEqual([
       ['Build', 'plan', 'opus', 'task', 'Only plan.', null],
       ['Review', null, 'o5', 'task', '', null],
     ]);
-    await expect(
-      workflowService.updateAgent(build.id, {forkFromAgentId: build.id}),
-    ).rejects.toStrictEqual(new AgentNotFoundError(build.id));
-    await expect(
-      workflowService.addAgent(mine.id, {name: 'x', forkFromAgentId: 'nope'}),
-    ).rejects.toStrictEqual(new AgentNotFoundError('nope'));
     await expect(
       workflowService.addAgent(mine.id, {name: ' '}),
     ).rejects.toStrictEqual(new BlankAgentNameError());
@@ -595,9 +589,15 @@ describe('editing a workflow', () => {
       workflowService.renameWorkflow(mine.id, ''),
     ).rejects.toStrictEqual(new BlankWorkflowNameError());
 
+    await expect(workflowService.removeWorkflow(mine.id)).rejects.toStrictEqual(
+      new LastWorkflowError(mine.id),
+    );
+    const other = await workflowService.createWorkflow('Other');
     await workflowService.removeWorkflow(mine.id);
 
-    expect(await workflowService.listWorkflows()).toEqual([]);
+    expect((await workflowService.listWorkflows()).map(w => w.id)).toEqual([
+      other.id,
+    ]);
     const board = await workflowService.getBoard(task.id);
     expect(board?.workflow.name).toBe('Mine');
     expect(board?.columns.map(c => c.name)).toEqual(['To do']);
@@ -616,7 +616,7 @@ describe('editing a workflow', () => {
 describe("a task's board", () => {
   /**
    * A saved workflow whose nodes name its columns and agents: To do, Doing
-   * and Done; Build, and Review, which forks from Build.
+   * and Done; Build, and Review, which auto-compacts.
    */
   async function namingWorkflow() {
     const {workflowService} = services;
@@ -633,7 +633,7 @@ describe("a task's board", () => {
     const build = await workflowService.addAgent(saved.id, {name: 'Build'});
     const review = await workflowService.addAgent(saved.id, {
       name: 'Review',
-      forkFromAgentId: build.id,
+      autoCompact: 300_000,
     });
     const {nodes} = await workflowService.getWorkflow(saved.id);
     const start = nodes.find(n => n.type === 'start') as WorkflowNodeRecord;
@@ -729,7 +729,7 @@ describe("a task's board", () => {
           board.nodes.some(n => n.id === w.toNodeId),
       ),
     ).toBe(true);
-    expect(board.agents[1]?.forkFromAgentId).toBe(board.agents[0]?.id);
+    expect(board.agents.map(a => a.autoCompact)).toEqual([null, 300_000]);
 
     // Changing either leaves the other as it was.
     await workflowService.addColumn(saved.id, {name: 'Later'});
@@ -757,42 +757,8 @@ describe("a task's board", () => {
     );
   });
 
-  it('can be saved as a new workflow, which later tasks can pick', async () => {
-    const {workflowService} = services;
-    const saved = await namingWorkflow();
-    const task = await taskOf('Sessions', saved.id);
-    const board = (await workflowService.getBoard(task.id)) as Workflow;
-
-    const copy = await workflowService.saveBoardAsWorkflow(task.id, ' Ours ');
-
-    expect(copy).toMatchObject({name: 'Ours', taskId: null});
-    expect((await workflowService.listWorkflows()).map(w => w.name)).toEqual([
-      'Reviewed',
-      'Ours',
-    ]);
-    const ours = await workflowService.getWorkflow(copy.id);
-    expect(wiresOf(ours)).toEqual(wiresOf(board));
-    expect(
-      ours.nodes
-        .filter(n => typeof n.config.columnId === 'string')
-        .every(n => ours.columns.some(c => c.id === n.config.columnId)),
-    ).toBe(true);
-    const later = await taskOf('Later', copy.id);
-    expect((await workflowService.getBoard(later.id))?.workflow.name).toBe(
-      'Ours',
-    );
-    await expect(
-      workflowService.saveBoardAsWorkflow(task.id, ' '),
-    ).rejects.toStrictEqual(new BlankWorkflowNameError());
-  });
-
-  it("can't be saved when the task has none, and goes with its task", async () => {
+  it('goes with its task', async () => {
     const {workflowService, taskService} = services;
-    const bare = await taskOf('Bare');
-    await expect(
-      workflowService.saveBoardAsWorkflow(bare.id, 'x'),
-    ).rejects.toStrictEqual(new NoBoardError(bare.id));
-
     await workflowService.seedDefaultWorkflow();
     const task = await taskOf('Sessions');
     const board = await workflowService.getBoard(task.id);

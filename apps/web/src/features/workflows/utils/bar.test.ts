@@ -39,22 +39,4 @@ describe('workflowLine', () => {
       'workflow · used by no tasks',
     );
   });
-
-  it('names the saved workflow a board was copied from, by its id', () => {
-    expect(
-      workflowLine(
-        record({id: 'b', name: 'Default', taskId: 't', copiedFromId: 'other'}),
-        saved,
-      ),
-    ).toBe('board · copied from Review');
-  });
-
-  it('says only board when what it was copied from is gone or unknown', () => {
-    expect(
-      workflowLine(record({id: 'b', taskId: 't', copiedFromId: 'gone'}), saved),
-    ).toBe('board');
-    expect(
-      workflowLine(record({id: 'b', taskId: 't', copiedFromId: null}), saved),
-    ).toBe('board');
-  });
 });

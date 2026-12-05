@@ -1,3 +1,4 @@
+import {type Picture, picturesOf} from '@/utils/pictures/pictures';
 // A session's log as a chat reads it: your messages, the board's, the
 // agent's, and runs of activity between them (thoughts, tool calls, what the
 // board did, how the turn ended), each one line. Events that say nothing to
@@ -88,9 +89,24 @@ export type ActivityItem =
     };
 
 export type FeedItem =
-  | {kind: 'you'; id: string; text: string; where: string | null; at: Date}
+  | {
+      kind: 'you';
+      id: string;
+      text: string;
+      where: string | null;
+      at: Date;
+      /** The pictures sent with it, if any. */
+      images?: Picture[];
+    }
   /** What the workflow told the agent, with who it shows as from. */
-  | {kind: 'board'; id: string; text: string; from: string; at: Date}
+  | {
+      kind: 'board';
+      id: string;
+      text: string;
+      from: string;
+      at: Date;
+      images?: Picture[];
+    }
   | {
       kind: 'agent';
       id: string;
@@ -360,11 +376,13 @@ function noteOf(event: SessionEvent): ActivityItem | null {
 
 /**
  * The chat's items from its saved events, oldest first, then the text
- * streaming in now, if any.
+ * streaming in now, if any. While the agent works with nothing streaming
+ * and no tool running, it is thinking.
  */
 export function feedOf(
   events: readonly SessionEvent[],
   draft: TextChunk | null = null,
+  working = false,
 ): FeedItem[] {
   const items: FeedItem[] = [];
   let activity: ActivityItem[] | null = null;
@@ -400,6 +418,8 @@ export function feedOf(
         turnTools = 0;
         // The workflow's prompts say who they show as from.
         const from = text((data['source'] ?? {}) as Data, 'from');
+        const images = picturesOf(data);
+        const withImages = images.length > 0 ? {images} : {};
         if (from !== '') {
           items.push({
             kind: 'board',
@@ -407,6 +427,7 @@ export function feedOf(
             text: text(data, 'text'),
             from,
             at: event.createdAt,
+            ...withImages,
           });
           break;
         }
@@ -425,6 +446,7 @@ export function feedOf(
           text: text(data, 'text'),
           where,
           at: event.createdAt,
+          ...withImages,
         });
         break;
       }
@@ -577,8 +599,18 @@ export function feedOf(
     });
   } else if (draft?.kind === 'thought') {
     items.push({kind: 'thinking', id: 'draft', text: draft.text, since: last});
+  } else if (working && !toolRunning(items.at(-1))) {
+    items.push({kind: 'thinking', id: 'working', text: '', since: last});
   }
   return items;
+}
+
+/** A tool still runs at the end of this activity: its spinner shows the agent works. */
+function toolRunning(item: FeedItem | undefined): boolean {
+  return (
+    item?.kind === 'activity' &&
+    item.items.some(a => a.kind === 'tool' && a.status === 'running')
+  );
 }
 
 /** The permission questions the agent waits on, oldest first. */

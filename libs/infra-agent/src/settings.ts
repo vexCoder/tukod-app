@@ -7,6 +7,7 @@ export function toSettings(options: SessionConfigOption[]): Setting[] {
     id: option.id,
     name: option.name,
     description: option.description ?? null,
+    category: option.category ?? null,
     value: option.currentValue,
     choices:
       option.type === 'select'

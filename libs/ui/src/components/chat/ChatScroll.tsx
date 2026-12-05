@@ -62,7 +62,7 @@ export function ChatScroll({children, label, className}: ChatScrollProps) {
             const el = scroller.current;
             if (el) el.scrollTo({top: el.scrollHeight, behavior: 'smooth'});
           }}
-          className="absolute bottom-12 left-1/2 flex -translate-x-1/2 cursor-default items-center gap-6 border border-edge bg-raised px-10 py-4 text-small text-fg-soft shadow-dialog outline-none hover:text-fg focus-visible:outline-1 focus-visible:outline-accent"
+          className="absolute bottom-12 left-1/2 flex -translate-x-1/2 cursor-default items-center gap-6 border border-edge bg-raised px-10 py-4 text-small text-fg-soft shadow-dialog outline-none hover:text-fg focus-visible:outline-1 focus-visible:outline-accent-ink"
         >
           <Icon icon={ArrowDown} size={12} />
           Latest

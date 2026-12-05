@@ -11,6 +11,7 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import type {
   AgentScope,
+  AutoCompact,
   ColumnCategory,
   ColumnColor,
   HeldSend,
@@ -19,6 +20,8 @@ import type {
   QuestionOption,
   TaskType,
   TestStatus,
+  TextSize,
+  Theme,
 } from '../../types';
 
 const time = (name: string) => integer(name, {mode: 'timestamp_ms'});
@@ -26,6 +29,29 @@ const time = (name: string) => integer(name, {mode: 'timestamp_ms'});
 /** When a row was made and last changed. Every table that changes has both. */
 const stamps = () => ({
   createdAt: time('created_at').notNull(),
+  updatedAt: time('updated_at').notNull(),
+});
+
+/** What each coding agent does unless a chat or a named agent says otherwise. */
+export const codingAgents = sqliteTable('coding_agents', {
+  agent: text('agent').primaryKey(),
+  mode: text('mode'),
+  model: text('model'),
+  effort: text('effort'),
+  autoCompact: text('auto_compact', {mode: 'json'}).$type<AutoCompact>(),
+  /** A login from tukod worked, and no turn was refused for want of one since. */
+  signedIn: integer('signed_in', {mode: 'boolean'}).notNull().default(false),
+  updatedAt: time('updated_at').notNull(),
+});
+
+/** tukod's own settings: one row, made the first time one is set. */
+export const appSettings = sqliteTable('app_settings', {
+  /** Always `app`. */
+  id: text('id').primaryKey(),
+  theme: text('theme').$type<Theme>(),
+  textSize: text('text_size').$type<TextSize>(),
+  reduceMotion: integer('reduce_motion', {mode: 'boolean'}),
+  worktreeRoot: text('worktree_root'),
   updatedAt: time('updated_at').notNull(),
 });
 
@@ -157,7 +183,7 @@ export const workflowAgents = sqliteTable(
     effort: text('effort'),
     scope: text('scope').$type<AgentScope>().notNull(),
     instructions: text('instructions').notNull(),
-    forkFromAgentId: text('fork_from_agent_id'),
+    autoCompact: text('auto_compact', {mode: 'json'}).$type<AutoCompact>(),
     ...stamps(),
   },
   t => [uniqueIndex('workflow_agents_position').on(t.workflowId, t.position)],
@@ -373,14 +399,17 @@ export const workItemTags = sqliteTable(
   t => [primaryKey({columns: [t.workItemId, t.tagId]})],
 );
 
-/** A conversation with an agent. The agent's own id lets it be resumed. */
+/**
+ * A conversation with an agent. The agent's own id lets it be resumed. A chat
+ * with no project has no project id.
+ */
 export const sessions = sqliteTable(
   'sessions',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id')
-      .notNull()
-      .references(() => projects.id, {onDelete: 'cascade'}),
+    projectId: text('project_id').references(() => projects.id, {
+      onDelete: 'cascade',
+    }),
     taskId: text('task_id').references(() => tasks.id, {onDelete: 'cascade'}),
     workItemId: text('work_item_id').references(() => workItems.id, {
       onDelete: 'cascade',
@@ -391,6 +420,10 @@ export const sessions = sqliteTable(
     agent: text('agent').notNull(),
     agentSessionId: text('agent_session_id'),
     clearedAt: time('cleared_at'),
+    mode: text('mode'),
+    model: text('model'),
+    effort: text('effort'),
+    autoCompact: text('auto_compact', {mode: 'json'}).$type<AutoCompact>(),
     ...stamps(),
   },
   t => [

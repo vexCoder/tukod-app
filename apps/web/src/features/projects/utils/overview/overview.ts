@@ -39,22 +39,41 @@ const STACK_ICONS: Record<string, LucideIcon> = {
 export function factIcon(fact: Pick<Fact, 'key'>): LucideIcon {
   const section = sectionOf(fact.key);
   if (section === 'glance') {
-    return STACK_ICONS[fact.key.split('.')[1] ?? ''] ?? Layers;
+    // One of two of a kind, like glance.database-mongo, is still a database.
+    const about = fact.key.split('.')[1] ?? '';
+    return (
+      STACK_ICONS[about] ?? STACK_ICONS[about.split('-')[0] ?? ''] ?? Layers
+    );
   }
   return sectionNamed(section).icon;
 }
 
 export interface ItemLook {
-  /** Its short name. */
+  /** Its short name, or for a command or a folder, the command or the path. */
   label: string;
   /** What it says in full, under its name. */
   value?: string;
+  /** Its label is a command or a path, shown as code. */
+  mono?: true;
 }
 
-/** How a fact reads as an overview item: its short label, then its value under it. */
-export function overviewItem(fact: Pick<Fact, 'label' | 'value'>): ItemLook {
+/** The sections whose label is code: a command, or a folder's path. */
+const CODE_LABELS = new Set(['command', 'folder']);
+
+/**
+ * How a fact reads as an overview item: its short label, then its value under
+ * it. A command's label is the command, like `pnpm dev`, and a folder's is its
+ * path: both show as code, without the backticks an agent may wrap them in.
+ */
+export function overviewItem(
+  fact: Pick<Fact, 'key' | 'label' | 'value'>,
+): ItemLook {
   const value = fact.value.trim();
-  return {label: fact.label, ...(value ? {value} : {})};
+  const code = CODE_LABELS.has(sectionOf(fact.key));
+  const label = code
+    ? fact.label.trim().replace(/^`(.*)`$/s, '$1')
+    : fact.label;
+  return {label, ...(value ? {value} : {}), ...(code ? {mono: true} : {})};
 }
 
 export interface FieldNames {
@@ -74,7 +93,11 @@ export function fieldNamesOf(section: string): FieldNames {
     case 'folder':
       return {label: 'Folder', value: 'What it is for', labelMono: true};
     case 'command':
-      return {label: 'Name', value: 'What to run, and how'};
+      return {
+        label: 'Command',
+        value: 'What it does, and when',
+        labelMono: true,
+      };
     default:
       return {label: 'Name', value: 'Value'};
   }

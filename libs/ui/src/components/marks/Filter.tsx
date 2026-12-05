@@ -68,7 +68,7 @@ export function Filter({
         ref={setButton}
         className={cn(
           'inline-flex h-control-sm cursor-default items-center gap-6 border border-dashed border-dash px-8 text-small text-fg-soft outline-none',
-          'hover:border-faint focus-visible:border-solid focus-visible:border-accent data-open:border-faint',
+          'hover:border-faint focus-visible:border-solid focus-visible:border-accent-ink data-open:border-faint',
           className,
         )}
       >
@@ -115,7 +115,7 @@ export function Filter({
               label={option.label}
               className="group flex h-28 cursor-default items-center gap-8 px-8 text-body text-fg-soft data-highlighted:bg-hover data-selected:text-fg"
             >
-              <span className="flex size-14 shrink-0 items-center justify-center border border-control-line group-data-selected:border-accent group-data-selected:bg-accent">
+              <span className="flex size-14 shrink-0 items-center justify-center border border-control-line group-data-selected:border-accent-ink group-data-selected:bg-accent">
                 <ComboboxItemIndicator className="inline-flex text-on-accent">
                   <Icon icon={Check} size={12} />
                 </ComboboxItemIndicator>

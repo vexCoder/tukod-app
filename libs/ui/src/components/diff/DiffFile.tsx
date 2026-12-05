@@ -136,7 +136,7 @@ export function DiffFile({
         <div className="flex flex-wrap items-center gap-x-10 gap-y-4 border-y border-line bg-band px-16 py-8">
           <CollapsibleTrigger
             aria-label={file.path}
-            className="group flex min-w-0 cursor-default items-center gap-10 text-left outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="group flex min-w-0 cursor-default items-center gap-10 text-left outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink"
           >
             <Icon
               icon={ChevronRight}
@@ -177,7 +177,7 @@ export function DiffFile({
             <Button
               key={owner.label}
               onClick={owner.onPick}
-              className="cursor-default font-mono text-small text-faint outline-none transition-colors duration-120 hover:text-fg-soft focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="cursor-default font-mono text-small text-faint outline-none transition-colors duration-120 hover:text-fg-soft focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink"
             >
               {owner.label}
             </Button>
@@ -270,7 +270,7 @@ function Hunks({file, ...notes}: {file: DiffFileData} & NotesProps) {
           className="pointer-events-none absolute inset-0 bg-accent/10"
         />
       )}
-      <p className="bg-[#ffffff06] px-16 py-6 font-mono text-small whitespace-pre text-faint">
+      <p className="bg-hunk px-16 py-6 font-mono text-small whitespace-pre text-faint">
         {hunk.header}
       </p>
       <Scroller>

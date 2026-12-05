@@ -17,7 +17,7 @@ function Quiet({
     <Button
       onClick={onClick}
       className={cn(
-        'cursor-default text-small outline-none transition-colors duration-120 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent',
+        'cursor-default text-small outline-none transition-colors duration-120 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink',
         tone === 'faint'
           ? 'text-faint hover:text-fg-soft'
           : 'text-muted hover:text-fg',
@@ -62,7 +62,7 @@ export function NoteEditor({initial = '', onSave, onCancel}: NoteEditorProps) {
     }
   };
   return (
-    <div className="flex flex-col gap-8 border border-accent bg-raised px-12 py-10 transition duration-180 starting:opacity-0 motion-safe:starting:-translate-y-2">
+    <div className="flex flex-col gap-8 border border-accent-ink bg-raised px-12 py-10 transition duration-180 starting:opacity-0 motion-safe:starting:-translate-y-2">
       <textarea
         ref={field}
         aria-label="Review note"
@@ -72,7 +72,7 @@ export function NoteEditor({initial = '', onSave, onCancel}: NoteEditorProps) {
         value={text}
         onChange={event => setText(event.target.value)}
         onKeyDown={keys}
-        className="field-sizing-content min-h-40 w-full resize-none bg-transparent text-body text-fg caret-accent outline-none"
+        className="field-sizing-content min-h-40 w-full resize-none bg-transparent text-body text-fg caret-accent-ink outline-none"
       />
       <div className="flex flex-wrap items-center gap-12">
         <span className="text-small text-faint">

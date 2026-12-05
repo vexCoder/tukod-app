@@ -2,6 +2,19 @@
 // durations and curves the Tailwind classes use (styles.css).
 
 /** In seconds, as motion/react takes them. */
+/**
+ * Whether to keep still: as the page's `data-motion` says, from the person's
+ * setting, or without it as the system's.
+ */
+export function prefersReducedMotion(): boolean {
+  const motion = document.documentElement.dataset['motion'];
+  if (motion === 'reduce') return true;
+  if (motion === 'full') return false;
+  return (
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+  );
+}
+
 export const DURATION = {
   instant: 0.08,
   fast: 0.12,

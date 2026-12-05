@@ -4,6 +4,7 @@ import type {ReactNode} from 'react';
 import {cn} from '../../utils/cn';
 import ShinyText from '../../bits/ShinyText';
 import {GLIDE} from '../../utils/motion';
+import {useRoleColor} from '../../utils/theme';
 import {Icon} from '../base/Icon';
 
 /**
@@ -45,6 +46,8 @@ export function EventLine({
   id,
   className,
 }: EventLineProps) {
+  const faint = useRoleColor('faint');
+  const fgSoft = useRoleColor('fg-soft');
   const {mark, text} = TONE[tone];
   const which =
     id ??
@@ -80,7 +83,7 @@ export function EventLine({
           <span className={cn('truncate', text)}>
             {/* React Bits' Shiny Text, while its agent works. */}
             {tone === 'working' && typeof children === 'string' ? (
-              <ShinyText color="#5a5b61" shineColor="#c6c7cc" speed={2.5}>
+              <ShinyText color={faint} shineColor={fgSoft} speed={2.5}>
                 {children}
               </ShinyText>
             ) : (

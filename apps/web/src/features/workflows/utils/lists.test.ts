@@ -1,11 +1,5 @@
 import {describe, expect, it} from 'vite-plus/test';
-import {
-  agent,
-  CODING_AGENTS,
-  column,
-  node,
-  workflow,
-} from '../testing/fixtures';
+import {agent, CODING_AGENTS, column, node} from '../testing/fixtures';
 import {
   agentLine,
   categoryOf,
@@ -13,7 +7,6 @@ import {
   counted,
   draftOf,
   firstSendTo,
-  forkChoices,
   nodesUsing,
   othersToStart,
   sendsTo,
@@ -159,22 +152,5 @@ describe('othersToStart', () => {
     expect(
       othersToStart('todo', {landing: false, done: false}, columns),
     ).toEqual([]);
-  });
-});
-
-describe('forkChoices', () => {
-  it('offers the other agents with the same coding agent', () => {
-    const whole = workflow({
-      agents: [
-        agent('build'),
-        agent('review'),
-        agent('gem', {agent: 'gemini'}),
-      ],
-    });
-
-    expect(
-      forkChoices(whole.agents[0]!, 'claude-code', whole).map(a => a.id),
-    ).toEqual(['review']);
-    expect(forkChoices(null, 'gemini', whole).map(a => a.id)).toEqual(['gem']);
   });
 });

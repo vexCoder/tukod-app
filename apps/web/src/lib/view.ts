@@ -4,10 +4,14 @@ import type {RegisteredRouter, RouteIds} from '@tanstack/react-router';
 
 type RouteId = RouteIds<RegisteredRouter['routeTree']>;
 
-/** What a view's words name: the task and work item shown, like TUK-12 and W3. */
+/**
+ * What a view's words name: the task and work item shown, like TUK-12 and
+ * W3, and the workflow open, like `the saved workflow "Default"`.
+ */
 export interface ViewNames {
   task?: string;
   item?: string;
+  workflow?: string;
 }
 
 /** Each route the agent is told of, as it reads. */
@@ -22,6 +26,8 @@ const VIEWS: Partial<Record<RouteId, (names: ViewNames) => string>> = {
   '/projects/$projectId/tasks/$taskId/changes': ({task}) => `${task}'s changes`,
   '/projects/$projectId/tasks/$taskId/items/$number': ({task, item}) =>
     `${item} of ${task}`,
+  '/workflows/$workflowId': ({workflow}) =>
+    `${workflow} in the workflow editor`,
 };
 
 /** Where the person is, by the route they are on. `undefined` for any other. */
@@ -32,6 +38,19 @@ export function viewOf(
   if (routeId === undefined) return undefined;
   const view = VIEWS[routeId as RouteId];
   if (!view) return undefined;
-  const {task = 'the task', item = 'the work item'} = names;
-  return view({task, item});
+  const {
+    task = 'the task',
+    item = 'the work item',
+    workflow = 'a workflow',
+  } = names;
+  return view({task, item, workflow});
+}
+
+/** The workflow open, as the chat's workflow tools name it. */
+export function workflowNameOf(
+  workflow: {name: string} | undefined,
+): string | undefined {
+  return workflow === undefined
+    ? undefined
+    : `the saved workflow "${workflow.name}"`;
 }

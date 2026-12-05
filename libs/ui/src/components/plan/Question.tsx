@@ -162,7 +162,7 @@ export function OpenQuestion({
             event.currentTarget.form?.requestSubmit();
           }
         }}
-        className="field-sizing-content max-h-200 resize-none border-b border-edge bg-transparent py-6 text-body text-fg outline-none placeholder:text-faint focus:border-accent"
+        className="field-sizing-content max-h-200 resize-none border-b border-edge bg-transparent py-6 text-body text-fg outline-none placeholder:text-faint focus:border-accent-ink"
       />
       {error && <Refusal>{error}</Refusal>}
       <div className="flex items-center gap-8">
@@ -291,7 +291,7 @@ export function AskQuestion({
       error={error}
       className={cn('gap-10 px-12 py-10', className)}
     >
-      <div className="flex items-center gap-8 border-b border-edge pb-6 focus-within:border-accent">
+      <div className="flex items-center gap-8 border-b border-edge pb-6 focus-within:border-accent-ink">
         <Icon icon={CircleHelp} className="text-needs-you" />
         <span className="font-mono text-small text-needs-you">Q{number}</span>
         <Input
@@ -308,7 +308,7 @@ export function AskQuestion({
           <SlideIn key={option.key}>
             <div
               data-option
-              className="group flex items-center gap-8 border-b border-edge pb-6 pl-20 focus-within:border-accent"
+              className="group flex items-center gap-8 border-b border-edge pb-6 pl-20 focus-within:border-accent-ink"
             >
               {/* The square it will be picked by. */}
               <span

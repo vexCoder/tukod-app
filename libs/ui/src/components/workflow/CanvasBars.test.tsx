@@ -91,25 +91,26 @@ describe('CanvasActions', () => {
     expect(onRemove).toHaveBeenCalledOnce();
   });
 
-  it('saves a task’s board as a workflow, in place of rename and remove', async () => {
-    const onSaveAs = vi.fn<() => void>();
+  it("can't remove the last saved workflow", async () => {
+    const onRemove = vi.fn<() => void>();
     await render(
       <CanvasActions
-        board
         groups={GROUPS}
         onAddNode={() => {}}
-        onSaveAs={onSaveAs}
+        onRename={() => {}}
+        onDuplicate={() => {}}
+        onRemove={onRemove}
+        lastOne
       />,
     );
+    const remove = bar().getByRole('button', {name: 'Remove'});
 
-    expect(
-      bar()
-        .getByRole('button')
-        .elements()
-        .map(b => b.textContent),
-    ).toEqual(['Node', 'Save as workflow']);
-    await bar().getByRole('button', {name: 'Save as workflow'}).click();
-    expect(onSaveAs).toHaveBeenCalledOnce();
+    await expect.element(remove).toBeDisabled();
+    await expect
+      .element(remove)
+      .toHaveAttribute('title', "The last workflow can't be removed");
+    await remove.click({force: true});
+    expect(onRemove).not.toHaveBeenCalled();
   });
 });
 

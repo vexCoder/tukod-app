@@ -76,7 +76,7 @@ export function ContextProperty({
           >
             <PopoverTrigger
               aria-label={`${entry.who}${entry.usage ? `, ${shareOf(entry.usage.used, entry.usage.size)}% used` : ''}`}
-              className="flex cursor-default flex-col gap-6 text-left outline-none after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:outline-accent"
+              className="flex cursor-default flex-col gap-6 text-left outline-none after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:outline-accent-ink"
             >
               <span className="flex items-baseline gap-8">
                 <span className="min-w-0 flex-1 truncate text-small text-fg-soft">

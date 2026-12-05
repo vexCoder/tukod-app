@@ -34,7 +34,7 @@ export function Tag({name, count, quiet, onRemove, className}: TagProps) {
         <Button
           aria-label={`Remove ${name}`}
           onClick={onRemove}
-          className="inline-flex text-faint outline-none hover:text-muted focus-visible:outline-1 focus-visible:outline-accent"
+          className="inline-flex text-faint outline-none hover:text-muted focus-visible:outline-1 focus-visible:outline-accent-ink"
         >
           <Icon icon={X} size={12} />
         </Button>

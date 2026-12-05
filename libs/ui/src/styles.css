@@ -4,7 +4,8 @@
  *
  * The theme is the design system in design/tukod.figcraft: Tailwind's own
  * palette, type, radius and shadow scales are cleared, so only these exist.
- * A light theme would set the same role names to other values.
+ * This is Dark; another theme, like Wove below, sets the same role names to
+ * other values on the page's `data-theme`.
  */
 @source "./";
 
@@ -73,11 +74,16 @@
   --color-on-accent: var(--color-gray-1); /* on the light accent */
   /* Accent and status: */
   --color-accent: var(--color-gray-16); /* Mono: primary actions, focus */
+  /* The accent where it's read rather than filled: text, focus lines,
+     underlines, carets. The same as the accent in Dark. */
+  --color-accent-ink: var(--color-accent);
   --color-working: var(--color-hue-amber); /* an agent is working */
   --color-needs-you: var(--color-hue-orange); /* waiting on you */
   --color-failed: var(--color-hue-red); /* failed or refused */
   --color-done: var(--color-hue-green); /* done, passed */
   --color-approved: var(--color-hue-indigo);
+  /* A diff's hunk band and the board's faint fill. */
+  --color-hunk: #ffffff06;
 
   /* Type: Inter for the interface, Iosevka for code, ids and keys. */
   --font-*: initial;
@@ -125,11 +131,14 @@
   --spacing-dialog: 540px;
 
   /* Shape: corners are square; only avatars, badges and dots are round.
-     Only dialogs cast a shadow. */
+     Only what floats casts a shadow: dialogs, menus and toasts, and what is
+     being dragged. */
   --radius-*: initial;
   --radius-full: 9999px;
   --shadow-*: initial;
   --shadow-dialog: 0 24px 48px #000000cc;
+  --shadow-menu: 0 10px 28px #00000099;
+  --shadow-drag: 0 14px 28px #000000cc;
 
   /* Motion (Design system › Theming and motion). Durations are Tailwind's
      numbers: duration-80 instant (a press, a check popping in), -120 fast
@@ -206,15 +215,130 @@
   }
 }
 
-/* prefers-reduced-motion keeps the fades and drops movement and loops:
-   components move with motion-safe: classes; loops stop here. */
+/* Wove, the light theme: Reverie v4's palette on tukod's roles. Warm
+   paper, nothing white. Gold is what you press; amber is what you read. */
+[data-theme='wove'] {
+  color-scheme: light;
+  /* Backgrounds */
+  --color-app: #f3f0e9;
+  --color-sheet: #f6f3ec;
+  --color-code: #ebe7dd;
+  --color-sunken: #ebe7dd;
+  --color-band: #ede9e0;
+  --color-raised: #f6f3ec;
+  --color-you: #e9e4d9;
+  --color-control: #e6e1d6;
+  --color-chip: #e3ded2;
+  --color-hover: #28231412;
+  --color-scrim: #17150f47;
+  /* Lines */
+  --color-line: #dcd6ca;
+  --color-edge: #c6bfb1;
+  --color-guide: #d0c9bb;
+  --color-strong: #b3ac9d;
+  --color-dash: #8f8a7e;
+  --color-control-line: #8f8a7e;
+  /* Text */
+  --color-fg: #17150f;
+  --color-fg-soft: #2e2b24;
+  --color-muted: #5b584f;
+  --color-faint: #66625a;
+  --color-on-accent: #17150f;
+  /* Accent and status */
+  --color-accent: #d4a33a; /* fills only: 2.0:1 on paper */
+  --color-accent-ink: #7f530e;
+  --color-working: #7f530e;
+  --color-needs-you: #a1410c;
+  --color-failed: #b3261e;
+  --color-done: #26663f;
+  --color-approved: #5a5199;
+  /* Column hues: marks, 3:1 or more on the app */
+  --color-hue-gray: #8f8a7e;
+  --color-hue-red: #c0392f;
+  --color-hue-orange: #c2602a;
+  --color-hue-amber: #a87816;
+  --color-hue-green: #3a8a5c;
+  --color-hue-teal: #1f7f7c;
+  --color-hue-blue: #2e5c9e;
+  --color-hue-indigo: #5a5fb8;
+  --color-hue-purple: #8256bd;
+  --color-hue-pink: #b54479;
+  /* The ramp, for what still reads it directly: the scrollbar thumb */
+  --color-gray-10: #b3ac9d;
+  --color-gray-11: #a39c8e;
+  --color-gray-12: #8f8a7e;
+  /* Shadows: brown and soft */
+  --shadow-dialog: 0 1px 2px #28231414, 0 24px 64px #2823142e;
+  --shadow-menu: 0 1px 2px #28231414, 0 10px 28px #2823141a;
+  --shadow-drag: 0 1px 2px #28231414, 0 24px 64px #2823142e;
+  --color-hunk: #28231408;
+}
+
+/* Text size: every size in the type scale a pixel smaller or larger. Space
+   and icons stay. */
+[data-text-size='small'] {
+  --text-caption: 10px;
+  --text-small: 11px;
+  --text-body: 12px;
+  --text-message: 13px;
+  --text-heading: 13px;
+  --text-title: 15px;
+  --text-display: 21px;
+}
+[data-text-size='large'] {
+  --text-caption: 12px;
+  --text-small: 13px;
+  --text-body: 14px;
+  --text-message: 15px;
+  --text-heading: 15px;
+  --text-title: 17px;
+  --text-display: 23px;
+}
+
+/* Reduce motion keeps the fades and drops movement and loops: components
+   move with motion-safe: classes; loops stop here. The page's `data-motion`
+   says which, from the person's setting; without it, the system's. */
+@custom-variant motion-safe {
+  [data-motion='full'] & {
+    @slot;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-motion]) & {
+      @slot;
+    }
+  }
+}
+@custom-variant motion-reduce {
+  [data-motion='reduce'] & {
+    @slot;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion]) & {
+      @slot;
+    }
+  }
+}
+[data-motion='reduce']
+  :is(
+    .animate-breathe,
+    .animate-spin,
+    .animate-spin-slow,
+    .animate-glow-spin,
+    .animate-pulse-once,
+    .animate-shake
+  ) {
+  animation: none;
+}
 @media (prefers-reduced-motion: reduce) {
-  .animate-breathe,
-  .animate-spin,
-  .animate-spin-slow,
-  .animate-glow-spin,
-  .animate-pulse-once,
-  .animate-shake {
+  :root:not([data-motion])
+    :is(
+      .animate-breathe,
+      .animate-spin,
+      .animate-spin-slow,
+      .animate-glow-spin,
+      .animate-pulse-once,
+      .animate-shake
+    ) {
     animation: none;
   }
 }

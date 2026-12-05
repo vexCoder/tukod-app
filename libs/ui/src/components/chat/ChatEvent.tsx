@@ -15,6 +15,7 @@ import {
 import {createContext, type ReactNode, useContext} from 'react';
 import ShinyText from '../../bits/ShinyText';
 import {cn} from '../../utils/cn';
+import {useRoleColor} from '../../utils/theme';
 import {TextAction} from '../actions/TextAction';
 import {Icon} from '../base/Icon';
 
@@ -104,7 +105,7 @@ export function ChatEvent({
       <RailDown />
       <div className={LINE}>
         {mark}
-        <CollapsibleTrigger className="group flex min-w-0 flex-1 cursor-default items-center gap-6 text-left text-small outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent">
+        <CollapsibleTrigger className="group flex min-w-0 flex-1 cursor-default items-center gap-6 text-left text-small outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink">
           {children}
           <Icon
             icon={ChevronRight}
@@ -231,6 +232,8 @@ export interface ThinkingProps {
 
 /** The agent thinking now: “Thinking…” shimmers, its thought streaming under it. */
 export function Thinking({took, thought}: ThinkingProps) {
+  const muted = useRoleColor('muted');
+  const fg = useRoleColor('fg');
   return (
     <div className="flex flex-col">
       <div className={LINE}>
@@ -239,10 +242,10 @@ export function Thinking({took, thought}: ThinkingProps) {
         </span>
         <span className="flex items-center gap-6 text-small">
           {/* Shiny Text reads its colours on a canvas, which can't see CSS
-              variables: these are the muted and fg tokens. */}
+              variables: the muted and fg roles, read for the theme. */}
           <ShinyText
-            color="#8a8b91"
-            shineColor="#e6e6e8"
+            color={muted}
+            shineColor={fg}
             speed={2}
             className="font-semibold"
           >

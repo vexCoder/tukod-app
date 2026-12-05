@@ -1,12 +1,14 @@
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
-import {startAgent} from '@tukod/infra-agent';
-import {app, BrowserWindow} from 'electron';
+import {listAgents, startAgent} from '@tukod/infra-agent';
+import type {Theme} from '@tukod/infra-db';
+import {app, BrowserWindow, shell} from 'electron';
 import {createIPCHandler} from 'electron-trpc/main';
 import {appRouter} from '../api/routers/api.router';
 import {consoleLogger} from './console-logger';
 import {createAppContainer} from './container';
 import {ElectronFolderPicker} from './folder-picker';
+import {sendLinksToBrowser} from './web-links';
 import {ElectronWindowControls} from './window-controls';
 
 // Where tukod keeps its database. Tests point this at a temporary folder.
@@ -16,18 +18,25 @@ if (dataDir) app.setPath('userData', dataDir);
 /** The app's one window, while it is open. */
 let mainWindow: BrowserWindow | null = null;
 
-function createWindow(): void {
+/** Each theme's app background, shown before the UI draws. */
+const windowColor: Record<Theme, string> = {
+  dark: '#050505',
+  wove: '#f3f0e9',
+};
+
+function createWindow(theme: Theme): void {
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
     // The UI draws its own title bar: the window bar, with its own buttons.
     frame: false,
-    backgroundColor: '#050505',
+    backgroundColor: windowColor[theme],
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
     },
   });
   mainWindow = win;
+  sendLinksToBrowser(win.webContents, url => void shell.openExternal(url));
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
   });
@@ -45,14 +54,15 @@ async function start(): Promise<void> {
   mkdirSync(userData, {recursive: true});
   const container = await createAppContainer({
     databasePath: join(userData, 'tukod.db'),
+    appVersion: app.getVersion(),
     worktreeRoot: join(userData, 'worktrees'),
+    homeDir: userData,
     folderPicker: new ElectronFolderPicker(),
+    fileShower: {showInFolder: path => shell.showItemInFolder(path)},
     windowControls: new ElectronWindowControls(() => mainWindow),
     logger: consoleLogger,
-    agentStarter: {
-      agentId: 'claude-code',
-      start: () => startAgent('claude-code'),
-    },
+    agentStarter: {agentId: 'claude-code', start: id => startAgent(id)},
+    agentCatalog: {list: listAgents},
   });
 
   // Every call gets the container's cradle as its context. Our own preload
@@ -70,7 +80,11 @@ async function start(): Promise<void> {
     void container.dispose().finally(() => app.exit());
   });
 
-  createWindow();
+  const {appSettingsService} = container.cradle;
+  appSettingsService.onChange(({theme}) =>
+    mainWindow?.setBackgroundColor(windowColor[theme]),
+  );
+  createWindow((await appSettingsService.getSettings()).theme);
 }
 
 void app.whenReady().then(start);

@@ -85,15 +85,11 @@ export function blanksFor(
   return blanks;
 }
 
-/**
- * Where the work item goes after the Send, as its Then field says it: the
- * followed one by its number, or any item.
- */
+/** Where the work item goes after the Send, as its Then field says it. */
 export function thenOf(
   sendId: string,
   whole: Workflow,
   types: readonly NodeTypeInfo[],
-  number: number | null,
 ): string {
   const after = whole.wires
     .filter(w => w.fromNodeId === sendId)
@@ -102,9 +98,8 @@ export function thenOf(
   const send = whole.nodes.find(n => n.id === sendId);
   const agent =
     whole.agents.find(a => a.id === send?.config.agentId)?.name ?? 'its agent';
-  const item = number === null ? 'the item' : `W${number}`;
   if (after.length === 0) {
-    return `The item goes on along its arrow; nothing is wired after this Send, so ${item} waits here until ${agent} finishes.`;
+    return `The item goes on along its arrow; nothing is wired after this Send, so the item waits here until ${agent} finishes.`;
   }
   return `The item goes on along its arrow to ${after.join(' and ')}, while ${agent} works.`;
 }

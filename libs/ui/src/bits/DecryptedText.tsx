@@ -2,6 +2,7 @@
 // the new words play in through scrambled letters, settling left to right.
 // The words it first shows are there at once.
 import {useEffect, useRef, useState} from 'react';
+import {prefersReducedMotion} from '../utils/motion';
 
 const SCRAMBLE =
   'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -41,7 +42,7 @@ export default function DecryptedText({
   useEffect(() => {
     if (last.current === text) return;
     last.current = text;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (prefersReducedMotion()) {
       setShown(text);
       return;
     }

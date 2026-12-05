@@ -21,17 +21,6 @@ export function columnOf(
   return board?.columns.find(c => c.id === item.columnId) ?? null;
 }
 
-/** The work items that haven't started, by number: the ones Start starts. */
-export function unstarted(
-  items: readonly BoardWorkItem[],
-  board: Workflow | null,
-): number[] {
-  return items
-    .filter(i => columnOf(i, board)?.category === 'unstarted')
-    .map(i => i.number)
-    .sort((a, b) => a - b);
-}
-
 /**
  * Whether one of the work items' agents ended a turn between the two
  * reads: a session that was working or waiting is idle now.

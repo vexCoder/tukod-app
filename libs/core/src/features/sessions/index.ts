@@ -20,12 +20,14 @@ export {
 } from './live-session';
 export {
   AgentExitedError,
+  ChatStartedError,
   NotAChatError,
   PermissionRequestNotFoundError,
   SessionNotFoundError,
 } from './session.errors';
 export {
   type ChatState,
+  type ChatChanges,
   type NewTaskSession,
   type SessionScopes,
   SessionService,
@@ -35,3 +37,9 @@ export {
   type TurnEndListener,
   type TurnStartListener,
 } from './session.service';
+export {
+  type RunningSession,
+  RunningSessionService,
+  type RunningSessionServiceDeps,
+  type RunningWatcher,
+} from './running-session.service';

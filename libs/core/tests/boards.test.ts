@@ -280,6 +280,7 @@ const read = (folder: string, path: string) =>
 const ITEM_TOOLS = [
   'send_to_combined',
   'update_from_combined',
+  'update_from_work_item',
   'run_in_combined',
   'get_task',
   'get_work_item',
@@ -516,6 +517,39 @@ describe('the Default workflow', () => {
       boardService.commentOnWorkItem(task.id, 9, 'Hello'),
     ).rejects.toStrictEqual(new WorkItemNotFoundError(9));
   });
+
+  it("takes the pictures on the person's comment to Build with it, and a comment may be only pictures", async () => {
+    const {boardService} = services;
+    const task = await taskOn(undefined, 'Schema');
+    const shot = {mimeType: 'image/png', data: 'iVBORw0KGgo='};
+
+    await boardService.commentOnWorkItem(task.id, 1, 'Like this', [shot]);
+    await boardService.commentOnWorkItem(task.id, 1, '  ', [shot]);
+
+    let logged: unknown[] = [];
+    await until(async () => {
+      const session = await sessionOf(task.id, 'Build', 1);
+      logged = await promptsLogged(session?.id as string);
+      expect(logged).toHaveLength(2);
+    });
+    expect(logged).toEqual([
+      {
+        text: 'The person commented on W1: Like this',
+        images: [shot],
+        source: expect.anything(),
+      },
+      {
+        text: 'The person commented on W1: ',
+        images: [shot],
+        source: expect.anything(),
+      },
+    ]);
+    expect(await storyOf(task.id, 1)).toEqual([
+      ['comment', {text: 'Like this', images: [shot]}],
+      ['comment', {text: '', images: [shot]}],
+    ]);
+    await quiet();
+  });
 });
 
 describe('a Before item moved chain', () => {
@@ -721,7 +755,10 @@ describe('an agent for the whole task', () => {
     expect(options.additionalDirectories).toEqual([repo.repo]);
     expect(options.tools?.map(t => t.name)).toEqual(
       ITEM_TOOLS.filter(
-        t => t !== 'send_to_combined' && t !== 'update_from_combined',
+        t =>
+          t !== 'send_to_combined' &&
+          t !== 'update_from_combined' &&
+          t !== 'update_from_work_item',
       ),
     );
     const prompt = options.systemPrompt?.text ?? '';
@@ -938,6 +975,44 @@ describe("a named agent's tools", () => {
       two: options[1] as SessionOptions,
     };
   }
+
+  it("bring another work item's changes in straight from its folder, saying which files, and where they clash", async () => {
+    const {one, two} = await bothBuilt();
+    const w1 = one.cwd as string;
+    const w2 = two.cwd as string;
+    write(w1, 'a.txt', 'from W1\n');
+
+    expect(await call(two, 'update_from_work_item', {number: 1})).toBe(
+      "Updated: your folder has W1's changes to a.txt, with yours kept.",
+    );
+    expect(read(w2, 'a.txt')).toBe('from W1\n');
+    expect(await call(one, 'update_from_work_item', {number: 2})).toBe(
+      'W2 has no changes to bring in.',
+    );
+    write(w1, 'README.md', '# app by W1\n');
+    write(w2, 'README.md', '# app by W2\n');
+    expect(await call(two, 'update_from_work_item', {number: 1})).toBe(
+      "Updated with W1's changes to README.md, a.txt, with conflicts to fix in: README.md.",
+    );
+    await expect(
+      call(two, 'update_from_work_item', {number: 2}),
+    ).rejects.toStrictEqual(new OwnWorkItemError(2));
+  });
+
+  it("ask another work item's agent, and get back what it said last in the turn the question started", async () => {
+    const {one} = await bothBuilt();
+
+    expect(
+      await call(one, 'send_to_work_item', {
+        number: 2,
+        text: ' Which table? ',
+        reply: true,
+      }),
+    ).toBe(
+      "W2's agent answered:\n\nYou said: A message from the agent working on W1, who waits for your answer:\n\nWhich table?\n\nWhat you say last this turn goes back to them as your answer.",
+    );
+    await quiet();
+  });
 
   it('send its folder to the combined folder, bring the combined folder in, and run commands there', async () => {
     const {task, one, two} = await bothBuilt();

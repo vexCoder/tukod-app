@@ -32,4 +32,27 @@ describe('MotionProvider', () => {
     });
     expect(settings().reducedMotion).toBe('user');
   });
+
+  it('keeps still always when reduced motion is on, and moves always when it is off', async () => {
+    const shown = await render(
+      <MotionProvider reduceMotion>
+        <Settings />
+      </MotionProvider>,
+    );
+    expect(settings().reducedMotion).toBe('always');
+
+    await shown.rerender(
+      <MotionProvider reduceMotion={false}>
+        <Settings />
+      </MotionProvider>,
+    );
+    expect(settings().reducedMotion).toBe('never');
+
+    await shown.rerender(
+      <MotionProvider reduceMotion={null}>
+        <Settings />
+      </MotionProvider>,
+    );
+    expect(settings().reducedMotion).toBe('user');
+  });
 });

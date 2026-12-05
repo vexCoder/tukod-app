@@ -339,7 +339,7 @@ describe('BoardScreen', () => {
     ).toEqual([{taskId, number: 3}]);
   });
 
-  it('moves, starts and adds nothing once the task is approved, under its banner', async () => {
+  it('moves and adds nothing once the task is approved, under its banner', async () => {
     const {backend} = await mountBoard(async (b, seeded) => {
       await b.api.tasks.approveTask({id: seeded.taskId});
     });
@@ -347,9 +347,6 @@ describe('BoardScreen', () => {
     await expect
       .element(page.getByRole('region', {name: 'Approved'}))
       .toBeVisible();
-    await expect
-      .element(page.getByRole('button', {name: 'Start'}))
-      .toBeDisabled();
     await moveByKeys('W1 Callback route', 'ArrowRight');
 
     expect(cardsIn('To do')).toEqual(['W1 Callback route']);
@@ -359,38 +356,16 @@ describe('BoardScreen', () => {
     ).toEqual([]);
   });
 
-  it('says why nothing started when the board refuses to start', async () => {
-    const {backend} = await mountBoard();
-    backend.api.tasks.board.startWorkItems = async () => {
-      throw new Error('The board is busy.');
-    };
+  it('puts no Start in the window bar: a work item starts from its page or a drag', async () => {
+    await mountBoard();
 
-    await page.getByRole('button', {name: 'Start'}).click();
-
-    await expect.poll(alerts).toEqual(['The board is busy.']);
-  });
-
-  it('says a work item didn’t start when the board gives no reason', async () => {
-    const {backend} = await mountBoard();
-    backend.api.tasks.board.startWorkItems = async ({numbers}) =>
-      numbers.map(number => ({number, started: false, reason: null}));
-
-    await page.getByRole('button', {name: 'Start'}).click();
-
-    await expect.poll(alerts).toEqual(['W1: It didn’t start.']);
-  });
-
-  it('starts only the work items in To do', async () => {
-    const {backend, taskId} = await mountBoard();
-
-    await page.getByRole('button', {name: 'Start'}).click();
-
-    await expect.poll(() => cardsIn('To do')).toEqual([]);
+    await expect.element(page.getByText('Callback route')).toBeVisible();
     expect(
-      backend.calls.filter(c => c.path === 'tasks.board.startWorkItems'),
-    ).toEqual([
-      {path: 'tasks.board.startWorkItems', input: {taskId, numbers: [1]}},
-    ]);
+      page
+        .getByRole('banner', {name: 'Window bar'})
+        .getByRole('button', {name: 'Start'})
+        .elements(),
+    ).toEqual([]);
   });
 
   it('adds a card in a milestone, serving the goals picked, each shown by its number', async () => {

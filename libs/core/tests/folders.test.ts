@@ -11,7 +11,10 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
   BIG_FILE_BYTES,
   NoWorktreeError,
+  OwnWorkItemError,
   TaskNotFoundError,
+  WorkItemNotFoundError,
+  WorktreeRootInProjectError,
   type TaskState,
 } from '../src/index';
 import {git, makeRepo, type TestRepo} from './repo';
@@ -119,6 +122,47 @@ async function folderOf(task: TaskState, number: number): Promise<string> {
   const item = await services.workItemService.getWorkItem(task.id, number);
   return item.worktreePath as string;
 }
+
+describe('where folders go', () => {
+  it("puts a new task's folders in the folder Settings has, while a task made before keeps its work items beside it", async () => {
+    const {appSettingsService, taskService, workItemService} = services;
+    const {task: first} = await taskWith();
+    const elsewhere = join(repo.dir, 'elsewhere');
+
+    await appSettingsService.setWorktreeRoot(elsewhere);
+    const w1 = await workItemService.addWorkItem(first.id, {title: 'Schema'});
+    const second = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Search',
+    });
+
+    const before = join(repo.worktreeRoot, 'TUK', 'TUK-1');
+    expect(first.worktreePath).toBe(join(before, 'combined'));
+    expect(w1.worktreePath).toBe(join(before, 'W1'));
+    expect(read(w1.worktreePath as string, 'src/app.ts')).toBe(app());
+    const combined = join(elsewhere, 'TUK', 'TUK-2', 'combined');
+    expect(second.worktreePath).toBe(combined);
+    expect(read(combined, 'src/app.ts')).toBe(app());
+  });
+
+  it("refuses a folder inside a project, and new tasks' folders stay where they were", async () => {
+    const {appSettingsService, taskService} = services;
+    const inside = join(repo.repo, 'worktrees');
+
+    await expect(
+      appSettingsService.setWorktreeRoot(inside),
+    ).rejects.toStrictEqual(new WorktreeRootInProjectError(inside));
+    const task = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Search',
+    });
+
+    expect(task.worktreePath).toBe(
+      join(repo.worktreeRoot, 'TUK', 'TUK-1', 'combined'),
+    );
+    expect(existsSync(inside)).toBe(false);
+  });
+});
 
 describe("a work item's folder", () => {
   it('is made from the combined folder as it is then, uncommitted work and all, on no branch, with big files left out', async () => {
@@ -274,6 +318,74 @@ describe("a work item's folder", () => {
       'src/app.ts',
     ]);
     expect((await worktreeService.leftovers(task.id)).unsent).toEqual([]);
+  });
+
+  it("brings in another work item's changes straight from its folder, keeping its own, and they stay the other's", async () => {
+    const {worktreeService} = services;
+    const {task, combined, items} = await taskWith('Schema', 'Service');
+    const [w1, w2] = items as [(typeof items)[0], (typeof items)[0]];
+    const one = w1.worktreePath as string;
+    const two = w2.worktreePath as string;
+    // W1 never sends; W2 has its own change, sent, and then another.
+    write(one, 'a.txt', 'from W1\n');
+    write(one, 'src/app.ts', app({1: 'line 1 by W1'}));
+    write(two, 'c.txt', 'by W2\n');
+    expect(await worktreeService.sendToCombined(w2.id)).toEqual(ok);
+
+    expect(await worktreeService.updateFromWorkItem(w2.id, 1)).toEqual({
+      ...ok,
+      files: ['a.txt', 'src/app.ts'],
+    });
+
+    expect(read(two, 'a.txt')).toBe('from W1\n');
+    expect(read(two, 'src/app.ts')).toBe(app({1: 'line 1 by W1'}));
+    expect(read(two, 'c.txt')).toBe('by W2\n');
+    write(two, 'd.txt', 'more by W2\n');
+    // W1's folder is as it was.
+    expect(status(one)).toEqual(['M src/app.ts', '?? a.txt']);
+    expect(filesIn((await worktreeService.itemDiff(w2.id)).patch)).toEqual([
+      'c.txt',
+      'd.txt',
+    ]);
+    expect(await worktreeService.sendToCombined(w2.id)).toEqual(ok);
+    expect(read(combined, 'c.txt')).toBe('by W2\n');
+    expect(read(combined, 'd.txt')).toBe('more by W2\n');
+    expect(has(combined, 'a.txt')).toBe(false);
+    expect(read(combined, 'src/app.ts')).toBe(app());
+    // W1's changes reach the combined folder when W1 sends them.
+    expect(await worktreeService.sendToCombined(w1.id)).toEqual(ok);
+    expect(read(combined, 'a.txt')).toBe('from W1\n');
+    expect((await worktreeService.leftovers(task.id)).unsent).toEqual([]);
+  });
+
+  it("marks where another work item's changes clash with its own, and has nothing to bring from one that changed nothing", async () => {
+    const {worktreeService} = services;
+    const {items} = await taskWith('Schema', 'Service', 'Docs');
+    const [w1, w2] = items as [(typeof items)[0], (typeof items)[0]];
+    write(w1.worktreePath as string, 'src/app.ts', app({1: 'line 1 by W1'}));
+    write(w2.worktreePath as string, 'src/app.ts', app({1: 'line 1 by W2'}));
+
+    const result = await worktreeService.updateFromWorkItem(w2.id, 1);
+
+    expect(result).toMatchObject({
+      ok: false,
+      conflicts: ['src/app.ts'],
+      files: ['src/app.ts'],
+    });
+    const two = read(w2.worktreePath as string, 'src/app.ts');
+    expect(two).toContain('<<<<<<<');
+    expect(two).toContain('line 1 by W1');
+    expect(two).toContain('line 1 by W2');
+    expect(await worktreeService.updateFromWorkItem(w2.id, 3)).toEqual({
+      ...ok,
+      files: [],
+    });
+    await expect(
+      worktreeService.updateFromWorkItem(w2.id, 2),
+    ).rejects.toStrictEqual(new OwnWorkItemError(2));
+    await expect(
+      worktreeService.updateFromWorkItem(w2.id, 9),
+    ).rejects.toStrictEqual(new WorkItemNotFoundError(9));
   });
 
   it('gives its diff from its own snapshots: only its changes, while another work item changes other files at the same time, and still once the folders are gone', async () => {

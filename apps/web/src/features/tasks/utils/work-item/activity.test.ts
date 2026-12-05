@@ -92,6 +92,21 @@ describe('activityOf', () => {
     ).toMatchObject([{kind: 'agent', author: 'Reviewer'}]);
   });
 
+  it('keeps the pictures on a comment, or on what was sent', () => {
+    const shot = {mimeType: 'image/png', data: 'AQID'};
+    const comment = event('tukod', 'comment', {text: '', images: [shot]});
+    const sent = event('Build', 'prompt', {
+      text: 'The person commented on W1: ',
+      images: [shot],
+      source: {from: 'Workflow'},
+    });
+
+    expect(activityOf([comment, sent])).toMatchObject([
+      {kind: 'said', mine: true, text: '', images: [shot]},
+      {kind: 'said', mine: false, images: [shot]},
+    ]);
+  });
+
   it('starts a new stretch after something else is said, and for each agent in turn', () => {
     const events = [
       event('Build', 'message', {text: 'One'}),

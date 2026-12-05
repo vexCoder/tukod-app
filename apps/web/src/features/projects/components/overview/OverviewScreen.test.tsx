@@ -39,7 +39,8 @@ async function someFacts(b: FakeBackend, projectId: string) {
   await set('project.about', 'What it is', 'Runs coding agents on a board.');
   await set('rule.one-line', 'Commit messages are one line', 'No body.');
   await set('rule.never-call-xero', 'Never call Xero', 'It is production.');
-  await set('command.build', 'Build', 'pnpm build');
+  // Wrapped in backticks, the way an agent may write it.
+  await set('command.build', '`pnpm build`', 'Builds every package.');
 }
 
 const section = (name: string) => page.getByRole('region', {name, exact: true});
@@ -97,6 +98,22 @@ describe('OverviewScreen', () => {
       .toBeVisible();
   });
 
+  it('shows a command by the command itself, as code, and what it does under it', async () => {
+    await openOverview(someFacts);
+
+    const command = section('Commands')
+      .getByText('pnpm build', {exact: true})
+      .element();
+    expect(getComputedStyle(command).fontFamily).toMatch(/Iosevka/);
+    await expect
+      .element(section('Commands').getByText('Builds every package.'))
+      .toBeVisible();
+    const rule = section('Rules')
+      .getByText('Never call Xero', {exact: true})
+      .element();
+    expect(getComputedStyle(rule).fontFamily).not.toMatch(/Iosevka/);
+  });
+
   it('opens a fact to edit in its row’s place, and closes it on Cancel', async () => {
     await openOverview(someFacts);
 
@@ -124,7 +141,7 @@ describe('OverviewScreen', () => {
     await page.getByRole('button', {name: 'Add to Commands'}).click();
 
     await expect
-      .element(section('Commands').getByLabelText('What to run, and how'))
+      .element(section('Commands').getByLabelText('What it does, and when'))
       .toBeVisible();
     expect(editors()).toHaveLength(1);
     await expect

@@ -1,6 +1,15 @@
 export {listAgents, startAgent} from './agents';
 export {defineTool} from './tools';
-export {AgentLoginRequiredError} from './types';
+export {
+  AgentImagesUnsupportedError,
+  AgentLoginFailedError,
+  AgentLoginRequiredError,
+  AgentLogoutUnsupportedError,
+  MIN_AUTO_COMPACT,
+  UnknownLoginMethodError,
+  type AutoCompact,
+  type LoginMethod,
+} from './types';
 export {InvalidContextReportError} from './context-report';
 export type {
   ContextDetail,
@@ -12,6 +21,7 @@ export type {
   Agent,
   AgentChannel,
   AgentChoice,
+  AgentOptions,
   AgentInfo,
   AgentTool,
   AgentSummary,
@@ -20,6 +30,7 @@ export type {
   PermissionDecision,
   PermissionRequest,
   PlanEntry,
+  PromptImage,
   PromptOptions,
   RawUpdate,
   SessionEvent,

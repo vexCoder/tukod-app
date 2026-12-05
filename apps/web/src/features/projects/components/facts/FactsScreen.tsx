@@ -20,6 +20,7 @@ import {type Fact, messageOf} from '@/lib/api';
 import {useFacts, useRemoveFact} from '../../api/facts';
 import {useTags} from '../../api/tags';
 import {listedGroups, type Section} from '../../utils/facts/sections';
+import {overviewItem} from '../../utils/overview/overview';
 import {CrossFade} from '../CrossFade';
 import {FactEditor} from './FactEditor';
 
@@ -182,9 +183,9 @@ function FactRow({
   return (
     <ListRow
       icon={<Icon icon={section.icon} className="text-faint" />}
-      title={fact.label}
-      // A folder's label is its path.
-      mono={section.id === 'folder'}
+      // A folder's label is its path and a command's the command: as code.
+      title={overviewItem(fact).label}
+      mono={overviewItem(fact).mono}
       onOpen={onEdit}
       // Saved here, the new value cross-fades in as the row comes back; changed
       // by the chat while you look, it plays its new words in (React Bits'

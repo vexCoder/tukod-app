@@ -1,22 +1,13 @@
 import {describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
-import {withProject} from '@/testing/render-app';
 import {renderComponent} from '@/testing/render-component';
 import {useNodeTypes, useUpdateNode, useWorkflow} from '../../api/workflows';
 import {NO_MESSAGE, TUKOD_LATER} from '../../utils/preview';
 import {SendFields} from './SendFields';
 
 /** A Send's fields in a workflow, saving each change through the editor's own hook. */
-function Fields({
-  workflowId,
-  nodeId,
-  follow,
-}: {
-  workflowId: string;
-  nodeId: string;
-  follow: number | null;
-}) {
+function Fields({workflowId, nodeId}: {workflowId: string; nodeId: string}) {
   const {data: whole} = useWorkflow(workflowId);
   const {data: types} = useNodeTypes();
   const update = useUpdateNode(whole.workflow);
@@ -27,7 +18,6 @@ function Fields({
         node={node}
         whole={whole}
         types={types}
-        follow={follow}
         onConfig={config => update.mutateAsync({id: node.id, config})}
       />
     </div>
@@ -38,7 +28,7 @@ function Fields({
 const firstSend = (backend: FakeBackend, workflowId: string) =>
   backend.nodes.find(n => n.workflowId === workflowId && n.type === 'send')!;
 
-/** The saved Default workflow's first Send, with no work item followed. */
+/** The saved Default workflow's first Send. */
 async function onSaved(seed?: (backend: FakeBackend) => Promise<unknown>) {
   return renderComponent(async backend => {
     await seed?.(backend);
@@ -47,37 +37,9 @@ async function onSaved(seed?: (backend: FakeBackend) => Promise<unknown>) {
       <Fields
         workflowId={workflowId}
         nodeId={firstSend(backend, workflowId).id}
-        follow={null}
       />
     );
   });
-}
-
-/** The first Send on the board of a task with the work item W1 `Users table`, following W1 or none. */
-async function onBoard(follow: number | null) {
-  let key = '';
-  const app = await renderComponent(async backend => {
-    const {projectId} = withProject(backend);
-    const task = await backend.api.tasks.createTask({
-      projectId,
-      title: 'Google auth',
-      type: 'feat',
-    });
-    key = (await backend.api.tasks.getTask({id: task.id}))!.key;
-    await backend.api.tasks.workItems.addWorkItem({
-      taskId: task.id,
-      title: 'Users table',
-    });
-    const board = backend.workflows.find(w => w.taskId === task.id)!;
-    return (
-      <Fields
-        workflowId={board.id}
-        nodeId={firstSend(backend, board.id).id}
-        follow={follow}
-      />
-    );
-  });
-  return {...app, key};
 }
 
 const preview = (title: string) => page.getByRole('group', {name: title});
@@ -168,58 +130,6 @@ describe('a Send’s fields', () => {
         ),
       )
       .toBeVisible();
-  });
-
-  it('previews exactly what the followed work item’s agent gets: tukod’s part, its role, and the message with its blocks filled', async () => {
-    const {key} = await onBoard(1);
-
-    const shown = preview('Preview · as W1 gets it');
-    await expect
-      .element(shown.getByRole('region', {name: 'tukod · always'}))
-      .toHaveTextContent(
-        `tukod · alwaysYou are Build, an agent in tukod, on ${key}.`,
-      );
-    await expect
-      .element(shown.getByRole('region', {name: 'Build · Role'}))
-      .toHaveTextContent(`Build · Role${BUILD_ROLE}`, {
-        normalizeWhitespace: false,
-      });
-    await expect
-      .element(shown.getByRole('region', {name: 'This message'}))
-      .toHaveTextContent(
-        `This message# Project: linkhq\n\n# Rules of linkhq\n\n# Task ${key}: Google auth\n\n# W1 of ${key}\nTitle: Users table\n\n${DO_IT.replace('{item.number}', '1').replace('{item.title}', 'Users table')}`,
-        {normalizeWhitespace: false},
-      );
-    expect(
-      shown
-        .getByRole('region')
-        .elements()
-        .map(e => e.getAttribute('aria-label')),
-    ).toEqual(['tukod · always', 'Build · Role', 'This message']);
-    await expect
-      .element(part('Then'))
-      .toHaveTextContent(
-        'ThenThe item goes on along its arrow; nothing is wired after this Send, so W1 waits here until Build finishes.',
-      );
-  });
-
-  it('previews a board’s Send as written when no work item is followed', async () => {
-    await onBoard(null);
-
-    const shown = preview('Preview · as written');
-    await expect
-      .element(shown.getByRole('region', {name: 'tukod · always'}))
-      .toHaveTextContent(`tukod · always${TUKOD_LATER}`);
-    await expect
-      .element(shown.getByRole('region', {name: 'This message'}))
-      .toHaveTextContent(`This message${FIRST_SEND}`, {
-        normalizeWhitespace: false,
-      });
-    await expect
-      .element(part('Then'))
-      .toHaveTextContent(
-        'ThenThe item goes on along its arrow; nothing is wired after this Send, so the item waits here until Build finishes.',
-      );
   });
 
   it('saves its message once you leave it, and previews what was saved', async () => {

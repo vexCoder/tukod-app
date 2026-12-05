@@ -13,6 +13,7 @@ import type {
 import {afterEach, describe, expect, it, vi} from 'vite-plus/test';
 import {agentInstructions} from '../prompts/built-in';
 import {ProjectNotFoundError} from '../projects/project.errors';
+import type {CodingAgentService} from '../agents/coding-agent.service';
 import type {ProjectService} from '../projects/project.service';
 import type {TagService} from '../projects/tag.service';
 import type {SessionService, SessionState} from '../sessions/session.service';
@@ -37,6 +38,7 @@ import {
   NoWorkItemSessionError,
   OwnWorkItemError,
   UnknownColumnError,
+  WaitLoopError,
 } from './board.errors';
 import type {BoardService, BoardWorkItem} from './board.service';
 import type {GraphRunner} from './graph-runner';
@@ -107,16 +109,12 @@ const agent = (
   effort: null,
   scope: 'item',
   instructions: '',
-  forkFromAgentId: null,
+  autoCompact: null,
   ...stamped,
   ...changes,
 });
 
-/**
- * Build keeps a session per work item; Reviewer one for the whole task.
- * Fixer starts from Build's conversation, Checker from Reviewer's, and
- * Orphan from an agent the board no longer has.
- */
+/** Build keeps a session per work item; Reviewer one for the whole task. */
 const build = agent('build', 'Build', {
   mode: 'auto',
   model: 'opus',
@@ -124,9 +122,7 @@ const build = agent('build', 'Build', {
   instructions: 'You build work items.',
 });
 const reviewer = agent('reviewer', 'Reviewer', {scope: 'task'});
-const fixer = agent('fixer', 'Fixer', {forkFromAgentId: 'build'});
-const checker = agent('checker', 'Checker', {forkFromAgentId: 'reviewer'});
-const orphan = agent('orphan', 'Orphan', {forkFromAgentId: 'gone'});
+const fixer = agent('fixer', 'Fixer');
 
 const sendNode = (
   id: string,
@@ -151,7 +147,7 @@ const board: Workflow = {
     ...stamped,
   },
   columns,
-  agents: [build, reviewer, fixer, checker, orphan],
+  agents: [build, reviewer, fixer],
   nodes: [
     sendNode('do-it', {
       agentId: 'build',
@@ -208,6 +204,10 @@ const session = (
   agent: 'claude-code',
   agentSessionId: null,
   clearedAt: null,
+  mode: null,
+  model: null,
+  effort: null,
+  autoCompact: null,
   status: 'idle',
   queued: [],
   ...stamped,
@@ -228,6 +228,10 @@ const record = (
   agent: 'claude-code',
   agentSessionId: null,
   clearedAt: null,
+  mode: null,
+  model: null,
+  effort: null,
+  autoCompact: null,
   ...stamped,
 });
 
@@ -370,6 +374,14 @@ function setup({
       .mockImplementation(taskId =>
         Promise.resolve(sessions.filter(s => s.taskId === taskId)),
       ),
+    // The session's whole log, in order.
+    listEvents: vi
+      .fn<SessionService['listEvents']>()
+      .mockImplementation(id =>
+        Promise.resolve(
+          events.filter(e => e.sessionId === id).sort((a, b) => a.seq - b.seq),
+        ),
+      ),
     listWorkItemEvents: vi
       .fn<SessionService['listWorkItemEvents']>()
       .mockImplementation(id =>
@@ -499,20 +511,37 @@ describe('sessionFor', () => {
       ['build', 'w2'],
     ]);
     expect(sessionService.createTaskSession.mock.calls).toEqual([
-      [{projectId: 'p1', taskId: 't1', agentId: 'build', workItemId: 'w2'}],
+      [
+        {
+          projectId: 'p1',
+          taskId: 't1',
+          agentId: 'build',
+          workItemId: 'w2',
+          agent: 'claude-code',
+        },
+      ],
     ]);
     expect(made).toMatchObject({agentId: 'build', workItemId: 'w2'});
   });
 
-  it('keeps one session for the whole task for an agent that works for the whole task', async () => {
+  it('keeps one session for the whole task for an agent that works for the whole task, on its own coding agent', async () => {
     const {service, sessionService} = setup();
+    const onGemini = {...reviewer, agent: 'antigravity'};
 
-    const first = await service.sessionFor(task, reviewer, item(1));
-    const again = await service.sessionFor(task, reviewer, item(2));
-    const none = await service.sessionFor(task, reviewer, null);
+    const first = await service.sessionFor(task, onGemini, item(1));
+    const again = await service.sessionFor(task, onGemini, item(2));
+    const none = await service.sessionFor(task, onGemini, null);
 
     expect(sessionService.createTaskSession.mock.calls).toEqual([
-      [{projectId: 'p1', taskId: 't1', agentId: 'reviewer', workItemId: null}],
+      [
+        {
+          projectId: 'p1',
+          taskId: 't1',
+          agentId: 'reviewer',
+          workItemId: null,
+          agent: 'antigravity',
+        },
+      ],
     ]);
     expect(again).toEqual(first);
     expect(none).toEqual(first);
@@ -546,6 +575,19 @@ describe('send', () => {
         'Do it.',
         {source: {from: 'Workflow', nodeId: 'do-it'}, workItemId: 'w1'},
       ],
+    ]);
+  });
+
+  it('sends the pictures with the text', async () => {
+    const own = session('s-build', 'build', 'w1');
+    const {service, sessionService} = setup({sessions: [own]});
+    const shot = {mimeType: 'image/png', data: 'iVBORw0KGgo='};
+    const source = {from: 'Workflow', nodeId: 'do-it'};
+
+    await service.send(task, build, item(1), 'Like this.', source, [shot]);
+
+    expect(sessionService.send.mock.calls).toEqual([
+      ['s-build', 'Like this.', {source, workItemId: 'w1', images: [shot]}],
     ]);
   });
 
@@ -681,8 +723,8 @@ describe('sessionOptions', () => {
       '/work/tukod',
       '/work/docs',
     ]);
-    expect(options.mode).toBe('auto');
-    expect(options.settings).toEqual({model: 'opus', effort: 'high'});
+    // Its mode, model and effort are the session scope's to set.
+    expect('mode' in options).toBe(false);
     expect(options.canUseTool).toBeUndefined();
     expect(options.systemPrompt?.mode).toBe('append');
     // The project, the task and the work item come only from what its
@@ -704,7 +746,6 @@ describe('sessionOptions', () => {
       '/work/docs',
     ]);
     expect('mode' in options).toBe(false);
-    expect(options.settings).toEqual({});
     expect(options.canUseTool).toBeUndefined();
     expect(options.systemPrompt?.text).toBe(instructions(false));
     expect(options.tools?.map(t => t.name)).not.toContain('send_to_combined');
@@ -820,42 +861,6 @@ describe('previewSend', () => {
     await expect(service.previewSend('nope', 'do-it')).rejects.toStrictEqual(
       new WorkflowNotFoundError('nope'),
     );
-  });
-});
-
-describe('forkSource', () => {
-  it("is the agent's own id of the session the agent it forks from keeps, for the same work item or for the task", async () => {
-    const {service, sessionService} = setup({
-      sessions: [
-        session('s-build-1', 'build', 'w1', {agentSessionId: 'acp-build-1'}),
-        session('s-build-2', 'build', 'w2', {agentSessionId: 'acp-build-2'}),
-        session('s-review', 'reviewer', null, {agentSessionId: 'acp-review'}),
-      ],
-    });
-
-    expect(await service.forkSource(record('fixer', 'w2'))).toBe('acp-build-2');
-    expect(await service.forkSource(record('checker', 'w1'))).toBe(
-      'acp-review',
-    );
-    expect(sessionService.findAgentSession.mock.calls).toEqual([
-      ['build', 'w2'],
-      ['reviewer', null],
-    ]);
-  });
-
-  it("is none for an agent that forks from none, from one the board doesn't have, or from a session that never started", async () => {
-    const {service, sessionService} = setup({
-      sessions: [session('s-build-1', 'build', 'w1')],
-    });
-
-    expect(await service.forkSource(record('build', 'w1'))).toBeNull();
-    expect(await service.forkSource(record('orphan', 'w1'))).toBeNull();
-    expect(await service.forkSource(record('fixer', 'w1'))).toBeNull();
-    expect(await service.forkSource(record('fixer', 'w3'))).toBeNull();
-    expect(sessionService.findAgentSession.mock.calls).toEqual([
-      ['build', 'w1'],
-      ['build', 'w3'],
-    ]);
   });
 });
 
@@ -1029,6 +1034,163 @@ describe('sendToWorkItem', () => {
   });
 });
 
+describe('askWorkItem', () => {
+  const asked =
+    'A message from the agent working on W1, who waits for your answer:\n\nWhich table?\n\nWhat you say last this turn goes back to them as your answer.';
+
+  it('asks the named agent that worked on it last, saying it waits, and answers with what it said last in that turn', async () => {
+    const {service, sessionService} = setup({
+      sessions: [
+        session('s-build', 'build', 'w2'),
+        session('s-fix', 'fixer', 'w2'),
+      ],
+      events: [
+        event('s-fix', 1, 1, 'message', {text: 'Something before.'}),
+        event('s-fix', 2, 2, 'prompt', {text: asked}),
+        event('s-fix', 3, 3, 'message', {text: 'Looking.'}),
+        event('s-fix', 4, 4, 'message', {text: ' The facts table. '}),
+        event('s-build', 5, 5, 'message', {text: 'Not this one.'}),
+        // The workflow started its next turn already.
+        event('s-fix', 6, 6, 'prompt', {text: 'Hand it over.'}),
+        event('s-fix', 7, 7, 'message', {text: 'Handed over.'}),
+      ],
+    });
+    sessionService.send.mockResolvedValue('end_turn');
+
+    expect(await service.askWorkItem('t1', 1, 2, ' Which table? ')).toBe(
+      "W2's agent answered:\n\nThe facts table.",
+    );
+    expect(sessionService.send.mock.calls).toEqual([
+      ['s-fix', asked, {workItemId: 'w2'}],
+    ]);
+    expect(sessionService.listEvents).toHaveBeenCalledWith('s-fix');
+  });
+
+  it('says when the turn ended without an answer, failed, was stopped, or ended otherwise', async () => {
+    const quiet = setup({
+      sessions: [session('s-build', 'build', 'w2')],
+      events: [
+        event('s-build', 1, 1, 'message', {text: 'An old answer.'}),
+        event('s-build', 2, 2, 'prompt', {text: asked}),
+      ],
+    });
+    quiet.sessionService.send.mockResolvedValue('end_turn');
+    expect(await quiet.service.askWorkItem('t1', 1, 2, 'Which table?')).toBe(
+      "W2's agent ended its turn without an answer.",
+    );
+    // Its log has no turn for the question: nothing it said answers it.
+    const unlogged = setup({
+      sessions: [session('s-build', 'build', 'w2')],
+      events: [event('s-build', 1, 1, 'message', {text: 'An old answer.'})],
+    });
+    unlogged.sessionService.send.mockResolvedValue('end_turn');
+    expect(await unlogged.service.askWorkItem('t1', 1, 2, 'Which table?')).toBe(
+      "W2's agent ended its turn without an answer.",
+    );
+
+    const {service, sessionService} = setup({
+      sessions: [session('s-build', 'build', 'w2')],
+    });
+    sessionService.send.mockRejectedValueOnce(new Error('It crashed.'));
+    sessionService.send.mockResolvedValueOnce('cancelled');
+    sessionService.send.mockResolvedValueOnce('max_tokens');
+    sessionService.send.mockResolvedValueOnce('end_turn');
+    const ask = () => service.askWorkItem('t1', 1, 2, 'Which table?');
+
+    expect(await ask()).toBe("W2's agent's turn failed before it answered.");
+    expect(await ask()).toBe("W2's agent was stopped before it answered.");
+    expect(await ask()).toBe(
+      `W2's agent's turn ended with "max_tokens" before it answered.`,
+    );
+    expect(await ask()).toBe("W2's agent ended its turn without an answer.");
+  });
+
+  it('gives up after the time it waits', async () => {
+    vi.useFakeTimers();
+    const {service} = setup({sessions: [session('s-build', 'build', 'w2')]});
+    let said: string | null = null;
+
+    const asking = service
+      .askWorkItem('t1', 1, 2, 'Which table?', 10)
+      .then(text => {
+        said = text;
+      });
+    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+    expect(said).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    await asking;
+
+    expect(said).toBe(
+      'No answer from W2 after 10 minutes. Its agent still gets your message; what it says will be in get_work_item_events.',
+    );
+  });
+
+  it('refuses one that waits on it already, even through others, until that wait ends', async () => {
+    const {service, sessionService, watchers} = setup({
+      sessions: [
+        session('s-1', 'build', 'w1'),
+        session('s-2', 'build', 'w2'),
+        session('s-3', 'build', 'w3'),
+      ],
+    });
+    let answer = () => {};
+    sessionService.send.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          answer = () => resolve('end_turn');
+        }),
+    );
+
+    // W1 waits on W2, and W2 on W3.
+    const one = service.askWorkItem('t1', 1, 2, 'Which table?');
+    await vi.waitFor(() =>
+      expect(sessionService.send).toHaveBeenCalledTimes(1),
+    );
+    void service.askWorkItem('t1', 2, 3, 'Which file?');
+    await vi.waitFor(() =>
+      expect(sessionService.send).toHaveBeenCalledTimes(2),
+    );
+
+    await expect(service.askWorkItem('t1', 3, 1, 'x')).rejects.toStrictEqual(
+      new WaitLoopError(1),
+    );
+    await expect(service.waitForWorkItem('t1', 2, 1)).rejects.toStrictEqual(
+      new WaitLoopError(1),
+    );
+    expect(sessionService.send).toHaveBeenCalledTimes(2);
+    expect(watchers.size).toBe(0);
+    // A task-wide agent waits on nobody's behalf, and nobody waits on it.
+    void service.askWorkItem('t1', null, 1, 'From the task.');
+    await vi.waitFor(() =>
+      expect(sessionService.send).toHaveBeenCalledTimes(3),
+    );
+
+    answer();
+    await one;
+    void service.askWorkItem('t1', 3, 1, 'Now?');
+    await vi.waitFor(() =>
+      expect(sessionService.send).toHaveBeenCalledTimes(4),
+    );
+  });
+
+  it('refuses your own work item, one no agent worked on, and one the task lacks', async () => {
+    const {service, sessionService} = setup({
+      sessions: [session('story-w2', null, 'w2')],
+    });
+
+    await expect(service.askWorkItem('t1', 2, 2, 'x')).rejects.toStrictEqual(
+      new OwnWorkItemError(2),
+    );
+    await expect(service.askWorkItem('t1', 1, 2, 'x')).rejects.toStrictEqual(
+      new NoWorkItemSessionError(2),
+    );
+    await expect(service.askWorkItem('t1', 1, 9, 'x')).rejects.toStrictEqual(
+      new WorkItemNotFoundError(9),
+    );
+    expect(sessionService.send).not.toHaveBeenCalled();
+  });
+});
+
 describe('waitForWorkItem', () => {
   it('waits until its agents are idle, then stops watching', async () => {
     const working = session('s-build', 'build', 'w2', {status: 'working'});
@@ -1121,23 +1283,54 @@ describe('waitForWorkItem', () => {
 });
 
 describe('sessionScopes', () => {
-  it("gives a task's session its named agent's options, and a chat its project's, asking for the services each time", async () => {
+  /** Like the real one with no defaults set: only what the session sets. */
+  const codingAgents = () => ({
+    settingsFor: vi
+      .fn<CodingAgentService['settingsFor']>()
+      .mockImplementation((_agent, own) =>
+        Promise.resolve(
+          Object.fromEntries(
+            Object.entries(own).filter(([, value]) => value !== null),
+          ),
+        ),
+      ),
+  });
+
+  it("gives a task's session its named agent's options and settings, and a chat its project's and its own, asking for the services each time", async () => {
     const {service, projectService} = setup();
+    const codingAgentService = codingAgents();
     const services = vi.fn<Parameters<typeof sessionScopes>[0]>(() => ({
       projectService: projectService as unknown as ProjectService,
       agentSessionService: service,
+      codingAgentService: codingAgentService as unknown as CodingAgentService,
     }));
     const scopes = sessionScopes(services);
     expect(services).not.toHaveBeenCalled();
 
-    expect(await scopes.sessionOptions(record(null, null, null))).toEqual({
-      cwd: '/work/tukod',
-    });
+    expect(
+      await scopes.sessionOptions({
+        ...record(null, null, null),
+        mode: 'plan',
+        agent: 'antigravity',
+      }),
+    ).toEqual({cwd: '/work/tukod', mode: 'plan'});
     expect(projectService.sessionOptions).toHaveBeenCalledWith('p1', 's1');
-    expect((await scopes.sessionOptions(record('build', 'w1'))).cwd).toBe(
-      '/wt/TUK-12/W1',
-    );
-    expect(await scopes.forkSource?.(record(null, null, null))).toBeNull();
+    expect(await scopes.sessionOptions(record('build', 'w1'))).toMatchObject({
+      cwd: '/wt/TUK-12/W1',
+      mode: 'auto',
+      model: 'opus',
+      effort: 'high',
+    });
+    expect(codingAgentService.settingsFor.mock.calls).toEqual([
+      [
+        'antigravity',
+        {mode: 'plan', model: null, effort: null, autoCompact: null},
+      ],
+      [
+        'claude-code',
+        {mode: 'auto', model: 'opus', effort: 'high', autoCompact: null},
+      ],
+    ]);
     expect(services).toHaveBeenCalledTimes(2);
   });
 });

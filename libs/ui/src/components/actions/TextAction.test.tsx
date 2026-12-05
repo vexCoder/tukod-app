@@ -73,7 +73,7 @@ describe('TextAction', () => {
     expect(styleOf(link.element()).borderBottomWidth).toBe('0px');
   });
 
-  it('brightens one step while hovered, the faint to body text and the accent to white', async () => {
+  it('brightens one step while hovered, the faint to body text and the accent to the primary text', async () => {
     await render(
       <div>
         <TextAction kind="add">Add goal</TextAction>
@@ -88,9 +88,7 @@ describe('TextAction', () => {
     expect(styleOf(add.element()).borderBottomWidth).toBe('0px');
     await save.hover();
 
-    await expect
-      .poll(() => styleOf(save.element()).color)
-      .toBe('rgb(255, 255, 255)');
+    await expect.poll(() => styleOf(save.element()).color).toBe(rgb(FG));
   });
 
   it('hugs its words, even in a column that stretches its children', async () => {

@@ -12,9 +12,8 @@ import {
   NewCard,
   type NewCardValue,
   TextAction,
-  WindowCell,
 } from '@tukod/ui';
-import {ListChecks, Play, SquareKanban} from 'lucide-react';
+import {ListChecks, SquareKanban} from 'lucide-react';
 import {useMemo, useRef, useState} from 'react';
 import {useTask} from '../../api/tasks';
 import {ScreenBar} from '@/components/layout/bar-slots';
@@ -29,7 +28,6 @@ import {
   useMilestones,
   useMoveChecks,
   useMoveWorkItem,
-  useStartWorkItems,
   useTags,
 } from '../../api/board';
 import {lockedBy, ReadOnly} from '../../hooks/read-only';
@@ -45,7 +43,6 @@ import {
   refusalWords,
   shownColumns,
   statusOf,
-  unstarted,
   workersOf,
 } from '../../utils/board/board';
 import {changesOf, totalOf} from '../../utils/board/changes';
@@ -136,7 +133,6 @@ function TaskBoard({
   );
   const move = useMoveWorkItem(task);
   const moveChecks = useMoveChecks(task.id);
-  const start = useStartWorkItems(task);
   const add = useAddWorkItem(task);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [refusals, setRefusals] = useState<Record<number, Refusal>>({});
@@ -146,7 +142,6 @@ function TaskBoard({
   const pickups = useRef(0);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
-  const [notStarted, setNotStarted] = useState<string[]>([]);
 
   const views = useMemo(
     () =>
@@ -185,7 +180,6 @@ function TaskBoard({
   const shown = items.filter(item =>
     passes(item, statuses.get(item.number) ?? 'idle', filters),
   );
-  const startable = unstarted(board.columns, items);
   const nextNumber = Math.max(0, ...items.map(i => i.number)) + 1;
   const info: BoardColumnInfo[] = columns.map(column => {
     const agent = workers.get(column.id);
@@ -253,23 +247,6 @@ function TaskBoard({
     }
   }
 
-  async function startAll(): Promise<void> {
-    setNotStarted([]);
-    try {
-      const results = await start.mutateAsync({
-        taskId: task.id,
-        numbers: startable,
-      });
-      setNotStarted(
-        results
-          .filter(r => !r.started || r.reason !== null)
-          .map(r => `W${r.number}: ${r.reason ?? 'It didn’t start.'}`),
-      );
-    } catch (error) {
-      setNotStarted([messageOf(error)]);
-    }
-  }
-
   async function addItem(card: NewCardValue): Promise<void> {
     setAddError(null);
     try {
@@ -331,19 +308,8 @@ function TaskBoard({
   const cancelled = locked === 'cancelled';
   return (
     <ReadOnly value={locked}>
-      <ScreenBar
-        cells={
-          <WindowCell
-            icon={Play}
-            label="Start"
-            tone="accent"
-            disabled={locked !== null || startable.length === 0}
-            // A locked task's Start is off, and fainter than one with nothing to start.
-            {...(locked !== null && {className: 'data-disabled:opacity-30'})}
-            onClick={startAll}
-          />
-        }
-      >
+      {/* A work item starts from its own page, or a drag into a started column. */}
+      <ScreenBar>
         <BoardFilters
           columns={board.columns}
           tags={tags}
@@ -355,10 +321,7 @@ function TaskBoard({
         />
       </ScreenBar>
       {listeners}
-      <BoardLayout
-        banner={<TaskBanner task={task} className="px-16" />}
-        notice={notStarted}
-      >
+      <BoardLayout banner={<TaskBanner task={task} className="px-16" />}>
         <Board
           columns={info}
           value={cardsByColumn(columns, shown)}

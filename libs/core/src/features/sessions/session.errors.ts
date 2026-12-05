@@ -41,3 +41,14 @@ export class NotAChatError extends Error {
     );
   }
 }
+
+/** The chat's conversation has started: its coding agent can't change now. */
+export class ChatStartedError extends Error {
+  override readonly name = 'ChatStartedError';
+
+  constructor(readonly sessionId: string) {
+    super(
+      'This chat has started with its coding agent. Start a new chat for another one.',
+    );
+  }
+}

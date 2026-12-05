@@ -1,5 +1,6 @@
 import {type BoardWorkItem, TASK_TYPES} from '@tukod/core';
 import {z} from 'zod';
+import {images} from '../trpc/inputs';
 import {listen} from '../trpc/listen';
 import {procedure, router} from '../trpc/procedure';
 
@@ -380,19 +381,14 @@ export const taskRouter = router({
       ),
     /** In its story; the workflow's On comment added chains get it. */
     commentOnWorkItem: procedure
-      .input(z.object({taskId: z.string(), number, text: z.string()}))
+      .input(z.object({taskId: z.string(), number, text: z.string(), images}))
       .mutation(({ctx, input}) =>
         ctx.boardService.commentOnWorkItem(
           input.taskId,
           input.number,
           input.text,
+          input.images,
         ),
-      ),
-    /** Saves a copy of the task's board as a new workflow. */
-    saveAsWorkflow: procedure
-      .input(z.object({taskId: z.string(), name: z.string()}))
-      .mutation(({ctx, input}) =>
-        ctx.workflowService.saveBoardAsWorkflow(input.taskId, input.name),
       ),
   }),
 });

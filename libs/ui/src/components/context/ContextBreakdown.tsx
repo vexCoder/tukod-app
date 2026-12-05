@@ -12,6 +12,7 @@ import {ChevronRight, Gauge, LoaderCircle, RefreshCw} from 'lucide-react';
 import type {ReactNode} from 'react';
 import ShinyText from '../../bits/ShinyText';
 import {cn} from '../../utils/cn';
+import {useRoleColor} from '../../utils/theme';
 import {Icon} from '../base/Icon';
 import {
   type Cell,
@@ -123,6 +124,8 @@ function Footer({
   now: number | null;
   onRead?: () => void;
 }) {
+  const faint = useRoleColor('faint');
+  const fgSoft = useRoleColor('fg-soft');
   const note = (text: ReactNode, italic = false) => (
     <span
       className={cn(
@@ -139,7 +142,7 @@ function Footer({
         onClick={onRead}
         className={cn(
           'inline-flex cursor-default items-center gap-6 text-small outline-none hover:text-fg-soft focus-visible:underline',
-          strong ? 'font-semibold text-accent' : 'text-muted',
+          strong ? 'font-semibold text-accent-ink' : 'text-muted',
         )}
       >
         <Icon icon={icon} size={12} />
@@ -157,7 +160,7 @@ function Footer({
           />
           {note(
             // React Bits' Shiny Text, while the turn runs on.
-            <ShinyText color="#5a5b61" shineColor="#c6c7cc" speed={2.5}>
+            <ShinyText color={faint} shineColor={fgSoft} speed={2.5}>
               Reading, once this turn ends…
             </ShinyText>,
             true,

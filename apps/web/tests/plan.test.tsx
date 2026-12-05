@@ -1045,32 +1045,22 @@ describe('approving the task', () => {
 });
 
 describe('starting the work', () => {
-  it('starts the work items still in To do from the window bar', async () => {
-    const {backend, taskId} = await openPlan(designedPlan);
+  const start = () => page.getByRole('button', {name: 'Start', exact: true});
 
-    await page.getByRole('button', {name: 'Start'}).click();
+  it('has no Start in the window bar: a work item started from its page shows In progress here', async () => {
+    const {backend, history, taskId, path} = await openPlan(designedPlan);
+    expect(start().elements()).toEqual([]);
 
-    await expect
-      .poll(() => callsTo(backend, 'tasks.board.startWorkItems'))
-      .toEqual([{taskId, numbers: [4, 5, 6]}]);
+    await page.getByRole('link', {name: 'Store refresh tokens'}).click();
+    await start().click();
+    await expect.element(start()).not.toBeInTheDocument();
+    history.push(path);
+
     await expect
       .poll(rowText('Store refresh tokens'))
       .toBe('W6Store refresh tokensIn progress');
-  });
-
-  it('can’t start when nothing is left in To do', async () => {
-    await openPlan(async b => {
-      const at = await smallPlan(b);
-      const board = await b.api.tasks.board.getBoard({taskId: at.taskId});
-      await b.api.tasks.workItems.addWorkItem({taskId: at.taskId, title: 'Go'});
-      b.changeWorkItem(at.taskId, 1, {
-        columnId: board!.columns.find(c => c.name === 'Done')!.id,
-      });
-      return at;
-    });
-
-    await expect
-      .element(page.getByRole('button', {name: 'Start'}))
-      .toBeDisabled();
+    expect(callsTo(backend, 'tasks.board.startWorkItems')).toEqual([
+      {taskId, numbers: [6]},
+    ]);
   });
 });

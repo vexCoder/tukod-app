@@ -18,7 +18,7 @@ import {
 
 const whole = workflow({
   columns: [column('todo'), column('done', {category: 'done'})],
-  agents: [agent('build'), agent('review', {forkFromAgentId: 'build'})],
+  agents: [agent('build'), agent('review')],
   nodes: [
     node('a', 'item_moved'),
     node('b', 'column_is', {columnId: 'todo'}),
@@ -117,12 +117,10 @@ describe('agents', () => {
     });
   });
 
-  it('removes one, and those that forked from it start fresh', () => {
+  it('removes one', () => {
     const left = withoutAgent(whole, 'build');
 
-    expect(left.agents.map(a => [a.id, a.forkFromAgentId])).toEqual([
-      ['review', null],
-    ]);
+    expect(left.agents.map(a => a.id)).toEqual(['review']);
   });
 });
 

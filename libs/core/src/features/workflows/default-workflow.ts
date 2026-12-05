@@ -1,8 +1,9 @@
 import type {WorkflowShape} from '@tukod/infra-db';
 
 /** How far apart the default's nodes sit on the canvas. */
-const COL = 260;
-const ROW = 140;
+/** The room between nodes on the canvas: one column to the next, one row to the next. */
+export const COL = 260;
+export const ROW = 140;
 
 /**
  * The workflow tukod starts with, and the smallest one that works: To do,
@@ -29,7 +30,7 @@ export const DEFAULT_WORKFLOW: WorkflowShape = {
       scope: 'item',
       instructions:
         "You build work items: make the change, run its tests in the combined folder, and fix what fails until they pass. Follow the project's rules.",
-      forkFrom: null,
+      autoCompact: null,
     },
   ],
   nodes: [

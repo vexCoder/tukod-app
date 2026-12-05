@@ -5,17 +5,47 @@ import {
   McpOverAcpProvider,
   ndJsonStream,
   PROTOCOL_VERSION,
+  RequestError,
   type McpServerRegistration,
-  type ForkSessionResponse,
   type NewSessionResponse,
   type ResumeSessionResponse,
   type SessionConfigOption,
   type Stream,
 } from '@agentclientprotocol/sdk/unstable';
 import type {AgentProfile} from './profile';
+import {runLogin} from './login';
 import {createSession, type SessionController} from './session';
 import {TOOL_SERVER, toolServer} from './tools';
-import type {Agent, AgentCommand, Session, SessionOptions} from './types';
+import {toSettings} from './settings';
+import {
+  AgentLoginRequiredError,
+  AgentLogoutUnsupportedError,
+  UnknownLoginMethodError,
+  type Agent,
+  type AgentChoice,
+  type AgentCommand,
+  type LoginMethod,
+  type Session,
+  type SessionOptions,
+} from './types';
+
+/** ACP's error for an agent that needs its login first. */
+const AUTH_REQUIRED = -32000;
+
+/** An agent that refuses for want of its login says so as tukod's error. */
+function loginRefused(error: unknown): never {
+  if (error instanceof RequestError && error.code === AUTH_REQUIRED) {
+    throw new AgentLoginRequiredError(error.message);
+  }
+  throw error;
+}
+
+/** The modes a session can run in, as the agent says when it opens. */
+function modesOf(opened: {
+  modes?: {availableModes: Array<{id: string; name: string}>} | null;
+}): AgentChoice[] {
+  return (opened.modes?.availableModes ?? []).map(({id, name}) => ({id, name}));
+}
 
 interface Opened {
   agent: Agent;
@@ -58,9 +88,11 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
   const initialized = await peer.request('initialize', {
     protocolVersion: PROTOCOL_VERSION,
     // File and terminal requests aren't handled yet, so neither is offered.
+    // Logins that run the agent's own program are: tukod runs them.
     clientCapabilities: {
       fs: {readTextFile: false, writeTextFile: false},
       terminal: false,
+      auth: {terminal: true},
     },
     clientInfo: {name: 'tukod', version: '0.0.0'},
   });
@@ -74,23 +106,18 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
   };
   void connection.closed.then(() => exited(null));
 
-  /** Starts a new session, resumes one, or forks one into a new one. */
+  /** Starts a new session, or picks up one the agent ran before. */
   async function openSession(
-    from:
-      | {how: 'new'}
-      | {how: 'resume'; id: string}
-      | {how: 'fork'; id: string},
-    {
+    from: {how: 'new'} | {how: 'resume'; id: string},
+    options: SessionOptions,
+  ): Promise<Session> {
+    const {
       cwd,
       additionalDirectories = [],
-      settings = {},
-      mode,
-      systemPrompt,
       mcpServers = [],
       tools = [],
       canUseTool,
-    }: SessionOptions,
-  ): Promise<Session> {
+    } = options;
     let owner = from.how === 'resume' ? from.id : null;
     const registration =
       tools.length === 0
@@ -109,46 +136,29 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
       ? [...mcpServers, registration.declaration]
       : mcpServers;
 
-    const meta = profile.sessionMeta();
+    const params = {
+      ...profile.sessionParams(options, from.how),
+      cwd,
+      ...(additionalDirectories.length > 0 && {additionalDirectories}),
+      mcpServers: servers,
+    };
     let sessionId: string;
     let configOptions: SessionConfigOption[];
-    const prompt = systemPrompt && {
-      systemPrompt: {
-        mode: systemPrompt.mode,
-        content: [{type: 'text' as const, text: systemPrompt.text}],
-      },
-    };
+    let modes: AgentChoice[];
     if (from.how === 'new') {
-      const created = (await peer.request('session/new', {
-        ...(meta && {_meta: meta}),
-        cwd,
-        ...(additionalDirectories.length > 0 && {additionalDirectories}),
-        mcpServers: servers,
-        ...prompt,
-      })) as NewSessionResponse;
+      const created = (await peer
+        .request('session/new', params)
+        .catch(loginRefused)) as NewSessionResponse;
       sessionId = created.sessionId;
       configOptions = created.configOptions ?? [];
-    } else if (from.how === 'fork') {
-      const forked = (await peer.request('session/fork', {
-        ...(meta && {_meta: meta}),
-        sessionId: from.id,
-        cwd,
-        ...(additionalDirectories.length > 0 && {additionalDirectories}),
-        mcpServers: servers,
-        ...prompt,
-      })) as ForkSessionResponse;
-      sessionId = forked.sessionId;
-      configOptions = forked.configOptions ?? [];
+      modes = modesOf(created);
     } else {
-      const resumed = (await peer.request('session/resume', {
-        ...(meta && {_meta: meta}),
-        sessionId: from.id,
-        cwd,
-        ...(additionalDirectories.length > 0 && {additionalDirectories}),
-        mcpServers: servers,
-      })) as ResumeSessionResponse;
+      const resumed = (await peer
+        .request('session/resume', {...params, sessionId: from.id})
+        .catch(loginRefused)) as ResumeSessionResponse;
       sessionId = from.id;
       configOptions = resumed.configOptions ?? [];
+      modes = modesOf(resumed);
     }
     owner = sessionId;
 
@@ -158,16 +168,52 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
       configOptions,
       call => profile.commandOf(call),
       new Set(tools.map(tool => profile.toolNameOf(TOOL_SERVER, tool.name))),
-      {listen, readContext: channel => profile.readContext(channel)},
+      {
+        listen,
+        readContext: channel => profile.readContext(channel),
+        canSeeImages,
+      },
     );
     sessions.set(sessionId, controller);
     if (canUseTool) controller.session.onPermission(canUseTool);
 
-    if (mode !== undefined) await controller.setMode(mode);
-    for (const [id, value] of Object.entries(settings))
-      await controller.session.set(id, value);
+    // Each only if the agent offers it, by what it calls it.
+    const {mode, model, effort} = options;
+    if (mode !== undefined && modes.some(m => m.id === mode)) {
+      await controller.setMode(mode);
+    }
+    for (const [category, value] of [
+      ['model', model],
+      ['thought_level', effort],
+    ] as const) {
+      if (value === undefined) continue;
+      const setting = controller.session.settings.find(
+        s => s.category === category,
+      );
+      if (setting?.choices.some(c => c.value === value)) {
+        await controller.session.set(setting.id, value);
+      }
+    }
     return controller.session;
   }
+
+  // The logins it offers that its profile offers too, in the profile's order.
+  const offered = initialized.authMethods ?? [];
+  const allowed = profile.loginMethods;
+  const logins = (
+    allowed === null
+      ? offered
+      : allowed.flatMap(id => offered.filter(m => m.id === id))
+  ).map(({id, name, description}): LoginMethod => ({
+    id,
+    name,
+    description: description ?? null,
+  }));
+
+  const canLogOut = Boolean(initialized.agentCapabilities?.auth?.logout);
+  const canSeeImages = Boolean(
+    initialized.agentCapabilities?.promptCapabilities?.image,
+  );
 
   const agent: Agent = {
     info: {
@@ -177,7 +223,59 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
 
     newSession: options => openSession({how: 'new'}, options),
     resumeSession: (id, options) => openSession({how: 'resume', id}, options),
-    forkSession: (id, options) => openSession({how: 'fork', id}, options),
+
+    async options(cwd) {
+      const created = (await peer
+        .request('session/new', {
+          ...profile.sessionParams({cwd}, 'new'),
+          cwd,
+          mcpServers: [],
+        })
+        .catch(loginRefused)) as NewSessionResponse;
+      // It was only to ask: an agent that can't close one keeps it unused.
+      await peer
+        .request('session/close', {sessionId: created.sessionId})
+        .catch(() => {});
+      const settings = toSettings(created.configOptions ?? []);
+      const choicesOf = (category: string) =>
+        (settings.find(s => s.category === category)?.choices ?? []).map(c => ({
+          id: c.value,
+          name: c.name,
+        }));
+      return {
+        modes: modesOf(created),
+        models: choicesOf('model'),
+        efforts: choicesOf('thought_level'),
+      };
+    },
+
+    logins,
+
+    async login(methodId) {
+      const method = offered.find(m => m.id === methodId);
+      if (!method || !logins.some(l => l.id === methodId)) {
+        throw new UnknownLoginMethodError(methodId);
+      }
+      if ('type' in method && method.type === 'terminal') {
+        // Its own program, with the method's arguments and environment added.
+        const base = profile.command();
+        await runLogin({
+          ...base,
+          args: [...(base.args ?? []), ...(method.args ?? [])],
+          env: {...(base.env ?? process.env), ...method.env},
+        });
+        return;
+      }
+      await peer.request('authenticate', {methodId});
+    },
+
+    canLogOut,
+    canSeeImages,
+
+    async logout() {
+      if (!canLogOut) throw new AgentLogoutUnsupportedError();
+      await peer.request('logout', {});
+    },
 
     onExit(listener) {
       exitListeners.add(listener);

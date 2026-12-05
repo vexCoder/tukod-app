@@ -92,39 +92,19 @@ describe('PlanScreen', () => {
     ).toEqual(['Questions', 'Goals', 'Milestones']);
   });
 
-  it('can’t start when no work item is waiting to', async () => {
-    await openPlan();
-
-    await expect.element(start()).toBeDisabled();
-  });
-
-  it('starts the work items still to start, by number, from the window bar', async () => {
-    const {backend, taskId} = await openPlan(threeItems);
-
-    await start().click();
+  it('puts no Start in the window bar: a work item starts from its card or page', async () => {
+    await openPlan(threeItems);
 
     await expect
-      .poll(() => callsTo(backend, 'tasks.board.startWorkItems'))
-      .toEqual([{taskId, numbers: [1, 2]}]);
-    await expect.poll(rowText('Users table')).toBe('W1Users tableIn progress');
-    await expect.element(start()).toBeDisabled();
-    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+      .element(page.getByRole('link', {name: 'Users table'}))
+      .toBeVisible();
+    expect(start().elements()).toEqual([]);
+    expect(
+      page.getByRole('banner', {name: 'Window bar'}).element().textContent,
+    ).toBe('');
   });
 
-  it('says why work items didn’t start, on the plan', async () => {
-    await openPlan(async (b, at) => {
-      await threeItems(b, at);
-      b.refusals.set(columnOf(b, at.taskId, 'In progress'), '3 at a time.');
-    });
-
-    await start().click();
-
-    await expect
-      .element(page.getByRole('alert'))
-      .toHaveTextContent('3 at a time. 3 at a time.');
-  });
-
-  it('starts nothing once the task is approved, and says it is', async () => {
+  it('says the task is approved', async () => {
     await openPlan(async (b, at) => {
       await threeItems(b, at);
       await b.api.tasks.approveTask({id: at.taskId});
@@ -135,25 +115,6 @@ describe('PlanScreen', () => {
       .toHaveTextContent(
         'Approved a moment ago.Its folders are gone; its branches stay.',
       );
-    await expect.element(start()).toBeDisabled();
-  });
-
-  it('says why a start is refused, and clears it once a start goes through', async () => {
-    const {backend, taskId} = await openPlan(threeItems);
-    const task = backend.tasks.splice(0, 1)[0]!;
-
-    await start().click();
-    await expect
-      .element(page.getByRole('alert'))
-      .toHaveTextContent(`There is no task "${taskId}".`);
-
-    backend.tasks.push(task);
-    await start().click();
-
-    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
-    await expect
-      .poll(rowText('OAuth client'))
-      .toBe('W2OAuth clientIn progress');
   });
 
   it('keeps its work items current as the board tells of changes', async () => {

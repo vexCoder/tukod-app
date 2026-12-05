@@ -129,7 +129,7 @@ export function NewCard({
       onSubmit={event => void submit(event)}
       onKeyDown={cancelOnEscape(onCancel)}
       className={cn(
-        'flex flex-col gap-10 border border-accent bg-raised px-12 py-10',
+        'flex flex-col gap-10 border border-accent-ink bg-raised px-12 py-10',
         className,
       )}
     >
@@ -139,14 +139,14 @@ export function NewCard({
         placeholder="What it is"
         value={title}
         onValueChange={next => setTitle(next)}
-        className="border-b border-accent bg-transparent pb-6 text-body text-fg outline-none placeholder:text-faint"
+        className="border-b border-accent-ink bg-transparent pb-6 text-body text-fg outline-none placeholder:text-faint"
       />
       <Input
         aria-label="Description"
         placeholder="One line about it"
         value={description}
         onValueChange={next => setDescription(next)}
-        className="border-b border-edge bg-transparent pb-6 text-small text-fg outline-none placeholder:text-faint focus:border-accent"
+        className="border-b border-edge bg-transparent pb-6 text-small text-fg outline-none placeholder:text-faint focus:border-accent-ink"
       />
       <Menu>
         <MenuTrigger
@@ -173,7 +173,7 @@ export function NewCard({
                 {'mark' in m && m.mark && <Mark>{m.mark}</Mark>}
                 <span className="flex-1 truncate">{m.label}</span>
                 {(milestoneId ?? '') === m.id && (
-                  <Icon icon={Check} size={12} className="text-accent" />
+                  <Icon icon={Check} size={12} className="text-accent-ink" />
                 )}
               </MenuRadioItem>
             ))}
@@ -226,7 +226,7 @@ export function NewCard({
                 {goal.mark && <Mark>{goal.mark}</Mark>}
                 <span className="flex-1 truncate">{goal.label}</span>
                 {goalIds.includes(goal.id) && (
-                  <Icon icon={Check} size={12} className="text-accent" />
+                  <Icon icon={Check} size={12} className="text-accent-ink" />
                 )}
               </MenuCheckboxItem>
             ))}

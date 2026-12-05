@@ -29,8 +29,23 @@ export type WorkflowNode = Workflow['nodes'][number];
 export type Wire = Workflow['wires'][number];
 /** A node's way out. */
 export type NodePort = Wire['fromPort'];
-/** A coding agent a named agent can be, with the modes, models and efforts it takes. */
-export type CodingAgent = Outputs['workflows']['codingAgents'][number];
+/**
+ * A coding agent sessions run on, like Claude Code: whether it runs, the
+ * modes, models and efforts it offers as it says itself, and its defaults.
+ */
+export type CodingAgent = Outputs['codingAgents']['listAgents'][number];
+/** One mode, model or effort a coding agent offers. */
+export type CodingAgentChoice = NonNullable<
+  CodingAgent['options']
+>['modes'][number];
+/** tukod's own settings, for every project: how it looks, and where tasks' folders go. */
+export type AppSettings = Outputs['settings']['getSettings'];
+/** tukod's theme, like Dark or Wove. */
+export type Theme = AppSettings['theme'];
+/** How large tukod's text is, a pixel either side of Normal. */
+export type TextSize = AppSettings['textSize'];
+/** tukod itself: its version and where its database is. */
+export type About = Outputs['about']['about'];
 /** What a Send tells its agent, in the three parts the agent gets. */
 export type SendPreview = Outputs['workflows']['previewSend'];
 /** What one kind of node is: its label, ways out and defaults. */
@@ -61,6 +76,8 @@ export type FolderDiff = Outputs['tasks']['workItems']['itemDiff'];
 export type ApproveResult = Outputs['tasks']['approveTask'];
 /** One of a project's chats with its agent, with what it is doing now. */
 export type Chat = Outputs['sessions']['listProjectSessions'][number];
+/** A session working or waiting on you, in any project, and what it is. */
+export type RunningSession = Outputs['sessions']['listRunning'][number];
 /** What the session stream sends: its status, saved events and live text. */
 export type SessionUpdate =
   Outputs['sessions']['watchEvents'] extends AsyncIterable<infer Update>
