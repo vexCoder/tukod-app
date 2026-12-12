@@ -42,6 +42,10 @@ describe('SettingsScreen', () => {
     for (const open of ['folders', 'appearance', 'about'] as const) {
       const {screen} = await openScreen(open);
       await expect.element(page.getByRole('region').first()).toBeVisible();
+      // The coding agents come in after the page shows.
+      await expect
+        .element(page.getByText('Checking the coding agents…'))
+        .not.toBeInTheDocument();
       shown.push(
         page
           .getByRole('heading', {level: 2})

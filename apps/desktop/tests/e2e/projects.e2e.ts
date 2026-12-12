@@ -329,3 +329,35 @@ test('plans a new task in a worktree of its own, and opens its board', async () 
     readdirSync(join(dir, 'data', 'worktrees'), {recursive: true}),
   ).toContain(join('LIN', 'LIN-1'));
 });
+
+test('shows a picture attached in the chat, which the app lets load', async () => {
+  const folder = repo('linkhq');
+  const page = await launch();
+  await addRepo(page, folder);
+  await page.getByRole('button', {name: 'Chat'}).click();
+  const chat = page.getByRole('complementary', {name: 'Chat'});
+
+  await chat.getByLabel('Pictures to add').setInputFiles({
+    name: 'dot.png',
+    mimeType: 'image/png',
+    // A one-pixel PNG.
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      'base64',
+    ),
+  });
+
+  const preview = chat
+    .getByRole('listitem')
+    .filter({hasText: 'dot.png'})
+    .locator('img');
+  await expect(preview).toBeVisible();
+  // Loaded, not blocked: a blocked picture has no size of its own.
+  await expect
+    .poll(() =>
+      preview.evaluate(
+        img => (img as unknown as {naturalWidth: number}).naturalWidth,
+      ),
+    )
+    .toBe(1);
+});

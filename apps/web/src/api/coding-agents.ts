@@ -1,18 +1,22 @@
 // The coding agents sessions run on, through the query cache: what each
 // offers and its defaults, reading them again from the agents themselves,
 // and changing the defaults, which shows at once.
-import {
-  useMutation,
-  useQueryClient,
-  useSuspenseQuery,
-} from '@tanstack/react-query';
+import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import type {CodingAgent} from '@/lib/api';
 import {useTRPC, useTRPCClient} from '@/lib/trpc';
 
-/** Every coding agent, as the backend last read it. */
-export function useCodingAgents() {
+/**
+ * Every coding agent, as the backend last read it. Each is started to ask
+ * what it offers, which takes seconds after tukod opens: until then the list
+ * is empty and `checking`, and nothing waits for it.
+ */
+export function useCodingAgents(): {
+  agents: CodingAgent[];
+  checking: boolean;
+} {
   const trpc = useTRPC();
-  return useSuspenseQuery(trpc.codingAgents.listAgents.queryOptions({}));
+  const {data} = useQuery(trpc.codingAgents.listAgents.queryOptions({}));
+  return {agents: data ?? [], checking: data === undefined};
 }
 
 /** Asks each coding agent again what it offers, as after a login, and keeps the answer. */

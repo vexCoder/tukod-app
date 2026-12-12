@@ -8,8 +8,8 @@ import {useSessionFeed} from './sessions';
 /** A chat's feed, and Claude Code's status as the app knows it. */
 function Chat({sessionId}: {sessionId: string}) {
   useSessionFeed(sessionId);
-  const {data: agents} = useCodingAgents();
-  return <p aria-label="Claude Code">{agents[0]!.status}</p>;
+  const {agents} = useCodingAgents();
+  return <p aria-label="Claude Code">{agents[0]?.status}</p>;
 }
 
 describe('useSessionFeed', () => {

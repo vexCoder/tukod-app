@@ -356,16 +356,18 @@ const settingsRoute = createRoute({
     const page = pageOf(search.page);
     return page === 'agents' ? {} : {page};
   },
-  // The coding agents, with their versions, are read as Settings opens.
-  loader: ({context: {queryClient, trpc}}) =>
-    Promise.all([
+  // The coding agents are asked for as it opens, but not waited for: they
+  // take seconds to start.
+  loader: ({context: {queryClient, trpc}}) => {
+    void queryClient.prefetchQuery(
+      trpc.codingAgents.listAgents.queryOptions({}),
+    );
+    return Promise.all([
       queryClient.ensureQueryData(trpc.projects.listProjects.queryOptions()),
-      queryClient.ensureQueryData(
-        trpc.codingAgents.listAgents.queryOptions({}),
-      ),
       queryClient.ensureQueryData(trpc.settings.getSettings.queryOptions()),
       queryClient.ensureQueryData(trpc.about.about.queryOptions()),
-    ]),
+    ]);
+  },
   component: SettingsRoute,
 });
 

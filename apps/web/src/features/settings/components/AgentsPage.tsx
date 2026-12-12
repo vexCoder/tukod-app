@@ -1,3 +1,4 @@
+import {Checking} from './Checking';
 import {Icon, IconButton, MoreMenu, TextAction} from '@tukod/ui';
 import {CircleX, LogOut, Pencil, RefreshCw} from 'lucide-react';
 import {useState} from 'react';
@@ -17,7 +18,7 @@ import {AgentProblem} from './AgentProblem';
  * one at a time, to change its defaults, or to say why it can't run.
  */
 export function AgentsPage() {
-  const {data: agents} = useCodingAgents();
+  const {agents, checking} = useCodingAgents();
   const [open, setOpen] = useState<string | null>(null);
   const logout = useAgentLogout();
   return (
@@ -26,6 +27,7 @@ export function AgentsPage() {
       aria-label="Coding agents"
       className="flex flex-col pt-6 pb-20"
     >
+      {checking && <Checking />}
       {agents.map(agent => (
         <div role="listitem" key={agent.id}>
           {open === agent.id ? (

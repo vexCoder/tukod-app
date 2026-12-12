@@ -26,17 +26,20 @@ describe('AboutPage', () => {
   it('shows tukod’s version, its database, and each coding agent’s version', async () => {
     await openPage();
 
-    expect(
-      page
-        .getByRole('region')
-        .elements()
-        .map(r => r.textContent),
-    ).toEqual([
-      'tukod0.1.0',
-      `Database${DATABASE}Show in folder`,
-      'CCClaude Codeclaude-agent-acp 0.113.0',
-      'AGAntigravityAntigravity ACP Server 1.5.22',
-    ]);
+    // The coding agents come in after the page shows.
+    await expect
+      .poll(() =>
+        page
+          .getByRole('region')
+          .elements()
+          .map(r => r.textContent),
+      )
+      .toEqual([
+        'tukod0.1.0',
+        `Database${DATABASE}Show in folder`,
+        'CCClaude Codeclaude-agent-acp 0.113.0',
+        'AGAntigravityAntigravity ACP Server 1.5.22',
+      ]);
   });
 
   it('says a coding agent isn’t installed', async () => {

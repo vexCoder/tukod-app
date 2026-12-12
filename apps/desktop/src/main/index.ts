@@ -85,6 +85,9 @@ async function start(): Promise<void> {
     mainWindow?.setBackgroundColor(windowColor[theme]),
   );
   createWindow((await appSettingsService.getSettings()).theme);
+  // The coding agents take seconds to start and say what they offer: asked
+  // now, they are mostly ready by the time a screen needs them.
+  container.cradle.codingAgentService.listAgents().catch(() => {});
 }
 
 void app.whenReady().then(start);

@@ -14,7 +14,7 @@ import type {NodeFieldsProps} from './NodeFields';
  * where the item goes after.
  */
 export function SendFields({node, whole, types, onConfig}: NodeFieldsProps) {
-  const {data: codingAgents} = useCodingAgents();
+  const {agents: codingAgents} = useCodingAgents();
   const {data: preview} = usePreviewSend(whole.workflow.id, node.id);
   const agentId = textIn(node.config, 'agentId');
   const agent = whole.agents.find(a => a.id === agentId);

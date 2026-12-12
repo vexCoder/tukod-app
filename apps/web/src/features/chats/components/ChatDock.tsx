@@ -32,9 +32,6 @@ import {ChatPlace} from './ChatPlace';
 
 /** The chat with the project's agent, or with no project's, docked on the right of every screen. */
 export function ChatDock({projectId}: {projectId: string | null}) {
-  // Read with the chats, before the dock opens: suspending after it has
-  // would cut its slide in short.
-  useCodingAgents();
   const {data: chats} = useChats(projectId);
   return chats.length === 0 ? (
     <FirstChat projectId={projectId} />
@@ -88,9 +85,10 @@ function DockedChat({projectId}: {projectId: string | null}) {
   const answer = useAnswerPermission();
   const updateChat = useUpdateChat(projectId);
   const navigate = useNavigate();
-  const {data: agents} = useCodingAgents();
+  const {agents, checking} = useCodingAgents();
   const agent = agents.find(a => a.id === chat.agent);
-  const agentName = agent?.name ?? chat.agent;
+  // While the agents start, they aren't named yet.
+  const agentName = agent?.name ?? (checking ? 'the agent' : chat.agent);
   const page = useView();
   const asking = useChatDock(s => s.asking[ownerKey(projectId)]);
   const stopAsking = useChatDock(s => s.stopAsking);

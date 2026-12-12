@@ -1,3 +1,4 @@
+import {Checking} from './Checking';
 import {cn, Icon, RowAction} from '@tukod/ui';
 import {CircleX, Copy, Database, FolderOpen, Info} from 'lucide-react';
 import {useState} from 'react';
@@ -15,7 +16,7 @@ import {SettingRow} from './SettingRow';
  */
 export function AboutPage() {
   const {data: about} = useAbout();
-  const {data: agents} = useCodingAgents();
+  const {agents, checking} = useCodingAgents();
   const showDatabase = useShowDatabase();
   const [error, setError] = useState<string | null>(null);
 
@@ -52,6 +53,7 @@ export function AboutPage() {
           Show in folder
         </RowAction>
       </SettingRow>
+      {checking && <Checking />}
       {agents.map(agent => {
         const version = versionOf(agent);
         return (

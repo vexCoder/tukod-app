@@ -12,7 +12,7 @@ import {PAGES, type SettingsPage} from '../utils/pages';
  * isn't signed in.
  */
 export function SettingsSidebar({page}: {page: SettingsPage}) {
-  const {data: agents} = useCodingAgents();
+  const {agents, checking} = useCodingAgents();
   const signedOut = agents.some(agent => agent.status === 'login');
   const item = (to: SettingsPage, icon: LucideIcon, after?: ReactNode) => (
     <NavItem to={to} icon={icon} open={page === to}>
@@ -26,7 +26,9 @@ export function SettingsSidebar({page}: {page: SettingsPage}) {
         'agents',
         Bot,
         <>
-          <Count value={agents.length} className="text-small text-faint" />
+          {!checking && (
+            <Count value={agents.length} className="text-small text-faint" />
+          )}
           {signedOut && (
             <span
               role="img"

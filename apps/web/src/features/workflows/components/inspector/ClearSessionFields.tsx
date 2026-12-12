@@ -11,7 +11,7 @@ import type {NodeFieldsProps} from './NodeFields';
  * and what the Send after it starts that agent on.
  */
 export function ClearSessionFields({node, whole, onConfig}: NodeFieldsProps) {
-  const {data: codingAgents} = useCodingAgents();
+  const {agents: codingAgents} = useCodingAgents();
   const agent = whole.agents.find(a => a.id === textIn(node.config, 'agentId'));
   return (
     <>

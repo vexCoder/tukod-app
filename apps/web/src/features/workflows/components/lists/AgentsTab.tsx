@@ -99,7 +99,7 @@ function withCurrent(
 export function AgentsTab({whole}: {whole: Workflow}) {
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const {data: codingAgents} = useCodingAgents();
+  const {agents: codingAgents} = useCodingAgents();
   const remove = useRemoveAgent(whole.workflow);
 
   async function removeAgent(agent: WorkflowAgent): Promise<void> {

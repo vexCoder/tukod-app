@@ -814,6 +814,22 @@ export class FakeBackend {
   }
 
   /** The agent's next turn: these steps, then it keeps working until released. */
+  /** Asking for the coding agents waits until `releaseAgents`, as while they start. */
+  holdAgents(): void {
+    this.agentsStarted = new Promise(resolve => {
+      this.startAgents = resolve;
+    });
+  }
+
+  /** The coding agents have started: what asked for them, and asks after, hears. */
+  releaseAgents(): void {
+    this.startAgents?.();
+    this.agentsStarted = null;
+  }
+
+  private agentsStarted: Promise<void> | null = null;
+  private startAgents: (() => void) | null = null;
+
   agentHolds(sessionId: string, ...steps: AgentStep[]): void {
     this.queueTurn(sessionId, {steps, held: true});
   }
@@ -1215,7 +1231,8 @@ export class FakeBackend {
         }),
       },
       codingAgents: {
-        listAgents: call('codingAgents.listAgents', input => {
+        listAgents: call('codingAgents.listAgents', async input => {
+          await this.agentsStarted;
           // Asked afresh, each agent that runs says again what it offers.
           if (input?.fresh) {
             for (const agent of this.codingAgents) {
