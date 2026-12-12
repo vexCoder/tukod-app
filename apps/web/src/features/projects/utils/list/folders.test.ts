@@ -9,8 +9,8 @@ import {
 
 describe('folderName', () => {
   it("is a path's last part, with either slash and a trailing one", () => {
-    expect(folderName('W:\\Projects\\ts\\linkhq')).toBe('linkhq');
-    expect(folderName('/home/ivan/pixel-tool/')).toBe('pixel-tool');
+    expect(folderName('W:\\work\\linkhq')).toBe('linkhq');
+    expect(folderName('/home/you/pixel-tool/')).toBe('pixel-tool');
   });
 });
 

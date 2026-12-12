@@ -9,9 +9,9 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-const REPO = 'W:\\Projects\\ts\\tukod';
-const PLANS = 'W:\\Projects\\devplans\\tukod';
-const RIG = 'W:\\Projects\\pyig-vast';
+const REPO = 'W:\\work\\tukod';
+const PLANS = 'W:\\work\\plans\\tukod';
+const RIG = 'W:\\work\\rig';
 
 /** tukod's folders, with these other folders. */
 async function openFolders(folders = [PLANS, RIG]) {
@@ -112,7 +112,7 @@ describe('FoldersScreen', () => {
     await expect.element(addButton()).toBeDisabled();
     await field().fill('   ');
     await expect.element(addButton()).toBeDisabled();
-    await field().fill('W:\\Projects\\docs');
+    await field().fill('W:\\work\\docs');
 
     await expect.element(addButton()).toBeEnabled();
   });
@@ -121,24 +121,24 @@ describe('FoldersScreen', () => {
     const {backend, projectId} = await openFolders();
 
     await page.getByRole('button', {name: 'Add folder'}).click();
-    await field().fill('  W:\\Projects\\docs ');
+    await field().fill('  W:\\work\\docs ');
     await addButton().click();
 
     await expect.element(field()).not.toBeInTheDocument();
-    await expect.poll(listed).toEqual([PLANS, RIG, 'W:\\Projects\\docs']);
+    await expect.poll(listed).toEqual([PLANS, RIG, 'W:\\work\\docs']);
     expect(saves(backend)).toEqual([
-      {id: projectId, folders: [PLANS, RIG, 'W:\\Projects\\docs']},
+      {id: projectId, folders: [PLANS, RIG, 'W:\\work\\docs']},
     ]);
   });
 
   it('says at once why a folder chosen can’t be added, and clears it as you type', async () => {
     const {backend} = await openFolders();
-    backend.picks.push('w:/projects/pyig-vast/');
+    backend.picks.push('w:/work/rig/');
 
     await page.getByRole('button', {name: 'Add folder'}).click();
     await page.getByRole('button', {name: 'Choose…'}).click();
 
-    await expect.element(field()).toHaveValue('w:/projects/pyig-vast/');
+    await expect.element(field()).toHaveValue('w:/work/rig/');
     await expect
       .element(page.getByRole('alert'))
       .toHaveTextContent('It is one of the project’s folders already.');
@@ -150,18 +150,18 @@ describe('FoldersScreen', () => {
 
   it('takes a folder chosen that can be added, refusing nothing, and keeps it to add', async () => {
     const {backend, projectId} = await openFolders();
-    backend.picks.push('W:\\Projects\\docs');
+    backend.picks.push('W:\\work\\docs');
 
     await page.getByRole('button', {name: 'Add folder'}).click();
     await page.getByRole('button', {name: 'Choose…'}).click();
 
-    await expect.element(field()).toHaveValue('W:\\Projects\\docs');
+    await expect.element(field()).toHaveValue('W:\\work\\docs');
     await expect.element(field()).not.toBeInvalid();
     expect(saves(backend)).toEqual([]);
     await addButton().click();
-    await expect.poll(listed).toEqual([PLANS, RIG, 'W:\\Projects\\docs']);
+    await expect.poll(listed).toEqual([PLANS, RIG, 'W:\\work\\docs']);
     expect(saves(backend)).toEqual([
-      {id: projectId, folders: [PLANS, RIG, 'W:\\Projects\\docs']},
+      {id: projectId, folders: [PLANS, RIG, 'W:\\work\\docs']},
     ]);
   });
 
@@ -186,14 +186,14 @@ describe('FoldersScreen', () => {
     projectGoes(backend);
 
     await page.getByRole('button', {name: 'Add folder'}).click();
-    await field().fill('W:\\Projects\\docs');
+    await field().fill('W:\\work\\docs');
     await addButton().click();
 
     await expect
       .element(page.getByRole('alert'))
       .toHaveTextContent(`There is no project "${projectId}".`);
     await expect.element(field()).toBeInvalid();
-    await expect.element(field()).toHaveValue('W:\\Projects\\docs');
+    await expect.element(field()).toHaveValue('W:\\work\\docs');
   });
 
   it('puts the folders back in their order when a move is refused, saying why', async () => {

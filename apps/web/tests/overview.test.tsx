@@ -8,7 +8,7 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-const REPO = 'W:\\Projects\\ts\\tukod';
+const REPO = 'W:\\work\\tukod';
 
 /** tukod on its Overview, once `seed` has filled it in. */
 async function openOverview(
@@ -58,7 +58,7 @@ async function someFacts(backend: FakeBackend, projectId: string) {
   await set('folder.desktop', 'apps/desktop', 'the Electron app');
   await set(
     'folder.routers',
-    'W:\\Projects\\ts\\tukod\\apps\\desktop\\src\\api\\routers',
+    'W:\\work\\tukod\\apps\\desktop\\src\\api\\routers',
     'the routes the UI calls',
     [api.id],
   );

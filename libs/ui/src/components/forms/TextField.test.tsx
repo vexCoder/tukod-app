@@ -76,7 +76,7 @@ describe('TextField', () => {
     await render(
       <Typed
         label="Folder"
-        start="W:\Projects\notes"
+        start="W:\work\notes"
         mono
         hint="The repo's folder"
         error="Not in a git repo"
@@ -99,7 +99,7 @@ describe('TextField', () => {
     await render(
       <Typed
         label="Folder"
-        start="W:\Projects\ts\linkhq"
+        start="W:\work\linkhq"
         mono
         action={<button type="button">Choose…</button>}
       />,

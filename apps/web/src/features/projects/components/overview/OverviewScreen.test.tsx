@@ -9,7 +9,7 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-const REPO = 'W:\\Projects\\ts\\tukod';
+const REPO = 'W:\\work\\tukod';
 
 /** tukod's overview, once `seed` has given it its facts. */
 async function openOverview(

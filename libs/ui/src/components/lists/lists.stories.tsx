@@ -170,7 +170,7 @@ export const Folders: Story = {
     >
       <ListRow
         icon={<Icon icon={Folder} className="text-muted" />}
-        title="W:\Projects\devplans\tukod"
+        title="W:\work\plans\tukod"
         mono
       />
       <AddRow label="Add folder" onAdd={() => {}} />

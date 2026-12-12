@@ -47,7 +47,7 @@ export const WithAHint: Story = {
 export const Refused: Story = {
   args: {
     label: 'Folder',
-    value: 'W:\\Projects\\notes',
+    value: 'W:\\work\\notes',
     mono: true,
     error: 'Not in a git repo',
   },
@@ -56,7 +56,7 @@ export const Refused: Story = {
 export const WithAnAction: Story = {
   args: {
     label: 'Folder',
-    value: 'W:\\Projects\\ts\\linkhq',
+    value: 'W:\\work\\linkhq',
     mono: true,
     action: (
       <TextAction kind="link" icon={FolderOpen}>

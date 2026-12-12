@@ -437,7 +437,7 @@ describe('questions an agent asks', () => {
 
     await service.answerQuestion('t1', 1, {text: 'This one'});
     await service.answerQuestion('t1', 2, {text: 'Yes'});
-    await service.answerQuestion('t1', 3, {text: 'Ivan'});
+    await service.answerQuestion('t1', 3, {text: 'Sam'});
 
     expect(graphRunner.personActed.mock.calls).toEqual([['w4']]);
     expect(
@@ -461,7 +461,7 @@ describe('questions an agent asks', () => {
     );
     log.length = 0;
 
-    await service.answerQuestion('t1', 1, {text: 'Ivan'});
+    await service.answerQuestion('t1', 1, {text: 'Sam'});
     await expect(
       service.answerQuestion('t1', 2, {options: [5]}),
     ).rejects.toStrictEqual(new InvalidOptionError(2, 5));

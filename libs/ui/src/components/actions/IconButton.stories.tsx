@@ -5,7 +5,7 @@ import {IconButton} from './IconButton';
 const meta = {
   title: 'Actions/Icon button',
   component: IconButton,
-  args: {icon: X, label: 'Remove W:\\Projects\\docs'},
+  args: {icon: X, label: 'Remove W:\\work\\docs'},
 } satisfies Meta<typeof IconButton>;
 
 export default meta;

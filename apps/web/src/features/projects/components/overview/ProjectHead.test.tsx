@@ -12,7 +12,7 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-const REPO = 'W:\\Projects\\ts\\tukod';
+const REPO = 'W:\\work\\tukod';
 
 /** The head over the project and its facts as the cache has them, as the overview gives them. */
 function Head({projectId}: {projectId: string}) {

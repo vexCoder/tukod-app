@@ -7,10 +7,10 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-const REPO = 'W:\\Projects\\ts\\tukod';
-const PLANS = 'W:\\Projects\\devplans\\tukod';
-const RIG = 'W:\\Projects\\pyig-vast';
-const NOTES = 'C:\\Users\\Ivan\\notes\\tukod';
+const REPO = 'W:\\work\\tukod';
+const PLANS = 'W:\\work\\plans\\tukod';
+const RIG = 'W:\\work\\rig';
+const NOTES = 'C:\\Users\\you\\notes\\tukod';
 
 /** tukod, with three other folders, on its Folders page. */
 async function openFolders(folders = [PLANS, RIG, NOTES]) {
@@ -64,7 +64,7 @@ describe('the folders page', () => {
 
   it('adds a folder chosen with Choose… at the end', async () => {
     const {backend} = await openFolders();
-    backend.picks.push('W:\\Projects\\shared\\auth-notes');
+    backend.picks.push('W:\\work\\shared\\auth-notes');
 
     await page.getByRole('button', {name: 'Add folder'}).click();
     await expect
@@ -73,18 +73,18 @@ describe('the folders page', () => {
     await page.getByRole('button', {name: 'Choose…'}).click();
     await expect
       .element(page.getByLabelText('Folder'))
-      .toHaveValue('W:\\Projects\\shared\\auth-notes');
+      .toHaveValue('W:\\work\\shared\\auth-notes');
     await page.getByRole('button', {name: 'Add', exact: true}).click();
 
     await expect.element(page.getByLabelText('Folder')).not.toBeInTheDocument();
     await expect
       .poll(listed)
-      .toEqual([PLANS, RIG, NOTES, 'W:\\Projects\\shared\\auth-notes']);
+      .toEqual([PLANS, RIG, NOTES, 'W:\\work\\shared\\auth-notes']);
     expect(backend.projects[0]!.folders).toEqual([
       PLANS,
       RIG,
       NOTES,
-      'W:\\Projects\\shared\\auth-notes',
+      'W:\\work\\shared\\auth-notes',
     ]);
   });
 
@@ -96,23 +96,23 @@ describe('the folders page', () => {
       .element(page.getByText('None yet. Claude Code works only in the repo.'))
       .toBeVisible();
     await page.getByRole('button', {name: 'Add folder'}).click();
-    await page.getByLabelText('Folder').fill('W:\\Projects\\docs');
+    await page.getByLabelText('Folder').fill('W:\\work\\docs');
     await page.getByRole('button', {name: 'Choose…'}).click();
     await expect
       .element(page.getByLabelText('Folder'))
-      .toHaveValue('W:\\Projects\\docs');
+      .toHaveValue('W:\\work\\docs');
     await page.getByLabelText('Folder').click();
     await userEvent.keyboard('{Enter}');
 
-    await expect.poll(listed).toEqual(['W:\\Projects\\docs']);
-    expect(backend.projects[0]!.folders).toEqual(['W:\\Projects\\docs']);
+    await expect.poll(listed).toEqual(['W:\\work\\docs']);
+    expect(backend.projects[0]!.folders).toEqual(['W:\\work\\docs']);
   });
 
   it('won’t add the repo’s own folder, or one it has already, saying why', async () => {
     const {backend} = await openFolders();
 
     await page.getByRole('button', {name: 'Add folder'}).click();
-    await page.getByLabelText('Folder').fill('w:/projects/ts/tukod/');
+    await page.getByLabelText('Folder').fill('w:/work/tukod/');
     await page.getByRole('button', {name: 'Add', exact: true}).click();
     await expect
       .element(page.getByRole('alert'))
