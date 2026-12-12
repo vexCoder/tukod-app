@@ -43,7 +43,7 @@ describe('Markdown', () => {
   });
 
   it('wraps a wide table’s words to fit', async () => {
-    const long = 'W:/Projects/ts/LinkHQ/apps/link-hq-be/src/app/hq/jobs';
+    const long = 'W:/work/LinkHQ/apps/link-hq-be/src/app/hq/jobs/queue';
     await render(
       <div style={{width: 260}}>
         <Markdown
