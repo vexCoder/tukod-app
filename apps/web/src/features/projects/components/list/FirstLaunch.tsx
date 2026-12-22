@@ -1,19 +1,43 @@
 import {
   Button,
   CenteredLayout,
-  FaultyTerminal,
   Icon,
+  ParticleRays,
   SplitText,
+  useRoleColor,
+  useTheme,
 } from '@tukod/ui';
 import {FolderGit2, Plus} from 'lucide-react';
 import {useEffect} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {useDialogs} from '@/stores/dialogs';
 
+/** React Bits' own Moonbeam settings, but for its blue: the theme's colours take its place. */
+const MOONBEAM = {
+  intensity: 0.95,
+  spread: 1.35,
+  length: 1.65,
+  originX: 0.8,
+  angle: -32,
+  rayCount: 10,
+  particleCount: 6500,
+  particleSize: 1.2,
+  speed: 0.65,
+  sparkle: 1.1,
+  hoverRadius: 0.15,
+  rippleStrength: 0.65,
+  rippleSpeed: 1,
+  intro: true,
+  introDuration: 1.7,
+} as const;
+
 /** What the app shows before there is any project: the one way to start. */
 export function FirstLaunch() {
   const openAddProject = useDialogs(s => s.openAddProject);
   const dialogOpen = useDialogs(s => s.addProject);
+  const light = useTheme() === 'wove';
+  // On paper the rays are shade: the text's own ink would be soot.
+  const rays = useRoleColor(light ? 'dash' : 'fg');
 
   // Enter starts, as the button's key says, unless the dialog is already open.
   useEffect(() => {
@@ -36,9 +60,8 @@ export function FirstLaunch() {
       <CenteredLayout
         labelledBy="welcome"
         backdrop={
-          // React Bits’ Faulty Terminal, one grey and faint, only on first
-          // launch: the eye goes to the middle.
-          <FaultyTerminal tone="text-muted" brightness={0.3} />
+          // Only on first launch; calmed behind the words.
+          <ParticleRays {...MOONBEAM} color={rays} lightMode={light} />
         }
       >
         <Icon icon={FolderGit2} size={28} className="text-faint" />

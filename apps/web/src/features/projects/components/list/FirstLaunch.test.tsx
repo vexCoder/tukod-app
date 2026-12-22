@@ -47,6 +47,36 @@ describe('FirstLaunch', () => {
       .toBeVisible();
   });
 
+  it('has Particle Rays behind it, in Moonbeam’s amount of dust', async () => {
+    const dust = vi.spyOn(
+      WebGL2RenderingContext.prototype,
+      'drawArraysInstanced',
+    );
+    await openFirstLaunch();
+
+    await expect.poll(() => dust.mock.lastCall?.[3]).toBe(6500);
+    dust.mockRestore();
+  });
+
+  it('draws the rays in the theme’s colours, again when it changes', async () => {
+    const colour = vi.spyOn(WebGL2RenderingContext.prototype, 'uniform3fv');
+    /** What the dust, drawn last in a frame, is coloured. */
+    const drawnIn = () =>
+      Array.from((colour.mock.lastCall?.[1] ?? []) as number[], c =>
+        Math.round(c * 255),
+      );
+    await openFirstLaunch();
+
+    // Dark's text, #e6e6e8, as light.
+    await expect.poll(drawnIn).toEqual([230, 230, 232]);
+    document.documentElement.dataset['theme'] = 'wove';
+    // Wove's dashed lines, #8f8a7e, as shade on its paper.
+    await expect.poll(drawnIn).toEqual([143, 138, 126]);
+
+    delete document.documentElement.dataset['theme'];
+    colour.mockRestore();
+  });
+
   it('opens Add project from its button', async () => {
     const {openAddProject} = await openFirstLaunch();
 

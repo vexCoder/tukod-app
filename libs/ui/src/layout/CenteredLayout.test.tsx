@@ -8,9 +8,9 @@ import {CenteredLayout} from './CenteredLayout';
 // The measurements are the design's (design/tukod.figcraft, Screens).
 
 describe('CenteredLayout', () => {
-  it('centres its parts on the window, 30 left and 24 above the page’s centre, 12 apart, over its backdrop', async () => {
+  it('centres its parts on the window, 24 above the page’s centre, 12 apart, over its backdrop', async () => {
     await render(
-      <Area width={1380} height={864}>
+      <Area width={1440} height={864}>
         <CenteredLayout
           labelledBy="welcome"
           backdrop={<canvas data-testid="backdrop" />}
@@ -28,12 +28,12 @@ describe('CenteredLayout', () => {
     const mark = () => box(page.getByTestId('mark').element());
     const block = () => box(welcome.element());
     // It rises in; once it has, the block's centre is the window's: half the
-    // rail left of the page's centre, and half the top line above it.
+    // top line above the page's centre. No rail is beside it.
     await expect
       .poll(() => block().top + block().height / 2 - box(area()).top)
       .toBeCloseTo(864 / 2 - 24, 0);
     expect(block().left + block().width / 2 - box(area()).left).toBeCloseTo(
-      1380 / 2 - 30,
+      1440 / 2,
       0,
     );
     expect(block().width).toBe(440);
@@ -49,7 +49,7 @@ describe('CenteredLayout', () => {
     }
     // The backdrop fills the page behind it, and takes no room from it.
     const behind = page.getByTestId('backdrop').element().parentElement!;
-    expect([box(behind).width, box(behind).height]).toEqual([1380, 864]);
+    expect([box(behind).width, box(behind).height]).toEqual([1440, 864]);
     expect(styleOf(behind).position).toBe('absolute');
     expect(
       behind.compareDocumentPosition(welcome.element()) &
@@ -58,7 +58,10 @@ describe('CenteredLayout', () => {
     // Over the backdrop, a dark scrim calms the middle, on the window's centre.
     const scrim = behind.querySelector('[data-scrim]')!;
     expect(styleOf(scrim).backgroundImage).toContain(
-      'radial-gradient(420px 260px at calc(50% - 30px) calc(50% - 24px)',
+      'radial-gradient(600px 380px at 50% calc(50% - 24px)',
     );
+    // As dark under the ends of the lines as in the middle: 35% of
+    // 600 is about where the 440 wide block ends.
+    expect(styleOf(scrim).backgroundImage).toMatch(/ 0\.88\) 35%, /);
   });
 });

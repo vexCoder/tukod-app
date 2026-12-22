@@ -81,6 +81,24 @@ describe('ProjectRail', () => {
     ]);
   });
 
+  it('has a way home in the projects’ place while there is none', async () => {
+    const {history} = await renderComponent(() => ({
+      ui: <ProjectRail />,
+      route: '/settings',
+    }));
+    await expect.element(rail()).toBeVisible();
+    expect(slots()).toEqual([
+      'Home',
+      'Add project',
+      'Workflows',
+      'Settings (open)',
+    ]);
+
+    await rail().getByRole('link', {name: 'Home'}).click();
+
+    await expect.poll(() => history.location.pathname).toBe('/');
+  });
+
   it('opens a project from its badge', async () => {
     const {history, ids} = await openRail();
 

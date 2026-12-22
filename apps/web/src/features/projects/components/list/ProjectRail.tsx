@@ -1,7 +1,7 @@
 import {useQuery} from '@tanstack/react-query';
 import {Link, useMatchRoute} from '@tanstack/react-router';
 import {Rail, RailButton, RailProject, type RailActivity} from '@tukod/ui';
-import {Plus, Settings, Workflow} from 'lucide-react';
+import {House, Plus, Settings, Workflow} from 'lucide-react';
 import {AnimatePresence} from 'motion/react';
 import {useProjects} from '@/api/projects';
 import type {Chat, Project} from '@/lib/api';
@@ -44,7 +44,8 @@ function ProjectSlot({project, open}: {project: Project; open: boolean}) {
 
 /**
  * Every project as a badge, then Add project; Workflows and Settings at the
- * bottom. A project removed shrinks out, and the others close the gap.
+ * bottom. A project removed shrinks out, and the others close the gap. While
+ * there is none, Home leads back to where the first one is added.
  */
 export function ProjectRail({openProjectId}: {openProjectId?: string}) {
   const {data: projects} = useProjects();
@@ -69,6 +70,9 @@ export function ProjectRail({openProjectId}: {openProjectId?: string}) {
         </>
       }
     >
+      {projects.length === 0 && (
+        <RailButton icon={House} label="Home" render={<Link to="/" />} />
+      )}
       <AnimatePresence initial={false}>
         {projects.map(project => (
           <ProjectSlot

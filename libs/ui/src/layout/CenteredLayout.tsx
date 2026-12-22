@@ -12,10 +12,10 @@ export interface CenteredLayoutProps {
 }
 
 /**
- * The page area is the window less the rail (60) and the top line (48): half
- * of each, to sit on the window's centre rather than the page's.
+ * The page area is the window less the top line (48), with no rail beside
+ * it: half of that, to sit on the window's centre rather than the page's.
  */
-const TO_WINDOW = {x: -30, y: -24};
+const TO_WINDOW = -24;
 
 /**
  * A page of one welcome, like first launch: its parts centred, 440 wide and
@@ -33,12 +33,12 @@ export function CenteredLayout({
       {backdrop && (
         <div aria-hidden className="pointer-events-none absolute inset-0">
           {backdrop}
-          {/* The middle stays calm: the app's own dark, fading out around it. */}
+          {/* The middle stays calm: the app's own colour, as wide as the words, fading out around them. */}
           <div
             data-scrim
             className="absolute inset-0"
             style={{
-              background: `radial-gradient(420px 260px at calc(50% + ${TO_WINDOW.x}px) calc(50% + ${TO_WINDOW.y}px), color-mix(in srgb, var(--color-app) 88%, transparent), transparent)`,
+              background: `radial-gradient(600px 380px at 50% calc(50% + ${TO_WINDOW}px), color-mix(in srgb, var(--color-app) 88%, transparent) 35%, transparent)`,
             }}
           />
         </div>
@@ -48,7 +48,7 @@ export function CenteredLayout({
         initial={{opacity: 0, y: 8}}
         animate={{opacity: 1, y: 0}}
         transition={{duration: DURATION.slow, ease: EASE_OUT, delay: 0.2}}
-        style={{translate: `${TO_WINDOW.x}px ${TO_WINDOW.y}px`}}
+        style={{translate: `0 ${TO_WINDOW}px`}}
         className="relative flex w-440 flex-col items-center gap-12 text-center"
       >
         {children}

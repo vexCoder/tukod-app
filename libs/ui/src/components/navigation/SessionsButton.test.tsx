@@ -53,16 +53,33 @@ const list = () => page.getByRole('dialog', {name: 'Running sessions'});
 const badge = () => button().element().querySelector('[data-slot="badge"]');
 
 describe('SessionsButton', () => {
-  it('is a 46 × 48 cell with the filled play, 16, and no badge while nothing runs', async () => {
-    await render(<Bar />);
+  it('is hidden while no agent runs or waits on you, and comes back with one', async () => {
+    const screen = await render(<Bar />);
+    await expect.element(page.getByTestId('bar')).toBeInTheDocument();
+    expect(button().elements()).toEqual([]);
 
-    await expect.element(button()).toHaveAccessibleName('Sessions');
+    await screen.rerender(<Bar sessions={[BUILD]} />);
+    await expect.element(button()).toHaveAccessibleName('Sessions, 1 running');
+
+    await screen.rerender(<Bar sessions={[CHAT]} />);
+    await expect
+      .element(button())
+      .toHaveAccessibleName('Sessions, 1 running, 1 waiting on you');
+
+    await screen.rerender(<Bar />);
+    await expect.element(button()).not.toBeInTheDocument();
+  });
+
+  it('is a 46 × 48 cell with the robot, 16, drawn in lines', async () => {
+    await render(<Bar sessions={[BUILD]} />);
+
     expect(box(button().element()).width).toBe(46);
     expect(box(button().element()).height).toBe(48);
     const glyph = button().element().querySelector('svg')!;
+    expect(glyph.classList).toContain('lucide-bot');
     expect(box(glyph).width).toBe(16);
-    expect(styleOf(glyph).fill).toBe(rgb(PRIMARY));
-    expect(badge()).toBeNull();
+    expect(styleOf(glyph).stroke).toBe(rgb(PRIMARY));
+    expect(styleOf(glyph).fill).toBe('none');
   });
 
   it('counts the running sessions in an amber badge, 14 high at x 25, y 9', async () => {
@@ -187,31 +204,17 @@ describe('SessionsButton', () => {
     }
   });
 
-  it('says nothing runs, with no Stop all, while the list is empty', async () => {
-    await render(<Bar />);
-
+  it('closes its list with the last session, and stays closed when another starts', async () => {
+    const screen = await render(<Bar sessions={[BUILD]} />);
     await button().click();
+    await expect.element(list()).toBeVisible();
 
-    await expect.element(list().getByText('every project')).toBeVisible();
-    expect(list().getByText('Running sessions').element().textContent).toBe(
-      'Running sessions',
-    );
-    expect(
-      list().element().querySelector('[data-slot="count"]')?.textContent,
-    ).toBe('0');
-    await expect.element(list().getByText('Nothing running')).toBeVisible();
-    await expect
-      .element(
-        list().getByText(
-          'Sessions show here while an agent works or waits on you, in any project.',
-        ),
-      )
-      .toBeVisible();
-    expect(
-      list()
-        .getByRole('button', {name: /Stop all/})
-        .elements(),
-    ).toEqual([]);
+    await screen.rerender(<Bar />);
+    await expect.element(list()).not.toBeInTheDocument();
+
+    await screen.rerender(<Bar sessions={[CHAT]} />);
+    await expect.element(button()).toHaveAttribute('aria-expanded', 'false');
+    expect(list().elements()).toEqual([]);
   });
 
   it('stops the list at 320 high, scrolling under its head and Stop all', async () => {
@@ -247,7 +250,7 @@ describe('SessionsButton', () => {
   it('takes a 16px image in its glyph’s place', async () => {
     const pixel =
       'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
-    await render(<Bar glyph={<img src={pixel} alt="" />} />);
+    await render(<Bar sessions={[BUILD]} glyph={<img src={pixel} alt="" />} />);
 
     const image = button().element().querySelector('img')!;
     expect(button().element().querySelector('svg')).toBeNull();

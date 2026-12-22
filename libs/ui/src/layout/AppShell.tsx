@@ -13,7 +13,7 @@ const PAGE_MIN = 480;
 const DIVIDER = 1;
 
 export interface AppShellProps {
-  /** The project rail, full height on the left. */
+  /** The project rail, full height on the left; nothing before there is any project. */
   rail: ReactNode;
   /** The open project's sidebar, full height beside the rail. */
   sidebar?: ReactNode;

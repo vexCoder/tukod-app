@@ -3,7 +3,7 @@
 import {getRouteApi, Outlet} from '@tanstack/react-router';
 import {EmptyLayout, EmptyState} from '@tukod/ui';
 import {FolderX, Workflow} from 'lucide-react';
-import {useProject} from '@/api/projects';
+import {useProject, useProjects} from '@/api/projects';
 import {FactsScreen} from '@/features/projects/components/facts/FactsScreen';
 import {FoldersScreen} from '@/features/projects/components/folders/FoldersScreen';
 import {FirstLaunch} from '@/features/projects/components/list/FirstLaunch';
@@ -30,9 +30,11 @@ const workItem = getRouteApi(
 const workflow = getRouteApi('/workflows/$workflowId');
 const settings = getRouteApi('/settings');
 
+/** Before there is any project: no rail, which comes with the first one. */
 export function FirstLaunchRoute() {
+  const {data: projects} = useProjects();
   return (
-    <AppFrame>
+    <AppFrame rail={projects.length > 0}>
       <FirstLaunch />
     </AppFrame>
   );

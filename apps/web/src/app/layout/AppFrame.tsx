@@ -1,5 +1,5 @@
 import {useMutation} from '@tanstack/react-query';
-import {useRouterState} from '@tanstack/react-router';
+import {useNavigate, useRouterState} from '@tanstack/react-router';
 import {
   AppShell,
   CellDot,
@@ -7,7 +7,7 @@ import {
   WindowCell,
   WindowToggle,
 } from '@tukod/ui';
-import {MessageSquare, Minus, Square, X} from 'lucide-react';
+import {MessageSquare, Minus, Settings, Square, X} from 'lucide-react';
 import {type ReactNode, useEffect} from 'react';
 import {
   BarCellsSlot,
@@ -32,6 +32,11 @@ export interface AppFrameProps {
    * with no project, as on the workflows' pages. None without either.
    */
   chatProjectId?: string | null;
+  /**
+   * Whether the rail is beside the screen. Without it, as before there is
+   * any project, the window bar has a gear for Settings.
+   */
+  rail?: boolean;
   /** The open project's pages, or the workflows'. */
   sidebar?: ReactNode;
   children: ReactNode;
@@ -45,6 +50,7 @@ export interface AppFrameProps {
 export function AppFrame({
   projectId,
   chatProjectId = projectId,
+  rail = true,
   sidebar,
   children,
 }: AppFrameProps) {
@@ -63,9 +69,9 @@ export function AppFrame({
       <AppShell
         chatWidth={dockWidth}
         onChatWidthChange={setDockWidth}
-        rail={<ProjectRail openProjectId={projectId} />}
+        rail={rail && <ProjectRail openProjectId={projectId} />}
         sidebar={sidebar}
-        bar={<AppBar projectId={chatProjectId} />}
+        bar={<AppBar projectId={chatProjectId} settings={!rail} />}
         chat={
           chatProjectId !== undefined && dockOpen ? (
             <ChatDock projectId={chatProjectId} />
@@ -81,11 +87,18 @@ export function AppFrame({
 }
 
 /**
- * The window bar: the screen's part, the sessions, the chat's toggle, and
- * the window's buttons.
+ * The window bar: the screen's part, the sessions, the chat's toggle, a
+ * gear for Settings where no rail has it, and the window's buttons.
  */
-function AppBar({projectId}: {projectId?: string | null}) {
+function AppBar({
+  projectId,
+  settings,
+}: {
+  projectId?: string | null;
+  settings: boolean;
+}) {
   const trpc = useTRPC();
+  const navigate = useNavigate();
   const {open, setOpen} = useChatDock();
   const minimize = useMutation(trpc.window.minimize.mutationOptions());
   const maximize = useMutation(trpc.window.toggleMaximize.mutationOptions());
@@ -101,6 +114,13 @@ function AppBar({projectId}: {projectId?: string | null}) {
               projectId={projectId}
               open={open}
               onOpenChange={setOpen}
+            />
+          )}
+          {settings && (
+            <WindowCell
+              icon={Settings}
+              label="Settings"
+              onClick={() => void navigate({to: '/settings'})}
             />
           )}
           <WindowCell

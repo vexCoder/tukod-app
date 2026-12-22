@@ -5,7 +5,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@ui-sdk/react/popover';
-import {OctagonX, Play, Square} from 'lucide-react';
+import {Bot, OctagonX, Square} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
@@ -29,10 +29,7 @@ export interface SessionsButtonProps {
   onStop: (id: string) => unknown;
   /** Stop all: every session in every project, with no confirm. */
   onStopAll: () => unknown;
-  /**
-   * What the cell shows, in a 16×16 slot: an icon or a 16px image. The
-   * filled play without one.
-   */
+  /** What the cell shows, in a 16×16 slot: an icon or a 16px image. The robot without one. */
   glyph?: ReactNode;
   className?: string;
 }
@@ -42,7 +39,6 @@ const CELL =
 
 /** How the button names itself: its count, and how many wait on you. */
 function labelOf(sessions: readonly SessionRow[]): string {
-  if (sessions.length === 0) return 'Sessions';
   const waiting = sessions.filter(s => s.status === 'waiting').length;
   return `Sessions, ${sessions.length} running${waiting > 0 ? `, ${waiting} waiting on you` : ''}`;
 }
@@ -50,9 +46,14 @@ function labelOf(sessions: readonly SessionRow[]): string {
 /**
  * The window bar's sessions cell: a glyph with a badge counting the running
  * sessions of every project, orange when one waits on you. It drops the
- * list of them, each with its Stop, and Stop all.
+ * list of them, each with its Stop, and Stop all. Nothing shows while there
+ * is no session, and the list, closed with the last one, stays closed.
  */
-export function SessionsButton({
+export function SessionsButton(props: SessionsButtonProps) {
+  return props.sessions.length > 0 ? <SessionsPopover {...props} /> : null;
+}
+
+function SessionsPopover({
   sessions,
   onOpen,
   onStop,
@@ -84,23 +85,21 @@ export function SessionsButton({
           data-slot="glyph"
           className="flex size-16 items-center justify-center overflow-hidden [&>img]:size-16"
         >
-          {glyph ?? <Icon icon={Play} size={16} className="fill-current" />}
+          {glyph ?? <Icon icon={Bot} size={16} />}
         </span>
-        {count > 0 && (
-          <span
-            // Turning orange it pulses once; the count changes at once.
-            key={waiting ? 'waiting' : 'working'}
-            aria-hidden
-            data-slot="badge"
-            data-tone={waiting ? 'waiting' : 'working'}
-            className={cn(
-              'absolute top-9 left-25 flex h-14 min-w-14 items-center justify-center rounded-full px-3 font-mono text-[10px] leading-none font-semibold text-on-accent',
-              waiting ? 'animate-pulse-once bg-needs-you' : 'bg-working',
-            )}
-          >
-            {count}
-          </span>
-        )}
+        <span
+          // Turning orange it pulses once; the count changes at once.
+          key={waiting ? 'waiting' : 'working'}
+          aria-hidden
+          data-slot="badge"
+          data-tone={waiting ? 'waiting' : 'working'}
+          className={cn(
+            'absolute top-9 left-25 flex h-14 min-w-14 items-center justify-center rounded-full px-3 font-mono text-[10px] leading-none font-semibold text-on-accent',
+            waiting ? 'animate-pulse-once bg-needs-you' : 'bg-working',
+          )}
+        >
+          {count}
+        </span>
       </PopoverTrigger>
       <PopoverContent
         anchor={cell}
@@ -115,50 +114,37 @@ export function SessionsButton({
           <span className="flex-1" />
           <span>every project</span>
         </div>
-        {count === 0 ? (
-          <div className="flex flex-col items-center gap-6 px-12 pt-18 pb-20 text-center">
-            <Icon icon={Play} size={16} className="fill-current text-faint" />
-            <p className="text-body text-fg-soft">Nothing running</p>
-            <p className="w-260 text-small leading-[1.45] text-faint">
-              Sessions show here while an agent works or waits on you, in any
-              project.
-            </p>
-          </div>
-        ) : (
-          <>
-            <ul
-              aria-label="Running sessions"
-              className="flex max-h-320 flex-col overflow-y-auto px-4 pb-4"
-            >
-              {sessions.map(session => (
-                <Row
-                  key={session.id}
-                  session={session}
-                  stopping={stopping}
-                  onOpen={() => {
-                    setOpen(false);
-                    void onOpen(session.id);
-                  }}
-                  onStop={() => onStop(session.id)}
-                />
-              ))}
-            </ul>
-            <Button
-              onClick={() => {
-                setStopping(true);
-                return onStopAll();
+        <ul
+          aria-label="Running sessions"
+          className="flex max-h-320 flex-col overflow-y-auto px-4 pb-4"
+        >
+          {sessions.map(session => (
+            <Row
+              key={session.id}
+              session={session}
+              stopping={stopping}
+              onOpen={() => {
+                setOpen(false);
+                void onOpen(session.id);
               }}
-              className="flex h-38 shrink-0 cursor-default items-center gap-8 border-t border-edge px-12 text-left outline-none transition-colors duration-120 hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent-ink"
-            >
-              <Icon icon={OctagonX} size={14} className="text-muted" />
-              <span className="text-body text-fg-soft">Stop all</span>
-              <span className="flex-1" />
-              <span className="text-small text-faint">
-                {`${count} ${count === 1 ? 'session' : 'sessions'}, and what's queued`}
-              </span>
-            </Button>
-          </>
-        )}
+              onStop={() => onStop(session.id)}
+            />
+          ))}
+        </ul>
+        <Button
+          onClick={() => {
+            setStopping(true);
+            return onStopAll();
+          }}
+          className="flex h-38 shrink-0 cursor-default items-center gap-8 border-t border-edge px-12 text-left outline-none transition-colors duration-120 hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent-ink"
+        >
+          <Icon icon={OctagonX} size={14} className="text-muted" />
+          <span className="text-body text-fg-soft">Stop all</span>
+          <span className="flex-1" />
+          <span className="text-small text-faint">
+            {`${count} ${count === 1 ? 'session' : 'sessions'}, and what's queued`}
+          </span>
+        </Button>
       </PopoverContent>
     </Popover>
   );
