@@ -6,7 +6,6 @@ import {
   MoreMenu,
   PromptPreview,
   RowMeta,
-  Segmented,
   Select,
   type SelectOption,
   TextField,
@@ -58,7 +57,6 @@ const DEFAULT = ':default';
 interface AgentDraft {
   name: string;
   agent: string;
-  scope: WorkflowAgent['scope'];
   mode: string | null;
   model: string | null;
   effort: string | null;
@@ -66,12 +64,11 @@ interface AgentDraft {
   instructions: string;
 }
 
-/** A new agent is Claude Code, one per work item, on Settings' defaults. */
+/** A new agent is Claude Code, on Settings' defaults. */
 function draftOf(agent: WorkflowAgent | null): AgentDraft {
   return {
     name: agent?.name ?? '',
     agent: agent?.agent ?? 'claude-code',
-    scope: agent?.scope ?? 'item',
     mode: agent?.mode ?? null,
     model: agent?.model ?? null,
     effort: agent?.effort ?? null,
@@ -92,7 +89,7 @@ function withCurrent(
 
 /**
  * The workflow's named agents as a list (handover §6, The Agents tab): each
- * with how it is set up and how many Sends go to it, edited in place,
+ * with how it is set up and how many nodes tell it something, edited in place,
  * ending in Add agent. An agent is only a definition: it starts on the
  * first Send to it.
  */
@@ -142,7 +139,7 @@ export function AgentsTab({whole}: {whole: Workflow}) {
                 }
                 meta={
                   <RowMeta icon={Send} width={84}>
-                    {counted(sendsTo(agent.id, whole.nodes), 'Send')}
+                    {counted(sendsTo(agent.id, whole.nodes), 'node')}
                   </RowMeta>
                 }
                 actions={
@@ -265,21 +262,6 @@ function AgentEditor({whole, agent, codingAgents, onDone}: AgentEditorProps) {
           }))
         }
       />
-      <div className="flex flex-col gap-6">
-        <Segmented
-          label="One agent"
-          options={[
-            {value: 'item', label: 'per item'},
-            {value: 'task', label: 'per task'},
-          ]}
-          value={draft.scope}
-          onValueChange={set('scope')}
-        />
-        <span className="text-small text-faint">
-          Per item runs in that item's folder; per task is shared, with each
-          turn tagged with its item.
-        </span>
-      </div>
       <div className="flex flex-col gap-10">
         <div className="flex flex-wrap gap-x-16 gap-y-12">
           {settings.map(setting => (
@@ -328,7 +310,7 @@ function AgentEditor({whole, agent, codingAgents, onDone}: AgentEditorProps) {
         label="Role"
         value={draft.instructions}
         onValueChange={set('instructions')}
-        placeholder="You review work items: read the change, run its tests, and say what to fix."
+        placeholder="You review tasks: read what changed, and say what to fix."
         hint={`What ${named ?? 'this agent'} is for, in its own words. Project, rules, task and item aren't added here: a Send puts them in its message.`}
         multiline
         boxed
@@ -450,8 +432,8 @@ function InstructionsPreview({
         title={title}
         parts={[
           {
-            label: 'No Send goes to it yet',
-            text: `${name} is told its instructions on the first Send to it. Pick it in a Send on the canvas to see them here.`,
+            label: 'Nothing is said to it yet',
+            text: `${name} is told its instructions with the first message to it. Pick it in a Send or a Do work items on the canvas to see them here.`,
             empty: true,
           },
         ]}

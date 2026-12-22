@@ -1,332 +1,387 @@
 import {describe, expect, it} from 'vite-plus/test';
 import type {
-  Column,
-  NodePort,
-  Wire,
+  Attention,
+  SessionStatus,
   WorkflowAgent,
-  WorkflowNode,
+  WorkItem,
 } from '@/lib/api';
+import {agentSession, boardColumn, boardTask} from '../../testing/records';
 import {
-  cardStateOf,
+  CARD_STATUSES,
+  type CardStatus,
+  cardLineOf,
   cardsByColumn,
+  cardStatusOf,
+  changedTasks,
+  doneColumn,
+  firstColumn,
+  isWorking,
+  itemsDone,
+  nextKey,
   NO_FILTERS,
   passes,
+  readerOf,
   refusalWords,
   shownColumns,
-  statusOf,
-  workersOf,
+  workingNames,
 } from './board';
 
-const stamps = {createdAt: new Date(0), updatedAt: new Date(0)};
-
-function column(id: string, category: Column['category']): Column {
-  return {
-    id,
-    workflowId: 'board',
-    name: id,
-    position: 0,
-    category,
-    color: 'gray',
-    ...stamps,
-  };
-}
-
 const COLUMNS = [
-  column('todo', 'unstarted'),
-  column('doing', 'started'),
-  column('review', 'started'),
-  column('done', 'done'),
+  boardColumn('todo', 'unstarted'),
+  boardColumn('doing', 'started'),
+  boardColumn('review', 'started'),
+  boardColumn('done', 'done'),
 ];
 
-function agent(id: string, name: string): WorkflowAgent {
-  return {
-    id,
-    workflowId: 'board',
-    position: 1,
-    name,
-    agent: 'claude-code',
-    mode: 'auto',
-    model: null,
-    effort: null,
-    scope: 'item',
-    instructions: '',
-    autoCompact: null,
-    ...stamps,
-  };
-}
+const agent = (id: string, name: string): WorkflowAgent => ({
+  id,
+  workflowId: 'wf',
+  name,
+  position: 1,
+  agent: 'claude-code',
+  mode: 'auto',
+  model: null,
+  effort: null,
+  instructions: '',
+  autoCompact: null,
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
+});
 
-function node(
-  id: string,
-  type: string,
-  config: Record<string, unknown> = {},
-): WorkflowNode {
-  const kind =
-    type === 'send' || type === 'move' || type === 'refuse'
-      ? 'action'
-      : type.endsWith('_is') || type === 'column_has_room'
-        ? 'condition'
-        : 'event';
-  return {
-    id,
-    workflowId: 'board',
-    kind,
-    type,
-    config,
-    x: 0,
-    y: 0,
-    ...stamps,
-  } as WorkflowNode;
-}
+const AGENTS = [
+  agent('agent-build', 'Build'),
+  agent('agent-review', 'Reviewer'),
+];
 
-function wire(from: string, port: NodePort, to: string): Wire {
-  return {
-    id: `${from}-${port}-${to}`,
-    workflowId: 'board',
-    fromNodeId: from,
-    fromPort: port,
-    toNodeId: to,
-    ...stamps,
-  };
-}
+const AT = new Date('2026-12-22T09:30:00Z');
 
-const AGENTS = [agent('build', 'Build'), agent('reviewer', 'Reviewer')];
+const waits = (kind: Attention['kind'], message: string): Attention => ({
+  kind,
+  message,
+  at: AT,
+});
 
-/** The default workflow's graph (handover §6, The default workflow). */
-const DEFAULT = {
-  agents: AGENTS,
-  nodes: [
-    node('start', 'start', {columnId: 'todo'}),
-    node('start-move', 'move', {columnId: 'doing', target: 'this'}),
-    node('moved', 'item_moved'),
-    node('into-doing', 'column_is', {columnId: 'doing', which: 'to'}),
-    node('do-it', 'send', {agentId: 'build', text: 'Do this item'}),
-    node('finished', 'session_finished'),
-    node('in-doing', 'column_is', {columnId: 'doing', which: 'in'}),
-    node('to-done', 'move', {columnId: 'done', target: 'this'}),
-    node('moved-done', 'item_moved'),
-    node('into-done', 'column_is', {columnId: 'done', which: 'to'}),
-    node('hand-over', 'send', {agentId: 'build', text: 'Hand over'}),
-  ],
-  wires: [
-    wire('start', 'out', 'start-move'),
-    wire('moved', 'out', 'into-doing'),
-    wire('into-doing', 'true', 'do-it'),
-    wire('finished', 'out', 'in-doing'),
-    wire('in-doing', 'true', 'to-done'),
-    wire('moved-done', 'out', 'into-done'),
-    wire('into-done', 'true', 'hand-over'),
-  ],
-};
+/** W`number` as its task's card counts it. */
+const item = (number: number, status: WorkItem['status'], title = '') => ({
+  number,
+  title,
+  status,
+});
+
+/** Build's sessions, one in each state given. */
+const sessions = (...statuses: SessionStatus[]) =>
+  statuses.map((status, at) => agentSession(`s${at}`, status));
 
 describe('cardsByColumn', () => {
-  it('puts each work item’s card in its column, in their order, and every column in', () => {
+  it('puts each task’s card in its column, in their order, and every column in', () => {
     expect(
       cardsByColumn(COLUMNS, [
-        {number: 4, columnId: 'todo'},
-        {number: 6, columnId: 'todo'},
-        {number: 3, columnId: 'doing'},
-        {number: 9, columnId: null},
+        boardTask(4, {columnId: 'todo'}),
+        boardTask(6, {columnId: 'todo'}),
+        boardTask(3, {columnId: 'doing'}),
+        boardTask(9, {columnId: null}),
       ]),
-    ).toEqual({todo: ['w4', 'w6'], doing: ['w3'], review: [], done: []});
+    ).toEqual({
+      todo: ['task-4', 'task-6'],
+      doing: ['task-3'],
+      review: [],
+      done: [],
+    });
   });
 });
 
-describe('workersOf', () => {
-  it('has the default’s Build working In progress and Done, where a Send follows a move in, and nobody To do', () => {
-    expect(Object.fromEntries(workersOf(DEFAULT))).toEqual({
-      doing: 'Build',
-      done: 'Build',
-    });
+describe('firstColumn', () => {
+  it('is the first not started one, wherever it is on the board', () => {
+    const board = [
+      boardColumn('doing', 'started'),
+      boardColumn('backlog', 'unstarted'),
+      boardColumn('todo', 'unstarted'),
+    ];
+
+    expect(firstColumn(board)?.id).toBe('backlog');
   });
 
-  it('follows a Send past more conditions after the move in, like Column has room', () => {
-    const board = {
-      agents: AGENTS,
-      nodes: [
-        node('moved', 'item_moved'),
-        node('into-review', 'column_is', {columnId: 'review', which: 'to'}),
-        node('room', 'column_has_room', {columnId: 'review', max: 3}),
-        node('review-it', 'send', {agentId: 'reviewer', text: 'Review it'}),
-      ],
-      wires: [
-        wire('moved', 'out', 'into-review'),
-        wire('into-review', 'true', 'room'),
-        wire('room', 'true', 'review-it'),
-      ],
-    };
+  it('is the board’s first when none is not started, and none without columns', () => {
+    expect(firstColumn(COLUMNS.slice(1))?.id).toBe('doing');
+    expect(firstColumn([])).toBeUndefined();
+  });
+});
 
-    expect(Object.fromEntries(workersOf(board))).toEqual({review: 'Reviewer'});
+describe('doneColumn', () => {
+  it('is the first that counts as done, or none', () => {
+    expect(doneColumn([...COLUMNS, boardColumn('shipped', 'done')])?.id).toBe(
+      'done',
+    );
+    expect(doneColumn(COLUMNS.slice(0, 3))).toBeUndefined();
+  });
+});
+
+describe('readerOf', () => {
+  it('names the agent that gets the column’s comments', () => {
+    const review = boardColumn('review', 'started', {agentId: 'agent-review'});
+
+    expect(readerOf(review, AGENTS)).toBe('Reviewer');
   });
 
-  it('counts no Send on a move’s false side, after a column it’s in rather than moving to, or to an agent the board hasn’t', () => {
-    const board = {
-      agents: AGENTS,
-      nodes: [
-        node('moved', 'item_moved'),
-        node('into-review', 'column_is', {columnId: 'review', which: 'to'}),
-        node('not-review', 'send', {agentId: 'build', text: 'Not review'}),
-        node('in-doing', 'column_is', {columnId: 'doing', which: 'in'}),
-        node('still', 'send', {agentId: 'build', text: 'Still here'}),
-        node('into-done', 'column_is', {columnId: 'done', which: 'to'}),
-        node('nobody', 'send', {agentId: 'gone', text: 'To nobody'}),
-      ],
-      wires: [
-        wire('moved', 'out', 'into-review'),
-        wire('into-review', 'false', 'not-review'),
-        wire('moved', 'out', 'in-doing'),
-        wire('in-doing', 'true', 'still'),
-        wire('moved', 'out', 'into-done'),
-        wire('into-done', 'true', 'nobody'),
-      ],
-    };
-
-    expect(workersOf(board).size).toBe(0);
-  });
-
-  it('keeps the first Send’s agent when several follow a move into the same column', () => {
-    const board = {
-      agents: AGENTS,
-      nodes: [
-        node('moved', 'item_moved'),
-        node('into-review', 'column_is', {columnId: 'review', which: 'to'}),
-        node('first', 'send', {agentId: 'reviewer', text: 'Review it'}),
-        node('second', 'send', {agentId: 'build', text: 'Look too'}),
-      ],
-      wires: [
-        wire('moved', 'out', 'into-review'),
-        wire('into-review', 'true', 'first'),
-        wire('first', 'out', 'second'),
-      ],
-    };
-
-    expect(Object.fromEntries(workersOf(board))).toEqual({review: 'Reviewer'});
-  });
-
-  it('goes round a loop in the graph without going round forever', () => {
-    const board = {
-      agents: AGENTS,
-      nodes: [
-        node('moved', 'item_moved'),
-        node('into-doing', 'column_is', {columnId: 'doing', which: 'to'}),
-        node('a', 'move', {columnId: 'doing'}),
-        node('b', 'send', {agentId: 'build', text: 'Go'}),
-      ],
-      wires: [
-        wire('moved', 'out', 'into-doing'),
-        wire('into-doing', 'true', 'a'),
-        wire('a', 'out', 'b'),
-        wire('b', 'out', 'a'),
-      ],
-    };
-
-    expect(Object.fromEntries(workersOf(board))).toEqual({doing: 'Build'});
+  it('is nobody for a column with no agent, one whose agent is gone, or no column', () => {
+    expect(readerOf(boardColumn('todo', 'unstarted'), AGENTS)).toBeNull();
+    expect(
+      readerOf(boardColumn('todo', 'unstarted', {agentId: 'gone'}), AGENTS),
+    ).toBeNull();
+    expect(readerOf(undefined, AGENTS)).toBeNull();
   });
 });
 
 describe('refusalWords', () => {
-  it('says a refused move on the column, the card and the toast, as the hand-over words them', () => {
-    expect(refusalWords(4, 'In progress', '3 at a time')).toEqual({
-      chip: 'Won’t take W4: 3 at a time',
+  it('says a refused move on the column, the card and the toast', () => {
+    expect(refusalWords('TUK-4', 'In progress', '3 at a time')).toEqual({
+      chip: 'Won’t take TUK-4: 3 at a time',
       line: 'Move to In progress refused: 3 at a time',
-      toast: 'W4 can’t move to In progress: 3 at a time.',
+      toast: 'TUK-4 can’t move to In progress: 3 at a time.',
     });
   });
 
   it('trims the reason, and doesn’t stop the toast twice', () => {
     expect(
-      refusalWords(2, 'Review', '  it takes 3 items at a time.  ').toast,
-    ).toBe('W2 can’t move to Review: it takes 3 items at a time.');
+      refusalWords('TUK-2', 'Review', '  it takes 3 tasks at a time.  ').toast,
+    ).toBe('TUK-2 can’t move to Review: it takes 3 tasks at a time.');
   });
 });
 
-describe('statusOf', () => {
-  it('reads a card’s status from its one line', () => {
-    const line = {about: 'note' as const, text: '', id: 'x'};
-    expect(statusOf({...line, tone: 'failed'})).toBe('failed');
-    expect(statusOf({...line, tone: 'needs-you'})).toBe('needs-you');
-    expect(statusOf({...line, tone: 'working'})).toBe('working');
-    expect(statusOf({...line, tone: 'quiet'})).toBe('idle');
-    expect(statusOf(null)).toBe('idle');
+describe('isWorking', () => {
+  it('is so while any of the task’s agents is on a turn', () => {
+    expect(isWorking({sessions: sessions('idle', 'working')})).toBe(true);
+    expect(isWorking({sessions: sessions('idle', 'waiting')})).toBe(false);
+    expect(isWorking({sessions: []})).toBe(false);
   });
 });
 
-describe('cardStateOf', () => {
-  type Sessions = Parameters<typeof cardStateOf>[0]['sessions'];
-  const sessions = (...statuses: Array<'idle' | 'working' | 'waiting'>) =>
-    statuses.map((status, at) => ({id: `s${at}`, status})) as Sessions;
-  const line = (tone: 'failed' | 'needs-you' | 'working' | 'quiet') => ({
-    tone,
-    about: 'note' as const,
-    text: '',
-    id: 'x',
+describe('workingNames', () => {
+  it('names the agents working for the task, once each, oldest first', () => {
+    const task = {
+      sessions: [
+        agentSession('s1', 'idle'),
+        agentSession('s2', 'working', {agentId: 'agent-review'}),
+        agentSession('s3', 'working'),
+        agentSession('s4', 'working', {agentId: 'agent-review'}),
+      ],
+    };
+
+    expect(workingNames(task, AGENTS)).toEqual(['Reviewer', 'Build']);
   });
 
-  it('is red once something failed, even while its agent works', () => {
-    expect(cardStateOf({sessions: sessions('working')}, line('failed'))).toBe(
-      'failed',
+  it('names none while none works, and an agent it can’t find as such', () => {
+    expect(workingNames({sessions: sessions('waiting')}, AGENTS)).toEqual([]);
+    expect(
+      workingNames(
+        {sessions: [agentSession('s1', 'working', {agentId: 'gone'})]},
+        AGENTS,
+      ),
+    ).toEqual(['An agent']);
+  });
+});
+
+describe('cardLineOf', () => {
+  it('says nothing while nothing waits and nobody works', () => {
+    expect(
+      cardLineOf(
+        boardTask(1, {
+          sessions: sessions('idle'),
+          workItems: [item(1, 'done'), item(2, 'todo')],
+        }),
+        AGENTS,
+      ),
+    ).toBeNull();
+  });
+
+  it('says a move just refused before anything else', () => {
+    const task = boardTask(1, {
+      sessions: sessions('working'),
+      attention: waits('question', 'Which scopes?'),
+    });
+
+    expect(
+      cardLineOf(task, AGENTS, {
+        text: 'Move to In progress refused: 3 at a time',
+        id: 'refused-1',
+      }),
+    ).toEqual({
+      tone: 'failed',
+      about: 'refused',
+      text: 'Move to In progress refused: 3 at a time',
+      id: 'refused-1',
+    });
+  });
+
+  it.each(['question', 'permission', 'stopped', 'would_lose'] as const)(
+    'says it needs you for a %s, before who works',
+    kind => {
+      expect(
+        cardLineOf(
+          boardTask(1, {
+            sessions: sessions('working'),
+            attention: waits(kind, 'Which scopes?'),
+          }),
+          AGENTS,
+        ),
+      ).toEqual({
+        tone: 'needs-you',
+        about: kind,
+        text: 'Needs you: Which scopes?',
+        id: `${kind}-${AT.getTime()}`,
+      });
+    },
+  );
+
+  it('says why it didn’t start in red, as it is', () => {
+    expect(
+      cardLineOf(
+        boardTask(1, {
+          attention: waits(
+            'refused',
+            'Not moved to In progress. It has no work items yet. Add one first.',
+          ),
+        }),
+        AGENTS,
+      ),
+    ).toEqual({
+      tone: 'failed',
+      about: 'refused',
+      text: 'Not moved to In progress. It has no work items yet. Add one first.',
+      id: `refused-${AT.getTime()}`,
+    });
+  });
+
+  it('names the work item being done while its agent works', () => {
+    expect(
+      cardLineOf(
+        boardTask(1, {
+          sessions: sessions('working'),
+          workItems: [
+            item(1, 'done', 'Google client'),
+            item(2, 'active', 'Token refresh'),
+            item(3, 'todo', 'Settings'),
+          ],
+        }),
+        AGENTS,
+      ),
+    ).toEqual({
+      tone: 'working',
+      about: 'working',
+      of: 'W2',
+      text: 'Token refresh',
+      id: 'item-2',
+    });
+  });
+
+  it('names who works when no work item is being done', () => {
+    expect(
+      cardLineOf(
+        boardTask(1, {
+          sessions: [agentSession('s1', 'working', {agentId: 'agent-review'})],
+          workItems: [item(1, 'done')],
+        }),
+        AGENTS,
+      ),
+    ).toEqual({
+      tone: 'working',
+      about: 'working',
+      text: 'Reviewer is working',
+      id: 'works-Reviewer',
+    });
+  });
+});
+
+describe('itemsDone', () => {
+  it('counts the done work items of all it has', () => {
+    expect(
+      itemsDone({
+        workItems: [item(1, 'done'), item(2, 'active'), item(3, 'todo')],
+      }),
+    ).toEqual({done: 1, total: 3});
+  });
+
+  it('is nothing for a task with no work items', () => {
+    expect(itemsDone({workItems: []})).toBeUndefined();
+  });
+});
+
+describe('cardStatusOf', () => {
+  const question = waits('question', 'Which scopes?');
+
+  it('says a closed task is closed before anything else', () => {
+    const busy = {sessions: sessions('working'), attention: question};
+
+    expect(
+      cardStatusOf(boardTask(1, {...busy, cancelledAt: AT, approvedAt: AT})),
+    ).toBe('cancelled');
+    expect(cardStatusOf(boardTask(1, {...busy, approvedAt: AT}))).toBe(
+      'approved',
     );
   });
 
-  it('glows while one of its agents works', () => {
+  it('says an open one waits on you before that it is worked on, else is idle', () => {
     expect(
-      cardStateOf({sessions: sessions('idle', 'working')}, line('working')),
-    ).toBe('working');
-  });
-
-  it('is still while its agents are idle or wait on you', () => {
-    expect(
-      cardStateOf({sessions: sessions('waiting')}, line('needs-you')),
-    ).toBe('idle');
-    expect(cardStateOf({sessions: []}, null)).toBe('idle');
+      cardStatusOf(
+        boardTask(1, {sessions: sessions('working'), attention: question}),
+      ),
+    ).toBe('needs-you');
+    expect(cardStatusOf(boardTask(1, {sessions: sessions('working')}))).toBe(
+      'working',
+    );
+    expect(cardStatusOf(boardTask(1, {sessions: sessions('idle')}))).toBe(
+      'idle',
+    );
   });
 });
 
 describe('passes', () => {
-  const item = {tagIds: ['api', 'auth'], milestoneId: 'm1'};
+  const idle = boardTask(1, {type: 'fix'});
+  const working = boardTask(2, {type: 'fix', sessions: sessions('working')});
+  const cancelled = boardTask(3, {type: 'fix', cancelledAt: AT});
 
-  it('passes every card with no filters', () => {
-    expect(passes(item, 'idle', NO_FILTERS)).toBe(true);
+  it('passes every card with no filters, but a cancelled one', () => {
+    expect(passes(idle, NO_FILTERS)).toBe(true);
+    expect(passes(boardTask(4, {approvedAt: AT}), NO_FILTERS)).toBe(true);
+    expect(passes(cancelled, NO_FILTERS)).toBe(false);
   });
 
-  it('passes a card with any of the tags picked', () => {
-    expect(passes(item, 'idle', {...NO_FILTERS, tags: ['db', 'auth']})).toBe(
-      true,
-    );
-    expect(passes(item, 'idle', {...NO_FILTERS, tags: ['db']})).toBe(false);
+  it('passes a card of any of the types picked', () => {
+    expect(passes(idle, {...NO_FILTERS, types: ['feat', 'fix']})).toBe(true);
+    expect(passes(idle, {...NO_FILTERS, types: ['feat']})).toBe(false);
   });
 
-  it('passes a card in any of the milestones picked, or in none', () => {
-    expect(passes(item, 'idle', {...NO_FILTERS, milestones: ['m1']})).toBe(
-      true,
-    );
-    expect(passes(item, 'idle', {...NO_FILTERS, milestones: ['m2']})).toBe(
-      false,
-    );
-    expect(
-      passes({tagIds: [], milestoneId: null}, 'idle', {
-        ...NO_FILTERS,
-        milestones: ['none'],
-      }),
-    ).toBe(true);
-  });
+  it('passes a card with any of the statuses picked, a cancelled one too', () => {
+    const statuses: CardStatus[] = ['working', 'cancelled'];
 
-  it('passes a card with any of the statuses picked', () => {
-    expect(
-      passes(item, 'failed', {...NO_FILTERS, statuses: ['failed', 'working']}),
-    ).toBe(true);
-    expect(passes(item, 'idle', {...NO_FILTERS, statuses: ['failed']})).toBe(
-      false,
-    );
+    expect(passes(working, {...NO_FILTERS, statuses})).toBe(true);
+    expect(passes(cancelled, {...NO_FILTERS, statuses})).toBe(true);
+    expect(passes(idle, {...NO_FILTERS, statuses})).toBe(false);
   });
 
   it('passes only a card every filter passes', () => {
     expect(
-      passes(item, 'failed', {
-        ...NO_FILTERS,
-        tags: ['api'],
-        statuses: ['working'],
-      }),
+      passes(working, {columns: [], types: ['fix'], statuses: ['idle']}),
     ).toBe(false);
+    expect(
+      passes(working, {columns: [], types: ['feat'], statuses: ['working']}),
+    ).toBe(false);
+  });
+
+  it('leaves the columns to what shows of the board', () => {
+    expect(passes(idle, {...NO_FILTERS, columns: ['done']})).toBe(true);
+  });
+});
+
+describe('CARD_STATUSES', () => {
+  it('offers each status a card can have, once', () => {
+    expect(CARD_STATUSES).toEqual([
+      {value: 'working', label: 'Working'},
+      {value: 'needs-you', label: 'Needs you'},
+      {value: 'idle', label: 'Idle'},
+      {value: 'approved', label: 'Approved'},
+      {value: 'cancelled', label: 'Cancelled'},
+    ]);
   });
 });
 
@@ -340,6 +395,37 @@ describe('shownColumns', () => {
       'doing',
       'review',
       'done',
+    ]);
+  });
+});
+
+describe('nextKey', () => {
+  it('is one past the project’s highest number, and 1 for its first', () => {
+    expect(nextKey('TUK', [{number: 3}, {number: 12}, {number: 7}])).toBe(
+      'TUK-13',
+    );
+    expect(nextKey('TUK', [])).toBe('TUK-1');
+  });
+});
+
+describe('changedTasks', () => {
+  it('names the tasks that came, say something else, or went', () => {
+    const same = boardTask(1);
+    const before = [same, boardTask(2, {columnId: 'todo'}), boardTask(3)];
+    const after = [
+      boardTask(1),
+      boardTask(2, {columnId: 'doing'}),
+      boardTask(4),
+    ];
+
+    expect(changedTasks(before, after)).toEqual(['task-2', 'task-4', 'task-3']);
+  });
+
+  it('names none when they say the same, and all of them the first time', () => {
+    expect(changedTasks([boardTask(1)], [boardTask(1)])).toEqual([]);
+    expect(changedTasks(undefined, [boardTask(1), boardTask(2)])).toEqual([
+      'task-1',
+      'task-2',
     ]);
   });
 });

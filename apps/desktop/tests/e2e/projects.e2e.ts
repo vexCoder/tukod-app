@@ -101,7 +101,7 @@ async function addRepo(page: Page, folder: string): Promise<void> {
 
 /** The open project's page named `name`, from its sidebar. */
 async function openPage(page: Page, name: string): Promise<void> {
-  // A page with a count, like Tasks, is named with it: `Tasks, 1`.
+  // A page with a count, like Board, is named with it: `Board, 1`.
   await page
     .getByRole('navigation', {name: /pages$/})
     .getByRole('link', {name: new RegExp(`^${name}(, \\d+)?$`)})
@@ -302,11 +302,14 @@ test('says why a tag is refused, and takes a removed tag off its facts', async (
   );
 });
 
-test('plans a new task in a worktree of its own, and opens its board', async () => {
+test('plans a new task in a worktree of its own, on the board, which starts no task without work items', async () => {
   const folder = repo('linkhq');
   const page = await launch();
   await addRepo(page, folder);
   const sidebar = page.getByRole('navigation', {name: 'linkhq pages'});
+  await openPage(page, 'Board');
+  const column = (name: string) => page.getByRole('region', {name});
+  await expect(column('To do').getByText('No tasks yet')).toBeVisible();
 
   await sidebar.getByRole('button', {name: 'New task'}).click();
   const dialog = page.getByRole('dialog', {name: 'New task'});
@@ -318,16 +321,35 @@ test('plans a new task in a worktree of its own, and opens its board', async () 
   await expect(dialog).toBeHidden();
 
   await expect(sidebar).toContainText('LIN-1Google auth');
-  await sidebar.getByRole('link', {name: 'Board'}).click();
-  await expect(
-    page.getByRole('region', {name: 'To do'}).getByText('No work items yet'),
-  ).toBeVisible();
-  await openPage(page, 'Tasks');
-  await expect(page.getByRole('main')).toContainText('LIN-1Google auth');
+  const card = page.getByRole('main').getByRole('link', {name: 'Google auth'});
+  await expect(column('To do')).toContainText('LIN-1');
   // Its worktree is where its agents will work.
   expect(
     readdirSync(join(dir, 'data', 'worktrees'), {recursive: true}),
   ).toContain(join('LIN', 'LIN-1'));
+
+  await card.dragTo(column('In progress'));
+  await expect(column('To do')).toContainText(
+    'Move to In progress refused: It has no work items yet. Add one first.',
+  );
+  await expect(column('In progress')).not.toContainText('LIN-1');
+
+  await card.click();
+  const why = page
+    .getByRole('main')
+    .getByRole('alert')
+    .filter({hasText: 'It has no work items yet. Add one first.'});
+  await expect(why).toBeVisible();
+  await page.getByRole('button', {name: 'Add work item'}).first().click();
+  const adding = page.getByRole('form', {name: 'Add W1'});
+  await adding.getByLabel('Title').fill('Callback route');
+  await adding.getByRole('button', {name: 'Add', exact: true}).click();
+  await expect(adding).toBeHidden();
+  await expect(page.getByRole('main')).toContainText('Callback route');
+  // It could start now.
+  await expect(why).toBeHidden();
+  await openPage(page, 'Board');
+  await expect(column('To do')).toContainText('0/1');
 });
 
 test('shows a picture attached in the chat, which the app lets load', async () => {

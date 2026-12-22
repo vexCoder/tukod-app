@@ -2,43 +2,39 @@ import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
-import type {BoardWorkItem, Column, Milestone, Tag} from '@/lib/api';
+import {agentSession, boardColumn, boardTask} from '../../testing/records';
 import {
   type BoardFilters as Filters,
-  type CardStatus,
   NO_FILTERS,
 } from '../../utils/board/board';
 import {BoardFilters} from './BoardFilters';
 
+const at = new Date('2026-12-01T10:00:00');
 const columns = [
-  {id: 'todo', name: 'Todo'},
-  {id: 'doing', name: 'In progress'},
-  {id: 'done', name: 'Done'},
-] as Column[];
-const tags = [
-  {id: 'api', name: 'api'},
-  {id: 'db', name: 'db'},
-  {id: 'ui', name: 'ui'},
-] as Tag[];
-const milestones = [
-  {id: 'm1', number: 1, title: 'Sign-in works'},
-  {id: 'm2', number: 2, title: 'Sessions survive a restart'},
-] as Milestone[];
+  boardColumn('todo', 'unstarted', {name: 'To do'}),
+  boardColumn('doing', 'started', {name: 'In progress'}),
+  boardColumn('done', 'done', {name: 'Done'}),
+];
 
-/** W1 to W4: where each is, its tags and its milestone. */
-const items = [
-  {number: 1, columnId: 'todo', tagIds: ['api', 'db'], milestoneId: 'm1'},
-  {number: 2, columnId: 'todo', tagIds: ['api'], milestoneId: null},
-  {number: 3, columnId: 'doing', tagIds: ['db'], milestoneId: 'm1'},
-  {number: 4, columnId: 'done', tagIds: [], milestoneId: null},
-] as BoardWorkItem[];
-
-const statuses = new Map<number, CardStatus>([
-  [1, 'working'],
-  [2, 'failed'],
-  [3, 'working'],
-  [4, 'idle'],
-]);
+/** TUK-1 to TUK-6: where each is, its type, and what it is up to. */
+const tasks = [
+  boardTask(1, {columnId: 'todo'}),
+  boardTask(2, {columnId: 'todo', type: 'fix', cancelledAt: at}),
+  boardTask(3, {
+    columnId: 'doing',
+    sessions: [agentSession('s3', 'working')],
+  }),
+  boardTask(4, {
+    columnId: 'doing',
+    type: 'docs',
+    attention: {kind: 'question', message: 'Which scopes?', at},
+  }),
+  boardTask(5, {
+    columnId: 'doing',
+    sessions: [agentSession('s5', 'working')],
+  }),
+  boardTask(6, {columnId: 'done', approvedAt: at}),
+];
 
 /** The filters at `start`, kept as the board keeps them, telling `onValueChange` each change. */
 async function mountFilters(start: Filters = NO_FILTERS) {
@@ -48,10 +44,7 @@ async function mountFilters(start: Filters = NO_FILTERS) {
     return (
       <BoardFilters
         columns={columns}
-        tags={tags}
-        milestones={milestones}
-        items={items}
-        statuses={statuses}
+        tasks={tasks}
         value={value}
         onValueChange={next => {
           onValueChange(next);
@@ -75,72 +68,70 @@ async function optionsOf(name: string) {
 }
 
 describe('BoardFilters', () => {
-  it('offers the project’s tags, each with how many work items have it', async () => {
-    await mountFilters();
-
-    expect(await optionsOf('Tags')).toEqual(['api2', 'db2', 'ui0']);
-  });
-
-  it('offers the board’s columns, each with how many work items are in it', async () => {
+  it('offers the board’s columns, each with how many tasks are in it', async () => {
     await mountFilters();
 
     expect(await optionsOf('Columns')).toEqual([
-      'Todo2',
-      'In progress1',
+      'To do2',
+      'In progress3',
       'Done1',
     ]);
   });
 
-  it('offers the milestones by number and title, then No milestone, each with its count', async () => {
+  it('offers every type, each with how many tasks are of it', async () => {
     await mountFilters();
 
-    expect(await optionsOf('Milestone')).toEqual([
-      'M1 Sign-in works2',
-      'M2 Sessions survive a restart0',
-      'No milestone2',
+    expect(await optionsOf('Type')).toEqual([
+      'feat4',
+      'fix1',
+      'chore0',
+      'docs1',
+      'refactor0',
+      'test0',
     ]);
   });
 
-  it('offers the statuses, each with how many work items are in it', async () => {
+  it('offers the statuses, each with how many tasks are in it', async () => {
     await mountFilters();
 
     expect(await optionsOf('Status')).toEqual([
       'Working2',
-      'Needs you0',
-      'Failed1',
+      'Needs you1',
       'Idle1',
+      'Approved1',
+      'Cancelled1',
     ]);
   });
 
   it('changes only the filter picked in', async () => {
     const value: Filters = {
-      ...NO_FILTERS,
       columns: ['doing'],
-      milestones: ['none'],
+      types: ['fix'],
+      statuses: ['idle'],
     };
     const {onValueChange} = await mountFilters(value);
 
-    await page.getByRole('button', {name: /^Tags/}).click();
-    await page.getByRole('option', {name: 'db'}).click();
+    await page.getByRole('button', {name: /^Columns/}).click();
+    await page.getByRole('option', {name: /^Done/}).click();
     await userEvent.keyboard('{Escape}');
-    await page.getByRole('button', {name: /^Milestone/}).click();
-    await page.getByRole('option', {name: /^M2/}).click();
+    await page.getByRole('button', {name: /^Type/}).click();
+    await page.getByRole('option', {name: /^docs/}).click();
 
     expect(onValueChange.mock.calls).toEqual([
-      [{...value, tags: ['db']}],
-      [{...value, tags: ['db'], milestones: ['none', 'm2']}],
+      [{...value, columns: ['doing', 'done']}],
+      [{...value, columns: ['doing', 'done'], types: ['fix', 'docs']}],
     ]);
   });
 
   it('keeps the statuses picked in the statuses’ order', async () => {
-    const value: Filters = {...NO_FILTERS, statuses: ['idle', 'failed']};
+    const value: Filters = {...NO_FILTERS, statuses: ['cancelled', 'idle']};
     const {onValueChange} = await mountFilters(value);
 
     await page.getByRole('button', {name: /^Status/}).click();
     await page.getByRole('option', {name: /^Working/}).click();
 
     expect(onValueChange.mock.calls).toEqual([
-      [{...value, statuses: ['working', 'failed', 'idle']}],
+      [{...value, statuses: ['working', 'idle', 'cancelled']}],
     ]);
   });
 });

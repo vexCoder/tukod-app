@@ -20,6 +20,8 @@ export interface PatchLine {
   newNumber: number | null;
   /** The file it is in ends with it, with no newline after it. */
   noNewline: boolean;
+  /** The work items that changed it, by number, once known. */
+  owners?: number[];
 }
 
 export interface PatchHunk {

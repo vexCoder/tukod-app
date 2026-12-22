@@ -12,9 +12,8 @@ const whole = workflow({
   ],
   agents: [agent('reviewer', {name: 'Reviewer'})],
   nodes: [
-    node('moved', 'item_moved'),
+    node('moved', 'task_moved'),
     node('check', 'send', {agentId: 'reviewer', text: 'Review it'}),
-    node('end', 'end'),
   ],
   wires: [wire('w', 'moved', 'check')],
 });
@@ -40,8 +39,9 @@ describe('ProblemsSide', () => {
           },
           {
             level: 'error',
-            message: 'No agent is ever sent anything.',
-            fix: 'Wire an event to a Send.',
+            message:
+              'No agent is ever told anything, so nothing happens to tasks.',
+            fix: 'Wire an event, like On task moved, through to Do work items.',
           },
         ]}
         onOpenColumns={onOpenColumns}
@@ -60,10 +60,14 @@ describe('ProblemsSide', () => {
     expect(onOpenColumns).toHaveBeenCalledOnce();
     expect(onShowNode.mock.calls).toEqual([['check']]);
     expect(
-      card('No agent is ever sent anything.').getByRole('button').elements(),
+      card('No agent is ever told anything, so nothing happens to tasks.')
+        .getByRole('button')
+        .elements(),
     ).toEqual([]);
     await expect
       .element(page.getByRole('region', {name: 'Checked and fine'}))
-      .toMatchTextContent(/A done column/);
+      .toHaveTextContent(
+        'Checked and fineA column new tasks land inA done columnAn agent that an event’s chain tells somethingAn agent picked on every node that needs one',
+      );
   });
 });

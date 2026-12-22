@@ -1,0 +1,636 @@
+import {beforeEach, describe, expect, it} from 'vite-plus/test';
+import {page, userEvent} from 'vite-plus/test/browser';
+import type {BoardTask, Workflow} from '@/lib/api';
+import type {FakeBackend} from '@/testing/fake-backend';
+import {renderComponent} from '@/testing/render-component';
+import {type LockedBy, ReadOnly} from '../../hooks/read-only';
+import {useSessionFeeds} from '../../hooks/use-session-feeds';
+import {
+  addItem,
+  callsTo,
+  type Seeded,
+  seedTask,
+  WithTask,
+} from '../../testing/seed';
+import {TaskActivity} from './TaskActivity';
+
+beforeEach(async () => {
+  await page.viewport(1440, 900);
+});
+
+/** The activity fed by the streams of the task's sessions, as its page feeds it. */
+function Fed({card, board}: {card: BoardTask; board: Workflow}) {
+  const {feeds, listeners} = useSessionFeeds(card.sessions.map(s => s.id));
+  return (
+    <>
+      {listeners}
+      <TaskActivity task={card} agents={board.agents} feeds={feeds} />
+    </>
+  );
+}
+
+/** TUK-1's activity, in To do with W1, once `more` has happened to it. */
+async function openActivity(
+  more?: (b: FakeBackend, seeded: Seeded) => void | Promise<void>,
+  locked: LockedBy = null,
+) {
+  let seeded!: Seeded;
+  const mounted = await renderComponent(async b => {
+    seeded = await seedTask(b);
+    await addItem(b, seeded, 'Google OAuth client');
+    await more?.(b, seeded);
+    return (
+      <ReadOnly value={locked}>
+        <WithTask taskId={seeded.taskId}>
+          {({card, board}) => <Fed card={card} board={board} />}
+        </WithTask>
+      </ReadOnly>
+    );
+  });
+  await expect.element(activity()).toBeVisible();
+  return {...mounted, ...seeded};
+}
+
+const activity = () => page.getByRole('region', {name: 'Activity'});
+/** A one-pixel PNG, in base64. */
+const DOT =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+const thread = () => activity().getByRole('log', {name: 'Thread'});
+const composer = () => activity().getByRole('textbox', {name: 'Message'});
+/** Who each message in the thread is from, in order. */
+const authors = () =>
+  thread()
+    .getByRole('article')
+    .elements()
+    .map(a => a.getAttribute('aria-label')!.replace(/ at \d\d:\d\d$/, ''));
+/** What the lines between the messages say, in order, without their times. */
+const rail = () =>
+  [...thread().element().querySelectorAll('time')]
+    .filter(time => time.closest('article') === null)
+    .map(time => time.parentElement!.textContent.replace(/\d\d:\d\d$/, ''));
+
+/** The board's second agent. */
+async function addReviewer(b: FakeBackend, {projectId}: Seeded) {
+  const board = (await b.api.tasks.board.getBoard({projectId}))!;
+  await b.api.workflows.agents.addAgent({
+    workflowId: board.workflow.id,
+    name: 'Reviewer',
+  });
+}
+
+describe('TaskActivity', () => {
+  it('says nothing has happened yet while no agent has started on it', async () => {
+    await openActivity();
+
+    await expect
+      .element(
+        thread().getByText(
+          'Nothing yet: what its agents do shows here once one starts on it.',
+        ),
+      )
+      .toBeVisible();
+  });
+
+  it('says who each part is from: the workflow’s message, Build · Claude Code, and your comment', async () => {
+    await openActivity(async (b, {taskId}) => {
+      // As the default workflow does on a move into In progress.
+      await b.api.tasks.board.moveTask({taskId, to: 'In progress'});
+      const build = b.sessions.find(s => s.agentId !== null)!;
+      b.agentDoes(build.id, {type: 'message', text: 'The client is built.'});
+      await b.api.tasks.board.commentOnTask({
+        taskId,
+        text: 'Keep the old provider.',
+      });
+    });
+
+    await expect
+      .element(thread().getByText('Keep the old provider.'))
+      .toBeVisible();
+    expect(authors()).toEqual(['Workflow', 'Build · Claude Code', 'You']);
+    await expect
+      .element(thread().getByText('Do W1, "Google OAuth client".'))
+      .toBeVisible();
+    await expect
+      .element(thread().getByText('The client is built.'))
+      .toBeVisible();
+  });
+
+  it('keeps every agent’s part in the one activity, each under its own name', async () => {
+    await openActivity(async (b, seeded) => {
+      await addReviewer(b, seeded);
+      const {taskId} = seeded;
+      const build = b.addAgentSession(taskId);
+      const reviewer = b.addAgentSession(taskId, 'Reviewer');
+      b.agentDoes(build.id, {type: 'message', text: 'Built.'});
+      b.agentDoes(reviewer.id, {type: 'message', text: 'Reviewed.'});
+    });
+
+    await expect.element(thread().getByText('Reviewed.')).toBeVisible();
+    expect(authors()).toEqual([
+      'Build · Claude Code',
+      'Reviewer · Claude Code',
+    ]);
+  });
+
+  it('says who moved it, from where to where: you, an agent or the workflow', async () => {
+    await openActivity((b, {taskId}) => {
+      const colors = {from: 'gray', to: 'amber'};
+      b.taskSays(taskId, 'moved', {
+        from: 'To do',
+        to: 'In progress',
+        by: 'person',
+        colors,
+      });
+      b.taskSays(taskId, 'moved', {
+        from: 'In progress',
+        to: 'Review',
+        by: 'agent',
+        agent: 'Build',
+      });
+      b.taskSays(taskId, 'moved', {
+        from: 'Review',
+        to: 'In progress',
+        by: 'workflow',
+      });
+    });
+
+    await expect.element(thread().getByText('You moved it')).toBeVisible();
+    expect(rail()).toEqual([
+      'You moved itTo doIn progress',
+      'Build moved itIn progressReview',
+      'Workflow moved itReviewIn progress',
+    ]);
+    // The first says its columns' colours.
+    expect(
+      [...thread().element().querySelectorAll('[data-color]')].map(mark =>
+        mark.getAttribute('data-color'),
+      ),
+    ).toEqual(['gray', 'amber']);
+  });
+
+  it('says when an agent started on a work item, and when it was done', async () => {
+    await openActivity((b, {taskId}) => {
+      b.startItem(taskId, 1);
+      b.finishItem(taskId, 1);
+    });
+
+    await expect.element(thread().getByText('Done with')).toBeVisible();
+    expect(rail()).toEqual([
+      'Build startedW1Google OAuth client',
+      'Done withW1Google OAuth client',
+    ]);
+  });
+
+  it('says what was refused, stopped or held back, and what you did about it', async () => {
+    await openActivity((b, {taskId}) => {
+      b.taskSays(taskId, 'move_refused', {
+        from: 'To do',
+        to: 'Done',
+        by: 'person',
+        message: '3 at a time',
+      });
+      b.taskSays(taskId, 'work_refused', {message: "Q1 isn't answered yet."});
+      b.taskSays(taskId, 'turn_stuck', {
+        agent: 'Build',
+        message: 'it ran out of tokens',
+      });
+      b.taskSays(taskId, 'loop_stopped', {agent: 'Build', rounds: 5});
+      b.taskSays(taskId, 'kept_going', {agent: 'Build'});
+      b.taskSays(taskId, 'work_stopped', {
+        agent: 'Build',
+        message: 'Build was stopped.',
+      });
+      b.taskSays(taskId, 'stopped_here', {});
+      b.taskSays(taskId, 'would_lose', {message: '2 files aren’t committed.'});
+      b.taskSays(taskId, 'approved', {});
+    });
+
+    await expect
+      .element(thread().getByText('Move to Done refused: 3 at a time'))
+      .toBeVisible();
+    expect(rail()).toEqual([
+      'Move to Done refused: 3 at a time',
+      "Its work didn’t start: Q1 isn't answered yet.",
+      'Build got stuck: it ran out of tokens',
+      'Stopped after 5 rounds',
+      'You told it to keep going',
+      'Build was stopped.',
+      'You stopped it here',
+      'Not approved yet: 2 files aren’t committed.',
+      'Approved, and its folder was deleted',
+    ]);
+  });
+
+  it('shows the changes you asked for as yours, each work item’s first', async () => {
+    await openActivity(async (b, {taskId}) => {
+      b.changeWorkItem(taskId, 1, {status: 'done'});
+      await b.api.tasks.board.requestChanges({
+        taskId,
+        items: [{number: 1, text: 'Use PKCE.'}],
+        text: 'Add a sign-out link.',
+      });
+    });
+
+    const asked = thread().getByRole('article', {name: /^You at /});
+    await expect.element(asked.getByText('asked for changes')).toBeVisible();
+    expect(asked.getByRole('paragraph').element().textContent).toBe(
+      'W1: Use PKCE.\n\nAdd a sign-out link.',
+    );
+  });
+
+  it('says the workflow cleared Build’s session on the rail, keeps its old conversation, and marks the next Send a new conversation', async () => {
+    await openActivity((b, {taskId}) => {
+      const first = b.workflowSent(taskId, 'n1', 'Review it.');
+      b.agentDoes(first.id, {type: 'message', text: 'Fix the redirect.'});
+      b.clearSession(taskId, 'Build');
+      b.workflowSent(taskId, 'n1', 'Review it again.');
+    });
+
+    const cleared = thread().getByText("Workflow cleared Build's session", {
+      exact: true,
+    });
+    await expect.element(cleared).toBeVisible();
+    const rest = thread().getByText(
+      'the next Send to it starts a new conversation',
+      {exact: true},
+    );
+    expect(getComputedStyle(rest.element()).color).toBe('rgb(90, 91, 97)');
+    expect(
+      cleared.element().closest('.min-h-22')?.querySelector('svg')?.classList,
+    ).toContain('lucide-eraser');
+    await expect.element(thread().getByText('Fix the redirect.')).toBeVisible();
+    expect(authors()).toEqual(['Workflow', 'Build · Claude Code', 'Workflow']);
+    const sends = thread().getByRole('article', {name: /^Workflow at /});
+    await expect
+      .element(sends.first())
+      .toMatchTextContent(/^WorkflowSend → Build\d\d:\d\dReview it\.$/);
+    await expect
+      .element(sends.last())
+      .toMatchTextContent(
+        /^WorkflowSend → Buildnew conversation\d\d:\d\dReview it again\.$/,
+      );
+    expect(
+      sends
+        .last()
+        .getByText('new conversation', {exact: true})
+        .element()
+        .querySelector('svg')?.classList,
+    ).toContain('lucide-eraser');
+  });
+
+  it('shows what Build says while it says it, under its own name', async () => {
+    await openActivity((b, {taskId}) => {
+      const build = b.addAgentSession(taskId);
+      b.setStatus(build.id, 'working');
+      b.agentDoes(build.id, {
+        type: 'text',
+        kind: 'message',
+        text: 'Reading the routes',
+      });
+    });
+
+    await expect
+      .element(thread().getByText('Reading the routes'))
+      .toBeVisible();
+    expect(authors()).toEqual(['Build · Claude Code']);
+  });
+
+  it('shows what Build says next as it says it, after what was there', async () => {
+    const {backend, taskId} = await openActivity((b, {taskId: task}) => {
+      const build = b.addAgentSession(task);
+      b.agentDoes(build.id, {type: 'message', text: 'First.'});
+    });
+    await expect.element(thread().getByText('First.')).toBeVisible();
+    const build = backend.sessions.find(
+      s => s.taskId === taskId && s.agentId !== null,
+    )!;
+
+    backend.agentDoes(build.id, {type: 'message', text: 'Second.'});
+
+    await expect.element(thread().getByText('Second.')).toBeVisible();
+    expect(
+      thread()
+        .getByText(/^(First|Second)\.$/)
+        .elements()
+        .map(e => e.textContent),
+    ).toEqual(['First.', 'Second.']);
+  });
+
+  describe('who reads a comment', () => {
+    it.each(['todo', 'doing', 'review', 'done'] as const)(
+      'has a comment box in every column, saying Build reads it (%s)',
+      async at => {
+        await openActivity((b, {taskId, column}) =>
+          b.changeTask(taskId, {columnId: column[at]}),
+        );
+
+        await expect
+          .element(composer())
+          .toHaveAttribute(
+            'placeholder',
+            'Leave a comment for Build, or @name another agent…',
+          );
+      },
+    );
+
+    it('says no agent reads it, and how to ask one, in a column with none', async () => {
+      await openActivity((b, {column}) => {
+        b.columns.find(c => c.id === column.todo)!.agentId = null;
+      });
+
+      await expect
+        .element(composer())
+        .toHaveAttribute(
+          'placeholder',
+          'Leave a comment… No agent reads it here: @name one to ask it',
+        );
+    });
+
+    it('names each agent the workflow gives it to', async () => {
+      await openActivity(b => {
+        b.api.tasks.board.commentReaders = async () => ['Build', 'Reviewer'];
+      });
+
+      await expect
+        .element(composer())
+        .toHaveAttribute(
+          'placeholder',
+          'Leave a comment for Build and Reviewer, or @name another agent…',
+        );
+    });
+
+    it('names no one until it is known who reads it', async () => {
+      await openActivity(b => {
+        b.api.tasks.board.commentReaders = () => new Promise(() => {});
+      });
+
+      await expect
+        .element(composer())
+        .toHaveAttribute('placeholder', 'Leave a comment…');
+    });
+
+    it('names the new column’s agent once the task moves', async () => {
+      const {backend, taskId} = await openActivity(async (b, seeded) => {
+        await addReviewer(b, seeded);
+        b.columns.find(c => c.id === seeded.column.review)!.agentId =
+          b.agents.find(a => a.name === 'Reviewer')!.id;
+      });
+      await expect
+        .element(composer())
+        .toHaveAttribute(
+          'placeholder',
+          'Leave a comment for Build, or @name another agent…',
+        );
+
+      await backend.api.tasks.board.moveTask({taskId, to: 'Review'});
+
+      await expect
+        .element(composer())
+        .toHaveAttribute(
+          'placeholder',
+          'Leave a comment for Reviewer, or @name another agent…',
+        );
+    });
+  });
+
+  it('sends a comment, clears the box, and shows it as yours', async () => {
+    const {backend, taskId} = await openActivity();
+
+    await composer().fill('Drop the debug line.');
+    await userEvent.keyboard('{Enter}');
+
+    await expect.element(composer()).toHaveValue('');
+    expect(callsTo(backend, 'tasks.board.commentOnTask')).toEqual([
+      {taskId, text: 'Drop the debug line.'},
+    ]);
+    await expect
+      .element(thread().getByText('Drop the debug line.'))
+      .toBeVisible();
+    expect(authors()).toEqual(['You']);
+  });
+
+  it('sends an agent’s @Name as it was typed, for the workflow to read, and shows it', async () => {
+    const {backend, taskId} = await openActivity(addReviewer);
+
+    await composer().fill('@Reviewer is the redirect safe?');
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .element(thread().getByText('@Reviewer is the redirect safe?'))
+      .toBeVisible();
+    expect(callsTo(backend, 'tasks.board.commentOnTask')).toEqual([
+      {taskId, text: '@Reviewer is the redirect safe?'},
+    ]);
+  });
+
+  it('leaves the task where it is when you comment', async () => {
+    const {backend, taskId, column} = await openActivity((b, seeded) =>
+      b.changeTask(seeded.taskId, {columnId: seeded.column.review}),
+    );
+
+    await composer().fill('Why a new table?');
+    await userEvent.keyboard('{Enter}');
+
+    await expect.element(thread().getByText('Why a new table?')).toBeVisible();
+    expect(callsTo(backend, 'tasks.board.moveTask')).toEqual([]);
+    expect(callsTo(backend, 'tasks.board.requestChanges')).toEqual([]);
+    expect(backend.tasks.find(t => t.id === taskId)!.columnId).toBe(
+      column.review,
+    );
+  });
+
+  it('sends pictures with a comment, even with nothing typed, shows them, and says why a file is refused', async () => {
+    const {backend, taskId} = await openActivity();
+    const shot = new File(
+      [Uint8Array.from(atob(DOT), c => c.charCodeAt(0))],
+      'shot.png',
+      {
+        type: 'image/png',
+      },
+    );
+    const logo = new File(['<svg/>'], 'logo.svg', {type: 'image/svg+xml'});
+    const picker = activity().getByLabelText('Pictures to add');
+
+    await userEvent.upload(picker, logo);
+    await expect
+      .element(activity().getByRole('alert'))
+      .toHaveTextContent('logo.svg isn’t a PNG, JPEG, GIF or WebP picture.');
+    await userEvent.upload(picker, shot);
+    await expect.element(activity().getByText('shot.png')).toBeVisible();
+    await activity().getByRole('button', {name: 'Send'}).click();
+
+    await expect
+      .element(activity().getByText('shot.png'))
+      .not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.board.commentOnTask')).toEqual([
+      {taskId, text: '', images: [{mimeType: 'image/png', data: DOT}]},
+    ]);
+    await expect
+      .element(thread().getByRole('img', {name: 'Picture 1'}))
+      .toBeVisible();
+    await expect.element(activity().getByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('leaves out a picture taken off before the comment is sent', async () => {
+    const {backend, taskId} = await openActivity();
+    const shot = new File(
+      [Uint8Array.from(atob(DOT), c => c.charCodeAt(0))],
+      'shot.png',
+      {type: 'image/png'},
+    );
+
+    await userEvent.upload(activity().getByLabelText('Pictures to add'), shot);
+    await activity().getByRole('button', {name: 'Remove shot.png'}).click();
+    await composer().fill('Never mind the picture.');
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .poll(() => callsTo(backend, 'tasks.board.commentOnTask'))
+      .toEqual([{taskId, text: 'Never mind the picture.'}]);
+  });
+
+  it('says why a comment was refused and keeps it in the box, until one is sent', async () => {
+    const {backend, taskId} = await openActivity();
+    const [task] = backend.tasks.splice(0, 1);
+
+    await composer().fill('Hello?');
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .element(activity().getByRole('alert'))
+      .toHaveTextContent(`There is no task "${taskId}".`);
+    await expect.element(composer()).toHaveValue('Hello?');
+    backend.tasks.push(task!);
+    await composer().click();
+    await userEvent.keyboard('{Enter}');
+    await expect.element(activity().getByRole('alert')).not.toBeInTheDocument();
+    await expect.element(composer()).toHaveValue('');
+  });
+
+  it('says a comment goes in at once while an agent works', async () => {
+    await openActivity((b, {taskId}) => {
+      b.setStatus(b.addAgentSession(taskId).id, 'working');
+    });
+
+    await expect
+      .element(
+        activity().getByText('it goes in at once; the workflow passes it on'),
+      )
+      .toBeVisible();
+  });
+
+  it('says an agent waits for you, though another works', async () => {
+    await openActivity(async (b, seeded) => {
+      await addReviewer(b, seeded);
+      b.setStatus(b.addAgentSession(seeded.taskId).id, 'working');
+      b.setStatus(b.addAgentSession(seeded.taskId, 'Reviewer').id, 'waiting');
+    });
+
+    await expect
+      .element(activity().getByText('waiting for you', {exact: true}))
+      .toBeVisible();
+  });
+
+  it('stops the session whose agent is on a turn', async () => {
+    const {backend} = await openActivity(async (b, seeded) => {
+      await addReviewer(b, seeded);
+      b.addAgentSession(seeded.taskId);
+      const working = b.addAgentSession(seeded.taskId, 'Reviewer');
+      b.agentHolds(working.id);
+      void b.api.sessions.sendMessage({sessionId: working.id, text: 'Go on.'});
+    });
+    const reviewer = backend.agents.find(a => a.name === 'Reviewer')!;
+    const working = backend.sessions.find(s => s.agentId === reviewer.id)!;
+    await expect.element(activity().getByText('working')).toBeVisible();
+
+    await activity().getByRole('button', {name: 'Stop'}).click();
+
+    await expect
+      .poll(() => callsTo(backend, 'sessions.stopSession'))
+      .toEqual([{sessionId: working.id}]);
+  });
+
+  it('answers what an agent asks to run in the session that asked', async () => {
+    const {backend} = await openActivity(async (b, seeded) => {
+      await addReviewer(b, seeded);
+      b.addAgentSession(seeded.taskId);
+      const asker = b.addAgentSession(seeded.taskId, 'Reviewer');
+      b.setStatus(asker.id, 'working');
+      b.agentDoes(asker.id, {
+        type: 'permission',
+        toolCallId: 't9',
+        title: 'pnpm db:migrate',
+      });
+    });
+    const reviewer = backend.agents.find(a => a.name === 'Reviewer')!;
+    const asker = backend.sessions.find(s => s.agentId === reviewer.id)!;
+
+    await thread().getByRole('button', {name: 'Reject'}).click();
+
+    await expect
+      .poll(() => callsTo(backend, 'sessions.answerPermission'))
+      .toEqual([{sessionId: asker.id, toolCallId: 't9', decision: 'reject'}]);
+  });
+
+  it('says why an answer to an agent was refused', async () => {
+    await openActivity((b, {taskId}) => {
+      const build = b.addAgentSession(taskId);
+      b.setStatus(build.id, 'waiting');
+      // It asked, but no longer waits to hear.
+      b.agentDoes(build.id, {
+        type: 'event',
+        event: 'permission_asked',
+        data: {toolCallId: 't9', toolCall: {id: 't9', title: 'pnpm install'}},
+      });
+    });
+
+    await thread().getByRole('button', {name: 'Reject'}).click();
+
+    await expect
+      .element(activity().getByRole('alert'))
+      .toHaveTextContent(
+        'The session isn\'t waiting for an answer about "t9".',
+      );
+  });
+
+  it('asks for nothing an agent never heard back on once the task can only be read', async () => {
+    await openActivity((b, {taskId}) => {
+      const build = b.addAgentSession(taskId);
+      b.agentDoes(build.id, {type: 'message', text: 'Installing.'});
+      b.agentDoes(build.id, {
+        type: 'event',
+        event: 'permission_asked',
+        data: {toolCallId: 't9', toolCall: {id: 't9', title: 'pnpm install'}},
+      });
+    }, 'cancelled');
+
+    await expect.element(thread().getByText('Installing.')).toBeVisible();
+    expect(thread().getByRole('button', {name: 'Reject'}).elements()).toEqual(
+      [],
+    );
+  });
+
+  it('takes no comment on a cancelled task, saying why', async () => {
+    await openActivity(undefined, 'cancelled');
+
+    await expect
+      .element(
+        activity().getByText(
+          'Its agents are stopped. Restore the task to comment.',
+        ),
+      )
+      .toBeVisible();
+    expect(activity().getByRole('textbox').elements()).toEqual([]);
+  });
+
+  it('says an approved task’s folder is gone where the comment box was', async () => {
+    await openActivity(undefined, 'approved');
+
+    await expect
+      .element(
+        activity().getByText('The task is approved: its folder is gone.'),
+      )
+      .toBeVisible();
+    expect(activity().getByRole('textbox').elements()).toEqual([]);
+  });
+});

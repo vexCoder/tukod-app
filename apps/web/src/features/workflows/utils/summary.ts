@@ -1,6 +1,6 @@
 // What a node says about itself in one line (handover §6, A node): its
 // settings in words, a column's or agent's name as code. The same words name
-// a step of a followed item's run.
+// a step of a followed task's run.
 import type {NodeTypeInfo, Workflow, WorkflowNode} from '@/lib/api';
 import {blocksIn, CONTEXT_BLANKS, firstWords} from './blanks';
 import {infoOf, labelOf} from './catalog';
@@ -37,7 +37,7 @@ export function agentName(whole: Workflow, id: string | null): string | null {
   return whole.agents.find(a => a.id === id)?.name ?? null;
 }
 
-/** The column new work items land in: the first not started. */
+/** The column new tasks land in: the first not started. */
 export function landingColumn(whole: Workflow) {
   return whole.columns.find(c => c.category === 'unstarted') ?? null;
 }
@@ -84,16 +84,6 @@ export function summaryOf(
 ): Segment[] {
   const config = node.config;
   switch (node.type) {
-    case 'start': {
-      const watched = textIn(config, 'columnId');
-      const name =
-        watched === null
-          ? (landingColumn(whole)?.name ?? null)
-          : columnName(whole, watched);
-      return name === null
-        ? [text('each item in a column it no longer has')]
-        : [text('each item in '), code(name)];
-    }
     case 'session_finished':
     case 'session_stuck':
     case 'question_asked': {
@@ -115,7 +105,7 @@ export function summaryOf(
       ];
     case 'agent_is':
       return [agentPart(whole, textIn(config, 'agentId'))];
-    case 'item_is':
+    case 'task_is':
       return [code(STATES[textIn(config, 'state') ?? 'idle'] ?? 'idle')];
     case 'test_cases_pass': {
       const atLeast = numberIn(config, 'atLeast');
@@ -138,6 +128,7 @@ export function summaryOf(
         code(String(numberIn(config, 'max') ?? 0)),
       ];
     case 'send':
+    case 'do_work_items':
       return sendParts(whole, node);
     case 'clear_session': {
       const name = agentName(whole, textIn(config, 'agentId'));
@@ -174,7 +165,10 @@ function sendParts(whole: Workflow, node: WorkflowNode): Segment[] {
   const message = textIn(node.config, 'text') ?? '';
   const blocks = blocksIn(message);
   const words = firstWords(message);
-  const agent = agentPart(whole, textIn(node.config, 'agentId'));
+  const agent: Segment =
+    node.type === 'send' && node.config.to === 'column'
+      ? text("the column's agent")
+      : agentPart(whole, textIn(node.config, 'agentId'));
   const parts: Segment[][] = [];
   if (blocks.length === CONTEXT_BLANKS.length) {
     parts.push([text('the four blocks')]);
@@ -190,15 +184,13 @@ function sendParts(whole: Workflow, node: WorkflowNode): Segment[] {
   ];
 }
 
-/** What a Move moves: this item, the next in a column, or one by number. */
+/** What a Move moves: this task, the next in a column, or one by number. */
 function targetParts(whole: Workflow, node: WorkflowNode): Segment[] {
   const config = node.config;
   const target = textIn(config, 'target') ?? 'this';
   if (target === 'number') {
     const number = numberIn(config, 'number');
-    return number === null
-      ? [text('a work item by number')]
-      : [code(`W${number}`)];
+    return number === null ? [text('a task by number')] : [code(`#${number}`)];
   }
   if (target === 'next') {
     const from = textIn(config, 'fromColumnId');
@@ -210,7 +202,7 @@ function targetParts(whole: Workflow, node: WorkflowNode): Segment[] {
       ? [text('the next waiting')]
       : [text('the next in '), code(name)];
   }
-  return [text('this item')];
+  return [text('this task')];
 }
 
 /** The line as plain words, for reading out. */
@@ -239,9 +231,13 @@ export function stepName(
   }
   if (
     node.type === 'send' ||
+    node.type === 'do_work_items' ||
     node.type === 'agent_is' ||
     node.type === 'clear_session'
   ) {
+    if (node.type === 'send' && config.to === 'column') {
+      return `${label} → the column's agent`;
+    }
     const name = agentName(whole, textIn(config, 'agentId'));
     if (name === null) return label;
     return node.type === 'send' ? `${label} → ${name}` : `${label}: ${name}`;

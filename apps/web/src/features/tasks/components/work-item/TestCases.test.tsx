@@ -2,6 +2,7 @@ import {beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
+import {type LockedBy, ReadOnly} from '../../hooks/read-only';
 import {addItem, callsTo, type Seeded, seedTask} from '../../testing/seed';
 import {TestCases} from './TestCases';
 
@@ -11,9 +12,13 @@ beforeEach(async () => {
 
 type Status = 'passed' | 'failed' | 'untested';
 
-/** W1's test cases, as `tests` gives them: what each checks, should do, its mark and note. */
+/**
+ * W1's test cases, as `tests` gives them: what each checks, should do, its
+ * mark and note; on a task locked as `locked` says.
+ */
 async function openTests(
   tests: Array<[string, string, Status, string | null]> = [],
+  locked: LockedBy = null,
 ) {
   let seeded!: Seeded;
   const mounted = await renderComponent(async b => {
@@ -31,7 +36,12 @@ async function openTests(
         {status, note},
       );
     }
-    return <TestCases taskId={seeded.taskId} number={1} />;
+    const {taskId, projectId} = seeded;
+    return (
+      <ReadOnly value={locked}>
+        <TestCases task={{id: taskId, projectId}} number={1} />
+      </ReadOnly>
+    );
   });
   await expect.element(section()).toBeVisible();
   return {...mounted, ...seeded};
@@ -68,20 +78,32 @@ describe('TestCases', () => {
         'A debug line',
       ],
       ['Retries once on a 5xx', '', 'untested', null],
+      ['Refreshes an expired token', '', 'passed', null],
     ]);
 
-    await expect.element(section().getByText('1 of 3 passed')).toBeVisible();
+    await expect.element(section().getByText('2 of 4 passed')).toBeVisible();
     expect(rows()).toEqual([
       'T1Builds the consent URL',
       'T2Keeps tokens out of the logs· No token textA debug line',
       'T3Retries once on a 5xx',
+      'T4Refreshes an expired token',
     ]);
     expect(
       section()
         .getByRole('img')
         .elements()
         .map(mark => mark.getAttribute('aria-label')),
-    ).toEqual(['Passed', 'Failed', 'Not tested yet']);
+    ).toEqual(['Passed', 'Failed', 'Not tested yet', 'Passed']);
+  });
+
+  it('only shows them on a task that can only be read', async () => {
+    await openTests(
+      [['Builds the consent URL', '', 'passed', null]],
+      'approved',
+    );
+
+    await expect.element(section().getByText('1 of 1 passed')).toBeVisible();
+    expect(section().getByRole('button').elements()).toEqual([]);
   });
 
   it('says what the next one becomes', async () => {

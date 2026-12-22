@@ -29,13 +29,13 @@ import {
 
 type WorkflowRecord = Workflow['workflow'];
 
-/** The saved workflows tasks pick from, oldest first. */
+/** The saved workflows projects pick from, oldest first. */
 export function useWorkflows() {
   const trpc = useTRPC();
   return useSuspenseQuery(trpc.workflows.listWorkflows.queryOptions());
 }
 
-/** A saved workflow or a task's board, whole. */
+/** A saved workflow, whole. */
 export function useWorkflow(id: string) {
   const trpc = useTRPC();
   return useSuspenseQuery(trpc.workflows.getWorkflow.queryOptions({id}));
@@ -50,7 +50,7 @@ export function useNodeTypes() {
   });
 }
 
-/** What a Send tells its agent, in the three parts it gets, as written. */
+/** What a Send or a Do work items tells its agent, in the three parts it gets, as written. */
 export function usePreviewSend(workflowId: string, nodeId: string | null) {
   const trpc = useTRPC();
   return useQuery({
@@ -93,7 +93,7 @@ function useRememberWorkflow() {
   };
 }
 
-/** A new saved workflow, with only its Start and End. */
+/** A new saved workflow, with a To do and a Done column. */
 export function useCreateWorkflow() {
   const trpc = useTRPC();
   const remember = useRememberWorkflow();
@@ -174,8 +174,8 @@ export function useForgetWorkflow() {
 }
 
 /**
- * Changes the workflow wherever the cache keeps it: on its own, and as its
- * task's board. What is wrong with it is asked again.
+ * Changes the workflow in the cache. What is wrong with it is asked again,
+ * and so are the boards that run on it.
  */
 function usePatchWorkflow(workflow: WorkflowRecord) {
   const trpc = useTRPC();
@@ -185,12 +185,9 @@ function usePatchWorkflow(workflow: WorkflowRecord) {
       trpc.workflows.getWorkflow.queryKey({id: workflow.id}),
       old => (old ? edit(old) : old),
     );
-    if (workflow.taskId !== null) {
-      queryClient.setQueryData(
-        trpc.tasks.board.getBoard.queryKey({taskId: workflow.taskId}),
-        old => (old ? edit(old) : old),
-      );
-    }
+    void queryClient.invalidateQueries({
+      queryKey: trpc.tasks.board.getBoard.pathKey(),
+    });
     void queryClient.invalidateQueries({
       queryKey: trpc.workflows.problems.queryKey({id: workflow.id}),
     });
@@ -198,8 +195,7 @@ function usePatchWorkflow(workflow: WorkflowRecord) {
 }
 
 /**
- * Keeps the workflow as the cache has it now, on its own and on its task's
- * board, and gives back a way to put it back, for a change that is shown
+ * Keeps the workflow as the cache has it now, and gives back a way to put it back, for a change that is shown
  * before it is saved and then refused.
  */
 function useKeepWorkflow(workflow: WorkflowRecord) {
@@ -207,17 +203,10 @@ function useKeepWorkflow(workflow: WorkflowRecord) {
   const queryClient = useQueryClient();
   return async () => {
     const own = trpc.workflows.getWorkflow.queryKey({id: workflow.id});
-    const board =
-      workflow.taskId === null
-        ? null
-        : trpc.tasks.board.getBoard.queryKey({taskId: workflow.taskId});
     await queryClient.cancelQueries({queryKey: own});
-    if (board) await queryClient.cancelQueries({queryKey: board});
-    const ownBefore = queryClient.getQueryData(own);
-    const boardBefore = board ? queryClient.getQueryData(board) : undefined;
+    const before = queryClient.getQueryData(own);
     return () => {
-      queryClient.setQueryData(own, ownBefore);
-      if (board) queryClient.setQueryData(board, boardBefore);
+      queryClient.setQueryData(own, before);
     };
   };
 }

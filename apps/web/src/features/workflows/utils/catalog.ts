@@ -6,9 +6,8 @@ import {
   ArrowRightLeft,
   Ban,
   Eraser,
-  Flag,
+  ListChecks,
   type LucideIcon,
-  Play,
   Send,
   Split,
   Zap,
@@ -21,16 +20,17 @@ export const KINDS: ReadonlyArray<{
   name: string;
   note: string;
 }> = [
-  {kind: 'event', name: 'Events', note: 'start a run, send out the item'},
+  {kind: 'event', name: 'Events', note: 'start a run, send out the task'},
   {
     kind: 'condition',
     name: 'Conditions',
-    note: 'item in, out on true or false',
+    note: 'task in, out on true or false',
   },
   {kind: 'action', name: 'Actions', note: 'tell an agent, move, refuse, clear'},
 ];
 
 const ACTION_ICONS: Record<string, LucideIcon> = {
+  do_work_items: ListChecks,
   send: Send,
   move: ArrowRightLeft,
   refuse: Ban,
@@ -38,13 +38,11 @@ const ACTION_ICONS: Record<string, LucideIcon> = {
 };
 
 /**
- * A node's icon (handover §6): Start play, End flag, every other event zap;
- * conditions split; Send send, Move arrow-right-left, Refuse ban, Clear
- * session eraser.
+ * A node's icon (handover §6): events zap; conditions split; Do work items
+ * list-checks, Send send, Move arrow-right-left, Refuse ban, Clear session
+ * eraser.
  */
 export function iconOf(type: string, kind: NodeKind): LucideIcon {
-  if (type === 'start') return Play;
-  if (type === 'end') return Flag;
   if (kind === 'event') return Zap;
   if (kind === 'condition') return Split;
   return ACTION_ICONS[type] ?? Send;
@@ -61,7 +59,7 @@ export function infoOf(
 /** What the inspector says a type does, where the design words it its own way. */
 const DESCRIPTIONS: Record<string, string> = {
   clear_session:
-    "Ends an agent's conversation, so the next Send to it starts a new one. What it said stays in the item's activity.",
+    "Ends an agent's conversation, so the next Send to it starts a new one. What it said stays in the task's activity.",
 };
 
 /** What a node does, under its name in the inspector: the design's words, else the catalog's. */
@@ -72,7 +70,7 @@ export function descriptionOf(
   return DESCRIPTIONS[type] ?? infoOf(types, type)?.description ?? '';
 }
 
-/** A node's name in the editor, like `On item moved`: its type's label. */
+/** A node's name in the editor, like `On task moved`: its type's label. */
 export function labelOf(
   node: Pick<WorkflowNode, 'type'>,
   types: readonly NodeTypeInfo[],
@@ -80,17 +78,14 @@ export function labelOf(
   return infoOf(types, node.type)?.label ?? node.type;
 }
 
-/**
- * The nodes the palette offers, kind by kind in the catalog's order. Start
- * and End aren't among them: each is always on the canvas, once.
- */
+/** The nodes the palette offers, kind by kind in the catalog's order. */
 export function paletteOf(types: readonly NodeTypeInfo[]): PaletteGroup[] {
   return KINDS.map(({kind, name, note}) => ({
     kind,
     name,
     note,
     nodes: types
-      .filter(t => t.kind === kind && !t.fixed)
+      .filter(t => t.kind === kind)
       .map(t => ({type: t.type, label: t.label, icon: iconOf(t.type, t.kind)})),
   })).filter(group => group.nodes.length > 0);
 }

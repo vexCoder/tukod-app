@@ -30,7 +30,7 @@ describe('the chat dock', () => {
     await expect
       .element(dock().getByRole('button', {name: 'Chat: New chat'}))
       .toBeVisible();
-    expect(backend.sessions).toMatchObject([{projectId, workItemId: null}]);
+    expect(backend.sessions).toMatchObject([{projectId, taskId: null}]);
     await page.getByRole('button', {name: 'Chat'}).click();
     await expect.element(dock()).not.toBeInTheDocument();
   });
@@ -41,7 +41,7 @@ describe('the chat dock', () => {
         id: 'chat-1',
         projectId,
         taskId: null,
-        workItemId: null,
+        story: false,
         agentId: null,
         agent: 'claude-code',
         agentSessionId: null,
@@ -86,7 +86,11 @@ describe('the chat dock', () => {
       )
       .toBeVisible();
     // Neither the page nor a plain end of the turn shows.
-    expect(log().getByText('Tasks').elements()).toEqual([]);
+    expect(
+      log()
+        .getByText(/the project's board/)
+        .elements(),
+    ).toEqual([]);
     expect(log().getByText('Done', {exact: true}).elements()).toEqual([]);
     await expect.element(composer()).toHaveValue('');
     expect(
@@ -95,7 +99,7 @@ describe('the chat dock', () => {
       sessionId: 'chat-1',
       text: 'How does the board pick a session?',
       whenBusy: 'queue',
-      view: "the list of the project's tasks",
+      view: "the project's board",
     });
   });
 
@@ -408,7 +412,7 @@ describe('the chat dock', () => {
         id: 'chat-1',
         projectId,
         taskId: null,
-        workItemId: null,
+        story: false,
         agentId: null,
         agent: 'antigravity',
         agentSessionId: 'agy-1',

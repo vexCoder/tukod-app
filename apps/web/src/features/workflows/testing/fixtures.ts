@@ -32,6 +32,7 @@ export function column(id: string, fields: Partial<Column> = {}): Column {
     position: 1,
     category: 'started',
     color: 'gray',
+    agentId: null,
     ...stamped,
     ...fields,
   };
@@ -50,7 +51,6 @@ export function agent(
     mode: 'auto',
     model: null,
     effort: null,
-    scope: 'item',
     instructions: '',
     autoCompact: null,
     ...stamped,
@@ -96,21 +96,14 @@ export function wire(
 }
 
 export function workflow(
-  parts: Partial<Omit<Workflow, 'workflow'>> & {taskId?: string | null} = {},
+  parts: Partial<Omit<Workflow, 'workflow'>> = {},
 ): Workflow {
-  const {taskId = null, ...rest} = parts;
   return {
-    workflow: {
-      id: 'wf',
-      name: 'Default',
-      taskId,
-      copiedFromId: null,
-      ...stamped,
-    },
+    workflow: {id: 'wf', name: 'Default', ...stamped},
     columns: [],
     agents: [],
     nodes: [],
     wires: [],
-    ...rest,
+    ...parts,
   };
 }

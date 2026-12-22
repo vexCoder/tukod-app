@@ -10,8 +10,8 @@ import {
   wiresFrom,
 } from './graph';
 
-// The default's loop: an item moved into In progress is sent to Build, and
-// Build finishing moves it on.
+// Build is told of a task moved into In progress, and its finishing moves it
+// on.
 const whole = workflow({
   columns: [
     column('todo', {name: 'To do', category: 'unstarted'}),
@@ -23,8 +23,7 @@ const whole = workflow({
     agent('review', {name: 'Reviewer'}),
   ],
   nodes: [
-    node('start', 'start', {}, {x: 0, y: 0}),
-    node('moved', 'item_moved', {}, {x: 0, y: 140}),
+    node('moved', 'task_moved', {}, {x: 0, y: 140}),
     node(
       'into',
       'column_is',
@@ -36,7 +35,7 @@ const whole = workflow({
     node('stuck', 'session_stuck', {agentId: 'review'}, {x: 0, y: 420}),
     node('asked', 'question_asked', {agentId: 'build'}, {x: 0, y: 560}),
     node('to-done', 'move', {columnId: 'done'}, {x: 260, y: 280}),
-    node('end', 'end', {}, {x: 0, y: 700}),
+    node('no', 'refuse', {reason: 'Full'}, {x: 520, y: 280}),
   ],
   wires: [
     wire('w1', 'moved', 'into'),
@@ -60,20 +59,13 @@ describe('nodesFrom', () => {
     expect(into.data.ways).toEqual(['true', 'false']);
     expect(into.data.kind).toBe('condition');
     expect(byId(nodes, 'do').data.ways).toEqual(['out']);
-    expect(byId(nodes, 'end').data.ways).toEqual(['out']);
+    expect(byId(nodes, 'no').data.ways).toEqual([]);
   });
 
-  it('locks Start and End, which can’t be removed, and nothing else', () => {
-    const nodes = nodesFrom(whole, TYPES, []);
-
-    expect(nodes.filter(n => n.data.locked).map(n => n.id)).toEqual([
-      'start',
-      'end',
-    ]);
-    expect(nodes.filter(n => n.deletable === false).map(n => n.id)).toEqual([
-      'start',
-      'end',
-    ]);
+  it('lets any node be removed', () => {
+    expect(
+      nodesFrom(whole, TYPES, []).filter(n => n.deletable === false),
+    ).toEqual([]);
   });
 
   it('marks a node at fault, an error red and a warning orange, each tagged with what is wrong', () => {
@@ -222,6 +214,38 @@ describe('firesFrom', () => {
       line.selectable,
       line.deletable,
     ]).toEqual(['out', 'drop', false, false]);
+  });
+
+  it('runs none from Do work items to its agent finishing, as it goes on by itself', () => {
+    const doing = {
+      ...whole,
+      nodes: whole.nodes.map(n =>
+        n.id === 'do' ? node('do', 'do_work_items', {agentId: 'review'}) : n,
+      ),
+    };
+
+    expect(ends(firesFrom(doing))).toEqual([['do', 'stuck']]);
+  });
+
+  it('runs them for every column’s agent from a Send to the column’s agent', () => {
+    const passed = (...agentIds: Array<string | null>) => ({
+      ...whole,
+      columns: agentIds.map((agentId, at) => column(`c${at}`, {agentId})),
+      nodes: whole.nodes.map(n =>
+        n.id === 'do' ? node('do', 'send', {to: 'column'}) : n,
+      ),
+    });
+
+    expect(ends(firesFrom(passed('build', null, 'review')))).toEqual([
+      ['do', 'finished'],
+      ['do', 'stuck'],
+      ['do', 'asked'],
+    ]);
+    expect(ends(firesFrom(passed('review')))).toEqual([
+      ['do', 'finished'],
+      ['do', 'stuck'],
+    ]);
+    expect(firesFrom(passed(null, null))).toEqual([]);
   });
 
   it('draws none from a Send with no agent', () => {

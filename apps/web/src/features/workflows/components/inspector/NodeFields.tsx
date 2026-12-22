@@ -39,29 +39,11 @@ export function NodeFields(props: NodeFieldsProps) {
   const agents = agentOptions(whole);
   switch (node.type) {
     case 'send':
-      return <SendFields {...props} />;
+    case 'do_work_items':
+      // Another node starts with its own message.
+      return <SendFields key={node.id} {...props} />;
     case 'clear_session':
       return <ClearSessionFields {...props} />;
-    case 'start': {
-      const landing = landingColumn(whole);
-      return (
-        <Select
-          label="Watches"
-          options={[
-            {
-              value: NONE,
-              label: landing
-                ? `The first not started: ${landing.name}`
-                : 'The first not started',
-            },
-            ...columns,
-          ]}
-          value={textIn(config, 'columnId') ?? NONE}
-          onValueChange={next => set('columnId')(next === NONE ? null : next)}
-          hint="When you press Start, once for each work item in it."
-        />
-      );
-    }
     case 'session_finished':
     case 'session_stuck':
     case 'question_asked':
@@ -122,10 +104,10 @@ export function NodeFields(props: NodeFieldsProps) {
           placeholder="Pick an agent"
         />
       );
-    case 'item_is':
+    case 'task_is':
       return (
         <Segmented
-          label="Item is"
+          label="Task is"
           options={[
             {value: 'working', label: 'Working'},
             {value: 'idle', label: 'Idle'},
@@ -179,7 +161,7 @@ export function NodeFields(props: NodeFieldsProps) {
             key={node.id}
             label="Fewer than"
             value={numberIn(config, 'max')}
-            hint="Work items in it: a cap on how many run at once."
+            hint="Tasks in it: a cap on how many run at once."
             onCommit={set('max')}
           />
         </>
@@ -192,7 +174,7 @@ export function NodeFields(props: NodeFieldsProps) {
           key={node.id}
           label="Reason"
           value={textIn(config, 'reason') ?? ''}
-          placeholder="In progress takes 3 items at a time"
+          placeholder="In progress takes 3 tasks at a time"
           hint="The card snaps back, and this says why."
           multiline
           onCommit={set('reason')}
@@ -340,7 +322,7 @@ function TestCasesFields({
         <NumberField
           label="At least"
           value={atLeast}
-          hint="Of its test cases, as agents marked them with set_test_result."
+          hint="Of all its work items’ test cases, as agents marked them."
           onCommit={n => onConfig({atLeast: n})}
         />
       )}
@@ -348,7 +330,7 @@ function TestCasesFields({
   );
 }
 
-/** Move: where to, and which work item, this one, the next in a column, or one by number. */
+/** Move: where to, and which task, this one, the next in a column, or one by number. */
 function MoveFields({node, whole, onConfig}: NodeFieldsProps) {
   const config = node.config;
   const target = (textIn(config, 'target') ?? 'this') as
@@ -389,9 +371,9 @@ function MoveFields({node, whole, onConfig}: NodeFieldsProps) {
     more = (
       <NumberField
         key={node.id}
-        label="Work item"
+        label="Task"
         value={numberIn(config, 'number')}
-        hint="Its number: 3 for W3."
+        hint="Its number: 12 for TUK-12."
         onCommit={n => save({number: n})}
       />
     );
@@ -408,7 +390,7 @@ function MoveFields({node, whole, onConfig}: NodeFieldsProps) {
       <Segmented
         label="Moves"
         options={[
-          {value: 'this', label: 'This item'},
+          {value: 'this', label: 'This task'},
           {value: 'next', label: 'Next in a column'},
           {value: 'number', label: 'By number'},
         ]}

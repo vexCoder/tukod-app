@@ -2,25 +2,28 @@ import {describe, expect, it} from 'vite-plus/test';
 import {agent, node, TYPES, wire, workflow} from '../testing/fixtures';
 import {
   blanksFor,
+  blocksFor,
   blocksIn,
   CONTEXT_BLANKS,
   eventsBefore,
   firstWords,
-  ITEM_BLANKS,
+  TASK_BLANKS,
   thenOf,
 } from './blanks';
 
 const whole = workflow({
-  agents: [
-    agent('build', {name: 'Build', instructions: '  You build work items.  '}),
-  ],
+  agents: [agent('build', {name: 'Build'})],
   nodes: [
-    node('moved', 'item_moved'),
+    node('moved', 'task_moved'),
     node('finished', 'session_finished'),
     node('into', 'column_is'),
     node('test', 'test_cases_pass'),
     node('do', 'send', {agentId: 'build'}),
     node('lone', 'send', {agentId: 'build'}),
+    node('column', 'send', {to: 'column', agentId: 'build'}),
+    node('nobody', 'send'),
+    node('items', 'do_work_items', {agentId: 'build'}),
+    node('last', 'do_work_items', {agentId: 'build'}),
     node('then', 'move'),
   ],
   wires: [
@@ -29,6 +32,9 @@ const whole = workflow({
     wire('w3', 'test', 'do', 'true'),
     wire('w4', 'finished', 'do'),
     wire('w5', 'do', 'then'),
+    wire('w6', 'moved', 'items'),
+    wire('w7', 'items', 'then'),
+    wire('w8', 'items', 'column'),
   ],
 });
 
@@ -40,30 +46,74 @@ describe('eventsBefore', () => {
 });
 
 describe('blanksFor', () => {
-  it('offers the work item’s blanks, then each event’s before the Send, once each', () => {
+  it('offers a Send the task’s blanks, then each event’s before it, once each', () => {
     expect(blanksFor('do', whole, TYPES)).toEqual([
-      ...ITEM_BLANKS,
+      'task.key',
+      'task.title',
+      'task.type',
+      'task.slug',
+      'project.key',
+      'project.name',
       'reply',
-      'note',
       'agent',
       'from',
       'to',
       'by',
     ]);
-    expect(blanksFor('lone', whole, TYPES)).toEqual([...ITEM_BLANKS]);
+    expect(blanksFor('lone', whole, TYPES)).toEqual([...TASK_BLANKS]);
+  });
+
+  it('offers Do work items the work item’s and the task’s, and no event’s', () => {
+    expect(blanksFor('items', whole, TYPES)).toEqual([
+      'item.number',
+      'item.title',
+      'item.description',
+      'item.slug',
+      ...TASK_BLANKS,
+    ]);
+  });
+});
+
+describe('blocksFor', () => {
+  it('offers {item} only on Do work items, the one with a work item', () => {
+    expect(blocksFor({type: 'do_work_items'})).toEqual([
+      'project',
+      'rules',
+      'task',
+      'item',
+    ]);
+    expect(blocksFor({type: 'send'})).toEqual(['project', 'rules', 'task']);
   });
 });
 
 describe('thenOf', () => {
-  it('says the item waits at a Send nothing is wired after, until its agent finishes', () => {
+  it('says the task stays at a Send nothing is wired after', () => {
     expect(thenOf('lone', whole, TYPES)).toBe(
-      'The item goes on along its arrow; nothing is wired after this Send, so the item waits here until Build finishes.',
+      'Nothing is wired after this Send: the task stays where it is while Build works.',
     );
   });
 
   it('says where it goes on to when something is wired after', () => {
     expect(thenOf('do', whole, TYPES)).toBe(
-      'The item goes on along its arrow to Move, while Build works.',
+      'The task goes on along its arrow to Move, while Build works.',
+    );
+  });
+
+  it('says the column’s agent works for a Send to it, and its agent for one with none', () => {
+    expect(thenOf('column', whole, TYPES)).toBe(
+      "Nothing is wired after this Send: the task stays where it is while the column's agent works.",
+    );
+    expect(thenOf('nobody', whole, TYPES)).toBe(
+      'Nothing is wired after this Send: the task stays where it is while its agent works.',
+    );
+  });
+
+  it('says the task goes on from Do work items only once they are all done', () => {
+    expect(thenOf('items', whole, TYPES)).toBe(
+      'Once all its work items are done, the task goes on along its arrow to Move and Send.',
+    );
+    expect(thenOf('last', whole, TYPES)).toBe(
+      'Nothing is wired after it: once its work items are done, the task stays where it is.',
     );
   });
 });

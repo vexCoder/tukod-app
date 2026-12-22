@@ -1,9 +1,10 @@
 import {beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
-import type {Workflow} from '@/lib/api';
+import {useDialogs} from '@/stores/dialogs';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {withProject} from '@/testing/render-app';
 import {renderComponent} from '@/testing/render-component';
+import {addItem, callsTo, type Seeded, seedTask} from '../../testing/seed';
 import {BoardScreen} from './BoardScreen';
 
 // Wide enough for the board's columns and the bar's filters.
@@ -11,54 +12,42 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-interface Seeded {
-  projectId: string;
-  taskId: string;
-  /** The board's columns by name. */
-  column: (name: string) => string;
-}
-
 /**
- * linkhq's Google auth, its board copied from Default: W1 Callback route in
- * To do, W3 Auth settings screen in In progress (W2 was removed).
+ * tukod's board on Default: TUK-1 Google auth, with a work item, in To do,
+ * and TUK-2 Sign-out, with one done, in Review; changed as `more` says.
  */
-async function seedBoard(b: FakeBackend): Promise<Seeded> {
-  const {projectId} = withProject(b);
-  const task = await b.api.tasks.createTask({
-    projectId,
-    title: 'Google auth',
-    type: 'feat',
-  });
-  const board: Workflow = (await b.api.tasks.board.getBoard({
-    taskId: task.id,
-  }))!;
-  const seeded: Seeded = {
-    projectId,
-    taskId: task.id,
-    column: name => board.columns.find(c => c.name === name)!.id,
-  };
-  for (const title of ['Callback route', 'Gone soon', 'Auth settings screen']) {
-    await b.api.tasks.workItems.addWorkItem({taskId: task.id, title});
-  }
-  await b.api.tasks.workItems.removeWorkItem({taskId: task.id, number: 2});
-  b.changeWorkItem(task.id, 3, {columnId: seeded.column('In progress')});
-  return seeded;
-}
-
-/** The board alone, for the task `seed` makes, changed as `more` says. */
 async function mountBoard(
-  more?: (b: FakeBackend, seeded: Seeded) => void | Promise<void>,
+  more?: (
+    b: FakeBackend,
+    seeded: Seeded & {signOutId: string},
+  ) => void | Promise<void>,
 ) {
-  let seeded!: Seeded;
-  const mounted = await renderComponent(async backend => {
-    seeded = await seedBoard(backend);
-    await more?.(backend, seeded);
-    return <BoardScreen projectId={seeded.projectId} taskId={seeded.taskId} />;
+  let seeded!: Seeded & {signOutId: string};
+  const mounted = await renderComponent(async b => {
+    const first = await seedTask(b);
+    await addItem(b, first, 'Google OAuth client');
+    const {id: signOutId} = await b.api.tasks.createTask({
+      projectId: first.projectId,
+      title: 'Sign-out',
+      type: 'fix',
+    });
+    await addItem(b, {taskId: signOutId}, 'Clear the keychain', {
+      status: 'done',
+    });
+    b.changeTask(signOutId, {columnId: first.column.review});
+    seeded = {...first, signOutId};
+    await more?.(b, seeded);
+    return <BoardScreen projectId={seeded.projectId} />;
   });
   await expect.element(column('To do')).toBeVisible();
   return {...mounted, ...seeded};
 }
 
+const AUTH = 'TUK-1 Google auth';
+const SIGN_OUT = 'TUK-2 Sign-out';
+const bar = () => page.getByRole('banner', {name: 'Window bar'});
+/** How many cards the window bar counts. */
+const count = () => /^Board(\d+)/.exec(bar().element().textContent)?.[1];
 const column = (name: string) => page.getByRole('region', {name});
 const card = (name: string) => page.getByRole('article', {name});
 const cardsIn = (name: string) =>
@@ -66,6 +55,14 @@ const cardsIn = (name: string) =>
     .getByRole('article')
     .elements()
     .map(c => c.getAttribute('aria-label'));
+const heads = () =>
+  page
+    .getByRole('heading', {level: 2})
+    .elements()
+    .map(h => h.getAttribute('aria-label'));
+const approval = (key: string) =>
+  page.getByRole('alertdialog', {name: `Approve ${key}?`});
+const picker = () => page.getByRole('combobox', {name: 'Workflow'});
 
 /** Picks a card up with Space, moves it with the arrows, and drops it. */
 async function moveByKeys(name: string, ...arrows: string[]) {
@@ -75,356 +72,360 @@ async function moveByKeys(name: string, ...arrows: string[]) {
   await userEvent.keyboard(' ');
 }
 
-/** What the board says in its alerts, leaving out its drag and drop's announcer. */
-const alerts = () =>
-  page
-    .getByRole('alert')
-    .elements()
-    .filter(alert => !alert.hasAttribute('aria-live'))
-    .map(alert => alert.textContent);
-
 const moves = (backend: FakeBackend) =>
-  backend.calls
-    .filter(c => c.path === 'tasks.board.moveWorkItem')
-    .map(c => c.input);
+  callsTo(backend, 'tasks.board.moveTask');
 
 describe('BoardScreen', () => {
-  it('says the task is gone when it is', async () => {
-    await renderComponent(b => {
-      const {projectId} = withProject(b);
-      return <BoardScreen projectId={projectId} taskId="gone" />;
+  it('shows the project’s tasks in its workflow’s columns, each naming the agent that gets its comments', async () => {
+    await mountBoard((b, {column: ids}) => {
+      b.columns.find(c => c.id === ids.done)!.agentId = null;
     });
 
-    await expect
-      .element(page.getByRole('heading', {name: 'This task is gone'}))
-      .toBeVisible();
-    await expect
-      .element(
-        page.getByText('It was removed, or its link is from somewhere else.'),
-      )
-      .toBeVisible();
-  });
-
-  it('says the task has no board when it has none', async () => {
-    await renderComponent(async b => {
-      const {projectId, taskId} = await seedBoard(b);
-      b.workflows.splice(
-        b.workflows.findIndex(w => w.taskId === taskId),
-        1,
-      );
-      return <BoardScreen projectId={projectId} taskId={taskId} />;
-    });
-
-    await expect
-      .element(page.getByRole('heading', {name: 'This task has no board'}))
-      .toBeVisible();
-    await expect
-      .element(page.getByText('Its board was never made.'))
-      .toBeVisible();
-  });
-
-  it('names who works each column: the agent the workflow sends to as items come in, else you', async () => {
-    await mountBoard();
-
-    await expect
-      .element(page.getByRole('heading', {name: 'To do, 1, Needs you'}))
-      .toBeVisible();
-    await expect
-      .element(
-        page.getByRole('heading', {name: 'In progress, 1, Build works it'}),
-      )
-      .toBeVisible();
-    await expect
-      .element(page.getByRole('heading', {name: 'Done, 0, Build works it'}))
-      .toBeVisible();
-  });
-
-  it('moves a card to any column, past the next, asking the board to move it there by id', async () => {
-    const {backend, taskId, column: columnId} = await mountBoard();
-
-    await moveByKeys('W1 Callback route', 'ArrowRight', 'ArrowRight');
-
-    await expect.poll(() => cardsIn('Done')).toEqual(['W1 Callback route']);
-    expect(moves(backend)).toEqual([{taskId, number: 1, to: columnId('Done')}]);
-  });
-
-  it('moves a card by dragging it, back as well as on', async () => {
-    const {backend, taskId, column: columnId} = await mountBoard();
-
-    await card('W3 Auth settings screen').dropTo(
-      page.getByRole('list', {name: 'To do cards'}),
-    );
-
-    await expect
-      .poll(() => cardsIn('To do'))
-      .toEqual(['W1 Callback route', 'W3 Auth settings screen']);
-    expect(moves(backend)).toEqual([
-      {taskId, number: 3, to: columnId('To do')},
+    expect(heads()).toEqual([
+      'To do, 1, Build works it',
+      'In progress, 0, Build works it',
+      'Review, 1, Build works it',
+      'Done, 0',
     ]);
+    expect(cardsIn('To do')).toEqual([AUTH]);
+    expect(cardsIn('Review')).toEqual([SIGN_OUT]);
+    await expect.poll(count).toBe('2');
   });
 
-  it('asks which columns would refuse a card as it is picked up, and dims those with why, only while it is up', async () => {
-    const {backend, taskId} = await mountBoard((b, seeded) => {
-      b.refusals.set(seeded.column('In progress'), '3 at a time');
-    });
+  it('starts a task by moving it to In progress, with no Start button', async () => {
+    const {backend, taskId, column: ids} = await mountBoard();
+    expect(page.getByRole('button', {name: 'Start'}).elements()).toEqual([]);
 
-    (
-      card('W1 Callback route').getByRole('link').element() as HTMLElement
-    ).focus();
-    await userEvent.keyboard(' ');
+    await moveByKeys(AUTH, 'ArrowRight');
 
-    await expect
-      .element(column('In progress').getByText('Won’t take W1: 3 at a time'))
-      .toBeVisible();
-    expect(
-      backend.calls
-        .filter(c => c.path === 'tasks.board.moveChecks')
-        .map(c => c.input),
-    ).toEqual([{taskId, number: 1}]);
-    expect(column('In progress').element().hasAttribute('data-refuses')).toBe(
-      true,
-    );
-    expect(column('Done').element().hasAttribute('data-refuses')).toBe(false);
-    expect(column('To do').element().hasAttribute('data-refuses')).toBe(false);
-    await userEvent.keyboard('{Escape}');
-
-    await expect
-      .element(column('In progress').getByText('Won’t take W1: 3 at a time'))
-      .not.toBeInTheDocument();
-    expect(moves(backend)).toEqual([]);
+    await expect.poll(() => cardsIn('In progress')).toEqual([AUTH]);
+    expect(moves(backend)).toEqual([{taskId, to: ids.doing}]);
+    expect(backend.workItems[0]!.status).toBe('active');
   });
 
-  it('snaps a refused card back, with why on its line and in a toast that says who refused it (handover §6)', async () => {
+  it('stops a task by dragging it back to To do', async () => {
     const {
       backend,
       taskId,
-      column: columnId,
+      column: ids,
     } = await mountBoard((b, seeded) => {
-      b.refusals.set(
-        seeded.column('In progress'),
-        'it takes 3 items at a time',
-      );
+      b.changeTask(seeded.taskId, {columnId: seeded.column.doing});
+      b.setStatus(b.startItem(seeded.taskId, 1).id, 'working');
+    });
+    await expect.element(card(AUTH)).toHaveAttribute('data-state', 'working');
+
+    await card(AUTH).dropTo(page.getByRole('list', {name: 'To do cards'}));
+
+    await expect.poll(() => cardsIn('To do')).toEqual([AUTH]);
+    expect(moves(backend)).toEqual([{taskId, to: ids.todo}]);
+    await expect.element(card(AUTH)).toHaveAttribute('data-state', 'idle');
+    expect(backend.workItems[0]!.status).toBe('todo');
+  });
+
+  it('follows a card an agent moves', async () => {
+    const {backend, taskId, column: ids} = await mountBoard();
+
+    backend.changeTask(taskId, {columnId: ids.review});
+
+    await expect.poll(() => cardsIn('Review')).toEqual([AUTH, SIGN_OUT]);
+    expect(cardsIn('To do')).toEqual([]);
+  });
+
+  it('asks which columns would refuse a card as it is picked up, and dims those with why, only while it is up', async () => {
+    const {backend, taskId} = await mountBoard(b => {
+      b.workItems.splice(0, 1);
     });
 
-    await moveByKeys('W1 Callback route', 'ArrowRight');
+    (card(AUTH).getByRole('link').element() as HTMLElement).focus();
+    await userEvent.keyboard(' ');
+    const chip = column('In progress').getByText(
+      'Won’t take TUK-1: It has no work items yet. Add one first.',
+    );
+
+    await expect.element(chip).toBeVisible();
+    expect(callsTo(backend, 'tasks.board.moveChecks')).toEqual([{taskId}]);
+    expect(
+      ['To do', 'In progress', 'Review', 'Done'].filter(name =>
+        column(name).element().hasAttribute('data-refuses'),
+      ),
+    ).toEqual(['In progress']);
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(chip).not.toBeInTheDocument();
+    expect(moves(backend)).toEqual([]);
+  });
+
+  it('keeps a task that can’t start where it is, with why on its line and in a toast that says who refused it', async () => {
+    const {
+      backend,
+      taskId,
+      column: ids,
+    } = await mountBoard(async (b, seeded) => {
+      await b.api.tasks.questions.askQuestion({
+        taskId: seeded.taskId,
+        text: 'Which scopes?',
+      });
+    });
+
+    await moveByKeys(AUTH, 'ArrowRight');
 
     await expect
       .element(page.getByRole('status').filter({hasText: 'refused by'}))
       .toHaveTextContent(
-        'W1 can’t move to In progress: it takes 3 items at a time.refused by Default',
+        "TUK-1 can’t move to In progress: Q1 isn't answered yet.refused by Default",
       );
-    await expect.poll(() => cardsIn('To do')).toEqual(['W1 Callback route']);
+    await expect.poll(() => cardsIn('To do')).toEqual([AUTH]);
     await expect
       .element(
-        card('W1 Callback route').getByText(
-          'Move to In progress refused: it takes 3 items at a time',
+        card(AUTH).getByText(
+          "Move to In progress refused: Q1 isn't answered yet.",
         ),
       )
       .toBeVisible();
-    expect(
-      card('W1 Callback route').element().hasAttribute('data-refused'),
-    ).toBe(true);
-    expect(moves(backend)).toEqual([
-      {taskId, number: 1, to: columnId('In progress')},
-    ]);
+    await expect.element(card(AUTH)).toHaveAttribute('data-refused', '');
+    expect(moves(backend)).toEqual([{taskId, to: ids.doing}]);
   });
 
   it('drops the refusal from its card once the card moves on', async () => {
-    const {backend, column: columnId} = await mountBoard((b, seeded) => {
-      b.refusals.set(seeded.column('In progress'), '3 at a time');
+    const {backend, column: ids} = await mountBoard((b, seeded) => {
+      b.refusals.set(seeded.column.doing, '3 at a time');
     });
-
-    await moveByKeys('W1 Callback route', 'ArrowRight');
+    await moveByKeys(AUTH, 'ArrowRight');
     await expect
-      .element(
-        card('W1 Callback route').getByText(
-          'Move to In progress refused: 3 at a time',
-        ),
-      )
+      .element(card(AUTH).getByText('Move to In progress refused: 3 at a time'))
       .toBeVisible();
-    backend.refusals.delete(columnId('In progress'));
-    await moveByKeys('W1 Callback route', 'ArrowRight');
 
+    backend.refusals.delete(ids.doing);
+    await moveByKeys(AUTH, 'ArrowRight');
+
+    await expect.poll(() => cardsIn('In progress')).toEqual([AUTH]);
+    await expect.element(card(AUTH)).not.toHaveAttribute('data-refused');
     await expect
-      .poll(() => cardsIn('In progress'))
-      .toContain('W1 Callback route');
-    expect(
-      card('W1 Callback route')
-        .getByText(/refused/)
-        .elements(),
-    ).toEqual([]);
-    expect(
-      card('W1 Callback route').element().hasAttribute('data-refused'),
-    ).toBe(false);
+      .element(card(AUTH).getByText(/refused/))
+      .not.toBeInTheDocument();
   });
 
   it('says why a move failed outright under its card, and puts it back', async () => {
     const {backend} = await mountBoard();
-    backend.api.tasks.board.moveWorkItem = async () => {
+    backend.api.tasks.board.moveTask = async () => {
       throw new Error('The board is busy.');
     };
 
-    await moveByKeys('W1 Callback route', 'ArrowRight');
+    await moveByKeys(AUTH, 'ArrowRight');
 
     await expect
-      .element(column('To do').getByRole('alert'))
+      .element(card(AUTH).getByRole('alert'))
       .toHaveTextContent('The board is busy.');
-    expect(cardsIn('To do')).toEqual(['W1 Callback route']);
+    expect(cardsIn('To do')).toEqual([AUTH]);
   });
 
-  it('shows a loop the workflow stopped on its card, and keeps it going from there', async () => {
-    const {backend, taskId} = await mountBoard((b, seeded) => {
-      const build = b.agents.find(
-        a =>
-          a.name === 'Build' &&
-          b.workflows.find(w => w.id === a.workflowId)?.taskId ===
-            seeded.taskId,
-      )!;
-      b.changeWorkItem(seeded.taskId, 3, {
-        sendCounts: {'node-review': 5},
-        heldSend: {
-          nodeId: 'node-review',
-          agentId: build.id,
-          text: 'Fix what the review found.',
-          at: '2026-12-02T09:30:00.000Z',
-        },
-      });
-    });
-    const held = card('W3 Auth settings screen');
+  it('asks before a card moves to Done, which approves it, and leaves it on Not yet', async () => {
+    const {backend, signOutId, column: ids} = await mountBoard();
 
+    await moveByKeys(SIGN_OUT, 'ArrowRight');
     await expect
-      .element(held.getByText('Stopped after 5 rounds'))
+      .element(
+        approval('TUK-2').getByText(
+          'It moves to Done and its folder is deleted.',
+        ),
+      )
       .toBeVisible();
-    await held.getByRole('button', {name: 'Keep going'}).click();
+    await approval('TUK-2').getByRole('button', {name: 'Not yet'}).click();
+    await expect.element(approval('TUK-2')).not.toBeInTheDocument();
+    expect(cardsIn('Review')).toEqual([SIGN_OUT]);
+    expect(moves(backend)).toEqual([]);
 
-    await expect
-      .element(held.getByText('Stopped after 5 rounds'))
-      .not.toBeInTheDocument();
-    expect(
-      backend.calls
-        .filter(c => c.path === 'tasks.board.keepGoing')
-        .map(c => c.input),
-    ).toEqual([{taskId, number: 3}]);
-    await expect
-      .element(held.getByRole('button', {name: 'Keep going'}))
-      .not.toBeInTheDocument();
+    await moveByKeys(SIGN_OUT, 'ArrowRight');
+    await approval('TUK-2').getByRole('button', {name: 'Approve'}).click();
+
+    await expect.poll(() => cardsIn('Done')).toEqual([SIGN_OUT]);
+    expect(moves(backend)).toEqual([{taskId: signOutId, to: ids.done}]);
+    await expect.element(approval('TUK-2')).not.toBeInTheDocument();
   });
 
-  it('stops a stopped loop from its card', async () => {
-    const {backend, taskId} = await mountBoard((b, seeded) => {
-      b.changeWorkItem(seeded.taskId, 3, {
-        sendCounts: {'node-review': 5},
-        heldSend: {
-          nodeId: 'node-review',
-          agentId: 'agent-gone',
-          text: 'Again.',
-          at: '2026-12-02T09:30:00.000Z',
-        },
-      });
+  it('says in the asking why the workflow refused to approve it', async () => {
+    await mountBoard((b, seeded) => {
+      b.refusals.set(seeded.column.done, 'its tests must pass');
     });
 
-    await card('W3 Auth settings screen')
-      .getByRole('button', {name: 'Stop here'})
+    await moveByKeys(SIGN_OUT, 'ArrowRight');
+    await approval('TUK-2').getByRole('button', {name: 'Approve'}).click();
+
+    await expect
+      .element(approval('TUK-2').getByRole('alert'))
+      .toHaveTextContent('Move to Done refused: its tests must pass');
+    expect(cardsIn('Review')).toEqual([SIGN_OUT]);
+  });
+
+  it('keeps an approved task’s card in Done, where it can’t be moved', async () => {
+    const {backend} = await mountBoard((b, {signOutId, column: ids}) => {
+      b.changeTask(signOutId, {columnId: ids.done});
+      b.approve(signOutId);
+    });
+
+    await moveByKeys(SIGN_OUT, 'ArrowLeft');
+
+    expect(cardsIn('Done')).toEqual([SIGN_OUT]);
+    expect(moves(backend)).toEqual([]);
+  });
+
+  it('leaves cancelled tasks off until the Status filter asks for them', async () => {
+    await mountBoard(async (b, {signOutId}) => {
+      await b.api.tasks.cancelTask({id: signOutId});
+    });
+    expect(card(SIGN_OUT).elements()).toEqual([]);
+    await expect.poll(count).toBe('1');
+
+    await bar()
+      .getByRole('button', {name: /^Status/})
       .click();
+    await page.getByRole('option', {name: /^Cancelled/}).click();
+
+    await expect.element(card(SIGN_OUT)).toBeVisible();
+    expect(card(AUTH).elements()).toEqual([]);
+  });
+
+  it('shows only the columns and types the filters pick, counting the cards left', async () => {
+    await mountBoard();
+
+    await bar().getByRole('button', {name: /^Type/}).click();
+    await page.getByRole('option', {name: /^fix/}).click();
+    await userEvent.keyboard('{Escape}');
+    await bar()
+      .getByRole('button', {name: /^Columns/})
+      .click();
+    await page.getByRole('option', {name: /^Review/}).click();
+    await userEvent.keyboard('{Escape}');
+
+    await expect.poll(heads).toEqual(['Review, 1, Build works it']);
+    expect(cardsIn('Review')).toEqual([SIGN_OUT]);
+    await expect.poll(count).toBe('1');
+  });
+
+  it('adds a task from under the first column’s cards, and nowhere else', async () => {
+    const {projectId} = await mountBoard();
+    const add = page.getByRole('button', {name: 'New task'});
+    expect(add.elements()).toHaveLength(1);
+
+    await column('To do').getByRole('button', {name: 'New task'}).click();
+
+    expect(useDialogs.getState().newTaskFor).toBe(projectId);
+  });
+
+  it('shows the way to a first task while the project has none', async () => {
+    let projectId = '';
+    await renderComponent(b => {
+      ({projectId} = withProject(b, 'tukod'));
+      return <BoardScreen projectId={projectId} />;
+    });
+
+    await expect
+      .element(column('To do').getByRole('heading', {name: 'No tasks yet'}))
+      .toBeVisible();
+    const add = page.getByRole('button', {name: 'New task'});
+    expect(add.elements()).toHaveLength(1);
+    await add.click();
+
+    expect(useDialogs.getState().newTaskFor).toBe(projectId);
+  });
+
+  it('shows a new task’s card as it is made', async () => {
+    const {backend, projectId} = await mountBoard();
+
+    await backend.api.tasks.createTask({
+      projectId,
+      title: 'Settings page',
+      type: 'feat',
+    });
+
+    await expect
+      .poll(() => cardsIn('To do'))
+      .toEqual([AUTH, 'TUK-3 Settings page']);
+  });
+
+  it('moves its tasks to another workflow’s columns once that is picked', async () => {
+    const {backend, projectId} = await mountBoard(b => {
+      const {columns} = b.seedWorkflow('Two agents');
+      b.columns.find(c => c.id === columns[2]!.id)!.name = 'Checking';
+    });
+    await expect.element(picker()).toHaveTextContent('Default');
+
+    await picker().click();
+    await page.getByRole('option', {name: 'Two agents'}).click();
+
+    // Review has no namesake, so its card goes to the first started column.
+    await expect
+      .poll(heads)
+      .toEqual([
+        'To do, 1, Build works it',
+        'In progress, 1, Build works it',
+        'Checking, 0, Build works it',
+        'Done, 0, Build works it',
+      ]);
+    expect(cardsIn('In progress')).toEqual([SIGN_OUT]);
+    await expect.element(picker()).toHaveTextContent('Two agents');
+    expect(callsTo(backend, 'tasks.board.useWorkflow')).toEqual([
+      {projectId, workflowId: backend.workflows[1]!.id},
+    ]);
+  });
+
+  it('says why the workflow can’t change while agents work', async () => {
+    await mountBoard((b, seeded) => {
+      b.seedWorkflow('Two agents');
+      b.changeTask(seeded.taskId, {columnId: seeded.column.doing});
+      b.startItem(seeded.taskId, 1);
+    });
+
+    await picker().click();
+    await page.getByRole('option', {name: 'Two agents'}).click();
 
     await expect
       .element(
-        card('W3 Auth settings screen').getByText('Stopped after 5 rounds'),
+        page.getByText(
+          "The project can't change its workflow while agents work on TUK-1. Stop them first.",
+        ),
       )
-      .not.toBeInTheDocument();
-    expect(
-      backend.calls
-        .filter(c => c.path === 'tasks.board.stopHere')
-        .map(c => c.input),
-    ).toEqual([{taskId, number: 3}]);
-  });
-
-  it('moves and adds nothing once the task is approved, under its banner', async () => {
-    const {backend} = await mountBoard(async (b, seeded) => {
-      await b.api.tasks.approveTask({id: seeded.taskId});
-    });
-
-    await expect
-      .element(page.getByRole('region', {name: 'Approved'}))
       .toBeVisible();
-    await moveByKeys('W1 Callback route', 'ArrowRight');
-
-    expect(cardsIn('To do')).toEqual(['W1 Callback route']);
-    expect(moves(backend)).toEqual([]);
-    expect(
-      column('To do').getByRole('button', {name: 'Add work item'}).elements(),
-    ).toEqual([]);
+    await expect.element(picker()).toHaveTextContent('Default');
   });
 
-  it('puts no Start in the window bar: a work item starts from its page or a drag', async () => {
-    await mountBoard();
-
-    await expect.element(page.getByText('Callback route')).toBeVisible();
-    expect(
-      page
-        .getByRole('banner', {name: 'Window bar'})
-        .getByRole('button', {name: 'Start'})
-        .elements(),
-    ).toEqual([]);
-  });
-
-  it('adds a card in a milestone, serving the goals picked, each shown by its number', async () => {
-    const {backend, taskId} = await mountBoard(async (b, {taskId}) => {
-      await b.api.tasks.milestones.addMilestone({
-        taskId,
-        title: 'Sign-in works',
-      });
-      await b.api.tasks.goals.addGoal({taskId, text: 'People sign in'});
-      await b.api.tasks.goals.addGoal({taskId, text: 'Tokens are kept'});
+  it('asks for a workflow while the project has none, and shows its board once picked', async () => {
+    await renderComponent(async b => {
+      const {projectId} = await seedTask(b);
+      b.projects[0]!.workflowId = null;
+      return <BoardScreen projectId={projectId} />;
     });
-    const form = page.getByRole('form', {name: 'New work item'});
-
-    await column('To do').getByRole('button', {name: 'Add work item'}).click();
-    await form.getByRole('textbox', {name: 'Title'}).fill('Store tokens');
-    await form.getByRole('button', {name: 'Milestone: none'}).click();
-    await page.getByRole('menuitemradio', {name: 'M1 Sign-in works'}).click();
-    await form.getByRole('button', {name: 'Goals: none'}).click();
-    await page
-      .getByRole('menuitemcheckbox', {name: 'G2 Tokens are kept'})
-      .click();
-    await userEvent.keyboard('{Escape}');
-    await form.getByRole('button', {name: 'Add', exact: true}).click();
-
-    await expect.element(form).not.toBeInTheDocument();
-    expect(
-      backend.calls
-        .filter(c => c.path === 'tasks.workItems.addWorkItem')
-        .map(c => c.input)
-        .at(-1),
-    ).toEqual({
-      taskId,
-      title: 'Store tokens',
-      description: '',
-      milestone: 1,
-      goals: [2],
-      tagIds: [],
-    });
-  });
-
-  it('numbers a new card one past the highest, and forgets a refusal once it is given up', async () => {
-    const {backend, taskId} = await mountBoard();
-    const form = page.getByRole('form', {name: 'New work item'});
-
-    await column('To do').getByRole('button', {name: 'Add work item'}).click();
-    await expect.element(form.getByText('Becomes W4')).toBeVisible();
-    await form.getByRole('textbox', {name: 'Title'}).fill('Sign-out');
-    backend.tasks.splice(
-      backend.tasks.findIndex(t => t.id === taskId),
-      1,
-    );
-    await form.getByRole('button', {name: 'Add', exact: true}).click();
     await expect
-      .element(column('To do').getByRole('alert'))
-      .toHaveTextContent(`There is no task "${taskId}".`);
-    await form.getByRole('button', {name: 'Cancel'}).click();
-    await column('To do').getByRole('button', {name: 'Add work item'}).click();
+      .element(page.getByRole('heading', {name: 'No workflow yet'}))
+      .toBeVisible();
+    await expect
+      .element(
+        page.getByText('The board’s columns come from a workflow. Pick one.'),
+      )
+      .toBeVisible();
 
-    await expect.element(form).toBeVisible();
-    expect(alerts()).toEqual([]);
+    await picker().click();
+    await page.getByRole('option', {name: 'Default'}).click();
+
+    await expect.poll(() => cardsIn('To do')).toEqual([AUTH]);
+    expect(
+      page.getByRole('heading', {name: 'No workflow yet'}).elements(),
+    ).toEqual([]);
+  });
+
+  it('says why a first workflow couldn’t be picked', async () => {
+    await renderComponent(async b => {
+      const {projectId} = await seedTask(b);
+      b.projects[0]!.workflowId = null;
+      b.api.tasks.board.useWorkflow = async () => {
+        throw new Error('The board is busy.');
+      };
+      return <BoardScreen projectId={projectId} />;
+    });
+
+    await picker().click();
+    await page.getByRole('option', {name: 'Default'}).click();
+
+    await expect.element(page.getByText('The board is busy.')).toBeVisible();
   });
 });

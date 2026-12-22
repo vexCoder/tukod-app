@@ -12,7 +12,7 @@ function chatWith(fields: Partial<Chat> = {}): Chat {
     id: 'chat-1',
     projectId: 'project-1',
     taskId: null,
-    workItemId: null,
+    story: false,
     agentId: null,
     agent: 'claude-code',
     agentSessionId: null,

@@ -1,7 +1,5 @@
-// A task's board through the query cache: its columns, its work items kept
-// current by the board's stream, and the moves, starts and new work items
-// made on it. A task's status follows from its work items, so what moves
-// them asks for the task again.
+// A project's board through the query cache: its columns, its tasks kept
+// current by the board's stream, and what the person does with a task on it.
 import {
   useMutation,
   useQuery,
@@ -9,83 +7,60 @@ import {
   useSuspenseQuery,
 } from '@tanstack/react-query';
 import {useSubscription} from '@trpc/tanstack-react-query';
-import {useRefreshTaskStatus} from './tasks';
-import type {BoardWorkItem, Task, WorkItem} from '@/lib/api';
+import type {Task} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
-import {movedOn} from '../utils/list/progress';
-import {turnEnded} from '../utils/plan/work-items';
+import {changedTasks} from '../utils/board/board';
+import {useRefreshTask} from './tasks';
 
-/**
- * A work item as the board lists it, before the board says more: no
- * sessions, nothing failed, no test cases, and what a stopped loop holds.
- */
-function onBoard(item: WorkItem): BoardWorkItem {
-  return {
-    ...item,
-    sessions: [],
-    failure: null,
-    tests: {passed: 0, total: 0},
-    held: item.heldSend,
-  };
+type TaskRef = Pick<Task, 'id' | 'projectId'>;
+
+/** The project's board: its columns, named agents and graph. `null` if it has none. */
+export function useBoard(projectId: string) {
+  const trpc = useTRPC();
+  return useSuspenseQuery(trpc.tasks.board.getBoard.queryOptions({projectId}));
 }
 
-/** The task's board: its columns, named agents and graph. `null` if it has none. */
-export function useBoard(taskId: string) {
+/** The same, for a menu that shows before it is in. */
+export function useBoardIfRead(projectId: string) {
   const trpc = useTRPC();
-  return useSuspenseQuery(trpc.tasks.board.getBoard.queryOptions({taskId}));
+  return useQuery(trpc.tasks.board.getBoard.queryOptions({projectId}));
 }
 
-/**
- * What is wrong with the task's workflow, errors first; `undefined` while
- * it is checked. A Start shows only once it is known to have no errors.
- */
-export function useWorkflowProblems(workflowId: string) {
+/** The project's tasks by number, each with everything its card says. */
+export function useBoardTasks(projectId: string) {
   const trpc = useTRPC();
-  return useQuery(trpc.workflows.problems.queryOptions({id: workflowId}));
-}
-
-/** The task's work items, each with its sessions, failure, test counts and held loop. */
-export function useBoardItems(taskId: string) {
-  const trpc = useTRPC();
-  return useSuspenseQuery(
-    trpc.tasks.board.listWorkItems.queryOptions({taskId}),
-  );
+  return useSuspenseQuery(trpc.tasks.board.listTasks.queryOptions({projectId}));
 }
 
 /**
- * Keeps the task's work items current as the board tells of each change: one
- * added, edited, moved or removed, its test cases changed, or one of its
- * agents starting or stopping. What its agents marked shows in a work item's
- * own test cases, and what was logged for it in its activity; when one
- * moves, where the task is is asked again; when one of its agents ends a
- * turn, so are the questions it may have asked.
+ * Keeps the project's tasks current as the board tells of each change. What
+ * a task's own pages show is asked for again with it: its activity, work
+ * items, test cases and questions, and its diff when its work items moved
+ * on. Only what is on screen is read again.
  */
-export function useWatchBoard(task: Pick<Task, 'id' | 'projectId'>) {
+export function useWatchBoard(projectId: string) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const refresh = useRefreshTaskStatus();
-  const key = trpc.tasks.board.listWorkItems.queryKey({taskId: task.id});
+  const key = trpc.tasks.board.listTasks.queryKey({projectId});
   useSubscription(
     trpc.tasks.board.watchBoard.subscriptionOptions(
-      {taskId: task.id},
+      {projectId},
       {
-        onData: items => {
-          const before = queryClient.getQueryData(key);
-          queryClient.setQueryData(key, items);
-          void queryClient.invalidateQueries({
-            queryKey: trpc.tasks.testCases.pathKey(),
-          });
-          void queryClient.invalidateQueries({
-            queryKey: trpc.tasks.workItems.listEvents.pathKey(),
-          });
-          if (!before) return;
-          if (movedOn(before, items)) void refresh(task);
-          if (turnEnded(before, items)) {
-            void queryClient.invalidateQueries({
-              queryKey: trpc.tasks.questions.listQuestions.queryKey({
-                taskId: task.id,
-              }),
-            });
+        onData: tasks => {
+          const changed = changedTasks(queryClient.getQueryData(key), tasks);
+          queryClient.setQueryData(key, tasks);
+          const again = (queryKey: readonly unknown[]) =>
+            void queryClient.invalidateQueries({queryKey});
+          again(trpc.tasks.listEvents.pathKey());
+          again(trpc.tasks.workItems.listWorkItems.pathKey());
+          again(trpc.tasks.testCases.listTestCases.pathKey());
+          again(trpc.tasks.questions.listQuestions.pathKey());
+          if (changed.length === 0) return;
+          again(trpc.tasks.listTasks.queryKey({projectId}));
+          again(trpc.tasks.board.commentReaders.pathKey());
+          for (const id of changed) {
+            again(trpc.tasks.getTask.queryKey({id}));
+            again(trpc.tasks.taskDiff.queryKey({id}));
           }
         },
       },
@@ -93,163 +68,106 @@ export function useWatchBoard(task: Pick<Task, 'id' | 'projectId'>) {
   );
 }
 
-export function useMilestones(taskId: string) {
-  const trpc = useTRPC();
-  return useSuspenseQuery(
-    trpc.tasks.milestones.listMilestones.queryOptions({taskId}),
-  );
-}
-
-export function useGoals(taskId: string) {
-  const trpc = useTRPC();
-  return useSuspenseQuery(trpc.tasks.goals.listGoals.queryOptions({taskId}));
-}
-
-export function useTags(projectId: string) {
-  const trpc = useTRPC();
-  return useSuspenseQuery(
-    trpc.projects.tags.listTags.queryOptions({projectId}),
-  );
-}
-
-/** Changes one work item wherever the cache keeps the task's work items. */
-export function usePatchWorkItem() {
-  const trpc = useTRPC();
-  const queryClient = useQueryClient();
-  return (
-    taskId: string,
-    number: number,
-    edit: (item: BoardWorkItem) => BoardWorkItem,
-  ) => {
-    queryClient.setQueryData(
-      trpc.tasks.board.listWorkItems.queryKey({taskId}),
-      old => old?.map(i => (i.number === number ? edit(i) : i)),
-    );
-    queryClient.setQueryData(
-      trpc.tasks.workItems.listWorkItems.queryKey({taskId}),
-      old =>
-        old?.map(i => {
-          if (i.number !== number) return i;
-          const {
-            sessions: _sessions,
-            failure: _failure,
-            tests: _tests,
-            held,
-            ...changed
-          } = edit(onBoard(i));
-          return {...changed, heldSend: held};
-        }),
-    );
-  };
-}
-
 /**
- * Moves a work item to a column, by its id, as the person drags it. The
- * card goes there at once, and to wherever the board says it is once it
- * answers: back where it was, if the workflow refused it.
+ * Moves a task to a column, by its id, as the person drags it. The card
+ * goes there at once, and to wherever the board says it is once it answers:
+ * back where it was, if the workflow refused it.
  */
-export function useMoveWorkItem(task: Pick<Task, 'id' | 'projectId'>) {
+export function useMoveTask(projectId: string) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const patch = usePatchWorkItem();
-  const refresh = useRefreshTaskStatus();
-  const key = trpc.tasks.board.listWorkItems.queryKey({taskId: task.id});
+  const key = trpc.tasks.board.listTasks.queryKey({projectId});
+  const place = (taskId: string, columnId: string | null) =>
+    queryClient.setQueryData(key, old =>
+      old?.map(t => (t.id === taskId ? {...t, columnId} : t)),
+    );
   return useMutation(
-    trpc.tasks.board.moveWorkItem.mutationOptions({
-      onMutate: async ({number, to}) => {
+    trpc.tasks.board.moveTask.mutationOptions({
+      onMutate: async ({taskId, to}) => {
         await queryClient.cancelQueries({queryKey: key});
-        const before = queryClient.getQueryData(key);
-        patch(task.id, number, item => ({...item, columnId: to}));
-        return {before};
+        const from = queryClient
+          .getQueryData(key)
+          ?.find(t => t.id === taskId)?.columnId;
+        place(taskId, to);
+        return {from: from ?? null};
       },
-      onSuccess: (result, {number}) =>
-        patch(task.id, number, item => ({...item, columnId: result.columnId})),
-      onError: (_error, _move, context) => {
-        if (context?.before) queryClient.setQueryData(key, context.before);
+      onSuccess: (result, {taskId}) => place(taskId, result.columnId),
+      onError: (_error, {taskId}, context) => {
+        if (context) place(taskId, context.from);
       },
-      onSettled: () => refresh(task),
-    }),
-  );
-}
-
-/**
- * Asks, as a drag starts, which columns would refuse the work item and
- * why, by column id: `null` where it would go. Asked afresh each time, as
- * the answer changes with the board.
- */
-export function useMoveChecks(taskId: string) {
-  const trpc = useTRPC();
-  const queryClient = useQueryClient();
-  return (number: number) =>
-    queryClient.fetchQuery({
-      ...trpc.tasks.board.moveChecks.queryOptions({taskId, number}),
-      staleTime: 0,
-    });
-}
-
-/**
- * What to do with a loop the workflow stopped: keep going sends what it held
- * back, stop here drops it. Either way it is no longer held at once.
- */
-export function useHeldLoop(task: Pick<Task, 'id' | 'projectId'>) {
-  const trpc = useTRPC();
-  const patch = usePatchWorkItem();
-  const release = (_: unknown, {number}: {number: number}) =>
-    patch(task.id, number, item => ({...item, held: null}));
-  const keepGoing = useMutation(
-    trpc.tasks.board.keepGoing.mutationOptions({onSuccess: release}),
-  );
-  const stopHere = useMutation(
-    trpc.tasks.board.stopHere.mutationOptions({onSuccess: release}),
-  );
-  return {keepGoing, stopHere};
-}
-
-/** Starts work items now, as a work item page's Start does. */
-export function useStartWorkItems(task: Pick<Task, 'id' | 'projectId'>) {
-  const trpc = useTRPC();
-  const queryClient = useQueryClient();
-  const refresh = useRefreshTaskStatus();
-  return useMutation(
-    trpc.tasks.board.startWorkItems.mutationOptions({
-      // A start the backend refused changed nothing, so only one that went
-      // through asks again.
-      onSuccess: () =>
+      onSettled: (_result, _error, {taskId}) =>
         Promise.all([
+          queryClient.invalidateQueries({queryKey: key}),
           queryClient.invalidateQueries({
-            queryKey: trpc.tasks.board.listWorkItems.queryKey({
-              taskId: task.id,
-            }),
+            queryKey: trpc.tasks.listTasks.queryKey({projectId}),
           }),
-          refresh(task),
+          queryClient.invalidateQueries({
+            queryKey: trpc.tasks.getTask.queryKey({id: taskId}),
+          }),
         ]),
     }),
   );
 }
 
-/** A new work item, at the end of the task's, in its first column. */
-export function useAddWorkItem(task: Pick<Task, 'id' | 'projectId'>) {
+/**
+ * Asks, as a drag starts, which columns would refuse the task and why, by
+ * column id: `null` where it would go. Asked afresh each time, as the
+ * answer changes with the board.
+ */
+export function useMoveChecks() {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const refresh = useRefreshTaskStatus();
+  return (taskId: string) =>
+    queryClient.fetchQuery({
+      ...trpc.tasks.board.moveChecks.queryOptions({taskId}),
+      staleTime: 0,
+    });
+}
+
+/**
+ * What to do with a task that stopped: go on, let it be, or approve it
+ * though its folder still holds what would be lost.
+ */
+export function useStopped(task: TaskRef) {
+  const trpc = useTRPC();
+  const refresh = useRefreshTask(task);
+  const after = {onSuccess: () => refresh()};
+  return {
+    keepGoing: useMutation(trpc.tasks.board.keepGoing.mutationOptions(after)),
+    stopHere: useMutation(trpc.tasks.board.stopHere.mutationOptions(after)),
+    approveAnyway: useMutation(
+      trpc.tasks.board.approveAnyway.mutationOptions(after),
+    ),
+  };
+}
+
+/** The saved workflows a project can use. */
+export function useWorkflowChoices() {
+  const trpc = useTRPC();
+  return useSuspenseQuery(trpc.workflows.listWorkflows.queryOptions());
+}
+
+/** Puts the project, and each of its tasks, on another workflow. */
+export function useUseWorkflow(projectId: string) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   return useMutation(
-    trpc.tasks.workItems.addWorkItem.mutationOptions({
-      onSuccess: item => {
-        // The board's stream may have brought it already.
-        queryClient.setQueryData(
-          trpc.tasks.board.listWorkItems.queryKey({taskId: task.id}),
-          old =>
-            old?.some(i => i.id === item.id)
-              ? old
-              : [...(old ?? []), onBoard(item)],
-        );
-        queryClient.setQueryData(
-          trpc.tasks.workItems.listWorkItems.queryKey({taskId: task.id}),
-          old =>
-            old && !old.some(i => i.id === item.id) ? [...old, item] : old,
-        );
-        return refresh(task);
-      },
+    trpc.tasks.board.useWorkflow.mutationOptions({
+      onSuccess: () =>
+        Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: trpc.tasks.board.getBoard.queryKey({projectId}),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: trpc.tasks.board.listTasks.queryKey({projectId}),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: trpc.tasks.listTasks.queryKey({projectId}),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: trpc.projects.pathKey(),
+          }),
+        ]),
     }),
   );
 }

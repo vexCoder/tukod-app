@@ -1,11 +1,11 @@
-// Records as the API sends them, for the tasks feature's unit tests: a work
-// item on its board, one of its named agents' sessions, and a board column.
+// Records as the API sends them, for the tasks feature's unit tests: a task
+// on its board, a work item, one of its named agents' sessions, and a column.
 // Each is what the backend would send with nothing set, changed as asked.
-import type {BoardWorkItem, Column, SessionStatus, WorkItem} from '@/lib/api';
+import type {BoardTask, Column, SessionStatus, WorkItem} from '@/lib/api';
 
 const at = new Date('2026-11-30T14:04:00');
 
-/** W`number` of task-1, in no column, with nothing on it yet. */
+/** W`number` of task-1, to do, with nothing on it yet. */
 export function workItem(
   number: number,
   fields: Partial<WorkItem> = {},
@@ -16,46 +16,63 @@ export function workItem(
     number,
     title: `W${number}`,
     description: '',
-    columnId: null,
+    status: 'todo',
+    request: null,
     milestoneId: null,
     goalIds: [],
     tagIds: [],
     outcome: null,
-    worktreePath: null,
-    sendCounts: {},
-    heldSend: null,
     createdAt: at,
     updatedAt: at,
     ...fields,
   };
 }
 
-/** W`number` on its board: no sessions, nothing failed or held, no test cases. */
-export function boardItem(
+/** TUK-`number` on its board, in no column: no work items, no agents, nothing waiting. */
+export function boardTask(
   number: number,
-  fields: Partial<BoardWorkItem> = {},
-): BoardWorkItem {
+  fields: Partial<BoardTask> = {},
+): BoardTask {
   return {
-    ...workItem(number),
-    sessions: [],
-    failure: null,
+    id: `task-${number}`,
+    projectId: 'project-1',
+    number,
+    key: `TUK-${number}`,
+    title: `TUK-${number}`,
+    goal: '',
+    scope: '',
+    type: 'feat',
+    status: 'planning',
+    columnId: null,
+    cancelledAt: null,
+    approvedAt: null,
+    worktreePath: `W:\\worktrees\\TUK\\TUK-${number}`,
+    fromBranch: 'dev',
+    runningNodeId: null,
+    sendCounts: {},
+    heldSend: null,
+    workItems: [],
     tests: {passed: 0, total: 0},
-    held: null,
+    sessions: [],
+    attention: null,
+    stopped: false,
+    createdAt: at,
+    updatedAt: at,
     ...fields,
   };
 }
 
-/** A session of Build, the task's named agent, on W1. */
+/** A session of Build, the board's named agent, on task-1. */
 export function agentSession(
   id: string,
   status: SessionStatus,
-  fields: Partial<BoardWorkItem['sessions'][number]> = {},
-): BoardWorkItem['sessions'][number] {
+  fields: Partial<BoardTask['sessions'][number]> = {},
+): BoardTask['sessions'][number] {
   return {
     id,
     projectId: 'project-1',
     taskId: 'task-1',
-    workItemId: 'item-1',
+    story: false,
     agentId: 'agent-build',
     agent: 'claude-code',
     agentSessionId: null,
@@ -85,6 +102,7 @@ export function boardColumn(
     position: 0,
     category,
     color: 'gray',
+    agentId: null,
     createdAt: at,
     updatedAt: at,
     ...fields,

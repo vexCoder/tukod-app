@@ -1,170 +1,69 @@
 import {
-  Button,
-  ColumnMark,
-  Flash,
   Icon,
-  ItemAgent,
+  type PlanItemStatus,
   Properties,
   Property,
-  TagPicker,
   Tag,
+  TagPicker,
 } from '@tukod/ui';
-import {Bot, FolderX, Milestone as MilestoneIcon, Target} from 'lucide-react';
-import {useState} from 'react';
-import {clockOf} from '@/components/chat-feed/ChatFeed';
 import {
-  type BoardWorkItem,
-  messageOf,
-  type SessionEvent,
-  type Task,
-  type Workflow,
-} from '@/lib/api';
+  Circle,
+  CircleCheck,
+  CircleDot,
+  type LucideIcon,
+  Milestone as MilestoneIcon,
+  Target,
+} from 'lucide-react';
+import {useState} from 'react';
+import {messageOf, type Task, type WorkItem} from '@/lib/api';
 import {
   useGoals,
   useMilestones,
-  useMoveWorkItem,
-  usePatchWorkItem,
+  usePatchItems,
   useTags,
-} from '../../api/board';
-import {useUpdateWorkItem, useWorkItemEvents} from '../../api/work-items';
-import {refusalWords, workersOf} from '../../utils/board/board';
-import type {OneLine} from '../../utils/board/one-line';
-import {agentRows} from '../../utils/work-item/agents';
-import {agentOf, statusPhrase} from '../../utils/work-item/properties';
-import {useLockedBy} from '../../hooks/read-only';
-import {WorkItemContext} from './WorkItemContext';
+  useUpdateWorkItem,
+} from '../../api/plan';
+import {useReadOnly} from '../../hooks/read-only';
+
+const STATUS: Record<
+  PlanItemStatus,
+  {icon: LucideIcon; tone: string; text: string}
+> = {
+  todo: {icon: Circle, tone: 'text-faint', text: 'To do'},
+  active: {icon: CircleDot, tone: 'text-needs-you', text: 'Being done now'},
+  done: {icon: CircleCheck, tone: 'text-passed', text: 'Done'},
+};
 
 export interface WorkItemPropertiesProps {
   task: Task;
-  item: BoardWorkItem;
-  board: Workflow;
-  /** Its one line: what failed, what needs you, or what its agent is doing. */
-  line: OneLine | null;
-  /** Its sessions' streams, by id, for how full each one's context is. */
-  feeds?: Readonly<Record<string, {events: readonly SessionEvent[]}>>;
+  item: WorkItem;
 }
 
 /**
- * Beside its page: where it is and who works it, its named agents and their
- * conversations, its folder, its agents' context, where it can go, its
- * milestone, goals and tags.
+ * Beside its page: whether it is done, its milestone, goals and tags.
  */
-export function WorkItemProperties({
-  task,
-  item,
-  board,
-  line,
-  feeds = {},
-}: WorkItemPropertiesProps) {
+export function WorkItemProperties({task, item}: WorkItemPropertiesProps) {
   const {data: milestones} = useMilestones(task.id);
   const {data: goals} = useGoals(task.id);
   const {data: tags} = useTags(task.projectId);
-  const {data: events} = useWorkItemEvents(task.id, item.number);
-  const move = useMoveWorkItem(task);
   const update = useUpdateWorkItem(task);
-  const patch = usePatchWorkItem();
-  const [moveError, setMoveError] = useState<string | null>(null);
-  const locked = useLockedBy();
-  const readOnly = locked !== null;
+  const patch = usePatchItems(task.id);
+  const readOnly = useReadOnly();
   const [error, setError] = useState<string | null>(null);
 
-  const column = board.columns.find(c => c.id === item.columnId);
-  const worker =
-    item.columnId === null
-      ? null
-      : (workersOf(board).get(item.columnId) ?? null);
-  const busy = item.sessions.find(s => s.status === 'working');
-  const working = busy ? agentOf(busy, board.agents) : null;
-  const others = board.columns.filter(c => c.id !== item.columnId);
-  const agents = agentRows(board.agents, item.sessions, events, clockOf);
+  const status = STATUS[item.status];
   const milestone = milestones.find(m => m.id === item.milestoneId);
   const itsGoals = goals.filter(g => item.goalIds.includes(g.id));
-
-  async function moveTo(to: (typeof board.columns)[number]) {
-    setMoveError(null);
-    try {
-      const result = await move.mutateAsync({
-        taskId: task.id,
-        number: item.number,
-        to: to.id,
-      });
-      if (!result.moved && result.refusal !== null) {
-        setMoveError(refusalWords(item.number, to.name, result.refusal).line);
-      }
-    } catch (e) {
-      setMoveError(messageOf(e));
-    }
-  }
 
   return (
     <Properties>
       <Property label="Status">
-        <Flash value={item.columnId} className="flex items-center gap-8">
-          {column ? (
-            <ColumnMark
-              color={column.color}
-              className="shrink-0 text-body font-semibold text-fg"
-            >
-              {column.name}
-            </ColumnMark>
-          ) : (
-            <span className="text-body text-muted">In no column</span>
-          )}
-          <span className="min-w-0 text-small text-muted">
-            · {statusPhrase(line, {working, worker})}
-          </span>
-        </Flash>
-        {worker !== null && (
-          <p className="flex items-center gap-6 text-small text-faint">
-            <Icon icon={Bot} size={12} />
-            {column?.name} sends it to {worker}
-          </p>
-        )}
-      </Property>
-      {agents.length > 0 && (
-        <Property label="Agents">
-          <ul className="flex flex-col gap-10">
-            {agents.map(agent => (
-              <ItemAgent key={agent.name} {...agent} />
-            ))}
-          </ul>
-        </Property>
-      )}
-      <Property label="Folder">
-        {item.worktreePath !== null ? (
-          <p className="font-mono text-small break-all text-muted">
-            {item.worktreePath}
-          </p>
-        ) : (
-          <p className="flex items-center gap-6 text-small text-faint">
-            <Icon icon={FolderX} size={12} />
-            {locked === 'approved'
-              ? 'Gone: the task was approved'
-              : 'Not made yet'}
-          </p>
-        )}
-      </Property>
-      <WorkItemContext item={item} agents={board.agents} feeds={feeds} />
-      <Property label="Move to">
-        {readOnly ? (
-          <p className="text-small text-faint">
-            {locked === 'approved'
-              ? 'Nothing moves once the task is approved'
-              : 'Nothing moves while the task is cancelled'}
-          </p>
-        ) : (
-          <div className="flex flex-wrap gap-6">
-            {others.map(to => (
-              <Button key={to.id} onClick={() => moveTo(to)}>
-                <ColumnMark color={to.color}>{to.name}</ColumnMark>
-              </Button>
-            ))}
-          </div>
-        )}
-        {moveError && (
-          <p role="alert" className="text-small text-failed">
-            {moveError}
-          </p>
+        <p className="flex items-center gap-8 text-body text-fg">
+          <Icon icon={status.icon} className={status.tone} />
+          {status.text}
+        </p>
+        {item.request !== null && (
+          <p className="pl-32 text-small text-faint">Changes asked for</p>
         )}
       </Property>
       <Property label="Milestone">
@@ -226,7 +125,9 @@ export function WorkItemProperties({
               // The tags show as picked at once, and as they were if refused.
               const before = item.tagIds;
               const setTags = (ids: string[]) =>
-                patch(task.id, item.number, i => ({...i, tagIds: ids}));
+                patch(items =>
+                  items.map(i => (i.id === item.id ? {...i, tagIds: ids} : i)),
+                );
               setTags(tagIds);
               update
                 .mutateAsync({taskId: task.id, number: item.number, tagIds})

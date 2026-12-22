@@ -25,7 +25,7 @@ function Fields({workflowId, nodeId}: {workflowId: string; nodeId: string}) {
 
 /**
  * A Clear session on the saved Default workflow, which also has the
- * Reviewer, one per task in plan mode; set to `agent`'s by name, or none.
+ * Reviewer, in plan mode; set to `agent`'s by name, or none.
  */
 async function openFields(agent: string | null) {
   let nodeId = '';
@@ -35,7 +35,6 @@ async function openFields(agent: string | null) {
       workflowId,
       name: 'Reviewer',
       mode: 'plan',
-      scope: 'task',
     });
     const agentId =
       agent === null
@@ -60,24 +59,22 @@ const agentSelect = () => page.getByRole('combobox', {name: 'Agent'});
 const RED = 'rgb(229, 83, 75)';
 
 describe('a Clear session’s fields', () => {
-  it('says a per-task agent’s conversation ends for the whole task, and what the next Send starts it on', async () => {
+  it('says the agent’s conversation for the task ends, and what the next Send starts it on', async () => {
     await openFields('Reviewer');
 
     await expect.element(agentSelect()).toHaveTextContent('Reviewer');
-    await expect
-      .element(page.getByText('Claude Code · plan · one per task'))
-      .toBeVisible();
+    await expect.element(page.getByText('Claude Code · plan')).toBeVisible();
     await expect
       .element(
         page.getByText(
-          "Reviewer is one per task, so this ends its conversation for the whole task. For an agent that's one per item, it ends that item's conversation only.",
+          'Reviewer has one conversation for the whole task. This ends it.',
         ),
       )
       .toBeVisible();
     await expect
       .element(page.getByRole('region', {name: 'Then'}))
       .toHaveTextContent(
-        "ThenThe item goes on along its arrow. The Send after it starts the Reviewer on a new conversation: tukod's instructions, its role, and that Send's message, nothing from before.",
+        "ThenThe task goes on along its arrow. The Send after it starts the Reviewer on a new conversation: tukod's instructions, its role, and that Send's message, nothing from before.",
       );
     expect(
       getComputedStyle(agentSelect().element()).borderBottomColor,
@@ -98,7 +95,7 @@ describe('a Clear session’s fields', () => {
     await expect
       .element(
         page.getByText(
-          "Build is one per item, so this ends that item's conversation only. For an agent that's one per task, it ends its conversation for the whole task.",
+          'Build has one conversation for the whole task. This ends it.',
         ),
       )
       .toBeVisible();

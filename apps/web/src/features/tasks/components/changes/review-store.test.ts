@@ -7,7 +7,7 @@ beforeEach(() => {
   useReview.setState(initial, true);
 });
 
-const note = (number: number, line: number, text: string) => ({
+const note = (number: number | null, line: number, text: string) => ({
   number,
   path: 'src/google-client.ts',
   side: 'new' as const,
@@ -20,13 +20,13 @@ describe('useReview', () => {
   it('keeps each task’s notes apart, each with its own id', () => {
     const {addNote} = useReview.getState();
     addNote('task-1', note(1, 86, 'Take it from the config.'));
-    addNote('task-1', note(3, 12, 'Rename it.'));
+    addNote('task-1', note(null, 12, 'Rename it.'));
     addNote('task-2', note(1, 4, 'Elsewhere.'));
 
     const {notes} = useReview.getState();
     expect(notes['task-1']!.map(n => [n.number, n.line, n.text])).toEqual([
       [1, 86, 'Take it from the config.'],
-      [3, 12, 'Rename it.'],
+      [null, 12, 'Rename it.'],
     ]);
     expect(notes['task-2']!.map(n => n.text)).toEqual(['Elsewhere.']);
     const ids = [...notes['task-1']!, ...notes['task-2']!].map(n => n.id);
@@ -46,6 +46,18 @@ describe('useReview', () => {
     expect(useReview.getState().notes['task-1']).toEqual([
       {...two, text: 'two, again'},
     ]);
+  });
+
+  it('leaves every note be when the one named is another task’s', () => {
+    const {addNote} = useReview.getState();
+    addNote('task-1', note(1, 1, 'one'));
+    addNote('task-2', note(1, 1, 'two'));
+    const {notes} = useReview.getState();
+
+    useReview.getState().editNote('task-2', notes['task-1']![0]!.id, 'no');
+    useReview.getState().removeNotes('task-2', [notes['task-1']![0]!.id]);
+
+    expect(useReview.getState().notes).toEqual(notes);
   });
 
   it('remembers what was done to a file for its version, by task', () => {

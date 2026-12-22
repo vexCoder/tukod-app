@@ -20,7 +20,7 @@ const whole = workflow({
   columns: [column('todo'), column('done', {category: 'done'})],
   agents: [agent('build'), agent('review')],
   nodes: [
-    node('a', 'item_moved'),
+    node('a', 'task_moved'),
     node('b', 'column_is', {columnId: 'todo'}),
     node('c', 'send'),
   ],
@@ -89,6 +89,16 @@ describe('columns', () => {
     expect(edited.columns[1]).toBe(whole.columns[1]);
   });
 
+  it('changes who gets one’s comments, or that no one does', () => {
+    const to = (agentId: string | null) => ({color: 'blue' as const, agentId});
+    const picked = withColumnEdit(whole, 'todo', to('build'));
+
+    expect(picked.columns[0]!.agentId).toBe('build');
+    expect(
+      withColumnEdit(picked, 'todo', to(null)).columns[0]!.agentId,
+    ).toBeNull();
+  });
+
   it('removes one', () => {
     expect(withoutColumn(whole, 'todo').columns.map(c => c.id)).toEqual([
       'done',
@@ -121,6 +131,27 @@ describe('agents', () => {
     const left = withoutAgent(whole, 'build');
 
     expect(left.agents.map(a => a.id)).toEqual(['review']);
+  });
+
+  it('takes a removed one off the columns whose comments it got, and leaves the others’', () => {
+    const read = workflow({
+      columns: [
+        column('todo'),
+        column('doing', {agentId: 'build'}),
+        column('review', {agentId: 'review'}),
+        column('done', {agentId: 'build'}),
+      ],
+      agents: [agent('build'), agent('review')],
+    });
+
+    expect(
+      withoutAgent(read, 'build').columns.map(c => [c.id, c.agentId]),
+    ).toEqual([
+      ['todo', null],
+      ['doing', null],
+      ['review', 'review'],
+      ['done', null],
+    ]);
   });
 });
 

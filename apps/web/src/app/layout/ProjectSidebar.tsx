@@ -13,7 +13,6 @@ import {
   GitCompare,
   List,
   ListChecks,
-  ListOrdered,
   NotebookText,
   Plus,
   SquareKanban,
@@ -36,7 +35,7 @@ const PAGES = [
 ] as const;
 
 /**
- * The open project's pages: its tasks, its details, and its active tasks'
+ * The open project's pages: its board, its details, and its active tasks'
  * pages. Its chats are in the chat's switcher.
  */
 export function ProjectSidebar({projectId}: {projectId: string}) {
@@ -67,9 +66,9 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
       }
     >
       <SidebarItem
-        icon={ListChecks}
-        label="Tasks"
-        count={tasks.length}
+        icon={SquareKanban}
+        label="Board"
+        count={tasks.filter(t => t.cancelledAt === null).length}
         open={at('/projects/$projectId/tasks')}
         render={<Link to="/projects/$projectId/tasks" params={{projectId}} />}
       />
@@ -90,9 +89,8 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
         <SidebarSection title="Active tasks">
           {active.map(task => {
             const taskId = task.id;
-            const plan = at('/projects/$projectId/tasks/$taskId/plan', taskId);
-            const board =
-              at('/projects/$projectId/tasks/$taskId/board', taskId) ||
+            const page =
+              at('/projects/$projectId/tasks/$taskId/', taskId) ||
               at('/projects/$projectId/tasks/$taskId/items/$number', taskId);
             const changes = at(
               '/projects/$projectId/tasks/$taskId/changes',
@@ -102,10 +100,9 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
               <TaskEntry
                 key={taskId}
                 task={task}
-                plan={plan}
-                board={board}
+                page={page}
                 changes={changes}
-                defaultOpen={plan || board || changes || active.length === 1}
+                defaultOpen={page || changes || active.length === 1}
               />
             );
           })}
@@ -116,21 +113,18 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
 }
 
 /**
- * A task in the sidebar, opening to its Plan, Board and Changes, with how
- * many files the whole task changed; right-click for its menu.
+ * A task in the sidebar, opening to its page and its Changes, with how many
+ * files it changed; right-click for its menu.
  */
 function TaskEntry({
   task,
-  plan,
-  board,
+  page,
   changes,
   defaultOpen,
 }: {
   task: Task;
-  /** Its plan is the page shown. */
-  plan: boolean;
-  /** Its board, or one of its work items, is the page shown. */
-  board: boolean;
+  /** Its page, or one of its work items, is the page shown. */
+  page: boolean;
   /** Its Changes is the page shown. */
   changes: boolean;
   defaultOpen: boolean;
@@ -153,26 +147,11 @@ function TaskEntry({
         >
           <SidebarItem
             nested
-            icon={ListOrdered}
-            label="Plan"
-            open={plan}
+            icon={ListChecks}
+            label="Task"
+            open={page}
             render={
-              <Link
-                to="/projects/$projectId/tasks/$taskId/plan"
-                params={params}
-              />
-            }
-          />
-          <SidebarItem
-            nested
-            icon={SquareKanban}
-            label="Board"
-            open={board}
-            render={
-              <Link
-                to="/projects/$projectId/tasks/$taskId/board"
-                params={params}
-              />
+              <Link to="/projects/$projectId/tasks/$taskId" params={params} />
             }
           />
           <SidebarItem

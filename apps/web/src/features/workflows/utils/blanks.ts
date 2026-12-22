@@ -1,8 +1,9 @@
 // A Send's message, its blocks and its blanks (handover §6, The inspector):
-// the blocks of context, each the whole current text; the blanks of the work
-// item and its task, which every Send can fill in, then those of the events
-// that lead to it; and where the item goes after the Send.
-import type {NodeTypeInfo, Workflow} from '@/lib/api';
+// the blocks of context, each the whole current text; the blanks of the task,
+// which every Send can fill in, and of the work item, which only Do work
+// items can, then those of the events that lead to it; and where the task
+// goes after it.
+import type {NodeTypeInfo, Workflow, WorkflowNode} from '@/lib/api';
 import {infoOf} from './catalog';
 
 /**
@@ -11,6 +12,13 @@ import {infoOf} from './catalog';
  * item (core's CONTEXT_BLANKS). Nothing else tells an agent about them.
  */
 export const CONTEXT_BLANKS = ['project', 'rules', 'task', 'item'] as const;
+
+/** The blocks a node's message can carry: {item} only where there is one, in Do work items. */
+export function blocksFor(node: Pick<WorkflowNode, 'type'>): string[] {
+  return CONTEXT_BLANKS.filter(
+    block => block !== 'item' || node.type === 'do_work_items',
+  );
+}
 
 /** The blocks a message carries, in the blocks' order. */
 export function blocksIn(text: string): string[] {
@@ -33,15 +41,16 @@ export function firstWords(text: string): string | null {
   return null;
 }
 
-/**
- * The blanks a Send can always fill in, from the work item, its task and the
- * project, as the runner fills them (core's ITEM_BLANKS).
- */
+/** The blanks of the work item being done, as the runner fills them. */
 export const ITEM_BLANKS = [
   'item.number',
   'item.title',
   'item.description',
   'item.slug',
+] as const;
+
+/** The blanks every message can fill in, from the task and the project. */
+export const TASK_BLANKS = [
   'task.key',
   'task.title',
   'task.type',
@@ -69,13 +78,20 @@ export function eventsBefore(nodeId: string, whole: Workflow): string[] {
   return events;
 }
 
-/** The blanks a Send can have: the work item's, then each event's before it, once each. */
+/**
+ * The blanks a node's message can have: the work item's for Do work items,
+ * whose message is said once for each; the task's; then, for a Send, each
+ * event's before it, once each.
+ */
 export function blanksFor(
   sendId: string,
   whole: Workflow,
   types: readonly NodeTypeInfo[],
 ): string[] {
-  const blanks: string[] = [...ITEM_BLANKS];
+  if (whole.nodes.find(n => n.id === sendId)?.type === 'do_work_items') {
+    return [...ITEM_BLANKS, ...TASK_BLANKS];
+  }
+  const blanks: string[] = [...TASK_BLANKS];
   for (const id of eventsBefore(sendId, whole)) {
     const event = whole.nodes.find(n => n.id === id);
     for (const blank of (event && infoOf(types, event.type)?.blanks) ?? []) {
@@ -85,7 +101,7 @@ export function blanksFor(
   return blanks;
 }
 
-/** Where the work item goes after the Send, as its Then field says it. */
+/** Where the task goes after the node, as its Then field says it. */
 export function thenOf(
   sendId: string,
   whole: Workflow,
@@ -95,11 +111,20 @@ export function thenOf(
     .filter(w => w.fromNodeId === sendId)
     .map(w => whole.nodes.find(n => n.id === w.toNodeId))
     .flatMap(n => (n ? [infoOf(types, n.type)?.label ?? n.type] : []));
-  const send = whole.nodes.find(n => n.id === sendId);
-  const agent =
-    whole.agents.find(a => a.id === send?.config.agentId)?.name ?? 'its agent';
-  if (after.length === 0) {
-    return `The item goes on along its arrow; nothing is wired after this Send, so the item waits here until ${agent} finishes.`;
+  const next = after.join(' and ');
+  const node = whole.nodes.find(n => n.id === sendId);
+  if (node?.type === 'do_work_items') {
+    return after.length === 0
+      ? 'Nothing is wired after it: once its work items are done, the task stays where it is.'
+      : `Once all its work items are done, the task goes on along its arrow to ${next}.`;
   }
-  return `The item goes on along its arrow to ${after.join(' and ')}, while ${agent} works.`;
+  const agent =
+    node?.config.to === 'column'
+      ? "the column's agent"
+      : (whole.agents.find(a => a.id === node?.config.agentId)?.name ??
+        'its agent');
+  if (after.length === 0) {
+    return `Nothing is wired after this Send: the task stays where it is while ${agent} works.`;
+  }
+  return `The task goes on along its arrow to ${next}, while ${agent} works.`;
 }

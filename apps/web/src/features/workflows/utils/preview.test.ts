@@ -12,8 +12,7 @@ import {
 
 const build = agent('build', {
   name: 'Build',
-  scope: 'item',
-  instructions: 'You build work items.',
+  instructions: 'You build.',
 });
 
 describe('the preview titles', () => {
@@ -26,7 +25,7 @@ describe('the preview titles', () => {
 });
 
 describe('sendParts', () => {
-  it('gives the three parts as a work item’s agent gets them: tukod’s, the agent’s role, and the message', () => {
+  it('gives the three parts as a task’s agent gets them: tukod’s, the agent’s role, and the message', () => {
     expect(
       sendParts(
         {
@@ -43,16 +42,7 @@ describe('sendParts', () => {
     ]);
   });
 
-  it('names an agent per task’s part the same way: its role and nothing else', () => {
-    const [, part] = sendParts(
-      {tukod: 'You are Reviewer.', agent: '## Your role', message: 'Look.'},
-      agent('r', {name: 'Reviewer', scope: 'task'}),
-    );
-
-    expect(part).toEqual({label: 'Reviewer · Role', text: '## Your role'});
-  });
-
-  it('says why tukod’s part is absent without a work item, and that the role and message are empty', () => {
+  it('says why tukod’s part is absent without a task, and that the role and message are empty', () => {
     expect(sendParts({tukod: null, agent: '', message: ' '}, build)).toEqual([
       {label: 'tukod · always', text: TUKOD_LATER, empty: true},
       {label: 'Build · Role', text: NO_ROLE, empty: true},
@@ -66,6 +56,16 @@ describe('sendParts', () => {
         p => p.label,
       ),
     ).toEqual(['tukod · always', 'This message']);
+  });
+});
+
+describe('what it says where a part is missing', () => {
+  it('says when tukod’s part comes, where to write a role, and that there is no message', () => {
+    expect([TUKOD_LATER, NO_ROLE, NO_MESSAGE]).toEqual([
+      'Added when the agent starts on a task.',
+      'No role yet: write one in the Agents tab.',
+      'Nothing yet.',
+    ]);
   });
 });
 

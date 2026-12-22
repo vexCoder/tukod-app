@@ -6,27 +6,20 @@ import {
   TitleInput,
 } from '@tukod/ui';
 import {Pencil, Trash2} from 'lucide-react';
-import {type ReactNode, useState} from 'react';
-import {type BoardWorkItem, messageOf, type Task} from '@/lib/api';
-import {useRemoveWorkItem, useUpdateWorkItem} from '../../api/work-items';
+import {useState} from 'react';
+import {messageOf, type Task, type WorkItem} from '@/lib/api';
+import {useRemoveWorkItem, useUpdateWorkItem} from '../../api/plan';
 import {useReadOnly} from '../../hooks/read-only';
 
 export interface WorkItemHeadProps {
   task: Task;
-  item: BoardWorkItem;
+  item: WorkItem;
   /** Runs once it is removed, to leave its page. */
   onRemoved: () => unknown;
-  /** At the right end of the title's row, like Start. */
-  action?: ReactNode;
 }
 
 /** Its key, title and description, edited in place; and removing it. */
-export function WorkItemHead({
-  task,
-  item,
-  onRemoved,
-  action,
-}: WorkItemHeadProps) {
+export function WorkItemHead({task, item, onRemoved}: WorkItemHeadProps) {
   const update = useUpdateWorkItem(task);
   const remove = useRemoveWorkItem(task);
   const readOnly = useReadOnly();
@@ -103,7 +96,6 @@ export function WorkItemHead({
                 onClick={() => setRemoving(true)}
               />
             )}
-            {action}
           </div>
           {item.description && (
             <p className="whitespace-pre-wrap text-body text-fg-soft transition-opacity duration-180 starting:opacity-0">
@@ -134,7 +126,8 @@ export function WorkItemHead({
           }
         }}
       >
-        Its test cases and its sessions go with it. This can’t be undone.
+        Its test cases go with it. What it changed in the task’s folder stays.
+        This can’t be undone.
       </ConfirmDialog>
     </header>
   );

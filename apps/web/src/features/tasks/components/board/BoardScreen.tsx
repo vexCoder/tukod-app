@@ -1,219 +1,154 @@
-import {Link} from '@tanstack/react-router';
 import {
   AddCard,
   Board,
-  BoardLayout,
   type BoardColumnInfo,
+  BoardLayout,
   BoardToast,
   type BoardToastValue,
-  cn,
+  Button,
   EmptyLayout,
   EmptyState,
-  NewCard,
-  type NewCardValue,
-  TextAction,
+  PageTitle,
 } from '@tukod/ui';
-import {ListChecks, SquareKanban} from 'lucide-react';
-import {useMemo, useRef, useState} from 'react';
-import {useTask} from '../../api/tasks';
+import {ListChecks, Plus, SquareKanban} from 'lucide-react';
+import {useRef, useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {messageOf, type Task, type Workflow} from '@/lib/api';
-import {type Usage, usageOf} from '@/utils/context/usage';
+import {messageOf, type Workflow} from '@/lib/api';
+import {useDialogs} from '@/stores/dialogs';
 import {
-  useAddWorkItem,
   useBoard,
-  useBoardItems,
-  useWatchBoard,
-  useGoals,
-  useMilestones,
+  useBoardTasks,
   useMoveChecks,
-  useMoveWorkItem,
-  useTags,
+  useMoveTask,
+  useWatchBoard,
 } from '../../api/board';
-import {lockedBy, ReadOnly} from '../../hooks/read-only';
-import {useSessionFeeds} from '../../hooks/use-session-feeds';
+import {useApproval} from '../../hooks/use-approval';
 import {
   type BoardFilters as Filters,
   cardsByColumn,
-  type CardStatus,
   firstColumn,
   NO_FILTERS,
-  numberOf,
   passes,
+  readerOf,
+  type Refused,
   refusalWords,
   shownColumns,
-  statusOf,
-  workersOf,
 } from '../../utils/board/board';
-import {changesOf, totalOf} from '../../utils/board/changes';
-import {itemLineOf, type OneLine, oneLineOf} from '../../utils/board/one-line';
-import {logsOf, storyOf} from '../../utils/board/story';
 import {BoardFilters} from './BoardFilters';
-import {TaskBanner} from '../TaskBanner';
-import {WorkItemCard} from './WorkItemCard';
+import {TaskCard} from './TaskCard';
+import {WorkflowPicker} from './WorkflowPicker';
 
 /**
- * A task's board: its columns of work items, which the person can drag to
- * any column; the workflow's Before item moved chains may refuse a move. A
- * cancelled or approved task's board can only be read: nothing on it glows,
- * asks, moves, starts or is added, and a cancelled one dims under its
- * banner.
+ * The project's board: its tasks in the workflow's columns, which the
+ * person drags. A task starts as it moves to In progress and is approved as
+ * it moves to a done column, which asks first; the workflow may refuse a
+ * move.
  */
-export function BoardScreen({
-  projectId,
-  taskId,
-}: {
-  projectId: string;
-  taskId: string;
-}) {
-  const {data: task} = useTask(taskId);
-  const {data: board} = useBoard(taskId);
-  if (task === null) {
-    return (
-      <EmptyLayout>
-        <EmptyState icon={SquareKanban} title="This task is gone">
-          It was removed, or its link is from somewhere else.
-        </EmptyState>
-      </EmptyLayout>
-    );
-  }
-  if (board === null) {
-    return (
-      <EmptyLayout>
-        <EmptyState icon={SquareKanban} title="This task has no board">
-          Its board was never made.
-        </EmptyState>
-      </EmptyLayout>
-    );
-  }
-  return <TaskBoard projectId={projectId} task={task} board={board} />;
+export function BoardScreen({projectId}: {projectId: string}) {
+  const {data: board} = useBoard(projectId);
+  if (board === null) return <NoBoard projectId={projectId} />;
+  return <ProjectBoard projectId={projectId} board={board} />;
 }
 
-/** What the board knows of a work item from its sessions' stories. */
-interface ItemView {
-  /** Its story's line, before what the board says of it. */
-  line: OneLine | null;
-  status: CardStatus;
-  diff: {added: number; removed: number};
-  /** How full its agents' context last was, by the latest total they gave. */
-  context: Usage | null;
+/** The project's workflow is gone: it picks another. */
+function NoBoard({projectId}: {projectId: string}) {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <>
+      <ScreenBar>
+        <PageTitle title="Board" />
+      </ScreenBar>
+      <EmptyLayout>
+        <EmptyState
+          icon={SquareKanban}
+          title="No workflow yet"
+          action={
+            <WorkflowPicker
+              projectId={projectId}
+              value={null}
+              onError={setError}
+            />
+          }
+        >
+          {error ?? 'The board’s columns come from a workflow. Pick one.'}
+        </EmptyState>
+      </EmptyLayout>
+    </>
+  );
 }
 
-/** A move of a work item the workflow refused, until it moves again. */
-interface Refusal {
-  text: string;
-  id: string;
+/** A move of a task the workflow refused, until it moves again. */
+interface Refusal extends Refused {
   /** The column it was in, and snapped back to. */
   columnId: string | null;
 }
 
 /** The card picked up, and which columns would refuse it, once tukod says. */
 interface Picked {
-  number: number;
+  taskId: string;
   /** Why each column would refuse it, by id; `null` until tukod answers. */
   checks: Record<string, string | null> | null;
 }
 
-function TaskBoard({
+function ProjectBoard({
   projectId,
-  task,
   board,
 }: {
   projectId: string;
-  task: Task;
   board: Workflow;
 }) {
-  useWatchBoard(task);
-  const {data: items} = useBoardItems(task.id);
-  const {data: milestones} = useMilestones(task.id);
-  const {data: goals} = useGoals(task.id);
-  const {data: tags} = useTags(projectId);
-  const {feeds, listeners} = useSessionFeeds(
-    items.flatMap(item => item.sessions.map(s => s.id)),
-  );
-  const move = useMoveWorkItem(task);
-  const moveChecks = useMoveChecks(task.id);
-  const add = useAddWorkItem(task);
+  useWatchBoard(projectId);
+  const {data: tasks} = useBoardTasks(projectId);
+  const move = useMoveTask(projectId);
+  const moveChecks = useMoveChecks();
+  const openNewTask = useDialogs(s => s.openNewTask);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
-  const [refusals, setRefusals] = useState<Record<number, Refusal>>({});
-  const [errors, setErrors] = useState<Record<number, string>>({});
+  const [refusals, setRefusals] = useState<Record<string, Refusal>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<BoardToastValue | null>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const pickups = useRef(0);
-  const [adding, setAdding] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
+  const approval = useApproval(projectId);
 
-  const views = useMemo(
-    () =>
-      new Map<number, ItemView>(
-        items.map(item => {
-          const story = storyOf(logsOf(item, feeds));
-          const line = oneLineOf({
-            events: story.events,
-            statuses: item.sessions.map(s => s.status),
-          });
-          return [
-            item.number,
-            {
-              line,
-              status: statusOf(itemLineOf(item, line)),
-              diff: totalOf(changesOf(story.events, item.worktreePath)),
-              context: usageOf(story.events),
-            },
-          ];
-        }),
-      ),
-    [items, feeds],
-  );
-  const statuses = useMemo(
-    () => new Map([...views].map(([n, view]) => [n, view.status])),
-    [views],
-  );
-  const workers = useMemo(() => workersOf(board), [board]);
-
-  const byNumber = new Map(items.map(item => [item.number, item]));
-  const tagName = new Map(tags.map(tag => [tag.id, tag.name]));
+  const byId = new Map(tasks.map(task => [task.id, task]));
   const nameOf = (id: string) =>
     board.columns.find(c => c.id === id)?.name ?? id;
-  const first = firstColumn(board.columns);
   const columns = shownColumns(board.columns, filters);
-  const shown = items.filter(item =>
-    passes(item, statuses.get(item.number) ?? 'idle', filters),
-  );
-  const nextNumber = Math.max(0, ...items.map(i => i.number)) + 1;
+  const first = firstColumn(board.columns);
+  const shown = tasks.filter(task => passes(task, filters));
   const info: BoardColumnInfo[] = columns.map(column => {
-    const agent = workers.get(column.id);
+    const agent = readerOf(column, board.agents);
     return {
       id: column.id,
       name: column.name,
       color: column.color,
-      worker:
-        agent === undefined ? {kind: 'you'} : {kind: 'agent', name: agent},
+      ...(agent !== null && {worker: {kind: 'agent', name: agent}}),
     };
   });
   // While a card is up, the columns that would refuse it, in the chip's words.
   const refused: Record<string, string> = {};
   for (const [id, reason] of Object.entries(picked?.checks ?? {})) {
     if (reason !== null && picked) {
-      refused[id] = refusalWords(picked.number, nameOf(id), reason).chip;
+      const key = byId.get(picked.taskId)?.key ?? '';
+      refused[id] = refusalWords(key, nameOf(id), reason).chip;
     }
   }
 
-  const forget = <T,>(old: Record<number, T>, number: number) => {
-    const {[number]: _gone, ...rest} = old;
+  const forget = <T,>(old: Record<string, T>, id: string) => {
+    const {[id]: _gone, ...rest} = old;
     return rest;
   };
 
-  function pickUp(key: string): void {
-    const number = numberOf(key);
+  function pickUp(taskId: string): void {
     const pickup = ++pickups.current;
-    setPicked({number, checks: null});
-    setErrors(old => forget(old, number));
-    moveChecks(number).then(
+    setPicked({taskId, checks: null});
+    setErrors(old => forget(old, taskId));
+    moveChecks(taskId).then(
       checks =>
         setPicked(old =>
-          old?.number === number && pickups.current === pickup
-            ? {number, checks}
+          old?.taskId === taskId && pickups.current === pickup
+            ? {taskId, checks}
             : old,
         ),
       // Without an answer nothing dims: the drop still asks.
@@ -221,20 +156,29 @@ function TaskBoard({
     );
   }
 
-  async function dropped(key: string, from: string, to: string): Promise<void> {
+  async function dropped(
+    taskId: string,
+    from: string,
+    to: string,
+  ): Promise<void> {
     setPicked(null);
+    const task = byId.get(taskId);
     // A column keeps the board's order: only moving to another counts.
-    if (from === to) return;
-    const number = numberOf(key);
-    setRefusals(old => forget(old, number));
+    if (from === to || !task) return;
+    setRefusals(old => forget(old, taskId));
+    const column = board.columns.find(c => c.id === to);
+    if (column?.category === 'done') {
+      approval.ask(task, column);
+      return;
+    }
     try {
-      const result = await move.mutateAsync({taskId: task.id, number, to});
+      const result = await move.mutateAsync({taskId, to});
       if (!result.moved && result.refusal !== null) {
-        const words = refusalWords(number, nameOf(to), result.refusal);
-        const id = `refused-${number}-${Date.now()}`;
+        const words = refusalWords(task.key, nameOf(to), result.refusal);
+        const id = `refused-${taskId}-${Date.now()}`;
         setRefusals(old => ({
           ...old,
-          [number]: {text: words.line, id, columnId: result.columnId},
+          [taskId]: {text: words.line, id, columnId: result.columnId},
         }));
         setToast({
           id,
@@ -243,85 +187,28 @@ function TaskBoard({
         });
       }
     } catch (error) {
-      setErrors(old => ({...old, [number]: messageOf(error)}));
+      setErrors(old => ({...old, [taskId]: messageOf(error)}));
     }
   }
 
-  async function addItem(card: NewCardValue): Promise<void> {
-    setAddError(null);
-    try {
-      await add.mutateAsync({
-        taskId: task.id,
-        title: card.title,
-        description: card.description,
-        milestone: card.milestoneId === null ? null : Number(card.milestoneId),
-        goals: card.goalIds.map(Number),
-        tagIds: card.tagIds,
-      });
-      setAdding(false);
-    } catch (error) {
-      setAddError(messageOf(error));
-    }
-  }
-
-  function adder() {
-    if (!adding) {
-      return (
-        <AddCard
-          onClick={() => {
-            setAddError(null);
-            setAdding(true);
-          }}
-        />
-      );
-    }
-    return (
-      <div className="flex flex-col gap-6">
-        <NewCard
-          number={nextNumber}
-          milestones={milestones.map(m => ({
-            id: String(m.number),
-            mark: `M${m.number}`,
-            label: m.title,
-          }))}
-          goals={[...goals]
-            .sort((a, b) => a.number - b.number)
-            .map(g => ({
-              id: String(g.number),
-              mark: `G${g.number}`,
-              label: g.text,
-            }))}
-          tags={tags.map(tag => ({id: tag.id, label: tag.name}))}
-          onAdd={addItem}
-          onCancel={() => setAdding(false)}
-        />
-        {addError && (
-          <p role="alert" className="px-4 text-small text-failed">
-            {addError}
-          </p>
-        )}
-      </div>
-    );
-  }
-
-  const locked = lockedBy(task);
-  const cancelled = locked === 'cancelled';
   return (
-    <ReadOnly value={locked}>
-      {/* A work item starts from its own page, or a drag into a started column. */}
+    <>
       <ScreenBar>
-        <BoardFilters
-          columns={board.columns}
-          tags={tags}
-          milestones={milestones}
-          items={items}
-          statuses={statuses}
-          value={filters}
-          onValueChange={setFilters}
-        />
+        <PageTitle title="Board" count={shown.length}>
+          <BoardFilters
+            columns={board.columns}
+            tasks={tasks}
+            value={filters}
+            onValueChange={setFilters}
+          />
+          <WorkflowPicker
+            projectId={projectId}
+            value={board.workflow.id}
+            onError={setNotice}
+          />
+        </PageTitle>
       </ScreenBar>
-      {listeners}
-      <BoardLayout banner={<TaskBanner task={task} className="px-16" />}>
+      <BoardLayout notice={notice}>
         <Board
           columns={info}
           value={cardsByColumn(columns, shown)}
@@ -329,74 +216,57 @@ function TaskBoard({
           onPickUp={pickUp}
           onPutDown={() => setPicked(null)}
           refused={refused}
-          locked={locked !== null}
-          // A cancelled task's board dims as it is cancelled, and comes back
-          // the same way as it is restored (slow).
-          className={cn(
-            'transition-opacity duration-260',
-            cancelled && 'opacity-55',
-          )}
-          cardLabel={key => byNumber.get(numberOf(key))?.title}
-          renderCard={key => {
-            const item = byNumber.get(numberOf(key));
-            if (!item) return null;
-            const view = views.get(item.number);
-            const refusal = refusals[item.number];
-            const error = errors[item.number];
+          // A cancelled or approved task stays where it is.
+          canMove={(id, column) => {
+            const task = byId.get(id);
             return (
-              <>
-                <WorkItemCard
-                  projectId={projectId}
-                  taskId={task.id}
-                  item={item}
-                  line={view?.line ?? null}
-                  // Until it moves on from where it snapped back to.
-                  refused={
-                    refusal && refusal.columnId === item.columnId
-                      ? refusal
-                      : null
-                  }
-                  diff={view?.diff ?? {added: 0, removed: 0}}
-                  context={view?.context ?? null}
-                  tags={item.tagIds.flatMap(id => tagName.get(id) ?? [])}
-                />
-                {error && (
-                  <p role="alert" className="px-4 pt-6 text-small text-failed">
-                    {error}
-                  </p>
-                )}
-              </>
+              task !== undefined &&
+              (column === task.columnId ||
+                (task.cancelledAt === null && task.approvedAt === null))
+            );
+          }}
+          cardLabel={id => byId.get(id)?.title}
+          renderCard={id => {
+            const task = byId.get(id);
+            if (!task) return null;
+            const refusal = refusals[id];
+            return (
+              <TaskCard
+                task={task}
+                agents={board.agents}
+                // Until it moves on from where it snapped back to.
+                refused={
+                  refusal && refusal.columnId === task.columnId ? refusal : null
+                }
+                error={errors[id] ?? null}
+              />
             );
           }}
           empty={column =>
-            items.length === 0 && column === first?.id ? (
+            tasks.length === 0 && column === first?.id ? (
               <EmptyState
                 size="column"
                 icon={ListChecks}
-                title="No work items yet"
+                title="No tasks yet"
                 action={
-                  <TextAction
-                    kind="link"
-                    render={
-                      <Link
-                        to="/projects/$projectId/tasks/$taskId/plan"
-                        params={{projectId, taskId: task.id}}
-                      />
-                    }
+                  <Button
+                    kind="primary"
+                    icon={Plus}
+                    onClick={() => openNewTask(projectId)}
                   >
-                    Open the plan
-                  </TextAction>
+                    New task
+                  </Button>
                 }
               >
-                The plan’s work items land here once you add them.
+                Add one, or ask Claude in the chat to plan it with you.
               </EmptyState>
             ) : null
           }
           footer={column =>
-            locked === null &&
             column === first?.id &&
-            items.length > 0 &&
-            adder()
+            tasks.length > 0 && (
+              <AddCard onClick={() => openNewTask(projectId)} />
+            )
           }
         />
         {/* The toast, at the board's bottom centre, 28 up, kept in view. */}
@@ -406,6 +276,7 @@ function TaskBoard({
           </div>
         </div>
       </BoardLayout>
-    </ReadOnly>
+      {approval.dialog}
+    </>
   );
 }

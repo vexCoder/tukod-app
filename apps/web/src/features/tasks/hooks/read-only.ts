@@ -6,7 +6,7 @@ import type {Task} from '@/lib/api';
 
 /**
  * Why the task shown can only be read: it was cancelled (it can come back),
- * or approved (its folders are gone). `null` while it can be changed.
+ * or approved (its folder is gone). `null` while it can be changed.
  */
 export type LockedBy = 'cancelled' | 'approved' | null;
 

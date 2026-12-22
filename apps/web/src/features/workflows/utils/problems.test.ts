@@ -18,14 +18,14 @@ describe('fixPlaceOf', () => {
     expect(
       fixPlaceOf({
         level: 'error',
-        message: 'No column for new work items.',
+        message: 'No column for new tasks.',
         fix: '',
       }),
     ).toBe('columns');
     expect(
       fixPlaceOf({
         level: 'error',
-        message: 'No agent is ever sent anything.',
+        message: 'No agent is ever told anything, so nothing happens to tasks.',
         fix: '',
       }),
     ).toBeNull();
@@ -89,53 +89,89 @@ describe('checksOf and fineOf', () => {
       column('done', {category: 'done'}),
     ],
     nodes: [
-      node('start', 'start'),
-      node('end', 'end'),
-      node('moved', 'item_moved'),
+      node('moved', 'task_moved'),
       node('into', 'column_is'),
-      node('do', 'send', {agentId: 'build'}),
+      node('do', 'do_work_items', {agentId: 'build'}),
+      node('commented', 'comment_added'),
+      node('pass', 'send', {to: 'column'}),
       node('clear', 'clear_session', {agentId: 'reviewer'}),
     ],
     wires: [wire('w1', 'moved', 'into'), wire('w2', 'into', 'do', 'false')],
   });
+  const TELLS = 'An agent that an event’s chain tells something';
+  const PICKED = 'An agent picked on every node that needs one';
+  /** Whether it has what the text says. */
+  const has = (whole: typeof valid, text: string) =>
+    checksOf(whole).find(c => c.text === text)?.ok;
 
-  it('finds all five things a valid workflow has', () => {
+  it('finds all four things a valid workflow has', () => {
     expect(fineOf(valid)).toEqual([
-      'Start and End are on the canvas',
-      'A column new items land in',
+      'A column new tasks land in',
       'A done column',
-      'A Send that an event’s chain reaches',
-      'An agent picked on every Send and every Clear session',
+      TELLS,
+      PICKED,
     ]);
   });
 
-  it('finds a Clear session with no agent, or one the workflow no longer has', () => {
-    const without = (config: Record<string, unknown>) =>
-      checksOf({
+  it.each(['send', 'do_work_items', 'clear_session', 'agent_is'])(
+    'finds a %s with no agent, or one the workflow no longer has',
+    type => {
+      const withNode = (config: Record<string, unknown>) => ({
         ...valid,
-        nodes: [...valid.nodes, node('again', 'clear_session', config)],
-      }).at(-1);
+        nodes: [...valid.nodes, node('again', type, config)],
+      });
 
-    expect(without({})).toEqual({
-      text: 'An agent picked on every Send and every Clear session',
-      ok: false,
-    });
-    expect(without({agentId: 'gone'})?.ok).toBe(false);
+      expect(has(withNode({}), PICKED)).toBe(false);
+      expect(has(withNode({agentId: 'gone'}), PICKED)).toBe(false);
+      expect(has(withNode({agentId: 'build'}), PICKED)).toBe(true);
+    },
+  );
+
+  it('needs no agent picked on a Send to the column’s agent', () => {
+    expect(
+      has(
+        {
+          ...valid,
+          nodes: [node('pass', 'send', {to: 'column', agentId: null})],
+        },
+        PICKED,
+      ),
+    ).toBe(true);
   });
 
-  it('finds what is missing', () => {
+  it('counts an agent told by Do work items or a Send, once an event’s chain reaches it', () => {
+    const told = (wires: typeof valid.wires) => has({...valid, wires}, TELLS);
+
+    expect(told([wire('w', 'moved', 'do')])).toBe(true);
+    expect(told([wire('w', 'commented', 'pass')])).toBe(true);
+    expect(told([wire('w', 'moved', 'clear')])).toBe(false);
+    expect(told([])).toBe(false);
+  });
+
+  it('goes round a loop in the graph without going round for ever', () => {
+    expect(
+      has(
+        {
+          ...valid,
+          wires: [
+            wire('w1', 'moved', 'into'),
+            wire('w2', 'into', 'clear', 'true'),
+            wire('w3', 'clear', 'into'),
+          ],
+        },
+        TELLS,
+      ),
+    ).toBe(false);
+  });
+
+  it('finds what is missing: a Before task moved’s chain only checks', () => {
     const before = workflow({
       columns: [column('doing')],
-      nodes: [
-        node('start', 'start'),
-        node('check', 'before_item_moved'),
-        node('do', 'send'),
-      ],
+      nodes: [node('check', 'before_task_moved'), node('do', 'send')],
       wires: [wire('w1', 'check', 'do')],
     });
 
     expect(checksOf(before).map(c => c.ok)).toEqual([
-      false,
       false,
       false,
       false,

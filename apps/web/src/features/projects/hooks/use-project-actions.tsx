@@ -1,7 +1,7 @@
 // What can be done to a project from its menu, on the rail or the Overview:
 // editing it, and removing it after asking (design/tukod.figcraft, Project
 // removal).
-import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {useNavigate, useParams} from '@tanstack/react-router';
 import {ConfirmDialog, Icon, type MenuAction} from '@tukod/ui';
 import {OctagonX, Pencil, Trash2} from 'lucide-react';
@@ -43,24 +43,16 @@ export function useProjectActions(project: Project): ProjectActions {
 
   // What it loses, read while it asks: its tasks, and its agents on a turn.
   const {data: tasks} = useQuery({
-    ...trpc.tasks.listTasks.queryOptions({projectId: project.id}),
+    ...trpc.tasks.board.listTasks.queryOptions({projectId: project.id}),
     enabled: asking,
   });
   const {data: chats = []} = useQuery({
     ...trpc.sessions.listProjectSessions.queryOptions({projectId: project.id}),
     enabled: asking,
   });
-  const boards = useQueries({
-    queries: (tasks ?? []).map(task => ({
-      ...trpc.tasks.board.listWorkItems.queryOptions({taskId: task.id}),
-      enabled: asking,
-    })),
-  });
   const working = workingAgents([
     ...chats,
-    ...boards.flatMap(board =>
-      (board.data ?? []).flatMap(item => item.sessions),
-    ),
+    ...(tasks ?? []).flatMap(task => task.sessions),
   ]);
   const words = removalWords(project, tasks?.length);
   const note = workingNote(working);

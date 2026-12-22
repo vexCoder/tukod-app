@@ -5,6 +5,7 @@ import type {FakeBackend} from '@/testing/fake-backend';
 import {withProject} from '@/testing/render-app';
 import {renderComponent} from '@/testing/render-component';
 import {useTask} from '../api/tasks';
+import {callsTo} from '../testing/seed';
 import {useTaskActions} from './use-task-actions';
 
 const MENU = "TUK-1's actions";
@@ -62,7 +63,7 @@ async function openActions({
       type: 'fix',
     });
     if (cancelled) await backend.api.tasks.cancelTask({id: task.id});
-    if (approved) await backend.api.tasks.approveTask({id: task.id});
+    if (approved) backend.approve(task.id);
     ids = {projectId, taskId: task.id};
     return {
       ui: <Actions taskId={task.id} onEdit={onEdit} />,
@@ -83,18 +84,16 @@ const entries = () =>
     .getByRole('menuitem')
     .elements()
     .map(item => item.textContent);
-const callsTo = (backend: FakeBackend, path: string) =>
-  backend.calls.filter(c => c.path === path).map(c => c.input);
 
 describe('useTaskActions', () => {
-  it('offers an open task Edit task, Approve…, Cancel task… and Remove task…', async () => {
+  it('offers an open task Edit task, Cancel task… and Remove task…, and no approving: moving it to Done does that', async () => {
     const onEdit = vi.fn<() => void>();
     await openActions({onEdit});
 
     await page.getByRole('button', {name: MENU}).click();
     await expect
       .poll(entries)
-      .toEqual(['Edit task', 'Approve…', 'Cancel task…', 'Remove task…']);
+      .toEqual(['Edit task', 'Cancel task…', 'Remove task…']);
     await page.getByRole('menuitem', {name: 'Edit task'}).click();
 
     expect(onEdit).toHaveBeenCalledOnce();
@@ -105,9 +104,7 @@ describe('useTaskActions', () => {
 
     await page.getByRole('button', {name: MENU}).click();
 
-    await expect
-      .poll(entries)
-      .toEqual(['Approve…', 'Cancel task…', 'Remove task…']);
+    await expect.poll(entries).toEqual(['Cancel task…', 'Remove task…']);
   });
 
   it('offers a cancelled task only Restore task and Remove task…', async () => {
@@ -126,92 +123,6 @@ describe('useTaskActions', () => {
     await expect.poll(entries).toEqual(['Remove task…']);
   });
 
-  it('approves at once when nothing would be lost, asking nothing', async () => {
-    const {backend, taskId} = await openActions();
-
-    await choose('Approve…');
-
-    await expect
-      .element(page.getByText('Approved', {exact: true}))
-      .toBeVisible();
-    expect(callsTo(backend, 'tasks.approveTask')).toEqual([{id: taskId}]);
-    await expect.element(page.getByRole('alertdialog')).not.toBeInTheDocument();
-  });
-
-  it('lists what would be lost before approving, and approves anyway when told to', async () => {
-    const {backend, taskId} = await openActions();
-    backend.leftovers = {
-      uncommitted: ['src/auth.ts'],
-      commitsOnNoBranch: 2,
-      unsent: [{number: 3, files: ['src/tokens.ts', 'src/users.ts']}],
-    };
-
-    await choose('Approve…');
-    const dialog = page.getByRole('alertdialog', {name: 'Approve TUK-1?'});
-    await expect
-      .element(dialog)
-      .toHaveTextContent(
-        'Approve TUK-1?Approving deletes its folders, and this would go with them:' +
-          'Changes in the combined folder that your folder doesn’t havesrc/auth.ts' +
-          '2 commits no branch has' +
-          'W3’s changes, never sent to the combined foldersrc/tokens.tssrc/users.ts' +
-          'Its branches stay.' +
-          'It can’t be undone.Keep itEscApprove anywayEnter',
-      );
-    expect(
-      dialog
-        .getByRole('listitem')
-        .elements()
-        .map(item => item.getAttribute('aria-label')),
-    ).toEqual([
-      'Changes in the combined folder that your folder doesn’t have',
-      '2 commits no branch has',
-      'W3’s changes, never sent to the combined folder',
-    ]);
-    expect(page.getByText('Open', {exact: true}).element()).toBeTruthy();
-    await dialog.getByRole('button', {name: 'Approve anyway'}).click();
-
-    await expect
-      .element(page.getByText('Approved', {exact: true}))
-      .toBeVisible();
-    expect(callsTo(backend, 'tasks.approveTask')).toEqual([
-      {id: taskId},
-      {id: taskId, anyway: true},
-    ]);
-    await expect.element(dialog).not.toBeInTheDocument();
-  });
-
-  it('keeps the task as it is when told to keep it rather than lose what is listed', async () => {
-    const {backend, taskId} = await openActions();
-    backend.leftovers = {uncommitted: [], commitsOnNoBranch: 1, unsent: []};
-
-    await choose('Approve…');
-    const dialog = page.getByRole('alertdialog', {name: 'Approve TUK-1?'});
-    await expect
-      .element(dialog.getByText('1 commit no branch has'))
-      .toBeVisible();
-    await dialog.getByRole('button', {name: 'Keep it'}).click();
-
-    await expect.element(dialog).not.toBeInTheDocument();
-    await expect.element(page.getByText('Open', {exact: true})).toBeVisible();
-    expect(callsTo(backend, 'tasks.approveTask')).toEqual([{id: taskId}]);
-  });
-
-  it('says why approving failed', async () => {
-    const {backend} = await openActions();
-    backend.api.tasks.approveTask = async () => {
-      throw new Error('The combined folder is in use.');
-    };
-
-    await choose('Approve…');
-
-    const dialog = page.getByRole('alertdialog', {name: 'Approve TUK-1?'});
-    await expect
-      .element(dialog.getByRole('alert'))
-      .toHaveTextContent('The combined folder is in use.');
-    await expect.element(page.getByText('Open', {exact: true})).toBeVisible();
-  });
-
   it('asks before cancelling, and keeps the task when told to', async () => {
     const {backend, taskId} = await openActions();
 
@@ -220,7 +131,7 @@ describe('useTaskActions', () => {
     await expect
       .element(dialog)
       .toHaveTextContent(
-        'Cancel TUK-1?Its agents stop their turns.The task is kept, with its folders, and you can restore it from Cancelled.Nothing on its branch is lost.Keep itEscCancel taskEnter',
+        'Cancel TUK-1?Its agents stop their turns.The task is kept, with its folder, and you can restore it.Nothing on its branch is lost.Keep itEscCancel taskEnter',
       );
     // The dialog takes the focus from the menu that opened it.
     await expect
@@ -259,7 +170,7 @@ describe('useTaskActions', () => {
     await expect
       .element(dialog)
       .toHaveTextContent(
-        'Remove TUK-1?Its folders go, with every change in them, and so do its board, questions, milestones, goals and work items.Its branches stay.Cancel it insteadKeep itEscRemove taskEnter',
+        'Remove TUK-1?Its folder goes, with every change in it, and so do its questions, milestones, goals and work items.Its branches stay.Cancel it insteadKeep itEscRemove taskEnter',
       );
     await dialog.getByRole('button', {name: 'Remove task'}).click();
 
@@ -312,11 +223,10 @@ describe('useTaskActions', () => {
     await expect.element(page.getByText('Open', {exact: true})).toBeVisible();
   });
 
-  it('goes to the project’s Tasks once the task shown is removed', async () => {
+  it('goes to the project’s board once the task shown is removed', async () => {
     const {history, projectId} = await openActions({
-      route: '/projects/$projectId/tasks/$taskId/plan',
-      path: ({projectId, taskId}) =>
-        `/projects/${projectId}/tasks/${taskId}/plan`,
+      route: '/projects/$projectId/tasks/$taskId',
+      path: ({projectId, taskId}) => `/projects/${projectId}/tasks/${taskId}`,
     });
 
     await choose('Remove task…');
@@ -328,10 +238,10 @@ describe('useTaskActions', () => {
   });
 
   it('stays where it is once a task not shown is removed', async () => {
-    // Another task's plan is the page shown.
+    // Another task's page is the one shown.
     const {history, projectId} = await openActions({
-      route: '/projects/$projectId/tasks/$taskId/plan',
-      path: ({projectId}) => `/projects/${projectId}/tasks/task-other/plan`,
+      route: '/projects/$projectId/tasks/$taskId',
+      path: ({projectId}) => `/projects/${projectId}/tasks/task-other`,
     });
 
     await choose('Remove task…');
@@ -339,7 +249,7 @@ describe('useTaskActions', () => {
 
     await expect.element(page.getByText('The task is gone')).toBeVisible();
     expect(history.location.pathname).toBe(
-      `/projects/${projectId}/tasks/task-other/plan`,
+      `/projects/${projectId}/tasks/task-other`,
     );
   });
 });

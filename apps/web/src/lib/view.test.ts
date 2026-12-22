@@ -3,19 +3,14 @@ import {viewOf, workflowNameOf} from './view';
 
 describe('viewOf', () => {
   it("names a project's pages by the route they are on", () => {
-    expect(viewOf('/projects/$projectId/tasks')).toBe(
-      "the list of the project's tasks",
-    );
+    expect(viewOf('/projects/$projectId/tasks')).toBe("the project's board");
     expect(viewOf('/projects/$projectId/facts')).toBe("the project's facts");
   });
 
   it("names a task's pages by its key, and a work item by its number", () => {
     expect(
-      viewOf('/projects/$projectId/tasks/$taskId/board', {task: 'TUK-12'}),
-    ).toBe("TUK-12's board");
-    expect(
-      viewOf('/projects/$projectId/tasks/$taskId/plan', {task: 'TUK-12'}),
-    ).toBe("TUK-12's plan");
+      viewOf('/projects/$projectId/tasks/$taskId/', {task: 'TUK-12'}),
+    ).toBe("TUK-12's page");
     expect(
       viewOf('/projects/$projectId/tasks/$taskId/changes', {task: 'TUK-12'}),
     ).toBe("TUK-12's changes");
@@ -39,8 +34,11 @@ describe('viewOf', () => {
   });
 
   it('says the task or work item plainly while its name is not known', () => {
-    expect(viewOf('/projects/$projectId/tasks/$taskId/board')).toBe(
-      "the task's board",
+    expect(viewOf('/projects/$projectId/tasks/$taskId/')).toBe(
+      "the task's page",
+    );
+    expect(viewOf('/projects/$projectId/tasks/$taskId/items/$number')).toBe(
+      'the work item of the task',
     );
   });
 

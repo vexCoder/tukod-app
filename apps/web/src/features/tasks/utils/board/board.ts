@@ -1,89 +1,48 @@
-// The board as the person sees it: each column's cards, who works each
-// column, what a refused move says, and which cards the window bar's
-// filters leave. The person can drag any card to any column; the
-// workflow's Before item moved chains say which would refuse it.
-import type {BoardWorkItem, Column, Workflow} from '@/lib/api';
-import type {LineTone, OneLine} from './one-line';
+// The project's board as the person sees it: each column's cards, whose
+// comments each column's agent gets, what a card says and does, what a
+// refused move says, and which cards the window bar's filters leave.
+import type {BoardTask, Column, Task, Workflow} from '@/lib/api';
 
-/** A card's key on the board, from its work item's number. */
-export const cardKey = (number: number): string => `w${number}`;
-
-/** A work item's number, from its card's key. */
-export const numberOf = (key: string): number => Number(key.slice(1));
-
-/** Each column's cards by key, in the work items' order. */
+/** Each column's cards, by task id, in the tasks' order. */
 export function cardsByColumn(
   columns: readonly Column[],
-  items: ReadonlyArray<Pick<BoardWorkItem, 'number' | 'columnId'>>,
+  tasks: ReadonlyArray<Pick<BoardTask, 'id' | 'columnId'>>,
 ): Record<string, string[]> {
   return Object.fromEntries(
     columns.map(column => [
       column.id,
-      items.filter(i => i.columnId === column.id).map(i => cardKey(i.number)),
+      tasks.filter(t => t.columnId === column.id).map(t => t.id),
     ]),
   );
 }
 
-/** The first column work items start in: the first not started. */
-export function firstColumn(columns: readonly Column[]): Column | undefined {
+/** The column new tasks go in: the first not started. */
+export function firstColumn<C extends Pick<Column, 'category'>>(
+  columns: readonly C[],
+): C | undefined {
   return columns.find(c => c.category === 'unstarted') ?? columns[0];
 }
 
-/**
- * Who works each column, by its id: the named agent a Send tells when a
- * work item moves into it ([On item moved] → [Column is: moving to it] →
- * … → [Send]). The first such Send's agent, if there are several. A column
- * no Send follows into isn't in it: its items wait for the person.
- */
-export function workersOf(
-  board: Pick<Workflow, 'agents' | 'nodes' | 'wires'>,
-): Map<string, string> {
-  const workers = new Map<string, string>();
-  const nodes = new Map(board.nodes.map(n => [n.id, n]));
-  const after = (id: string, port?: string) =>
-    board.wires
-      .filter(
-        w => w.fromNodeId === id && (port === undefined || w.fromPort === port),
-      )
-      .map(w => w.toNodeId);
-  for (const event of board.nodes.filter(n => n.type === 'item_moved')) {
-    // Each node with the column the item is moving into, once a Column is says.
-    const queue: Array<[string, string | null]> = after(event.id).map(id => [
-      id,
-      null,
-    ]);
-    const seen = new Set<string>();
-    while (queue.length > 0) {
-      const [id, into] = queue.shift()!;
-      if (seen.has(`${id}:${into}`)) continue;
-      seen.add(`${id}:${into}`);
-      const node = nodes.get(id);
-      if (!node) continue;
-      const {columnId, which, agentId} = node.config;
-      if (
-        node.type === 'column_is' &&
-        which === 'to' &&
-        typeof columnId === 'string'
-      ) {
-        for (const next of after(id, 'true')) queue.push([next, columnId]);
-        for (const next of after(id, 'false')) queue.push([next, into]);
-        continue;
-      }
-      if (node.type === 'send' && into !== null && !workers.has(into)) {
-        const agent = board.agents.find(a => a.id === agentId);
-        if (agent) workers.set(into, agent.name);
-      }
-      for (const next of after(id)) queue.push([next, into]);
-    }
-  }
-  return workers;
+/** The column that approves a task: the first that counts as done. */
+export function doneColumn<C extends Pick<Column, 'category'>>(
+  columns: readonly C[],
+): C | undefined {
+  return columns.find(c => c.category === 'done');
+}
+
+/** The agent that gets a column's comments, by name. `null` for none. */
+export function readerOf(
+  column: Pick<Column, 'agentId'> | undefined,
+  agents: Workflow['agents'],
+): string | null {
+  return agents.find(a => a.id === column?.agentId)?.name ?? null;
 }
 
 /** What a refused move says: on the column while dragging, on its card, and in the toast. */
 export interface RefusalWords {
   /** Under the column's cards while the card is dragged over the board. */
   chip: string;
-  /** The card's event line once it snapped back. */
+  /** The card's line once it snapped back. */
   line: string;
   /** The toast over the board. */
   toast: string;
@@ -91,91 +50,175 @@ export interface RefusalWords {
 
 /**
  * A refused move in words, from the reason its workflow gave, like
- * `3 at a time` for W4 into In progress.
+ * `3 at a time` for TUK-4 into In progress.
  */
 export function refusalWords(
-  number: number,
+  key: string,
   column: string,
   reason: string,
 ): RefusalWords {
   const said = reason.trim();
   return {
-    chip: `Won’t take W${number}: ${said}`,
+    chip: `Won’t take ${key}: ${said}`,
     line: `Move to ${column} refused: ${said}`,
-    toast: `W${number} can’t move to ${column}: ${/[.!?]$/.test(said) ? said : `${said}.`}`,
+    toast: `${key} can’t move to ${column}: ${/[.!?]$/.test(said) ? said : `${said}.`}`,
   };
 }
 
-/** What a card is doing, as the Status filter picks it. */
-export type CardStatus = 'failed' | 'needs-you' | 'working' | 'idle';
+/** What a card's one line is about, for its icon. */
+export type LineAbout =
+  | 'question'
+  | 'permission'
+  | 'refused'
+  | 'stopped'
+  | 'would_lose'
+  | 'working';
+
+/** A card's one line: what failed, what waits on the person, or what is being done. */
+export interface CardLine {
+  tone: 'failed' | 'needs-you' | 'working';
+  about: LineAbout;
+  /** Whose it is, like `W2`, in mono before it. */
+  of?: string;
+  text: string;
+  /** Which line it is: a new one rolls in over the old. */
+  id: string;
+}
+
+/** A move of the task just refused, in its line's words. */
+export interface Refused {
+  text: string;
+  /** Which refusal it is: a new one shakes the card again. */
+  id: string;
+}
+
+type Working = Pick<BoardTask, 'sessions' | 'workItems' | 'attention'>;
+
+/** One of the task's agents is on a turn now. */
+export function isWorking(task: Pick<BoardTask, 'sessions'>): boolean {
+  return task.sessions.some(s => s.status === 'working');
+}
+
+/** The names of the agents on a turn for the task now, once each. */
+export function workingNames(
+  task: Pick<BoardTask, 'sessions'>,
+  agents: ReadonlyArray<Pick<Workflow['agents'][number], 'id' | 'name'>>,
+): string[] {
+  const names = task.sessions
+    .filter(s => s.status === 'working')
+    .map(s => agents.find(a => a.id === s.agentId)?.name ?? 'An agent');
+  return [...new Set(names)];
+}
+
+/**
+ * What a task's card says: a move just refused first, then what waits on
+ * the person, then the work item being done or who works. `null` for
+ * nothing.
+ */
+export function cardLineOf(
+  task: Working,
+  agents: Workflow['agents'],
+  refused: Refused | null = null,
+): CardLine | null {
+  if (refused) {
+    return {tone: 'failed', about: 'refused', ...refused};
+  }
+  const {attention} = task;
+  if (attention) {
+    const id = `${attention.kind}-${attention.at.getTime()}`;
+    return attention.kind === 'refused'
+      ? {tone: 'failed', about: 'refused', text: attention.message, id}
+      : {
+          tone: 'needs-you',
+          about: attention.kind,
+          text: `Needs you: ${attention.message}`,
+          id,
+        };
+  }
+  const [name] = workingNames(task, agents);
+  if (name === undefined) return null;
+  const item = task.workItems.find(i => i.status === 'active');
+  return item
+    ? {
+        tone: 'working',
+        about: 'working',
+        of: `W${item.number}`,
+        text: item.title,
+        id: `item-${item.number}`,
+      }
+    : {
+        tone: 'working',
+        about: 'working',
+        text: `${name} is working`,
+        id: `works-${name}`,
+      };
+}
+
+/** How many of the task's work items are done. `undefined` with none. */
+export function itemsDone(
+  task: Pick<BoardTask, 'workItems'>,
+): {done: number; total: number} | undefined {
+  const total = task.workItems.length;
+  if (total === 0) return undefined;
+  return {
+    done: task.workItems.filter(i => i.status === 'done').length,
+    total,
+  };
+}
+
+/** What a card is, as the Status filter picks it. */
+export type CardStatus =
+  | 'working'
+  | 'needs-you'
+  | 'idle'
+  | 'approved'
+  | 'cancelled';
 
 export const CARD_STATUSES: ReadonlyArray<{value: CardStatus; label: string}> =
   [
     {value: 'working', label: 'Working'},
     {value: 'needs-you', label: 'Needs you'},
-    {value: 'failed', label: 'Failed'},
     {value: 'idle', label: 'Idle'},
+    {value: 'approved', label: 'Approved'},
+    {value: 'cancelled', label: 'Cancelled'},
   ];
 
-const STATUS_OF: Record<LineTone, CardStatus> = {
-  failed: 'failed',
-  'needs-you': 'needs-you',
-  working: 'working',
-  quiet: 'idle',
-};
-
-/** A card's status, from its one line. */
-export function statusOf(line: OneLine | null): CardStatus {
-  return line === null ? 'idle' : STATUS_OF[line.tone];
-}
-
-/** How a card looks: red once something failed, glowing while its agent works. */
-export function cardStateOf(
-  item: Pick<BoardWorkItem, 'sessions'>,
-  line: OneLine | null,
-): 'idle' | 'working' | 'failed' {
-  if (line?.tone === 'failed') return 'failed';
-  return item.sessions.some(s => s.status === 'working') ? 'working' : 'idle';
+/** Whether the task is closed, else waits on the person, is worked on, or neither. */
+export function cardStatusOf(
+  task: Pick<
+    BoardTask,
+    'sessions' | 'attention' | 'cancelledAt' | 'approvedAt'
+  >,
+): CardStatus {
+  if (task.cancelledAt !== null) return 'cancelled';
+  if (task.approvedAt !== null) return 'approved';
+  if (task.attention !== null) return 'needs-you';
+  return isWorking(task) ? 'working' : 'idle';
 }
 
 /** What the window bar's filters pick. Each empty one leaves every card. */
 export interface BoardFilters {
-  /** Tags by id: a card with any of them. */
-  tags: string[];
   /** Columns by id: only these columns show. */
   columns: string[];
-  /** Milestones by id, `none` for a card in none: a card in any of them. */
-  milestones: string[];
+  types: string[];
   statuses: CardStatus[];
 }
 
-export const NO_FILTERS: BoardFilters = {
-  tags: [],
-  columns: [],
-  milestones: [],
-  statuses: [],
-};
+export const NO_FILTERS: BoardFilters = {columns: [], types: [], statuses: []};
 
-/** The milestone filter's value for a work item in no milestone. */
-export const NO_MILESTONE = 'none';
-
-/** Whether the card passes every filter but the columns'. */
+/**
+ * Whether the card passes every filter but the columns'. A cancelled task
+ * shows only when Cancelled is picked.
+ */
 export function passes(
-  item: Pick<BoardWorkItem, 'tagIds' | 'milestoneId'>,
-  status: CardStatus,
-  filters: BoardFilters,
+  task: Parameters<typeof cardStatusOf>[0] & Pick<Task, 'type'>,
+  {types, statuses}: BoardFilters,
 ): boolean {
-  const {tags, milestones, statuses} = filters;
-  if (tags.length > 0 && !item.tagIds.some(t => tags.includes(t))) {
-    return false;
-  }
-  if (
-    milestones.length > 0 &&
-    !milestones.includes(item.milestoneId ?? NO_MILESTONE)
-  ) {
-    return false;
-  }
-  return statuses.length === 0 || statuses.includes(status);
+  const status = cardStatusOf(task);
+  if (types.length > 0 && !types.includes(task.type)) return false;
+  return statuses.length === 0
+    ? status !== 'cancelled'
+    : statuses.includes(status);
 }
 
 /** The columns that show: those the Columns filter picks, or all. */
@@ -186,4 +229,25 @@ export function shownColumns<C extends Pick<Column, 'id'>>(
   return filters.columns.length === 0
     ? [...columns]
     : columns.filter(c => filters.columns.includes(c.id));
+}
+
+/** The key the project's next task gets: one past its highest number, like TUK-13. */
+export function nextKey(
+  projectKey: string,
+  tasks: ReadonlyArray<Pick<Task, 'number'>>,
+): string {
+  return `${projectKey}-${Math.max(0, ...tasks.map(t => t.number)) + 1}`;
+}
+
+/** The tasks that came, went or say something else than before, by id. */
+export function changedTasks(
+  before: readonly BoardTask[] | undefined,
+  after: readonly BoardTask[],
+): string[] {
+  const was = new Map((before ?? []).map(t => [t.id, JSON.stringify(t)]));
+  const changed = after
+    .filter(t => was.get(t.id) !== JSON.stringify(t))
+    .map(t => t.id);
+  const now = new Set(after.map(t => t.id));
+  return [...changed, ...[...was.keys()].filter(id => !now.has(id))];
 }

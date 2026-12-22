@@ -10,7 +10,9 @@ import type {
   WorkflowNode,
 } from '@/lib/api';
 
-type ColumnEdit = Partial<Pick<Column, 'name' | 'category' | 'color'>>;
+type ColumnEdit = Partial<
+  Pick<Column, 'name' | 'category' | 'color' | 'agentId'>
+>;
 type AgentEdit = Partial<
   Omit<
     WorkflowAgent,
@@ -96,7 +98,14 @@ export function withAgentEdit(
 
 /** Without the agent. */
 export function withoutAgent(workflow: Workflow, id: string): Workflow {
-  return {...workflow, agents: workflow.agents.filter(a => a.id !== id)};
+  return {
+    ...workflow,
+    agents: workflow.agents.filter(a => a.id !== id),
+    // A column that gave it its comments gives them to no one.
+    columns: workflow.columns.map(c =>
+      c.agentId === id ? {...c, agentId: null} : c,
+    ),
+  };
 }
 
 export function withNode(workflow: Workflow, node: WorkflowNode): Workflow {

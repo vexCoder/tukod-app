@@ -2,6 +2,7 @@ import {beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
+import {type LockedBy, ReadOnly} from '../../hooks/read-only';
 import {
   addItem,
   callsTo,
@@ -15,19 +16,27 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-/** TUK-1's W1, Google OAuth client, with the description `description`. */
-async function openHead(description = 'Consent URL, token swap and refresh.') {
+/**
+ * TUK-1's W1, Google OAuth client, with the description `description`, on a
+ * task locked as `locked` says.
+ */
+async function openHead(
+  description = 'Consent URL, token swap and refresh.',
+  locked: LockedBy = null,
+) {
   const onRemoved = vi.fn<() => void>();
   let seeded!: Seeded;
   const mounted = await renderComponent(async b => {
     seeded = await seedTask(b);
     await addItem(b, seeded, 'Google OAuth client', {description});
     return (
-      <WithItem taskId={seeded.taskId} number={1}>
-        {({task, item}) => (
-          <WorkItemHead task={task} item={item} onRemoved={onRemoved} />
-        )}
-      </WithItem>
+      <ReadOnly value={locked}>
+        <WithItem taskId={seeded.taskId} number={1}>
+          {({task, item}) => (
+            <WorkItemHead task={task} item={item} onRemoved={onRemoved} />
+          )}
+        </WithItem>
+      </ReadOnly>
     );
   });
   await expect
@@ -67,6 +76,12 @@ describe('WorkItemHead', () => {
     expect([...head.querySelectorAll('p')].map(p => p.textContent)).toEqual([
       'TUK-1-W1',
     ]);
+  });
+
+  it('can’t be edited or removed on a task that can only be read', async () => {
+    await openHead(undefined, 'cancelled');
+
+    expect(page.getByRole('button').elements()).toEqual([]);
   });
 
   it('opens the edit with its title and description, the description focused', async () => {
@@ -165,7 +180,7 @@ describe('WorkItemHead', () => {
     await expect
       .element(
         removeDialog().getByText(
-          'Its test cases and its sessions go with it. This can’t be undone.',
+          'Its test cases go with it. What it changed in the task’s folder stays. This can’t be undone.',
         ),
       )
       .toBeVisible();
@@ -204,6 +219,24 @@ describe('WorkItemHead', () => {
       .element(page.getByRole('alert'))
       .toHaveTextContent('The task has no work item W1.');
     await expect.element(removeDialog()).not.toBeInTheDocument();
+    expect(onRemoved).not.toHaveBeenCalled();
+  });
+
+  it('can’t be removed while it is being done, saying how to stop it', async () => {
+    const {backend, taskId, onRemoved} = await openHead();
+    backend.startItem(taskId, 1);
+
+    await page.getByRole('button', {name: 'Remove W1'}).click();
+    await removeDialog()
+      .getByRole('button', {name: 'Remove work item'})
+      .click();
+
+    await expect
+      .element(page.getByRole('alert'))
+      .toHaveTextContent(
+        'W1 is being done now. Move the task out of its column first, which stops it.',
+      );
+    expect(backend.workItems).toHaveLength(1);
     expect(onRemoved).not.toHaveBeenCalled();
   });
 });

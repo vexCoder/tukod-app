@@ -1,153 +1,159 @@
 import {describe, expect, it} from 'vite-plus/test';
-import type {PatchFile} from './patch';
+import type {PatchFile, PatchLine} from './patch';
 import {
+  filesOf,
+  itemColor,
   liveLine,
   listed,
-  looseFiles,
-  ownersOf,
-  planOrder,
+  type OwnedFile,
+  ownerOfLine,
   shortCommit,
   startOf,
+  totalOfItem,
   unchangedLine,
   wholeLine,
-  workingNames,
+  withOwners,
 } from './views';
 
-/** A file changed, by where it is now and, if renamed, where it was. */
-function file(path: string, oldPath: string | null = null): PatchFile {
+const line = (
+  kind: PatchLine['kind'],
+  oldNumber: number | null,
+  newNumber: number | null,
+): PatchLine => ({
+  kind,
+  text: `${kind} ${oldNumber ?? newNumber}`,
+  oldNumber,
+  newNumber,
+  noNewline: false,
+});
+
+/** A changed file: line 1 as it was, line 2 rewritten as 2 and 3, and line 4 added. */
+function file(path: string): PatchFile {
   return {
     path,
-    oldPath,
-    status: oldPath === null ? 'modified' : 'renamed',
+    oldPath: null,
+    status: 'modified',
     binary: null,
     mode: null,
-    added: 1,
-    removed: 0,
-    hunks: [],
+    added: 3,
+    removed: 1,
+    hunks: [
+      {
+        header: '@@ -1,2 +1,4 @@',
+        oldStart: 1,
+        oldCount: 2,
+        newStart: 1,
+        newCount: 4,
+        lines: [
+          line('context', 1, 1),
+          line('remove', 2, null),
+          line('add', null, 2),
+          line('add', null, 3),
+          line('add', null, 4),
+        ],
+      },
+    ],
     fingerprint: path,
   };
 }
 
-describe('planOrder', () => {
-  const milestones = [
-    {id: 'm-auth', number: 1},
-    {id: 'm-ui', number: 2},
-  ];
+/** The file with W1's line 2, W1's and W3's line 3, W3's removed line, and line 4 nobody's. */
+const OWNED: OwnedFile[] = withOwners(
+  [file('src/auth.ts'), file('pnpm-lock.yaml')],
+  [
+    {
+      path: 'src/auth.ts',
+      owners: [1, 3],
+      added: [
+        {from: 2, to: 2, owners: [1]},
+        {from: 3, to: 3, owners: [1, 3]},
+      ],
+      deleted: [{from: 2, to: 2, owners: [3]}],
+    },
+  ],
+);
 
-  it('orders work items by their milestone, then their number, the ones in none last', () => {
-    const items = [
-      {number: 1, milestoneId: 'm-ui'},
-      {number: 2, milestoneId: null},
-      {number: 3, milestoneId: 'm-auth'},
-      {number: 4, milestoneId: 'm-ui'},
-      {number: 5, milestoneId: 'm-auth'},
-    ];
-
-    expect(planOrder(items, milestones).map(i => i.number)).toEqual([
-      3, 5, 1, 4, 2,
+describe('itemColor', () => {
+  it('gives each work item its own colour, always the same, going round after seven', () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 8].map(itemColor)).toEqual([
+      'blue',
+      'pink',
+      'amber',
+      'purple',
+      'teal',
+      'orange',
+      'indigo',
+      'blue',
     ]);
-    expect(items.map(i => i.number)).toEqual([1, 2, 3, 4, 5]);
   });
 
-  it('orders them by number alone when there are no milestones', () => {
-    expect(
-      planOrder(
-        [
-          {number: 3, milestoneId: null},
-          {number: 1, milestoneId: null},
-          {number: 2, milestoneId: null},
-        ],
-        [],
-      ).map(i => i.number),
-    ).toEqual([1, 2, 3]);
+  it('never tints red or green, which say removed and added', () => {
+    const colors = Array.from({length: 40}, (_, at) => itemColor(at + 1));
+
+    expect(colors).not.toContain('red');
+    expect(colors).not.toContain('green');
   });
 });
 
-describe('ownersOf', () => {
-  const items = new Map([
-    [1, [file('src/auth.ts'), file('src/index.ts')]],
-    [3, [file('src/index.ts')]],
-    [2, [file('src/lib/menu.ts', 'src/menu.ts')]],
-  ]);
+describe('withOwners', () => {
+  it('puts the work items that changed each file and each added or removed line on it', () => {
+    const [auth] = OWNED;
 
-  it('names the work items whose own changes touch the file, in the order given', () => {
-    expect(ownersOf(file('src/index.ts'), items)).toEqual([1, 3]);
-    expect(ownersOf(file('src/auth.ts'), items)).toEqual([1]);
-    expect(ownersOf(file('README.md'), items)).toEqual([]);
-  });
-
-  it('knows a file by where it was before a rename, either side', () => {
-    expect(ownersOf(file('src/lib/menu.ts', 'src/menu.ts'), items)).toEqual([
-      2,
-    ]);
-    expect(ownersOf(file('src/menu.ts'), items)).toEqual([2]);
-    expect(ownersOf(file('src/lib/menu.ts'), items)).toEqual([2]);
-  });
-
-  it('knows a file renamed in the whole task by where a work item changed it before', () => {
-    const edited = new Map([[4, [file('src/old-name.ts')]]]);
-
+    expect(auth!.owners).toEqual([1, 3]);
     expect(
-      ownersOf(file('src/new-name.ts', 'src/old-name.ts'), edited),
-    ).toEqual([4]);
+      auth!.hunks[0]!.lines.map(l => [
+        l.kind,
+        l.oldNumber,
+        l.newNumber,
+        l.owners,
+      ]),
+    ).toEqual([
+      ['context', 1, 1, undefined],
+      ['remove', 2, null, [3]],
+      ['add', null, 2, [1]],
+      ['add', null, 3, [1, 3]],
+      ['add', null, 4, undefined],
+    ]);
+  });
+
+  it('leaves a file no work item changed as it is, with no owners', () => {
+    expect(OWNED[1]).toEqual({...file('pnpm-lock.yaml'), owners: []});
   });
 });
 
-describe('looseFiles', () => {
-  it('keeps the whole task’s files that no work item’s own changes touch', () => {
-    const whole = [
-      file('src/auth.ts'),
-      file('pnpm-lock.yaml'),
-      file('src/index.ts'),
-      file('README.md'),
-    ];
-    const items = new Map([
-      [1, [file('src/auth.ts')]],
-      [2, [file('src/index.ts')]],
-    ]);
-
-    expect(looseFiles(whole, items).map(f => f.path)).toEqual([
-      'pnpm-lock.yaml',
-      'README.md',
-    ]);
-    expect(looseFiles(whole, new Map()).map(f => f.path)).toEqual(
-      whole.map(f => f.path),
-    );
+describe('filesOf', () => {
+  it('keeps the files the work item changed', () => {
+    expect(filesOf(OWNED, 3).map(f => f.path)).toEqual(['src/auth.ts']);
+    expect(filesOf(OWNED, 2)).toEqual([]);
   });
 });
 
-describe('workingNames', () => {
-  const agents = [
-    {id: 'a-build', name: 'Build'},
-    {id: 'a-review', name: 'Reviewer'},
-  ];
+describe('totalOfItem', () => {
+  it('counts the files it changed, and only its own lines in them', () => {
+    expect(totalOfItem(OWNED, 1)).toEqual({files: 1, added: 2, removed: 0});
+    expect(totalOfItem(OWNED, 3)).toEqual({files: 1, added: 1, removed: 1});
+    expect(totalOfItem(OWNED, 2)).toEqual({files: 0, added: 0, removed: 0});
+  });
+});
 
-  it('names the agents of the work item’s working sessions, once each, oldest first', () => {
-    expect(
-      workingNames(
-        {
-          sessions: [
-            {status: 'idle', agentId: 'a-build'},
-            {status: 'working', agentId: 'a-review'},
-            {status: 'working', agentId: 'a-build'},
-            {status: 'working', agentId: 'a-review'},
-          ],
-        },
-        agents,
-      ),
-    ).toEqual(['Reviewer', 'Build']);
+describe('ownerOfLine', () => {
+  const auth = OWNED[0]!;
+
+  it('is the work item picked when it changed the line, else the last that did', () => {
+    expect(ownerOfLine(auth, {side: 'new', line: 3}, 1)).toBe(1);
+    expect(ownerOfLine(auth, {side: 'new', line: 3}, null)).toBe(3);
+    expect(ownerOfLine(auth, {side: 'new', line: 3}, 2)).toBe(3);
   });
 
-  it('names none while none works, and an agent it can’t find as such', () => {
-    expect(
-      workingNames(
-        {sessions: [{status: 'waiting', agentId: 'a-build'}]},
-        agents,
-      ),
-    ).toEqual([]);
-    expect(
-      workingNames({sessions: [{status: 'working', agentId: 'gone'}]}, agents),
-    ).toEqual(['An agent']);
+  it('tells a removed line from the one now at its number', () => {
+    expect(ownerOfLine(auth, {side: 'old', line: 2}, null)).toBe(3);
+    expect(ownerOfLine(auth, {side: 'new', line: 2}, null)).toBe(1);
+  });
+
+  it('is nobody for a line none of them changed, or that isn’t there', () => {
+    expect(ownerOfLine(auth, {side: 'new', line: 1}, 1)).toBeNull();
+    expect(ownerOfLine(auth, {side: 'new', line: 4}, null)).toBeNull();
+    expect(ownerOfLine(auth, {side: 'old', line: 9}, null)).toBeNull();
   });
 });
 
@@ -168,7 +174,7 @@ describe('liveLine', () => {
       'Build is working on W3. These are its changes so far.',
     );
     expect(liveLine(['Build', 'Reviewer'], 3)).toBe(
-      'Build and Reviewer are working on W3. These are their changes so far.',
+      'Build and Reviewer are working on W3. These are its changes so far.',
     );
   });
 });
@@ -194,36 +200,36 @@ describe('startOf', () => {
 describe('wholeLine', () => {
   it('says the whole task is against the branch and commit it started at', () => {
     expect(wholeLine('TUK-12', {branch: 'dev', commit: SHA})).toBe(
-      "TUK-12's combined folder, against dev @ 3f9c2a1, where it started",
+      "TUK-12's folder, against dev @ 3f9c2a1, where it started",
     );
   });
 
   it('says only the commit when the task has no branch it was made from', () => {
     expect(wholeLine('TUK-12', {branch: null, commit: SHA})).toBe(
-      "TUK-12's combined folder, against 3f9c2a1, where it started",
+      "TUK-12's folder, against 3f9c2a1, where it started",
     );
   });
 
   it('says only where it started when there is nothing to diff', () => {
     expect(wholeLine('TUK-12', null)).toBe(
-      "TUK-12's combined folder, against where it started",
+      "TUK-12's folder, against where it started",
     );
   });
 });
 
 describe('unchangedLine', () => {
-  it('says the combined folder is still at the branch and commit it started at', () => {
+  it('says the folder is still at the branch and commit it started at', () => {
     expect(unchangedLine('TUK-12', {branch: 'dev', commit: SHA})).toBe(
-      "TUK-12's combined folder is still at dev @ 3f9c2a1, where it started. Changes show here as its work items run.",
+      "TUK-12's folder is still at dev @ 3f9c2a1, where it started. Changes show here as its work items are done.",
     );
   });
 
-  it('says only the commit without a branch, and only where it started without either', () => {
+  it('says only the commit without a branch, and when changes will show without either', () => {
     expect(unchangedLine('TUK-12', {branch: null, commit: SHA})).toBe(
-      "TUK-12's combined folder is still at 3f9c2a1, where it started. Changes show here as its work items run.",
+      "TUK-12's folder is still at 3f9c2a1, where it started. Changes show here as its work items are done.",
     );
     expect(unchangedLine('TUK-12', null)).toBe(
-      "TUK-12's combined folder is still where it started. Changes show here as its work items run.",
+      "Changes show here once TUK-12's work items are being done.",
     );
   });
 });

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vite-plus/test';
-import {inDiffOrder, type ReviewNote, reviewComment} from './notes';
+import {changesOf, inDiffOrder, type ReviewNote, willDo} from './notes';
 
 function note(
   id: string,
@@ -51,57 +51,125 @@ describe('inDiffOrder', () => {
   });
 });
 
-describe('reviewComment', () => {
-  it('quotes each note’s file and line, then says what was written, in the diff’s order', () => {
-    const comment = reviewComment(
-      1,
-      [
-        note('a', 'src/index.ts', 12, {
-          side: 'old',
-          code: "export {old} from './old';",
-          text: 'Why did this go?',
-        }),
-        note('b', 'src/google-client.ts', 86, {
-          code: "      grant_type: 'refresh_token',",
-          text: '  Take the grant type from the config.  ',
-        }),
-      ],
-      PATHS,
-    );
+describe('changesOf', () => {
+  const task = {paths: PATHS, items: [1, 2, 3]};
 
-    expect(comment).toBe(
-      [
-        "2 review notes on W1's changes.",
+  it('asks each work item its own notes, by number, each saying the line it is about, in the diff’s order', () => {
+    expect(
+      changesOf(
+        [
+          note('a', 'src/index.ts', 12, {
+            number: 2,
+            side: 'old',
+            code: "export {old} from './old';",
+            text: 'Why did this go?',
+          }),
+          note('b', 'src/index.ts', 4, {code: 'x', text: 'Rename it.'}),
+          note('c', 'src/google-client.ts', 86, {
+            code: "      grant_type: 'refresh_token',",
+            text: '  Take the grant type from the config.  ',
+          }),
+        ],
         '',
-        'src/google-client.ts, line 86:',
-        ">       grant_type: 'refresh_token',",
+        null,
+        task,
+      ),
+    ).toEqual({
+      items: [
+        {
+          number: 1,
+          text: [
+            'Take the grant type from the config.',
+            '',
+            'src/google-client.ts, line 86:',
+            ">       grant_type: 'refresh_token',",
+            '',
+            'Rename it.',
+            '',
+            'src/index.ts, line 4:',
+            '> x',
+          ].join('\n'),
+        },
+        {
+          number: 2,
+          text: [
+            'Why did this go?',
+            '',
+            'src/index.ts, line 12 (removed):',
+            "> export {old} from './old';",
+          ].join('\n'),
+        },
+      ],
+    });
+  });
+
+  it('asks what was written of the work item picked, before its notes', () => {
+    expect(
+      changesOf(
+        [note('a', 'src/index.ts', 2, {number: 3, code: 'x', text: 'No.'})],
+        '  Handle a failed sign-in.  ',
+        3,
+        task,
+      ),
+    ).toEqual({
+      items: [
+        {
+          number: 3,
+          text: 'Handle a failed sign-in.\n\nNo.\n\nsrc/index.ts, line 2:\n> x',
+        },
+      ],
+    });
+  });
+
+  it('asks what was written of the whole task when no work item is picked', () => {
+    expect(changesOf([], 'Say it in the README too.', null, task)).toEqual({
+      text: 'Say it in the README too.',
+    });
+  });
+
+  it('asks a note on nobody’s line, or for a work item that is gone, of the whole task', () => {
+    expect(
+      changesOf(
+        [
+          note('a', 'src/index.ts', 1, {number: null, code: 'x', text: 'Hm.'}),
+          note('b', 'src/index.ts', 2, {number: 9, code: 'y', text: 'Oh.'}),
+        ],
         '',
-        'Take the grant type from the config.',
-        '',
-        'src/index.ts, line 12 (removed):',
-        "> export {old} from './old';",
-        '',
-        'Why did this go?',
-      ].join('\n'),
+        null,
+        task,
+      ),
+    ).toEqual({
+      text: 'Hm.\n\nsrc/index.ts, line 1:\n> x\n\nOh.\n\nsrc/index.ts, line 2:\n> y',
+    });
+  });
+
+  it('asks nothing with no notes and nothing but spaces written', () => {
+    expect(changesOf([], '  \n ', 1, task)).toEqual({});
+  });
+});
+
+describe('willDo', () => {
+  const items = (...numbers: number[]) =>
+    numbers.map(number => ({number, text: 'Rename it.'}));
+
+  it('names the work items that are done again', () => {
+    expect(willDo({items: items(1)})).toBe('W1 is done again');
+    expect(willDo({items: items(1, 3)})).toBe('W1 and W3 are done again');
+    expect(willDo({items: items(1, 2, 3)})).toBe(
+      'W1, W2 and W3 are done again',
     );
   });
 
-  it('says a single note is one', () => {
-    expect(
-      reviewComment(
-        3,
-        [note('a', 'src/index.ts', 2, {code: 'x', text: 'Rename it.'})],
-        PATHS,
-      ),
-    ).toBe(
-      [
-        "A review note on W3's changes.",
-        '',
-        'src/index.ts, line 2:',
-        '> x',
-        '',
-        'Rename it.',
-      ].join('\n'),
+  it('says a new work item is added for what is asked of the whole task', () => {
+    expect(willDo({text: 'Say it in the README.'})).toBe(
+      'A new work item is added',
     );
+    expect(willDo({items: items(2), text: 'And the README.'})).toBe(
+      'W2 is done again, and a new work item is added',
+    );
+  });
+
+  it('says nothing when nothing is asked', () => {
+    expect(willDo({})).toBe('');
   });
 });

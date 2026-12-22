@@ -1,9 +1,14 @@
-import {afterEach, describe, expect, it} from 'vite-plus/test';
+import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {cleanup} from 'vitest-browser-react';
-import {addItem, seedTask} from '@/features/tasks/testing/seed';
+import {addItem, callsTo, seedTask} from '@/features/tasks/testing/seed';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderApp, renderAppAfter, withProject} from '@/testing/render-app';
+
+// The window as the design draws it.
+beforeEach(async () => {
+  await page.viewport(1440, 900);
+});
 
 // Each app goes before the next test resets the stores: one still shown
 // would see its dock close, and mark the next test's same-named chat seen.
@@ -26,14 +31,12 @@ const rows = () =>
     .map(row => row.textContent);
 const dock = () => page.getByRole('complementary', {name: 'Chat'});
 const chatToggle = () => page.getByRole('button', {name: 'Chat', exact: true});
-const callsTo = (backend: FakeBackend, path: string) =>
-  backend.calls.filter(c => c.path === path).map(c => c.input);
 
 interface World {
-  /** tukod, with TUK-1 and its W1 in In progress. */
+  /** tukod, with TUK-1, whose W1 is being done. */
   tukod: string;
   taskId: string;
-  /** Build's session on W1. */
+  /** Build's session on TUK-1. */
   build: string;
   /** linkhq, with two chats: Plan the deploy, then an untitled one. */
   linkhq: string;
@@ -42,15 +45,15 @@ interface World {
 }
 
 /**
- * tukod's TUK-1 with Build on W1, and linkhq's two chats, nothing running
- * yet; the app opens on tukod's tasks.
+ * tukod's TUK-1 with Build doing W1, and linkhq's two chats, nothing running
+ * yet; the app opens on tukod's board.
  */
 async function openWorld(more?: (b: FakeBackend, world: World) => void) {
   let world!: World;
   const app = await renderAppAfter(async b => {
     const seeded = await seedTask(b);
-    await addItem(b, seeded, 'Google OAuth client', {column: 'doing'});
-    const build = b.addWorkItemSession(seeded.taskId, 1).id;
+    await addItem(b, seeded, 'Google OAuth client', {status: 'active'});
+    const build = b.addAgentSession(seeded.taskId).id;
     const {projectId: linkhq} = withProject(b, 'linkhq');
     const deploy = (
       await b.api.sessions.createProjectSession({projectId: linkhq})
@@ -208,7 +211,7 @@ describe('the sessions list', () => {
     expect(badge()).toBeNull();
   });
 
-  it('opens a work item’s agent on that work item’s page, and closes', async () => {
+  it('opens a task’s agent on its task’s page, and closes', async () => {
     const {history, tukod, taskId} = await openWorld((b, w) => {
       b.setStatus(w.build, 'working');
     });
@@ -220,12 +223,10 @@ describe('the sessions list', () => {
 
     await expect
       .poll(() => history.location.pathname)
-      .toBe(`/projects/${tukod}/tasks/${taskId}/items/1`);
+      .toBe(`/projects/${tukod}/tasks/${taskId}`);
     await expect.element(list()).not.toBeInTheDocument();
     await expect
-      .element(
-        page.getByRole('heading', {level: 1, name: 'Google OAuth client'}),
-      )
+      .element(page.getByRole('heading', {level: 1, name: 'Google auth'}))
       .toBeVisible();
   });
 

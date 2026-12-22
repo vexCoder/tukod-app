@@ -1,169 +1,107 @@
 import {beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
+import {addItem, callsTo, seedTask} from '@/features/tasks/testing/seed';
+import type {TaskType} from '@/lib/api';
 import type {FakeBackend} from '@/testing/fake-backend';
-import {renderAppAfter, withProject} from '@/testing/render-app';
+import {renderApp, renderAppAfter, withProject} from '@/testing/render-app';
 
 // The window as the design draws it, so the bar's filters and cells fit.
 beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-/** The ids a board's tests use: the project, the task, and its board's columns. */
+type ColumnKey = 'todo' | 'doing' | 'review' | 'done';
+
+/** The ids a board's tests use: the project, its board's columns, and its tasks by key. */
 interface Seeded {
   projectId: string;
-  taskId: string;
-  column: Record<'todo' | 'doing' | 'review' | 'done', string>;
-  tag: Record<string, string>;
+  column: Record<ColumnKey, string>;
+  buildId: string;
+  task: Record<
+    'TUK-1' | 'TUK-2' | 'TUK-3' | 'TUK-4' | 'TUK-5' | 'TUK-6',
+    string
+  >;
 }
 
 /**
- * TUK-1, Google auth, as the design's board has it (Default's columns with
- * a Review before Done, which no agent is sent to): two work items in To do,
- * two in progress, one in review and one done, with their tags, milestones
- * and test cases.
+ * tukod's board on Default: Google auth in progress with its second of three
+ * work items being done, a fix and an empty docs task in To do, one waiting
+ * in Review, one approved in Done, and one cancelled.
  */
-async function seedGoogleAuth(
-  b: FakeBackend,
-  {items = true}: {items?: boolean} = {},
-): Promise<Seeded> {
-  const {projectId} = withProject(b, 'tukod');
-  const task = await b.api.tasks.createTask({
-    projectId,
-    title: 'Google auth',
-    type: 'feat',
-  });
-  const board = (await b.api.tasks.board.getBoard({taskId: task.id}))!;
-  const review = await b.api.workflows.columns.addColumn({
-    workflowId: board.workflow.id,
-    name: 'Review',
-    category: 'started',
-    color: 'indigo',
-  });
-  b.columns.find(c => c.id === review.id)!.position = 2.5;
-  const id = (name: string) => board.columns.find(c => c.name === name)!.id;
-  const seeded: Seeded = {
-    projectId,
-    taskId: task.id,
-    column: {
-      todo: id('To do'),
-      doing: id('In progress'),
-      review: review.id,
-      done: id('Done'),
-    },
-    tag: {},
-  };
-  for (const name of ['api', 'auth', 'oauth', 'tokens', 'db', 'ui']) {
-    seeded.tag[name] = (await b.api.projects.tags.addTag({projectId, name})).id;
-  }
-  await b.api.tasks.milestones.addMilestone({
-    taskId: task.id,
-    title: 'Sign-in works',
-    description: 'The OAuth client, its callback and the users table',
-  });
-  await b.api.tasks.milestones.addMilestone({
-    taskId: task.id,
-    title: 'Sessions survive a restart',
-  });
-  if (!items) return seeded;
+async function seedBoard(b: FakeBackend): Promise<Seeded> {
+  const first = await seedTask(b);
+  const {projectId, column, buildId} = first;
+  const add = async (title: string, type: TaskType) =>
+    (await b.api.tasks.createTask({projectId, title, type})).id;
 
-  const add = async (
-    title: string,
-    description: string,
-    tags: string[],
-    milestone: number,
-    column: keyof Seeded['column'],
-  ) => {
-    const item = await b.api.tasks.workItems.addWorkItem({
-      taskId: task.id,
-      title,
-      description,
-      milestone,
-      tagIds: tags.map(t => seeded.tag[t]!),
+  await b.api.tasks.updateTask({
+    id: first.taskId,
+    goal: 'People sign in with Google.\nAnd stay signed in.',
+  });
+  await addItem(b, first, 'Users table', {status: 'done'});
+  await addItem(b, first, 'Google OAuth client');
+  await addItem(b, first, 'Callback route');
+  for (const [number, status] of [
+    [1, 'passed'],
+    [2, 'untested'],
+  ] as const) {
+    const made = await b.api.tasks.testCases.addTestCase({
+      taskId: first.taskId,
+      number,
+      text: 'A case',
     });
-    b.changeWorkItem(task.id, item.number, {columnId: seeded.column[column]});
-    return item;
+    b.testCases.find(t => t.id === made.id)!.status = status;
+  }
+  await b.api.tasks.board.moveTask({taskId: first.taskId, to: column.doing});
+
+  const fix = await add('Stop runs outliving the board', 'fix');
+  await addItem(b, {taskId: fix}, 'End them with the app');
+  const docs = await add('Workflow docs', 'docs');
+  const review = await add('Show one diff per task', 'feat');
+  await addItem(b, {taskId: review}, 'Tint each line', {status: 'done'});
+  await b.api.tasks.board.moveTask({taskId: review, to: column.review});
+  const approved = await add('Plain worktrees', 'chore');
+  await addItem(b, {taskId: approved}, 'Make them', {status: 'done'});
+  await b.api.tasks.board.moveTask({taskId: approved, to: column.done});
+  b.approve(approved);
+  const old = await add('An old idea', 'chore');
+  await b.api.tasks.cancelTask({id: old});
+
+  return {
+    projectId,
+    column,
+    buildId,
+    task: {
+      'TUK-1': first.taskId,
+      'TUK-2': fix,
+      'TUK-3': docs,
+      'TUK-4': review,
+      'TUK-5': approved,
+      'TUK-6': old,
+    },
   };
-  const tests = async (
-    number: number,
-    ...statuses: Array<'passed' | 'failed' | 'untested'>
-  ) => {
-    for (const [at, status] of statuses.entries()) {
-      const made = await b.api.tasks.testCases.addTestCase({
-        taskId: task.id,
-        number,
-        text: `Case ${at + 1}`,
-      });
-      b.testCases.find(t => t.id === made.id)!.status = status;
-    }
-  };
-  await add(
-    'Auth settings screen',
-    'Pick the provider and see who is signed in',
-    ['ui'],
-    1,
-    'review',
-  );
-  await add(
-    'Users table',
-    'The users table and its repository',
-    ['db'],
-    1,
-    'doing',
-  );
-  await add(
-    'Google OAuth client',
-    'Consent URL, token swap and refresh; tokens never reach the logs',
-    ['api', 'auth', 'oauth', 'tokens'],
-    1,
-    'doing',
-  );
-  await add(
-    'Callback route and state check',
-    'Swap the code, check the state, set the session',
-    ['api', 'auth', 'oauth'],
-    1,
-    'todo',
-  );
-  await add(
-    'Store refresh tokens',
-    'In the OS keychain, read back when the app starts',
-    ['db'],
-    2,
-    'todo',
-  );
-  await add(
-    'Spike: pick an OAuth library',
-    'Compare openid-client, arctic and rolling our own',
-    [],
-    1,
-    'done',
-  );
-  await tests(1, 'passed', 'passed', 'passed');
-  await tests(2, 'passed', 'untested');
-  await tests(3, 'passed', 'passed', 'failed', 'untested');
-  await tests(4, 'untested', 'untested', 'untested');
-  await tests(5, 'untested', 'untested');
-  await tests(6, 'passed');
-  return seeded;
 }
 
-/** The app on TUK-1's board, seeded as `seed` says. */
-async function openBoard(
-  more?: (b: FakeBackend, seeded: Seeded) => void | Promise<void>,
-  options?: {items?: boolean},
-) {
+/** The app on tukod's board, seeded, and then as `more` says. */
+async function openBoard(more?: (b: FakeBackend, seeded: Seeded) => unknown) {
   let seeded!: Seeded;
   const app = await renderAppAfter(async b => {
-    seeded = await seedGoogleAuth(b, options);
+    seeded = await seedBoard(b);
     await more?.(b, seeded);
-    return `/projects/${seeded.projectId}/tasks/${seeded.taskId}/board`;
+    return `/projects/${seeded.projectId}/tasks`;
   });
-  await expect.element(page.getByRole('region', {name: 'To do'})).toBeVisible();
+  await expect.element(column('To do')).toBeVisible();
   return {...app, ...seeded};
 }
 
-const column = (name: string) => page.getByRole('region', {name});
-const card = (name: string) => page.getByRole('article', {name});
+const main = () => page.getByRole('main');
+const bar = () => page.getByRole('banner');
+const sidebar = (project = 'tukod') =>
+  page.getByRole('navigation', {name: `${project} pages`});
+const newTask = () => page.getByRole('dialog', {name: 'New task'});
+const column = (name: string) =>
+  main().getByRole('region', {name, exact: true});
+const card = (name: string) => main().getByRole('article', {name});
 /** The cards in a column, top to bottom. */
 const cardsIn = (name: string) =>
   column(name)
@@ -171,207 +109,130 @@ const cardsIn = (name: string) =>
     .elements()
     .map(c => c.getAttribute('aria-label'));
 
-describe('a task’s board', () => {
-  it('shows each column with its head, count and who works it, and its cards in order', async () => {
+const AUTH = 'TUK-1 Google auth';
+const FIX = 'TUK-2 Stop runs outliving the board';
+const DOCS = 'TUK-3 Workflow docs';
+const DIFF = 'TUK-4 Show one diff per task';
+const PLAIN = 'TUK-5 Plain worktrees';
+const OLD = 'TUK-6 An old idea';
+
+describe('the project’s board', () => {
+  it('shows each column with its head, count and agent, and its tasks by number, without the cancelled', async () => {
     await openBoard();
 
     await expect
-      .element(page.getByRole('heading', {name: 'To do, 2, Needs you'}))
+      .element(bar().getByRole('heading', {level: 1, name: 'Board'}))
       .toBeVisible();
-    await expect
-      .element(
-        page.getByRole('heading', {name: 'In progress, 2, Build works it'}),
-      )
-      .toBeVisible();
-    await expect
-      .element(page.getByRole('heading', {name: 'Review, 1, Needs you'}))
-      .toBeVisible();
-    await expect
-      .element(page.getByRole('heading', {name: 'Done, 1, Build works it'}))
-      .toBeVisible();
-    expect(cardsIn('To do')).toEqual([
-      'W4 Callback route and state check',
-      'W5 Store refresh tokens',
-    ]);
-    expect(cardsIn('In progress')).toEqual([
-      'W2 Users table',
-      'W3 Google OAuth client',
-    ]);
-    expect(cardsIn('Review')).toEqual(['W1 Auth settings screen']);
-    expect(cardsIn('Done')).toEqual(['W6 Spike: pick an OAuth library']);
-  });
-
-  it('shows on each card its description, its test cases passed and its tags', async () => {
-    await openBoard();
-    const w3 = card('W3 Google OAuth client');
-
-    await expect
-      .element(
-        w3.getByText(
-          'Consent URL, token swap and refresh; tokens never reach the logs',
-        ),
-      )
-      .toBeVisible();
-    await expect
-      .element(w3.getByLabelText('2 of 4 tests passed'))
-      .toHaveTextContent('2/4');
+    await expect.element(bar().getByText('5', {exact: true})).toBeVisible();
     expect(
-      w3
-        .getByRole('list', {name: 'Tags'})
-        .getByRole('listitem')
+      main()
+        .getByRole('heading', {level: 2})
         .elements()
-        .map(t => t.textContent),
-    ).toEqual(['api', 'auth', 'oauth', 'tokens']);
-    await expect
-      .element(
-        card('W4 Callback route and state check').getByLabelText(
-          '0 of 3 tests passed',
-        ),
-      )
-      .toBeVisible();
+        .map(h => h.getAttribute('aria-label')),
+    ).toEqual([
+      'To do, 2, Build works it',
+      'In progress, 1, Build works it',
+      'Review, 1, Build works it',
+      'Done, 1, Build works it',
+    ]);
+    expect(cardsIn('To do')).toEqual([FIX, DOCS]);
+    expect(cardsIn('In progress')).toEqual([AUTH]);
+    expect(cardsIn('Review')).toEqual([DIFF]);
+    expect(cardsIn('Done')).toEqual([PLAIN]);
   });
 
-  it('counts each card’s test cases from the board’s own list, and again as they change', async () => {
-    const {backend, taskId} = await openBoard();
-    const w2 = card('W2 Users table');
-    await expect
-      .element(w2.getByLabelText('1 of 2 tests passed'))
-      .toBeVisible();
-
-    await backend.api.tasks.testCases.addTestCase({
-      taskId,
-      number: 2,
-      text: 'Saving a user',
-    });
+  it('shows on a card how many work items are done, its tests, its type and its goal’s first line', async () => {
+    await openBoard();
+    const auth = card(AUTH);
 
     await expect
-      .element(w2.getByLabelText('1 of 3 tests passed'))
+      .element(auth.getByLabelText('1 of 3 work items done'))
+      .toHaveTextContent('1/3');
+    await expect
+      .element(auth.getByLabelText('1 of 2 tests passed'))
+      .toHaveTextContent('1/2');
+    await expect.element(auth.getByText('feat', {exact: true})).toBeVisible();
+    await expect
+      .element(auth.getByText('People sign in with Google.', {exact: true}))
       .toBeVisible();
-    // The cards ask for no test cases of their own.
+    // One with nothing planned counts nothing.
     expect(
-      backend.calls.filter(c => c.path === 'tasks.testCases.listTestCases'),
+      card(DOCS)
+        .getByLabelText(/work items done|tests passed/)
+        .elements(),
     ).toEqual([]);
   });
 
-  it('says on each card what failed, what needs you, or what its agent is doing', async () => {
-    await openBoard((b, {taskId}) => {
-      const w1 = b.addWorkItemSession(taskId, 1);
-      b.agentDoes(w1.id, {
-        type: 'event',
-        event: 'failed',
-        data: {message: 'The agent exited.'},
-      });
-      const w2 = b.addWorkItemSession(taskId, 2);
-      b.setStatus(w2.id, 'working');
-      b.agentDoes(w2.id, {
-        type: 'permission',
-        toolCallId: 't9',
-        title: 'pnpm db:migrate',
-      });
-      const w3 = b.addWorkItemSession(taskId, 3);
-      b.setStatus(w3.id, 'working');
-      b.agentDoes(w3.id, {
-        type: 'event',
-        event: 'question_asked',
-        data: {
-          number: 2,
-          text: 'Which scopes do we ask for?',
-          options: [],
-          multiple: false,
-        },
-      });
-      const w4 = b.addWorkItemSession(taskId, 4);
-      b.setStatus(w4.id, 'working');
-      b.agentDoes(w4.id, {
-        type: 'event',
-        event: 'tool_call',
-        data: {
-          toolCallId: 't1',
-          title: 'pnpm test',
-          kind: 'execute',
-          status: 'in_progress',
-          rawInput: {command: 'pnpm test'},
-        },
-      });
-    });
-    const w1 = card('W1 Auth settings screen');
-    const w2 = card('W2 Users table');
-    const w3 = card('W3 Google OAuth client');
-    const w4 = card('W4 Callback route and state check');
+  it('counts the work items again as the board does them', async () => {
+    const {backend, task} = await openBoard();
+
+    backend.finishItem(task['TUK-1'], 2);
 
     await expect
-      .element(w1.getByText('Turn failed · The agent exited.'))
+      .element(card(AUTH).getByLabelText('2 of 3 work items done'))
       .toBeVisible();
-    await expect.element(w1).toHaveAttribute('data-state', 'failed');
-    await expect.element(w2.getByText('Asks to run')).toBeVisible();
-    await expect.element(w2.getByText('pnpm db:migrate')).toBeVisible();
-    await expect.element(w3.getByText('Q2')).toBeVisible();
-    await expect
-      .element(w3.getByText('Which scopes do we ask for?'))
-      .toBeVisible();
-    await expect.element(w3).toHaveAttribute('data-state', 'working');
-    await expect.element(w4.getByText('Ran')).toBeVisible();
-    await expect.element(w4.getByText('pnpm test')).toBeVisible();
-    await expect.element(w4).toHaveAttribute('data-state', 'working');
-    await expect
-      .element(card('W5 Store refresh tokens'))
-      .toHaveAttribute('data-state', 'idle');
   });
 
-  it('counts the lines its agents changed on a card', async () => {
-    await openBoard((b, {taskId}) => {
-      const w3 = b.addWorkItemSession(taskId, 3);
-      b.agentDoes(w3.id, {
-        type: 'event',
-        event: 'tool_call',
-        data: {
-          toolCallId: 't1',
-          title: 'Edit google-client.ts',
-          kind: 'edit',
-          status: 'completed',
-          content: [
-            {
-              type: 'diff',
-              path: 'W:\\worktrees\\TUK-1\\src\\google-client.ts',
-              oldText: "grant_type: 'refresh',",
-              newText:
-                "grant_type: 'refresh_token',\nrefresh_token: token.refresh,",
-            },
-          ],
-        },
-      });
+  it('says on a card which work item is being done, and that it needs you once its agent asks', async () => {
+    const {backend, task} = await openBoard();
+    const build = backend.sessions.find(
+      s => s.taskId === task['TUK-1'] && s.agentId !== null,
+    )!;
+    await expect.element(card(AUTH)).toHaveAttribute('data-state', 'idle');
+
+    backend.setStatus(build.id, 'working');
+
+    await expect.element(card(AUTH)).toHaveAttribute('data-state', 'working');
+    await expect.element(card(AUTH).getByText('W2')).toBeVisible();
+    await expect
+      .element(card(AUTH).getByText('Google OAuth client'))
+      .toBeVisible();
+
+    backend.agentDoes(build.id, {
+      type: 'permission',
+      toolCallId: 't9',
+      title: 'pnpm db:migrate',
     });
 
     await expect
-      .element(
-        card('W3 Google OAuth client').getByLabelText(
-          '2 lines added, 1 removed',
-        ),
-      )
+      .element(card(AUTH).getByText('Needs you: An agent asks for permission.'))
+      .toBeVisible();
+    await expect.element(card(AUTH)).toHaveAttribute('data-state', 'idle');
+  });
+
+  it('says on a card what it asks you', async () => {
+    const {backend, task} = await openBoard();
+
+    await backend.api.tasks.questions.askQuestion({
+      taskId: task['TUK-3'],
+      text: 'Which pages should it cover?',
+    });
+
+    await expect
+      .element(card(DOCS).getByText('Needs you: Which pages should it cover?'))
       .toBeVisible();
   });
 
-  it('moves a card its agent’s board moves, as it happens', async () => {
-    const {backend, taskId, column: columns} = await openBoard();
+  it('moves a card as an agent or the workflow moves its task', async () => {
+    const {backend, task, column: columns} = await openBoard();
 
-    backend.changeWorkItem(taskId, 3, {columnId: columns.review});
+    backend.changeTask(task['TUK-1'], {columnId: columns.review});
 
-    await expect
-      .poll(() => cardsIn('Review'))
-      .toEqual(['W1 Auth settings screen', 'W3 Google OAuth client']);
-    expect(cardsIn('In progress')).toEqual(['W2 Users table']);
+    await expect.poll(() => cardsIn('Review')).toEqual([AUTH, DIFF]);
+    expect(cardsIn('In progress')).toEqual([]);
   });
 
-  it('opens a work item from its card', async () => {
-    const {history, projectId, taskId} = await openBoard();
+  it('opens a task’s page from its card', async () => {
+    const {history, projectId, task} = await openBoard();
 
-    await card('W3 Google OAuth client')
-      .getByRole('link', {name: 'Google OAuth client'})
-      .click();
+    await card(AUTH).getByRole('link', {name: 'Google auth'}).click();
 
     await expect
       .poll(() => history.location.pathname)
-      .toBe(`/projects/${projectId}/tasks/${taskId}/items/3`);
+      .toBe(`/projects/${projectId}/tasks/${task['TUK-1']}`);
+    await expect
+      .element(page.getByRole('heading', {level: 1, name: 'Google auth'}))
+      .toBeVisible();
   });
 });
 
@@ -380,310 +241,290 @@ function focus(name: string) {
   (card(name).getByRole('link').element() as HTMLElement).focus();
 }
 
-/** The inputs the board was asked to move with, in order. */
+/** Moves a card by keys: picked up, along the columns, and put down. */
+async function moveByKeys(name: string, ...arrows: string[]) {
+  focus(name);
+  await userEvent.keyboard(' ');
+  for (const arrow of arrows) await userEvent.keyboard(`{${arrow}}`);
+  await userEvent.keyboard(' ');
+}
+
 const movesAsked = (backend: FakeBackend) =>
-  backend.calls
-    .filter(c => c.path === 'tasks.board.moveWorkItem')
-    .map(c => c.input);
+  callsTo(backend, 'tasks.board.moveTask');
+const approval = (key: string) =>
+  page.getByRole('alertdialog', {name: `Approve ${key}?`});
 
-describe('moving a work item', () => {
-  it('moves a card to the column it is dropped in, any column, by its id', async () => {
-    const {backend, taskId, column: columns} = await openBoard();
+describe('moving a task', () => {
+  it('starts it as its card is dropped in In progress: its first work item is being done', async () => {
+    const {backend, task, column: columns} = await openBoard();
 
-    await card('W4 Callback route and state check').dropTo(
-      page.getByRole('list', {name: 'Review cards'}),
-    );
+    await card(FIX).dropTo(page.getByRole('list', {name: 'In progress cards'}));
 
-    await expect
-      .poll(() => cardsIn('Review'))
-      .toContain('W4 Callback route and state check');
+    await expect.poll(() => cardsIn('In progress')).toEqual([AUTH, FIX]);
     expect(movesAsked(backend)).toEqual([
-      {taskId, number: 4, to: columns.review},
+      {taskId: task['TUK-2'], to: columns.doing},
     ]);
-    expect(cardsIn('To do')).toEqual(['W5 Store refresh tokens']);
-    await expect
-      .element(page.getByRole('heading', {name: 'To do, 1, Needs you'}))
-      .toBeVisible();
-    // The task's status follows from its work items: it is asked for again.
-    await expect
-      .poll(() => {
-        const asked = backend.calls.map(c => c.path);
-        return (
-          asked.lastIndexOf('tasks.getTask') >
-          asked.indexOf('tasks.board.moveWorkItem')
-        );
-      })
-      .toBe(true);
+    expect(
+      backend.workItems.find(i => i.taskId === task['TUK-2'])?.status,
+    ).toBe('active');
+    expect(cardsIn('To do')).toEqual([DOCS]);
   });
 
-  it('moves a card with Space and the arrow keys into any column, back as well as on', async () => {
-    const {backend, taskId, column: columns} = await openBoard();
+  it('stops it as its card goes back to To do by keys, its work item to do again', async () => {
+    const {
+      backend,
+      task,
+      column: columns,
+    } = await openBoard((b, {task: tasks}) => {
+      const build = b.sessions.find(
+        s => s.taskId === tasks['TUK-1'] && s.agentId !== null,
+      )!;
+      b.setStatus(build.id, 'working');
+    });
+    await expect.element(card(AUTH)).toHaveAttribute('data-state', 'working');
 
-    focus('W1 Auth settings screen');
-    await userEvent.keyboard(' ');
-    await userEvent.keyboard('{ArrowLeft}');
-    await userEvent.keyboard('{ArrowLeft}');
-    await userEvent.keyboard(' ');
+    await moveByKeys(AUTH, 'ArrowLeft');
 
-    await expect
-      .poll(() => cardsIn('To do'))
-      .toContain('W1 Auth settings screen');
+    await expect.poll(() => cardsIn('To do')).toEqual([AUTH, FIX, DOCS]);
     expect(movesAsked(backend)).toEqual([
-      {taskId, number: 1, to: columns.todo},
+      {taskId: task['TUK-1'], to: columns.todo},
     ]);
+    await expect.element(card(AUTH)).toHaveAttribute('data-state', 'idle');
+    expect(
+      backend.workItems
+        .filter(i => i.taskId === task['TUK-1'])
+        .map(i => i.status),
+    ).toEqual(['done', 'todo', 'todo']);
   });
 
   it('dims the columns that would refuse a card while it is up, saying why, and asks again on each pick-up', async () => {
-    const {backend, taskId} = await openBoard((b, {column: columns}) => {
-      b.refusals.set(columns.doing, '3 at a time');
-    });
+    const {backend, task} = await openBoard();
+    const chip = () =>
+      column('In progress').getByText(
+        'Won’t take TUK-3: It has no work items yet. Add one first.',
+      );
 
-    focus('W4 Callback route and state check');
+    focus(DOCS);
     await userEvent.keyboard(' ');
 
-    await expect
-      .element(column('In progress').getByText('Won’t take W4: 3 at a time'))
-      .toBeVisible();
+    await expect.element(chip()).toBeVisible();
     expect(column('Review').element().hasAttribute('data-refuses')).toBe(false);
     await userEvent.keyboard('{Escape}');
-    await expect
-      .element(column('In progress').getByText('Won’t take W4: 3 at a time'))
-      .not.toBeInTheDocument();
-    focus('W4 Callback route and state check');
+    await expect.element(chip()).not.toBeInTheDocument();
+    focus(DOCS);
     await userEvent.keyboard(' ');
     await userEvent.keyboard('{Escape}');
 
     await expect
-      .poll(() =>
-        backend.calls
-          .filter(c => c.path === 'tasks.board.moveChecks')
-          .map(c => c.input),
-      )
-      .toEqual([
-        {taskId, number: 4},
-        {taskId, number: 4},
-      ]);
+      .poll(() => callsTo(backend, 'tasks.board.moveChecks'))
+      .toEqual([{taskId: task['TUK-3']}, {taskId: task['TUK-3']}]);
     expect(movesAsked(backend)).toEqual([]);
   });
 
-  it('snaps a refused card back with why on it, and says so in a toast that fades', async () => {
-    const {backend} = await openBoard((b, {column: columns}) => {
-      b.refusals.set(columns.doing, 'it takes 3 items at a time');
-    });
+  it('keeps a task with no work items where it is, saying why on its card and in a toast that fades', async () => {
+    const {backend} = await openBoard();
 
-    focus('W4 Callback route and state check');
-    await userEvent.keyboard(' ');
-    await userEvent.keyboard('{ArrowRight}');
-    await userEvent.keyboard(' ');
+    await moveByKeys(DOCS, 'ArrowRight');
 
     const toast = page.getByRole('status').filter({hasText: 'refused by'});
     await expect
       .element(toast)
       .toHaveTextContent(
-        'W4 can’t move to In progress: it takes 3 items at a time.refused by Default',
+        'TUK-3 can’t move to In progress: It has no work items yet. Add one first.refused by Default',
       );
-    await expect
-      .poll(() => cardsIn('To do'))
-      .toEqual([
-        'W4 Callback route and state check',
-        'W5 Store refresh tokens',
-      ]);
-    const w4 = card('W4 Callback route and state check');
+    await expect.poll(() => cardsIn('To do')).toEqual([FIX, DOCS]);
     await expect
       .element(
-        w4.getByText('Move to In progress refused: it takes 3 items at a time'),
+        card(DOCS).getByText(
+          'Move to In progress refused: It has no work items yet. Add one first.',
+        ),
       )
       .toBeVisible();
-    expect(w4.element().hasAttribute('data-refused')).toBe(true);
+    expect(card(DOCS).element().hasAttribute('data-refused')).toBe(true);
     expect(movesAsked(backend)).toHaveLength(1);
     await expect.element(toast, {timeout: 6000}).not.toBeInTheDocument();
   });
 
-  it('puts a card back, saying why, when the board refuses the move outright', async () => {
-    const {backend} = await openBoard();
-    // Someone removed the work item since the board was shown.
-    backend.workItems.splice(
-      backend.workItems.findIndex(w => w.number === 1),
-      1,
+  it('keeps a task with an unanswered question where it is, saying which', async () => {
+    await openBoard((b, {task}) =>
+      b.api.tasks.questions.askQuestion({
+        taskId: task['TUK-2'],
+        text: 'Which runs?',
+      }),
     );
 
-    focus('W1 Auth settings screen');
-    await userEvent.keyboard(' ');
-    await userEvent.keyboard('{ArrowRight}');
-    await userEvent.keyboard(' ');
+    await moveByKeys(FIX, 'ArrowRight');
 
-    await expect
-      .element(column('Review').getByRole('alert'))
-      .toHaveTextContent('The task has no work item W1.');
-    expect(cardsIn('Review')).toEqual(['W1 Auth settings screen']);
-  });
-});
-
-describe('a stopped loop', () => {
-  it('shows on its card, waiting on you, and goes on with Keep going', async () => {
-    const {backend, taskId} = await openBoard((b, {taskId: task}) => {
-      const board = b.workflows.find(w => w.taskId === task)!;
-      const build = b.agents.find(
-        a => a.workflowId === board.id && a.name === 'Build',
-      )!;
-      b.changeWorkItem(task, 1, {
-        sendCounts: {'node-review': 5},
-        heldSend: {
-          nodeId: 'node-review',
-          agentId: build.id,
-          text: 'Fix what the review found.',
-          at: '2026-12-02T09:30:00.000Z',
-        },
-      });
-    });
-    const w1 = card('W1 Auth settings screen');
-
-    await expect.element(w1.getByText('Stopped after 5 rounds')).toBeVisible();
-    await w1.getByRole('button', {name: 'Keep going'}).click();
-
-    await expect
-      .element(w1.getByText('Stopped after 5 rounds'))
-      .not.toBeInTheDocument();
-    expect(
-      backend.calls
-        .filter(c => c.path === 'tasks.board.keepGoing')
-        .map(c => c.input),
-    ).toEqual([{taskId, number: 1}]);
-  });
-});
-
-describe('adding a work item', () => {
-  it('adds one from To do’s Add card, with its line, milestone and tags', async () => {
-    const {backend, taskId, tag} = await openBoard();
-
-    await column('To do').getByRole('button', {name: 'Add work item'}).click();
-    const form = page.getByRole('form', {name: 'New work item'});
-    await expect.element(form.getByText('Becomes W7')).toBeVisible();
-    await form
-      .getByRole('textbox', {name: 'Title'})
-      .fill('Sign-out clears the keychain');
-    await form
-      .getByRole('textbox', {name: 'Description'})
-      .fill('A menu item that clears the session');
-    await form.getByRole('button', {name: 'Milestone: none'}).click();
-    await page
-      .getByRole('menuitemradio', {name: 'M2 Sessions survive a restart'})
-      .click();
-    await form.getByRole('button', {name: 'Add a tag'}).click();
-    await page.getByRole('option', {name: 'auth'}).click();
-    await form.getByRole('textbox', {name: 'Title'}).click();
-    await form.getByRole('button', {name: 'Add', exact: true}).click();
-
-    await expect.element(form).not.toBeInTheDocument();
-    await expect
-      .element(column('To do').getByRole('button', {name: 'Add work item'}))
-      .toBeVisible();
-    expect(cardsIn('To do')).toEqual([
-      'W4 Callback route and state check',
-      'W5 Store refresh tokens',
-      'W7 Sign-out clears the keychain',
-    ]);
     await expect
       .element(
-        card('W7 Sign-out clears the keychain').getByText(
-          'A menu item that clears the session',
+        card(FIX).getByText(
+          "Move to In progress refused: Q1 isn't answered yet.",
         ),
       )
       .toBeVisible();
-    expect(
-      backend.calls.find(c => c.path === 'tasks.workItems.addWorkItem')?.input,
-    ).toEqual({
-      taskId,
-      title: 'Sign-out clears the keychain',
-      description: 'A menu item that clears the session',
-      milestone: 2,
-      goals: [],
-      tagIds: [tag['auth']],
-    });
-    expect(backend.workItems.at(-1)).toMatchObject({
-      number: 7,
-      title: 'Sign-out clears the keychain',
-      milestoneId: backend.milestones[1]!.id,
-    });
+    expect(cardsIn('To do')).toEqual([FIX, DOCS]);
   });
 
-  it('gives up on the new card with Cancel, adding nothing', async () => {
+  it('puts a card back, saying why, when the move fails', async () => {
+    const {backend} = await openBoard();
+    backend.api.tasks.board.moveTask = async () => {
+      throw new Error('The database is locked.');
+    };
+
+    await moveByKeys(FIX, 'ArrowRight');
+
+    await expect
+      .element(card(FIX).getByRole('alert'))
+      .toHaveTextContent('The database is locked.');
+    expect(cardsIn('To do')).toEqual([FIX, DOCS]);
+    expect(cardsIn('In progress')).toEqual([AUTH]);
+  });
+
+  it('never moves an approved task', async () => {
     const {backend} = await openBoard();
 
-    await column('To do').getByRole('button', {name: 'Add work item'}).click();
-    const form = page.getByRole('form', {name: 'New work item'});
-    await form.getByRole('textbox', {name: 'Title'}).fill('Half a thought');
-    await form.getByRole('button', {name: 'Cancel'}).click();
+    await moveByKeys(PLAIN, 'ArrowLeft');
 
-    await expect.element(form).not.toBeInTheDocument();
-    expect(cardsIn('To do')).toHaveLength(2);
-    expect(
-      backend.calls.filter(c => c.path === 'tasks.workItems.addWorkItem'),
-    ).toEqual([]);
-  });
-
-  it('says why a work item can’t be added, keeping what was typed', async () => {
-    const {backend, taskId} = await openBoard();
-    await column('To do').getByRole('button', {name: 'Add work item'}).click();
-    const form = page.getByRole('form', {name: 'New work item'});
-    await form.getByRole('textbox', {name: 'Title'}).fill('Sign-out');
-    // The task is gone by the time it's added.
-    backend.tasks.splice(
-      backend.tasks.findIndex(t => t.id === taskId),
-      1,
-    );
-
-    await form.getByRole('button', {name: 'Add', exact: true}).click();
-
-    await expect
-      .element(column('To do').getByRole('alert'))
-      .toHaveTextContent(`There is no task "${taskId}".`);
-    await expect
-      .element(form.getByRole('textbox', {name: 'Title'}))
-      .toHaveValue('Sign-out');
+    expect(cardsIn('Done')).toEqual([PLAIN]);
+    expect(cardsIn('Review')).toEqual([DIFF]);
+    expect(movesAsked(backend)).toEqual([]);
   });
 });
 
-describe('starting a work item', () => {
-  const start = () => page.getByRole('button', {name: 'Start', exact: true});
+describe('approving a task', () => {
+  it('asks before a card dropped in Done moves, and leaves it on Not yet', async () => {
+    const {backend} = await openBoard();
 
-  it('has no Start in the window bar: a work item starts from its own page', async () => {
-    const {backend, taskId} = await openBoard();
-    await expect
-      .poll(() => cardsIn('To do'))
-      .toEqual([
-        'W4 Callback route and state check',
-        'W5 Store refresh tokens',
-      ]);
-    expect(start().elements()).toEqual([]);
-
-    await page
-      .getByRole('link', {name: 'Callback route and state check'})
-      .click();
-    await start().click();
-    await expect.element(start()).not.toBeInTheDocument();
-    await page.getByRole('link', {name: 'Back to Board'}).click();
+    await card(DIFF).dropTo(page.getByRole('list', {name: 'Done cards'}));
 
     await expect
-      .poll(() => cardsIn('To do'))
-      .toEqual(['W5 Store refresh tokens']);
-    expect(cardsIn('In progress')).toContain(
-      'W4 Callback route and state check',
+      .element(
+        approval('TUK-4').getByText(
+          'It moves to Done and its folder is deleted.',
+        ),
+      )
+      .toBeVisible();
+    expect(cardsIn('Review')).toEqual([DIFF]);
+    await approval('TUK-4').getByRole('button', {name: 'Not yet'}).click();
+    await expect.element(approval('TUK-4')).not.toBeInTheDocument();
+    expect(cardsIn('Review')).toEqual([DIFF]);
+    expect(movesAsked(backend)).toEqual([]);
+  });
+
+  it('moves it to Done once you approve, and shows it approved as its agent is through', async () => {
+    const {backend, task, column: columns} = await openBoard();
+
+    await moveByKeys(DIFF, 'ArrowRight');
+    await approval('TUK-4').getByRole('button', {name: 'Approve'}).click();
+
+    await expect.element(approval('TUK-4')).not.toBeInTheDocument();
+    await expect.poll(() => cardsIn('Done')).toEqual([DIFF, PLAIN]);
+    expect(movesAsked(backend)).toEqual([
+      {taskId: task['TUK-4'], to: columns.done},
+    ]);
+    backend.approve(task['TUK-4']);
+    await pick('Status', 'Approved');
+    await expect.poll(() => cardsIn('Done')).toEqual([DIFF, PLAIN]);
+  });
+
+  it('says why the workflow refused it, in the dialog, and leaves the card', async () => {
+    const {backend, column: columns} = await openBoard();
+    backend.refusals.set(columns.done, 'a review comes first');
+
+    await moveByKeys(DIFF, 'ArrowRight');
+    await approval('TUK-4').getByRole('button', {name: 'Approve'}).click();
+
+    await expect
+      .element(approval('TUK-4').getByRole('alert'))
+      .toHaveTextContent('Move to Done refused: a review comes first');
+    await approval('TUK-4').getByRole('button', {name: 'Not yet'}).click();
+    await expect.poll(() => cardsIn('Review')).toEqual([DIFF]);
+  });
+
+  it('keeps a task whose folder still holds something, and asks again before approving it anyway', async () => {
+    const {backend, task} = await openBoard(
+      async (b, {task: tasks, column: columns}) => {
+        await b.api.tasks.board.moveTask({
+          taskId: tasks['TUK-4'],
+          to: columns.done,
+        });
+        b.taskSays(tasks['TUK-4'], 'would_lose', {
+          message: '2 files are in no commit.',
+        });
+      },
     );
-    expect(
-      backend.calls
-        .filter(c => c.path === 'tasks.board.startWorkItems')
-        .map(c => c.input),
-    ).toEqual([{taskId, numbers: [4]}]);
+    const diff = card(DIFF);
+    await expect
+      .element(diff.getByText('Needs you: 2 files are in no commit.'))
+      .toBeVisible();
+
+    await diff.getByRole('button', {name: 'Approve anyway'}).click();
+    const dialog = page.getByRole('alertdialog', {
+      name: 'Approve TUK-4 anyway?',
+    });
+    await expect
+      .element(dialog.getByText('2 files are in no commit.'))
+      .toBeVisible();
+    expect(callsTo(backend, 'tasks.board.approveAnyway')).toEqual([]);
+    await dialog.getByRole('button', {name: 'Approve anyway'}).click();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.board.approveAnyway')).toEqual([
+      {taskId: task['TUK-4']},
+    ]);
+    await expect
+      .element(diff.getByText('Needs you: 2 files are in no commit.'))
+      .not.toBeInTheDocument();
+    expect(backend.tasks.find(t => t.id === task['TUK-4'])?.approvedAt).toEqual(
+      expect.any(Date),
+    );
+  });
+});
+
+describe('a task that stopped after its rounds', () => {
+  const LINE =
+    'Needs you: The workflow went to Build 5 times on its own. Keep going?';
+
+  const stopped = (b: FakeBackend, {task}: Seeded) =>
+    b.stopLoop(
+      task['TUK-4'],
+      b.nodes.find(n => n.type === 'send' && n.config.to === 'agent')!.id,
+    );
+
+  it('says so on its card, and goes on with Keep going', async () => {
+    const {backend, task} = await openBoard(stopped);
+    await expect.element(card(DIFF).getByText(LINE)).toBeVisible();
+
+    await card(DIFF).getByRole('button', {name: 'Keep going'}).click();
+
+    await expect.element(card(DIFF).getByText(LINE)).not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.board.keepGoing')).toEqual([
+      {taskId: task['TUK-4']},
+    ]);
+  });
+
+  it('is let be with Stop here, staying where it is', async () => {
+    const {backend, task} = await openBoard(stopped);
+
+    await card(DIFF).getByRole('button', {name: 'Stop here'}).click();
+
+    await expect.element(card(DIFF).getByText(LINE)).not.toBeInTheDocument();
+    await expect
+      .element(card(DIFF).getByRole('button', {name: 'Keep going'}))
+      .not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.board.stopHere')).toEqual([
+      {taskId: task['TUK-4']},
+    ]);
+    expect(cardsIn('Review')).toEqual([DIFF]);
   });
 });
 
 /** One of the window bar's filters, named by what it filters and the values picked. */
 const filter = (name: string) =>
-  page.getByRole('button', {name: new RegExp(`^${name}`)});
+  bar().getByRole('button', {name: new RegExp(`^${name}`)});
 
 /** Picks values in one of the window bar's filters, then closes it. */
-async function pick(name: string, ...options: RegExp[]) {
+async function pick(name: string, ...options: string[]) {
   await filter(name).click();
   for (const option of options) {
     await page.getByRole('option', {name: option}).click();
@@ -692,121 +533,269 @@ async function pick(name: string, ...options: RegExp[]) {
 }
 
 describe('filtering the board', () => {
-  it('shows only the cards with any of the tags picked', async () => {
+  it('shows only the tasks of the types picked, counting them', async () => {
     await openBoard();
 
-    await pick('Tags', /^db/, /^ui/);
+    await pick('Type', 'fix', 'docs');
 
-    expect(cardsIn('To do')).toEqual(['W5 Store refresh tokens']);
-    expect(cardsIn('In progress')).toEqual(['W2 Users table']);
-    expect(cardsIn('Review')).toEqual(['W1 Auth settings screen']);
+    await expect.element(bar().getByText('2', {exact: true})).toBeVisible();
+    expect(cardsIn('To do')).toEqual([FIX, DOCS]);
+    expect(cardsIn('In progress')).toEqual([]);
+    expect(cardsIn('Review')).toEqual([]);
     expect(cardsIn('Done')).toEqual([]);
   });
 
   it('shows only the columns picked', async () => {
     await openBoard();
 
-    await pick('Columns', /^Review/, /^Done/);
+    await pick('Columns', 'Review', 'Done');
 
     expect(
-      page
+      main()
         .getByRole('region')
         .elements()
         .map(r => r.getAttribute('aria-label')),
     ).toEqual(['Review', 'Done']);
   });
 
-  it('shows only the cards in the milestone picked', async () => {
-    await openBoard();
+  it('shows only the tasks that need you, and all again once cleared', async () => {
+    await openBoard((b, {task}) =>
+      b.api.tasks.questions.askQuestion({
+        taskId: task['TUK-3'],
+        text: 'Which pages?',
+      }),
+    );
 
-    await pick('Milestone', /^M2 Sessions survive a restart/);
+    await pick('Status', 'Needs you');
 
-    expect(cardsIn('To do')).toEqual(['W5 Store refresh tokens']);
+    expect(cardsIn('To do')).toEqual([DOCS]);
     expect(cardsIn('In progress')).toEqual([]);
     expect(cardsIn('Review')).toEqual([]);
-  });
-
-  it('shows only the cards with the status picked, and all again once cleared', async () => {
-    await openBoard((b, {taskId}) => {
-      const w1 = b.addWorkItemSession(taskId, 1);
-      b.agentDoes(w1.id, {
-        type: 'event',
-        event: 'failed',
-        data: {message: 'The agent exited.'},
-      });
-    });
-    await expect
-      .element(card('W1 Auth settings screen'))
-      .toHaveAttribute('data-state', 'failed');
-
-    await pick('Status', /^Failed/);
-
-    expect(cardsIn('Review')).toEqual(['W1 Auth settings screen']);
-    expect(cardsIn('To do')).toEqual([]);
-    expect(cardsIn('In progress')).toEqual([]);
+    expect(cardsIn('Done')).toEqual([]);
 
     await filter('Status').click();
     await page.getByRole('button', {name: 'Clear filter'}).click();
     await userEvent.keyboard('{Escape}');
-    await expect.poll(() => cardsIn('To do')).toHaveLength(2);
+    await expect.poll(() => cardsIn('To do')).toEqual([FIX, DOCS]);
+    expect(cardsIn('In progress')).toEqual([AUTH]);
+  });
+
+  it('shows a cancelled task only when Cancelled is picked', async () => {
+    await openBoard();
+    expect(card(OLD).elements()).toEqual([]);
+
+    await pick('Status', 'Cancelled');
+
+    await expect.poll(() => cardsIn('To do')).toEqual([OLD]);
+    expect(cardsIn('Done')).toEqual([]);
+  });
+});
+
+describe('the board’s workflow', () => {
+  const picker = () => page.getByRole('combobox', {name: 'Workflow'});
+
+  /** A second workflow, whose review column is called Check. */
+  function seedCheck(b: FakeBackend): string {
+    const {workflow, columns} = b.seedWorkflow('Build and review');
+    b.columns.find(
+      c => c.id === columns.find(x => x.name === 'Review')!.id,
+    )!.name = 'Check';
+    return workflow.id;
+  }
+
+  it('puts every task on the workflow picked, in its column of the same name, or else of the same kind', async () => {
+    let other = '';
+    const {backend, projectId} = await openBoard((b, {task}) => {
+      other = seedCheck(b);
+      return b.api.tasks.board.moveTask({taskId: task['TUK-1'], to: 'To do'});
+    });
+    await expect.element(picker()).toHaveTextContent('Default');
+
+    await picker().click();
+    await page.getByRole('option', {name: 'Build and review'}).click();
+
+    await expect.element(column('Check')).toBeVisible();
+    await expect.element(picker()).toHaveTextContent('Build and review');
+    expect(callsTo(backend, 'tasks.board.useWorkflow')).toEqual([
+      {projectId, workflowId: other},
+    ]);
+    await expect.poll(() => cardsIn('To do')).toEqual([AUTH, FIX, DOCS]);
+    // It has no Review, so what was there goes to its first started column.
+    expect(cardsIn('In progress')).toEqual([DIFF]);
+    expect(cardsIn('Check')).toEqual([]);
+    expect(cardsIn('Done')).toEqual([PLAIN]);
+  });
+
+  it('says why it can’t change while an agent works, and stays on the one it has', async () => {
+    await openBoard(b => {
+      seedCheck(b);
+    });
+
+    await picker().click();
+    await page.getByRole('option', {name: 'Build and review'}).click();
+
+    await expect
+      .element(
+        page.getByText(
+          "The project can't change its workflow while agents work on TUK-1. Stop them first.",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(picker()).toHaveTextContent('Default');
+    await expect.element(column('Review')).toBeVisible();
+  });
+
+  it('asks for one when the project has none, then shows its board', async () => {
+    await renderAppAfter(async b => {
+      const {projectId} = withProject(b, 'tukod');
+      b.projects.find(p => p.id === projectId)!.workflowId = null;
+      return `/projects/${projectId}/tasks`;
+    });
+    await expect
+      .element(main().getByRole('heading', {name: 'No workflow yet'}))
+      .toBeVisible();
+    await expect
+      .element(
+        main().getByText('The board’s columns come from a workflow. Pick one.'),
+      )
+      .toBeVisible();
+
+    await picker().click();
+    await page.getByRole('option', {name: 'Default'}).click();
+
+    await expect.element(column('To do')).toBeVisible();
+    await expect
+      .element(main().getByRole('heading', {name: 'No workflow yet'}))
+      .not.toBeInTheDocument();
   });
 });
 
 describe('an empty board', () => {
-  it('says the plan’s work items land in To do, with the way to the plan, and nothing to start', async () => {
-    const {history, projectId, taskId} = await openBoard(undefined, {
-      items: false,
-    });
+  it('says there are no tasks yet in the first column, with the way to add one', async () => {
+    await renderApp('/', b => withProject(b));
     const todo = column('To do');
 
-    await expect.element(todo.getByText('No work items yet')).toBeVisible();
+    await expect
+      .element(todo.getByRole('heading', {name: 'No tasks yet'}))
+      .toBeVisible();
     await expect
       .element(
-        todo.getByText('The plan’s work items land here once you add them.'),
+        todo.getByText(
+          'Add one, or ask Claude in the chat to plan it with you.',
+        ),
       )
       .toBeVisible();
-    expect(
-      todo.getByRole('button', {name: 'Add work item'}).elements(),
-    ).toHaveLength(0);
-    await expect
-      .element(
-        page.getByRole('heading', {
-          name: 'In progress, 0, Build works it',
-        }),
-      )
-      .toBeVisible();
-    expect(
-      page.getByRole('button', {name: 'Start', exact: true}).elements(),
-    ).toEqual([]);
+    await expect.element(bar().getByText('0', {exact: true})).toBeVisible();
+    expect(main().getByText('No tasks yet').elements()).toHaveLength(1);
 
-    await todo.getByRole('link', {name: 'Open the plan'}).click();
+    await todo.getByRole('button', {name: 'New task'}).click();
 
-    await expect
-      .poll(() => history.location.pathname)
-      .toBe(`/projects/${projectId}/tasks/${taskId}/plan`);
+    await expect.element(newTask()).toBeVisible();
   });
 });
 
-describe('a card’s context', () => {
-  it('warns on the card once its agent’s context passes 85%, and not before', async () => {
-    let sessionId = '';
-    const {backend} = await openBoard((b, {taskId}) => {
-      sessionId = b.addWorkItemSession(taskId, 1).id;
+describe('the New task dialog', () => {
+  it('adds a task from the first column’s foot, and its card comes in there', async () => {
+    const {backend, history, projectId} = await openBoard();
+    expect(
+      column('In progress').getByRole('button', {name: 'New task'}).elements(),
+    ).toEqual([]);
+
+    await column('To do').getByRole('button', {name: 'New task'}).click();
+    await expect
+      .element(newTask().getByText('It becomes TUK-7, in its own worktree.'))
+      .toBeVisible();
+    await expect
+      .element(newTask().getByRole('button', {name: 'Add task'}))
+      .toBeDisabled();
+    await expect
+      .element(newTask().getByRole('radio', {name: 'feat'}))
+      .toBeChecked();
+    // Its workflow is the project's: there is none to pick.
+    expect(newTask().getByRole('combobox').elements()).toEqual([]);
+
+    await newTask().getByLabelText('Title').fill('Sign out from every device');
+    await newTask().getByRole('radio', {name: 'fix'}).click();
+    await newTask()
+      .getByLabelText('Goal')
+      .fill('  People can end every session they have, from any device. ');
+    await newTask().getByLabelText('Scope').fill('Web sessions only');
+    await newTask().getByRole('button', {name: 'Add task'}).click();
+
+    await expect.element(newTask()).not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.createTask')).toEqual([
+      {
+        projectId,
+        title: 'Sign out from every device',
+        type: 'fix',
+        goal: 'People can end every session they have, from any device.',
+        scope: 'Web sessions only',
+      },
+    ]);
+    expect(history.location.pathname).toBe(`/projects/${projectId}/tasks`);
+    await expect
+      .poll(() => cardsIn('To do'))
+      .toEqual([FIX, DOCS, 'TUK-7 Sign out from every device']);
+  });
+
+  it('opens the new task’s page when it is added from another page, with Enter', async () => {
+    let projectId = '';
+    const {backend, history} = await renderAppAfter(async b => {
+      projectId = withProject(b, 'tukod').projectId;
+      return `/projects/${projectId}/overview`;
     });
-    const usage = (used: number) =>
-      backend.agentDoes(sessionId, {
-        type: 'event',
-        event: 'usage',
-        data: {sessionUpdate: 'usage_update', used, size: 1_000_000},
+
+    await sidebar().getByRole('button', {name: 'New task'}).click();
+    await newTask().getByLabelText('Title').fill('Google auth');
+    await userEvent.keyboard('{Enter}');
+
+    await expect.element(newTask()).not.toBeInTheDocument();
+    const [task] = backend.tasks;
+    expect(task).toMatchObject({title: 'Google auth', type: 'feat'});
+    await expect
+      .poll(() => history.location.pathname)
+      .toBe(`/projects/${projectId}/tasks/${task!.id}`);
+    await expect
+      .element(page.getByRole('heading', {level: 1, name: 'Google auth'}))
+      .toBeVisible();
+  });
+
+  it('says why the task can’t be made, and keeps the dialog open with what was typed', async () => {
+    const {backend} = await renderApp('/', b => {
+      b.addRepo('W:\\work\\fresh', []);
+      b.addProject({
+        name: 'fresh',
+        path: 'W:\\work\\fresh',
+        baseBranch: 'main',
       });
-    const warning = () =>
-      card('W1 Auth settings screen').getByLabelText(/^Context \d+% used$/);
+    });
 
-    usage(840_000);
-    await expect.element(card('W1 Auth settings screen')).toBeVisible();
-    await expect.element(warning()).not.toBeInTheDocument();
-    usage(880_000);
+    await sidebar('fresh').getByRole('button', {name: 'New task'}).click();
+    await newTask().getByLabelText('Title').fill('First commit');
+    await newTask().getByRole('button', {name: 'Add task'}).click();
 
-    await expect.element(warning()).toHaveAccessibleName('Context 88% used');
+    await expect
+      .element(newTask().getByRole('alert'))
+      .toHaveTextContent(
+        'There is no branch "main" to make the task\'s worktree from. A new repo has none until its first commit.',
+      );
+    await expect
+      .element(newTask().getByLabelText('Title'))
+      .toHaveValue('First commit');
+    expect(backend.tasks).toEqual([]);
+  });
+
+  it('closes on Esc, adding nothing, and opens empty again', async () => {
+    const {backend} = await renderApp('/', b => withProject(b, 'tukod'));
+
+    await sidebar().getByRole('button', {name: 'New task'}).click();
+    await newTask().getByLabelText('Title').fill('Half a thought');
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(newTask()).not.toBeInTheDocument();
+    await sidebar().getByRole('button', {name: 'New task'}).click();
+    await expect.element(newTask().getByLabelText('Title')).toHaveValue('');
+    expect(backend.tasks).toEqual([]);
+    expect(callsTo(backend, 'tasks.createTask')).toEqual([]);
   });
 });

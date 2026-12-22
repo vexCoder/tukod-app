@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
+import {withProject} from '@/testing/render-app';
 import {renderComponent} from '@/testing/render-component';
 import {WorkflowEditor} from './WorkflowEditor';
 
@@ -23,6 +24,17 @@ async function openDefault(seed?: (backend: FakeBackend) => Promise<unknown>) {
 }
 
 describe('WorkflowEditor', () => {
+  it('says how many projects use the workflow', async () => {
+    await openDefault(async b => {
+      const {projectId} = withProject(b);
+      await b.api.tasks.board.getBoard({projectId});
+    });
+
+    await expect
+      .element(page.getByText('workflow · used by 1 project', {exact: true}))
+      .toBeVisible();
+  });
+
   it("can't remove the only saved workflow", async () => {
     await openDefault();
 

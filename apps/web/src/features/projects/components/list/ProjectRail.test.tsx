@@ -141,8 +141,8 @@ describe('ProjectRail', () => {
 describe('ProjectRail’s project menu', () => {
   const dialog = () => page.getByRole('alertdialog');
   /**
-   * linkhq's two tasks, the first with a work item whose agent works, and
-   * a chat that waits on you.
+   * linkhq's two tasks, one of the first's agents working, and a chat that
+   * waits on you.
    */
   async function busy(b: FakeBackend, ids: {linkhq: string}) {
     const task = await b.api.tasks.createTask({
@@ -155,11 +155,7 @@ describe('ProjectRail’s project menu', () => {
       title: 'Short links',
       type: 'feat',
     });
-    await b.api.tasks.workItems.addWorkItem({
-      taskId: task.id,
-      title: 'Keep sessions',
-    });
-    b.setStatus(b.addWorkItemSession(task.id, 1).id, 'working');
+    b.setStatus(b.addAgentSession(task.id).id, 'working');
     const chat = await b.api.sessions.createProjectSession({
       projectId: ids.linkhq,
     });

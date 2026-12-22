@@ -9,14 +9,21 @@ import {
 } from '@tukod/ui';
 import {Plus} from 'lucide-react';
 import {useState} from 'react';
-import {messageOf} from '@/lib/api';
-import {useAddTestCase, useTestCases} from '../../api/work-items';
+import {messageOf, type Task} from '@/lib/api';
+import {useAddTestCase, useTestCases} from '../../api/plan';
 import {useReadOnly} from '../../hooks/read-only';
 
 /** The work item's test cases: each one's mark, what it checks and what should happen. */
-export function TestCases({taskId, number}: {taskId: string; number: number}) {
+export function TestCases({
+  task,
+  number,
+}: {
+  task: Pick<Task, 'id' | 'projectId'>;
+  number: number;
+}) {
+  const taskId = task.id;
   const {data: tests} = useTestCases(taskId, number);
-  const add = useAddTestCase(taskId, number);
+  const add = useAddTestCase(task, number);
   const readOnly = useReadOnly();
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState('');

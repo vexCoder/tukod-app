@@ -15,7 +15,7 @@ import {lockedBy} from '../hooks/read-only';
 /**
  * Across the top of a cancelled or approved task's pages, which can only be
  * read. Cancelled: how long ago, what was kept, and Restore or Remove….
- * Approved: how long ago, and that its folders are gone. As it comes it
+ * Approved: how long ago, and that its folder is gone. As it comes it
  * slides down; as it goes it folds up (base). Nothing while the task is
  * open.
  */

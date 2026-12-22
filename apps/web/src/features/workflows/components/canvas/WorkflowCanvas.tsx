@@ -115,6 +115,21 @@ export function WorkflowCanvas({
 }: WorkflowCanvasProps) {
   const {screenToFlowPosition, setCenter, getInternalNode} = useReactFlow();
   const box = useRef<HTMLDivElement>(null);
+  // React Flow says what is picked before what no longer is, so a pick is
+  // compared with the last one made, not the last one drawn.
+  const latest = useRef(picked);
+  useEffect(() => {
+    latest.current = picked;
+  }, [picked]);
+  const pick = (next: NonNullable<Picked>) => {
+    latest.current = next;
+    onPick(next);
+  };
+  const unpick = ({kind, id}: NonNullable<Picked>) => {
+    if (latest.current?.kind !== kind || latest.current.id !== id) return;
+    latest.current = null;
+    onPick(null);
+  };
   const [nodes, setNodes] = useState(() => nodesFrom(whole, types, problems));
   useEffect(() => {
     setNodes(drawn => nodesFrom(whole, types, problems, drawn));
@@ -183,8 +198,8 @@ export function WorkflowCanvas({
   const onNodesChange: OnNodesChange<GraphNode> = changes => {
     for (const change of changes) {
       if (change.type !== 'select') continue;
-      if (change.selected) onPick({kind: 'node', id: change.id});
-      else if (picked?.kind === 'node' && picked.id === change.id) onPick(null);
+      if (change.selected) pick({kind: 'node', id: change.id});
+      else unpick({kind: 'node', id: change.id});
     }
     // Moved with the arrow keys: a grid step at a time, kept where it went.
     const nudged = new Map<string, Point>();
@@ -230,8 +245,8 @@ export function WorkflowCanvas({
   > = changes => {
     for (const change of changes) {
       if (change.type !== 'select') continue;
-      if (change.selected) onPick({kind: 'wire', id: change.id});
-      else if (picked?.kind === 'wire' && picked.id === change.id) onPick(null);
+      if (change.selected) pick({kind: 'wire', id: change.id});
+      else unpick({kind: 'wire', id: change.id});
     }
   };
 
@@ -296,7 +311,6 @@ export function WorkflowCanvas({
         onMoveEnd={() => onBusyChange?.(false)}
         deleteKeyCode={['Delete', 'Backspace']}
         onBeforeDelete={async ({nodes: going, edges: cut}) => {
-          // Start and End can't be deleted, so they never come.
           const [node] = going;
           const wire = cut.find(e => e.type === 'wire' && e.selected);
           if (node) onRemove({kind: 'node', id: node.id});

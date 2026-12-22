@@ -25,7 +25,7 @@ export type Column = Workflow['columns'][number];
 export type WorkflowAgent = Workflow['agents'][number];
 /** One small panel of a workflow's graph. */
 export type WorkflowNode = Workflow['nodes'][number];
-/** An arrow between two nodes. It carries the work item. */
+/** An arrow between two nodes. It carries the task. */
 export type Wire = Workflow['wires'][number];
 /** A node's way out. */
 export type NodePort = Wire['fromPort'];
@@ -64,16 +64,16 @@ export type Milestone =
 export type Goal = Outputs['tasks']['goals']['listGoals'][number];
 export type WorkItem = Outputs['tasks']['workItems']['listWorkItems'][number];
 export type TestCase = Outputs['tasks']['testCases']['listTestCases'][number];
-/** A work item on its board, with the sessions its agents work in. */
-export type BoardWorkItem = Outputs['tasks']['board']['listWorkItems'][number];
+/** A task on its project's board, with everything its card says. */
+export type BoardTask = Outputs['tasks']['board']['listTasks'][number];
+/** What about a task waits on the person. */
+export type Attention = NonNullable<BoardTask['attention']>;
 /** How a drag or a workflow's Move went. */
-export type MoveOutcome = Outputs['tasks']['board']['moveWorkItem'];
-/** Everything logged for a work item, each with who it's from. */
-export type WorkItemEvent = Outputs['tasks']['workItems']['listEvents'][number];
-/** A diff from a folder's snapshots. */
-export type FolderDiff = Outputs['tasks']['workItems']['itemDiff'];
-/** How approving a task went, with what would be lost. */
-export type ApproveResult = Outputs['tasks']['approveTask'];
+export type MoveOutcome = Outputs['tasks']['board']['moveTask'];
+/** Everything logged for a task, each with who it's from. */
+export type TaskEvent = Outputs['tasks']['listEvents'][number];
+/** Everything a task changed, with the work items each part belongs to. */
+export type TaskDiff = Outputs['tasks']['taskDiff'];
 /** One of a project's chats with its agent, with what it is doing now. */
 export type Chat = Outputs['sessions']['listProjectSessions'][number];
 /** A session working or waiting on you, in any project, and what it is. */

@@ -1,9 +1,10 @@
 import {beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
+import {callsTo} from '@/features/tasks/testing/seed';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderAppAfter, withProject} from '@/testing/render-app';
 
-// The design's window: wide enough for a row's title, line and meta.
+// The window as the design draws it.
 beforeEach(async () => {
   await page.viewport(1440, 900);
 });
@@ -31,7 +32,7 @@ async function openTask(
     asking = false,
   }: {
     cancelled?: boolean;
-    /** W1's agent is working, asking to run a command. */
+    /** It is in progress, and Build asks to run a command while it does W1. */
     asking?: boolean;
   } = {},
 ) {
@@ -43,11 +44,6 @@ async function openTask(
       title: 'Sign out everywhere',
       type: 'fix',
     });
-    await b.api.tasks.questions.askQuestion({
-      taskId: task.id,
-      text: 'Every device, or this one?',
-      options: [{label: 'Every device'}, {label: 'This one'}],
-    });
     await b.api.tasks.goals.addGoal({
       taskId: task.id,
       text: 'Every session ends at once',
@@ -57,14 +53,22 @@ async function openTask(
       title: 'End the sessions',
     });
     if (asking) {
-      const w1 = b.addWorkItemSession(task.id, 1);
-      b.setStatus(w1.id, 'working');
-      b.agentDoes(w1.id, {
+      await b.api.tasks.board.moveTask({taskId: task.id, to: 'In progress'});
+      const build = b.sessions.find(
+        s => s.taskId === task.id && s.agentId !== null,
+      )!;
+      b.setStatus(build.id, 'working');
+      b.agentDoes(build.id, {
         type: 'permission',
         toolCallId: 't1',
         title: 'pnpm db:migrate',
       });
     }
+    await b.api.tasks.questions.askQuestion({
+      taskId: task.id,
+      text: 'Every device, or this one?',
+      options: [{label: 'Every device'}, {label: 'This one'}],
+    });
     if (cancelled) await b.api.tasks.cancelTask({id: task.id});
     ids = {projectId, taskId: task.id};
     return at(ids);
@@ -72,37 +76,52 @@ async function openTask(
   return {...app, ...ids};
 }
 
-const plan = ({projectId, taskId}: Seeded) =>
-  `/projects/${projectId}/tasks/${taskId}/plan`;
-const board = ({projectId, taskId}: Seeded) =>
-  `/projects/${projectId}/tasks/${taskId}/board`;
-const tasks = ({projectId}: Seeded) => `/projects/${projectId}/tasks`;
-
-const callsTo = (backend: FakeBackend, path: string) =>
-  backend.calls.filter(c => c.path === path).map(c => c.input);
+const taskPage = ({projectId, taskId}: Seeded) =>
+  `/projects/${projectId}/tasks/${taskId}`;
+const board = ({projectId}: Seeded) => `/projects/${projectId}/tasks`;
 
 const cancelled = () => main().getByRole('region', {name: 'Cancelled'});
-const start = () => page.getByRole('button', {name: 'Start', exact: true});
-/** The board's columns and cards, which a cancelled task's dims. */
-const columns = () =>
-  document.querySelector<HTMLElement>('[aria-roledescription="board"]')!;
+const property = (name: string) =>
+  page
+    .getByRole('complementary', {name: 'Properties'})
+    .getByRole('region', {name});
+const card = () =>
+  main().getByRole('article', {name: 'TUK-1 Sign out everywhere'});
+
+/** Picks an entry of the task's menu on its page. */
+async function choose(entry: string) {
+  await main().getByRole('button', {name: "TUK-1's actions"}).click();
+  await page.getByRole('menuitem', {name: entry}).click();
+}
+
+/** Shows only the board's cancelled tasks. */
+async function showCancelled() {
+  await page
+    .getByRole('banner')
+    .getByRole('button', {name: /^Status/})
+    .click();
+  await page.getByRole('option', {name: 'Cancelled'}).click();
+  await userEvent.keyboard('{Escape}');
+}
 
 describe('cancelling a task', () => {
-  it('cancels it from its plan’s menu, which then can only be read, under its banner', async () => {
-    const {backend, taskId} = await openTask(plan);
+  it('cancels it from its page’s menu, which then can only be read, under its banner', async () => {
+    const {backend, taskId} = await openTask(taskPage);
     await expect
       .element(main().getByRole('button', {name: 'Add goal'}))
       .toBeInTheDocument();
 
-    await main().getByRole('button', {name: "TUK-1's actions"}).click();
-    await page.getByRole('menuitem', {name: 'Cancel task…'}).click();
+    await choose('Cancel task…');
     await page.getByRole('button', {name: 'Cancel task', exact: true}).click();
 
     await expect.element(cancelled()).toHaveTextContent(BANNER);
     expect(callsTo(backend, 'tasks.cancelTask')).toEqual([{id: taskId}]);
     await expect
-      .element(main().getByText('Cancelled', {exact: true}))
-      .toBeVisible();
+      .element(property('Status'))
+      .toHaveTextContent('StatusTo do· Cancelled');
+    await expect
+      .element(property('Move to'))
+      .toHaveTextContent('Move toNothing moves while the task is cancelled');
     await expect
       .element(main().getByRole('button', {name: 'Add goal'}))
       .not.toBeInTheDocument();
@@ -119,11 +138,46 @@ describe('cancelling a task', () => {
     await expect
       .element(main().getByRole('button', {name: 'Answer'}))
       .toBeDisabled();
-    expect(start().elements()).toEqual([]);
+    // Nor is there a box to comment.
+    await expect
+      .element(
+        page.getByText('Its agents are stopped. Restore the task to comment.'),
+      )
+      .toBeVisible();
+    expect(page.getByRole('textbox', {name: 'Message'}).elements()).toEqual([]);
   });
 
-  it('restores it from its banner, and the plan can be edited again', async () => {
-    const {backend, taskId} = await openTask(plan, {cancelled: true});
+  it('keeps it when you think better of it', async () => {
+    const {backend} = await openTask(taskPage);
+
+    await choose('Cancel task…');
+    await page.getByRole('button', {name: 'Keep it'}).click();
+
+    await expect
+      .element(page.getByRole('alertdialog', {name: 'Cancel TUK-1?'}))
+      .not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.cancelTask')).toEqual([]);
+    expect(cancelled().elements()).toEqual([]);
+  });
+
+  it('stops what its agents do, and shows no ask of theirs until it is restored', async () => {
+    const {backend} = await openTask(taskPage, {asking: true});
+    const ask = () => page.getByText('pnpm db:migrate');
+    await expect.element(ask()).toBeVisible();
+
+    await choose('Cancel task…');
+    await page.getByRole('button', {name: 'Cancel task', exact: true}).click();
+
+    await expect.element(cancelled()).toBeVisible();
+    await expect.element(ask()).not.toBeInTheDocument();
+    expect(backend.workItems.map(i => i.status)).toEqual(['todo']);
+  });
+
+  it('restores it from its banner to the first column, and it can be edited again', async () => {
+    const {backend, taskId} = await openTask(taskPage, {
+      cancelled: true,
+      asking: true,
+    });
     await expect.element(cancelled()).toHaveTextContent(BANNER);
 
     await cancelled().getByRole('button', {name: 'Restore'}).click();
@@ -133,31 +187,41 @@ describe('cancelling a task', () => {
     await expect
       .element(main().getByRole('button', {name: 'Add goal'}))
       .toBeInTheDocument();
+    await expect
+      .element(property('Status'))
+      .toHaveTextContent(
+        'StatusTo do· Waits for your answerComments here go to Build',
+      );
+    await expect
+      .element(page.getByRole('textbox', {name: 'Message'}))
+      .toBeVisible();
   });
 
-  it('shows its board dimmed under its banner: nothing on it glows, asks, moves, starts or is added', async () => {
-    await openTask(board, {cancelled: true, asking: true});
+  it('is on the board only under Cancelled, faint: it asks nothing and doesn’t move', async () => {
+    const {backend} = await openTask(board, {cancelled: true, asking: true});
+    await expect
+      .element(main().getByRole('region', {name: 'In progress'}))
+      .toBeVisible();
+    expect(card().elements()).toEqual([]);
 
-    await expect.element(cancelled()).toHaveTextContent(BANNER);
-    expect(start().elements()).toEqual([]);
-    const w1 = page.getByRole('article', {name: 'W1 End the sessions'});
-    await expect.element(w1).toBeVisible();
-    await expect.element(w1).not.toHaveAttribute('data-state', 'working');
-    await expect
-      .element(w1.getByText('pnpm db:migrate'))
-      .not.toBeInTheDocument();
-    await expect
-      .element(main().getByRole('button', {name: /^Add /}))
-      .not.toBeInTheDocument();
-    await expect
-      .poll(() => Number(getComputedStyle(columns()).opacity))
-      .toBeCloseTo(0.55);
-    // The banner itself is at full strength.
-    expect(getComputedStyle(cancelled().element()).opacity).toBe('1');
+    await showCancelled();
+
+    await expect.element(card()).toBeVisible();
+    await expect.element(card()).toHaveAttribute('data-state', 'idle');
+    expect(
+      card()
+        .getByText(/^Needs you/)
+        .elements(),
+    ).toEqual([]);
+    (card().getByRole('link').element() as HTMLElement).focus();
+    await userEvent.keyboard(' ');
+    await userEvent.keyboard('{ArrowRight}');
+    await userEvent.keyboard(' ');
+    expect(callsTo(backend, 'tasks.board.moveTask')).toEqual([]);
   });
 
   it('lists the open cancelled task in the sidebar, faint, and restores it from a right-click there', async () => {
-    const {backend, taskId} = await openTask(plan, {cancelled: true});
+    const {backend, taskId} = await openTask(taskPage, {cancelled: true});
     const entry = sidebar().getByRole('button', {
       name: 'TUK-1 Sign out everywhere',
     });
@@ -171,74 +235,44 @@ describe('cancelling a task', () => {
     await expect.element(cancelled()).not.toBeInTheDocument();
   });
 
-  it('cancels it from a right-click on its row, which then waits under Cancelled with Restore', async () => {
-    const {backend, taskId} = await openTask(tasks);
-    const row = main().getByRole('link', {name: 'Sign out everywhere'});
-    await expect.element(row).toBeVisible();
+  it('cancels it from a right-click in the sidebar, and it leaves the board', async () => {
+    const {backend, taskId} = await openTask(board);
+    await expect.element(card()).toBeVisible();
 
-    await row.click({button: 'right'});
+    await sidebar()
+      .getByRole('button', {name: 'TUK-1 Sign out everywhere'})
+      .click({button: 'right'});
     await page.getByRole('menuitem', {name: 'Cancel task…'}).click();
     await page.getByRole('button', {name: 'Cancel task', exact: true}).click();
 
+    await expect.element(card()).not.toBeInTheDocument();
     expect(callsTo(backend, 'tasks.cancelTask')).toEqual([{id: taskId}]);
-    await main().getByRole('button', {name: 'Cancelled, 1'}).click();
-    await userEvent.unhover(row);
+    // None of its pages is open, so the sidebar lists it no more.
     await expect
-      .element(
-        main().getByText(
-          'Cancelled a moment ago · its worktree and branch are kept',
-        ),
-      )
-      .toBeVisible();
-    // Its title is muted.
-    expect(getComputedStyle(row.element().querySelector('span')!).color).toBe(
-      'rgb(138, 139, 145)',
-    );
-    await main().getByRole('button', {name: 'Restore'}).click();
-    await expect
-      .element(main().getByRole('button', {name: 'Cancelled, 1'}))
+      .element(sidebar().getByText('Sign out everywhere'))
       .not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.restoreTask')).toEqual([{id: taskId}]);
   });
 });
 
 describe('a cancelled task’s work item', () => {
   const item = ({projectId, taskId}: Seeded) =>
     `/projects/${projectId}/tasks/${taskId}/items/1`;
-  const property = (name: string) =>
-    page.getByRole('region', {name, exact: true});
-
-  it('can only be read, under its banner: nothing is edited, moved, approved, tagged, commented or answered', async () => {
+  it('can only be read, under its banner: nothing is edited, removed, tested or tagged', async () => {
     await openTask(item, {cancelled: true, asking: true});
 
     await expect.element(cancelled()).toHaveTextContent(BANNER);
-    expect(start().elements()).toEqual([]);
     await expect
       .element(main().getByRole('heading', {name: 'End the sessions'}))
       .toBeVisible();
-    for (const name of ['Edit', 'Remove W1', 'Add a test case', 'Approve']) {
+    for (const name of ['Edit', 'Remove W1', 'Add a test case', 'Add a tag']) {
       await expect
         .element(page.getByRole('button', {name, exact: true}))
         .not.toBeInTheDocument();
     }
-    await expect
-      .element(property('Move to'))
-      .toHaveTextContent('Move toNothing moves while the task is cancelled');
     await expect.element(property('Tags')).toHaveTextContent('TagsNo tags');
-    await expect
-      .element(page.getByRole('textbox', {name: 'Message'}))
-      .not.toBeInTheDocument();
-    await expect
-      .element(
-        page.getByText('Its agents are stopped. Restore the task to comment.'),
-      )
-      .toBeVisible();
-    await expect
-      .element(page.getByText('pnpm db:migrate'))
-      .not.toBeInTheDocument();
   });
 
-  it('can be worked again once restored from its banner', async () => {
+  it('can be edited again once restored from its banner', async () => {
     await openTask(item, {cancelled: true, asking: true});
 
     await cancelled().getByRole('button', {name: 'Restore'}).click();
@@ -248,18 +282,16 @@ describe('a cancelled task’s work item', () => {
       .element(page.getByRole('button', {name: 'Edit', exact: true}))
       .toBeVisible();
     await expect
-      .element(page.getByRole('textbox', {name: 'Message'}))
+      .element(page.getByRole('button', {name: 'Add a test case'}))
       .toBeVisible();
-    await expect.element(page.getByText('pnpm db:migrate')).toBeVisible();
   });
 });
 
 describe('removing a task', () => {
-  it('removes it from its plan’s menu, and goes to the project’s Tasks', async () => {
-    const {backend, history, projectId, taskId} = await openTask(plan);
+  it('removes it from its page’s menu, and goes to the board', async () => {
+    const {backend, history, projectId, taskId} = await openTask(taskPage);
 
-    await main().getByRole('button', {name: "TUK-1's actions"}).click();
-    await page.getByRole('menuitem', {name: 'Remove task…'}).click();
+    await choose('Remove task…');
     await page.getByRole('button', {name: 'Remove task', exact: true}).click();
 
     await expect
@@ -267,25 +299,41 @@ describe('removing a task', () => {
       .toBe(`/projects/${projectId}/tasks`);
     expect(callsTo(backend, 'tasks.removeTask')).toEqual([{id: taskId}]);
     await expect
-      .element(main().getByRole('link', {name: 'Sign out everywhere'}))
-      .not.toBeInTheDocument();
-    await expect.element(sidebar()).toBeVisible();
+      .element(main().getByRole('heading', {name: 'No tasks yet'}))
+      .toBeVisible();
+    await expect.element(card()).not.toBeInTheDocument();
     await expect
       .element(sidebar().getByText('Sign out everywhere'))
       .not.toBeInTheDocument();
   });
 
-  it('removes it from the … of its row, staying on Tasks', async () => {
-    const {backend, history, projectId, taskId} = await openTask(tasks);
-    const row = main().getByRole('link', {name: 'Sign out everywhere'});
-    await row.hover();
+  it('removes it from a right-click in the sidebar, staying on the board', async () => {
+    const {backend, history, projectId, taskId} = await openTask(board);
+    await expect.element(card()).toBeVisible();
 
-    await main().getByRole('button', {name: "TUK-1's actions"}).click();
+    await sidebar()
+      .getByRole('button', {name: 'TUK-1 Sign out everywhere'})
+      .click({button: 'right'});
     await page.getByRole('menuitem', {name: 'Remove task…'}).click();
     await page.getByRole('button', {name: 'Remove task', exact: true}).click();
 
-    await expect.element(row).not.toBeInTheDocument();
+    await expect.element(card()).not.toBeInTheDocument();
     expect(callsTo(backend, 'tasks.removeTask')).toEqual([{id: taskId}]);
     expect(history.location.pathname).toBe(`/projects/${projectId}/tasks`);
+  });
+
+  it('offers to cancel it instead, which keeps it', async () => {
+    const {backend, taskId} = await openTask(taskPage);
+
+    await choose('Remove task…');
+    await page.getByRole('button', {name: 'Cancel it instead'}).click();
+    await page
+      .getByRole('alertdialog', {name: 'Cancel TUK-1?'})
+      .getByRole('button', {name: 'Cancel task'})
+      .click();
+
+    await expect.element(cancelled()).toHaveTextContent(BANNER);
+    expect(callsTo(backend, 'tasks.cancelTask')).toEqual([{id: taskId}]);
+    expect(callsTo(backend, 'tasks.removeTask')).toEqual([]);
   });
 });

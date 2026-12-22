@@ -20,12 +20,12 @@ const columns = [
 ];
 
 describe('columnLine', () => {
-  it('says new items land in the first not started column, and done ones are finished', () => {
+  it('says new tasks land in the first not started column, and a done one approves them', () => {
     expect(columns.map(c => columnLine(c, columns))).toEqual([
-      'new items land here',
+      'new tasks land here',
       'not started',
       'started',
-      'done: items here are finished',
+      'done: moving a task here approves it',
     ]);
   });
 });
@@ -50,15 +50,24 @@ describe('nodesUsing', () => {
 });
 
 describe('sendsTo', () => {
-  it('counts the Sends that go to the agent', () => {
+  it('counts the Sends that go to the agent, and the Do work items it does', () => {
     const nodes = [
       node('a', 'send', {agentId: 'build'}),
       node('b', 'send', {agentId: 'review'}),
       node('c', 'agent_is', {agentId: 'build'}),
       node('d', 'send', {agentId: 'build'}),
+      node('e', 'do_work_items', {agentId: 'build'}),
     ];
 
-    expect(sendsTo('build', nodes)).toBe(2);
+    expect(sendsTo('build', nodes)).toBe(3);
+    expect(sendsTo('review', nodes)).toBe(1);
+    expect(sendsTo('gone', nodes)).toBe(0);
+  });
+
+  it('counts no Send to the column’s agent, whoever was picked on it before', () => {
+    expect(
+      sendsTo('build', [node('a', 'send', {to: 'column', agentId: 'build'})]),
+    ).toBe(0);
   });
 });
 
@@ -73,25 +82,22 @@ describe('counted', () => {
 });
 
 describe('agentLine', () => {
-  it('says the coding agent, its mode and effort in its words, and whose it is', () => {
+  it('says the coding agent, its mode and effort in its words', () => {
     expect(
-      agentLine(
-        agent('r', {mode: 'plan', effort: 'high', scope: 'task'}),
-        CODING_AGENTS,
-      ),
-    ).toBe('Claude Code · plan · high · one per task');
+      agentLine(agent('r', {mode: 'plan', effort: 'high'}), CODING_AGENTS),
+    ).toBe('Claude Code · plan · high');
     expect(
       agentLine(agent('a', {mode: 'default', effort: null}), CODING_AGENTS),
-    ).toBe('Claude Code · ask · one per item');
+    ).toBe('Claude Code · ask');
     expect(agentLine(agent('e', {mode: 'acceptEdits'}), CODING_AGENTS)).toBe(
-      'Claude Code · accept edits · one per item',
+      'Claude Code · accept edits',
     );
   });
 
   it('leaves out its own defaults', () => {
     expect(
       agentLine(agent('b', {mode: null, effort: null}), CODING_AGENTS),
-    ).toBe('Claude Code · one per item');
+    ).toBe('Claude Code');
   });
 
   it('shows ids no coding agent names as they are', () => {
@@ -100,15 +106,15 @@ describe('agentLine', () => {
         agent('g', {agent: 'gemini', mode: 'auto', effort: 'max'}),
         CODING_AGENTS,
       ),
-    ).toBe('gemini · auto · max · one per item');
+    ).toBe('gemini · auto · max');
     expect(agentLine(agent('w', {mode: 'yolo'}), CODING_AGENTS)).toBe(
-      'Claude Code · yolo · one per item',
+      'Claude Code · yolo',
     );
   });
 });
 
 describe('firstSendTo', () => {
-  it('finds the first Send to the agent, or none', () => {
+  it('finds the first node that tells the agent something, or none', () => {
     const nodes = [
       node('m', 'move'),
       node('s1', 'send', {agentId: 'review'}),
@@ -119,6 +125,13 @@ describe('firstSendTo', () => {
 
     expect(firstSendTo('build', nodes)).toBe('s2');
     expect(firstSendTo('other', nodes)).toBeNull();
+    expect(
+      firstSendTo('build', [
+        node('c', 'send', {to: 'column', agentId: 'build'}),
+        node('w', 'do_work_items', {agentId: 'build'}),
+        ...nodes,
+      ]),
+    ).toBe('w');
   });
 });
 
@@ -127,6 +140,7 @@ describe('draftOf and categoryOf', () => {
     expect(draftOf(columns[0]!, columns)).toEqual({
       name: 'Backlog',
       color: 'gray',
+      agentId: null,
       landing: true,
       done: false,
     });
@@ -140,8 +154,16 @@ describe('draftOf and categoryOf', () => {
   });
 });
 
+describe('draftOf', () => {
+  it('opens with the agent that gets the column’s comments', () => {
+    const review = column('review', {agentId: 'reviewer'});
+
+    expect(draftOf(review, [review]).agentId).toBe('reviewer');
+  });
+});
+
 describe('othersToStart', () => {
-  it('starts the other not started columns when this one takes new items', () => {
+  it('starts the other not started columns when this one takes new tasks', () => {
     expect(
       othersToStart('doing', {landing: true, done: false}, columns),
     ).toEqual(['backlog', 'todo']);

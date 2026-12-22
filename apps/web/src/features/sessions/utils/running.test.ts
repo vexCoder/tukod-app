@@ -73,20 +73,10 @@ describe('placeOf', () => {
     });
   });
 
-  it('opens a work item’s agent on that work item', () => {
-    expect(placeOf(build)).toEqual({
-      kind: 'item',
-      projectId: 'p1',
-      taskId: 't12',
-      number: 2,
-    });
-  });
+  it('opens a task’s agent on its task’s page, on a work item or between them', () => {
+    const page = {kind: 'task', projectId: 'p1', taskId: 't12'};
 
-  it('opens an agent between items on its task’s board', () => {
-    expect(placeOf({...build, workItem: null})).toEqual({
-      kind: 'board',
-      projectId: 'p1',
-      taskId: 't12',
-    });
+    expect(placeOf(build)).toEqual(page);
+    expect(placeOf({...build, workItem: null})).toEqual(page);
   });
 });

@@ -1,7 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
-import {withProject} from '@/testing/render-app';
 import {renderComponent} from '@/testing/render-component';
 import {usePalette} from '../stores/palette';
 import {WorkflowsSidebar} from './WorkflowsSidebar';
@@ -23,19 +22,9 @@ async function openSidebar(
       path: `/workflows/${open(backend)}`,
     };
   });
-  // The Default workflow's 14 nodes.
-  await expect.element(link('Default, 14')).toBeVisible();
+  // The Default workflow's 9 nodes.
+  await expect.element(link('Default, 9')).toBeVisible();
   return mounted;
-}
-
-/** linkhq's task `Google auth`, whose board is a copy of Default. */
-async function withTask(backend: FakeBackend) {
-  const {projectId} = withProject(backend);
-  return backend.api.tasks.createTask({
-    projectId,
-    title: 'Google auth',
-    type: 'feat',
-  });
 }
 
 /** The links shown open, as the open one is filled. */
@@ -54,23 +43,12 @@ describe('WorkflowsSidebar', () => {
       b.api.workflows.createWorkflow({name: 'Review heavy'}),
     );
 
-    // A new one has only its Start and End.
-    await expect.element(link('Review heavy, 2')).toBeVisible();
-    await expect.poll(opened).toEqual(['Default, 14']);
+    // A new one has none: only its two columns.
+    await expect.element(link('Review heavy, 0')).toBeVisible();
+    await expect.poll(opened).toEqual(['Default, 9']);
   });
 
-  it('never lists a task’s copy of its workflow', async () => {
-    await openSidebar(withTask);
-
-    expect(
-      sidebar()
-        .getByRole('link')
-        .elements()
-        .map(l => l.getAttribute('aria-label')),
-    ).toEqual(['Default, 14']);
-  });
-
-  it('then offers the node palette, kind by kind, without Start and End', async () => {
+  it('then offers the node palette, kind by kind', async () => {
     await openSidebar();
 
     expect(
@@ -85,7 +63,7 @@ describe('WorkflowsSidebar', () => {
         .getByRole('button')
         .elements()
         .map(b => b.textContent),
-    ).toEqual(['Send', 'Move', 'Refuse', 'Clear session']);
+    ).toEqual(['Do work items', 'Send', 'Move', 'Refuse', 'Clear session']);
     expect(
       palette()
         .getByRole('button', {name: 'Clear session'})
@@ -95,9 +73,6 @@ describe('WorkflowsSidebar', () => {
     await expect
       .element(palette().getByText('tell an agent, move, refuse, clear'))
       .toBeVisible();
-    await expect
-      .element(palette().getByRole('button', {name: 'Start', exact: true}))
-      .not.toBeInTheDocument();
   });
 
   it('adds a node clicked in the palette to the workflow open', async () => {
@@ -121,7 +96,7 @@ describe('WorkflowsSidebar', () => {
     await expect.element(dialog).not.toBeInTheDocument();
     const made = backend.workflows.find(w => w.name === 'Review heavy')!;
     expect(history.location.pathname).toBe(`/workflows/${made.id}`);
-    await expect.poll(opened).toEqual(['Review heavy, 2']);
+    await expect.poll(opened).toEqual(['Review heavy, 0']);
     expect(
       backend.calls.filter(c => c.path === 'workflows.createWorkflow'),
     ).toEqual([

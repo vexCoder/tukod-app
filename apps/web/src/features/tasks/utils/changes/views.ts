@@ -1,71 +1,116 @@
-// What the Changes page lists and says: the work items in plan order, which
-// of them each of the whole task's files comes from, the files none of them
-// touch, who is working on one now, and where the whole task started.
-import type {PatchFile} from './patch';
+// What the Changes page lists and says: which work items changed each file
+// and line, the colour each is tinted with, who works now, and where the
+// task started.
+import type {ColumnColor, TaskDiff} from '@/lib/api';
+import type {PatchFile, PatchLine} from './patch';
 
-/** What the page shows on its right: the whole task, one work item, or what no work item made. */
-export type ChangesPick =
-  | {kind: 'whole'}
-  | {kind: 'item'; number: number}
-  | {kind: 'loose'};
+/** What the page shows: all the task's changes, or one work item's among them. */
+export type ChangesPick = 'whole' | number;
 
-/**
- * The work items in plan order: by their milestone's number, then their
- * own, and the ones in no milestone last.
- */
-export function planOrder<
-  T extends {number: number; milestoneId: string | null},
->(
-  items: readonly T[],
-  milestones: ReadonlyArray<{id: string; number: number}>,
-): T[] {
-  const place = new Map(milestones.map(m => [m.id, m.number]));
-  const rank = (item: T) =>
-    item.milestoneId === null
-      ? Number.POSITIVE_INFINITY
-      : (place.get(item.milestoneId) ?? Number.POSITIVE_INFINITY);
-  return [...items].sort((a, b) => rank(a) - rank(b) || a.number - b.number);
+/** The work items' colours, in turn. No green or red: those say added and removed. */
+const COLORS: readonly ColumnColor[] = [
+  'blue',
+  'pink',
+  'amber',
+  'purple',
+  'teal',
+  'orange',
+  'indigo',
+];
+
+/** The colour a work item's changes are tinted with, by its number: always the same. */
+export function itemColor(number: number): ColumnColor {
+  return COLORS[(number - 1) % COLORS.length]!;
 }
 
-/** Whether two files are the same one, by where either is now or was before a rename. */
-function same(
-  a: Pick<PatchFile, 'path' | 'oldPath'>,
-  b: Pick<PatchFile, 'path' | 'oldPath'>,
-): boolean {
-  const names = new Set([a.path, a.oldPath].filter(n => n !== null));
-  return names.has(b.path) || (b.oldPath !== null && names.has(b.oldPath));
+/** A file of the task's changes, with the work items that changed it, by number. */
+export interface OwnedFile extends PatchFile {
+  owners: number[];
 }
 
-/** The work items whose own changes touch the file, by number, in the order given. */
-export function ownersOf(
-  file: Pick<PatchFile, 'path' | 'oldPath'>,
-  items: ReadonlyMap<number, readonly PatchFile[]>,
+/** The work items whose span of lines this line is in. */
+function ownersAt(
+  spans: TaskDiff['files'][number]['added'],
+  line: number,
 ): number[] {
-  return [...items]
-    .filter(([, files]) => files.some(f => same(f, file)))
-    .map(([number]) => number);
-}
-
-/** The whole task's files that no work item's own changes touch. */
-export function looseFiles(
-  whole: readonly PatchFile[],
-  items: ReadonlyMap<number, readonly PatchFile[]>,
-): PatchFile[] {
-  return whole.filter(file => ownersOf(file, items).length === 0);
+  return spans.find(s => s.from <= line && line <= s.to)?.owners ?? [];
 }
 
 /**
- * The names of the agents working on the work item now: each working
- * session's named agent, once each, oldest session first.
+ * The files with the work items that changed them, and each added or
+ * removed line with the ones that changed it.
  */
-export function workingNames(
-  item: {sessions: ReadonlyArray<{status: string; agentId: string | null}>},
-  agents: ReadonlyArray<{id: string; name: string}>,
-): string[] {
-  const names = item.sessions
-    .filter(s => s.status === 'working')
-    .map(s => agents.find(a => a.id === s.agentId)?.name ?? 'An agent');
-  return [...new Set(names)];
+export function withOwners(
+  files: readonly PatchFile[],
+  owned: TaskDiff['files'],
+): OwnedFile[] {
+  const byPath = new Map(owned.map(file => [file.path, file]));
+  return files.map(file => {
+    const its = byPath.get(file.path);
+    if (!its) return {...file, owners: []};
+    const ownersOf = (line: PatchLine): number[] => {
+      if (line.kind === 'add') return ownersAt(its.added, line.newNumber!);
+      return line.kind === 'remove'
+        ? ownersAt(its.deleted, line.oldNumber!)
+        : [];
+    };
+    return {
+      ...file,
+      owners: its.owners,
+      hunks: file.hunks.map(hunk => ({
+        ...hunk,
+        lines: hunk.lines.map(line => {
+          const owners = ownersOf(line);
+          return owners.length > 0 ? {...line, owners} : line;
+        }),
+      })),
+    };
+  });
+}
+
+/** The files a work item changed. */
+export function filesOf(
+  files: readonly OwnedFile[],
+  number: number,
+): OwnedFile[] {
+  return files.filter(file => file.owners.includes(number));
+}
+
+/** How many files a work item changed, and how many lines of its own. */
+export function totalOfItem(
+  files: readonly OwnedFile[],
+  number: number,
+): {files: number; added: number; removed: number} {
+  const its = filesOf(files, number);
+  const lines = its
+    .flatMap(f => f.hunks.flatMap(h => h.lines))
+    .filter(line => line.owners?.includes(number));
+  return {
+    files: its.length,
+    added: lines.filter(l => l.kind === 'add').length,
+    removed: lines.filter(l => l.kind === 'remove').length,
+  };
+}
+
+/**
+ * The work item a note on this line is for: the one picked if it changed
+ * the line, else the last that did. `null` for a line none of them changed.
+ */
+export function ownerOfLine(
+  file: PatchFile,
+  at: {side: 'old' | 'new'; line: number},
+  picked: number | null,
+): number | null {
+  const line = file.hunks
+    .flatMap(h => h.lines)
+    .find(l =>
+      at.side === 'old'
+        ? l.kind === 'remove' && l.oldNumber === at.line
+        : l.kind !== 'remove' && l.newNumber === at.line,
+    );
+  const owners = line?.owners ?? [];
+  if (picked !== null && owners.includes(picked)) return picked;
+  return owners.at(-1) ?? null;
 }
 
 /** Names as a sentence lists them: `Build`, `Build and Reviewer`, `A, B and C`. */
@@ -74,11 +119,11 @@ export function listed(names: readonly string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-/** What a work item's head says while its agents work on it. */
+/** What a work item's head says while agents work on it. */
 export function liveLine(names: readonly string[], number: number): string {
   const who = listed(names);
   return names.length > 1
-    ? `${who} are working on W${number}. These are their changes so far.`
+    ? `${who} are working on W${number}. These are its changes so far.`
     : `${who} is working on W${number}. These are its changes so far.`;
 }
 
@@ -99,18 +144,16 @@ export function startOf(base: DiffBase): string {
   return base.branch === null ? commit : `${base.branch} @ ${commit}`;
 }
 
-/** What the whole task's head says under its title: what it is against. */
+/** What All changes' head says under its title: what it is against. */
 export function wholeLine(key: string, base: DiffBase | null): string {
   return base === null
-    ? `${key}'s combined folder, against where it started`
-    : `${key}'s combined folder, against ${startOf(base)}, where it started`;
+    ? `${key}'s folder, against where it started`
+    : `${key}'s folder, against ${startOf(base)}, where it started`;
 }
 
-/** What the whole task says while it has changed nothing. */
+/** What All changes says while nothing has changed. */
 export function unchangedLine(key: string, base: DiffBase | null): string {
-  const where =
-    base === null
-      ? 'where it started'
-      : `at ${startOf(base)}, where it started`;
-  return `${key}'s combined folder is still ${where}. Changes show here as its work items run.`;
+  if (base === null)
+    return `Changes show here once ${key}'s work items are being done.`;
+  return `${key}'s folder is still at ${startOf(base)}, where it started. Changes show here as its work items are done.`;
 }

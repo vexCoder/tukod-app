@@ -28,8 +28,8 @@ const whole = workflow({
   ],
   agents: [agent('build', {name: 'Build'})],
   nodes: [
-    node('start', 'start', {}, {x: 0, y: 0}),
-    node('moved', 'item_moved', {}, {x: 0, y: 144}),
+    node('created', 'task_created', {}, {x: 0, y: 0}),
+    node('moved', 'task_moved', {}, {x: 0, y: 144}),
     node(
       'into',
       'column_is',
@@ -47,7 +47,7 @@ const whole = workflow({
   wires: [wire('w1', 'moved', 'into'), wire('w2', 'into', 'send', 'true')],
 });
 
-const START = 'Start: each item in To do';
+const CREATED = 'On task created: A task is made.';
 const INTO = 'Column is: moved to Done';
 const SEND = 'Send: “Hand it over” → Build';
 const FINISHED = 'On session finished: any agent';
@@ -55,6 +55,10 @@ const card = (label: string) =>
   page.getByRole('group', {name: label, exact: true});
 const pane = () =>
   page.elementLocator(document.querySelector('.react-flow__pane')!);
+const wireLine = (id: string) =>
+  page.elementLocator(
+    document.querySelector(`[data-id="${id}"] .react-flow__edge-interaction`)!,
+  );
 const picked = () => page.getByRole('status', {name: 'Picked'});
 
 /** The canvas with what it picks kept, as the editor keeps it. */
@@ -104,7 +108,7 @@ async function renderCanvas(given: Workflow = whole) {
     remove: vi.fn<(p: NonNullable<Picked>) => void>(),
   };
   const screen = await render(<Canvas whole={given} on={on} />);
-  await expect.element(card(START)).toBeVisible();
+  await expect.element(card(CREATED)).toBeVisible();
   return {on, screen};
 }
 
@@ -127,7 +131,7 @@ describe('WorkflowCanvas', () => {
     await expect
       .poll(
         () =>
-          card(START).element().getBoundingClientRect().left -
+          card(CREATED).element().getBoundingClientRect().left -
           document.querySelector('.react-flow')!.getBoundingClientRect().left,
       )
       .toBe(40);
@@ -143,6 +147,36 @@ describe('WorkflowCanvas', () => {
     await pane().click({position: {x: 1100, y: 650}});
 
     await expect.element(picked()).toHaveTextContent('null');
+  });
+
+  it.each([
+    {first: CREATED, second: INTO, id: 'into'},
+    {first: INTO, second: CREATED, id: 'created'},
+  ])(
+    'picks $second clicked straight after $first',
+    async ({first, second, id}) => {
+      await renderCanvas();
+
+      await card(first).click();
+      await expect.element(picked()).not.toHaveTextContent('null');
+      await card(second).click();
+
+      await expect
+        .element(picked())
+        .toHaveTextContent(JSON.stringify({kind: 'node', id}));
+    },
+  );
+
+  it('picks a wire clicked straight after a node', async () => {
+    await renderCanvas();
+
+    await card(INTO).click();
+    await expect.element(picked()).not.toHaveTextContent('null');
+    await wireLine('w1').click({force: true});
+
+    await expect
+      .element(picked())
+      .toHaveTextContent(JSON.stringify({kind: 'wire', id: 'w1'}));
   });
 
   it('moves a node where it is let go, settled on the 12px grid', async () => {
@@ -181,7 +215,7 @@ describe('WorkflowCanvas', () => {
 
     await drag(card(INTO).getByTitle(WAY_OUT_TITLE).last(), card(SEND));
     await drag(
-      card('On item moved: A work item moved to another column.').getByTitle(
+      card('On task moved: A task moved to another column.').getByTitle(
         WAY_OUT_TITLE,
       ),
       card(SEND),
@@ -218,23 +252,29 @@ describe('WorkflowCanvas', () => {
     expect([at.x % 12, at.y % 12]).toEqual([0, 0]);
   });
 
-  it('removes the picked node or wire with Delete, but never Start', async () => {
+  it.each([
+    {name: CREATED, id: 'created'},
+    {name: INTO, id: 'into'},
+  ])('removes $name, picked, with Delete', async ({name, id}) => {
     const {on} = await renderCanvas();
 
-    await card(INTO).click();
+    await card(name).click();
     await userEvent.keyboard('{Delete}');
-    await card(START).click();
-    await userEvent.keyboard('{Delete}');
-    await page
-      .elementLocator(
-        document.querySelector('[data-id="w1"] .react-flow__edge-interaction')!,
-      )
-      .click({force: true});
+
+    await expect
+      .poll(() => on.remove.mock.calls)
+      .toEqual([[{kind: 'node', id}]]);
+  });
+
+  it('removes the picked wire with Backspace', async () => {
+    const {on} = await renderCanvas();
+
+    await wireLine('w1').click({force: true});
     await userEvent.keyboard('{Backspace}');
 
     await expect
       .poll(() => on.remove.mock.calls)
-      .toEqual([[{kind: 'node', id: 'into'}], [{kind: 'wire', id: 'w1'}]]);
+      .toEqual([[{kind: 'wire', id: 'w1'}]]);
   });
 
   it('draws a dashed line from each Send to the events its agent fires', async () => {

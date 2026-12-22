@@ -1,11 +1,11 @@
-import {useNavigate} from '@tanstack/react-router';
+import {Link, useNavigate} from '@tanstack/react-router';
 import {
+  BackButton,
   ChangesFiles,
   ChangesHead,
   ChangesLayout,
   ChangesList,
   type ChangesListItem,
-  type ChangesListPick,
   DiffTotals,
   EmptyLayout,
   EmptyState,
@@ -13,58 +13,51 @@ import {
   Updating,
 } from '@tukod/ui';
 import {FileDiff, FileQuestion, GitCompare} from 'lucide-react';
-import {type ReactNode, useMemo, useState} from 'react';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {
-  type BoardWorkItem,
-  messageOf,
-  type Task,
-  type Workflow,
-} from '@/lib/api';
-import {
-  useBoard,
-  useBoardItems,
-  useMilestones,
-  useWatchBoard,
-} from '../../api/board';
+import type {BoardTask, Task, Workflow} from '@/lib/api';
+import {useBoard, useBoardTasks, useWatchBoard} from '../../api/board';
+import {useWorkItems} from '../../api/plan';
 import {useTask} from '../../api/tasks';
 import {lockedBy} from '../../hooks/read-only';
-import {type PatchFile, totalOf} from '../../utils/changes/patch';
-import {reviewComment} from '../../utils/changes/notes';
+import {isWorking, workingNames} from '../../utils/board/board';
+import {totalOf} from '../../utils/changes/patch';
 import {
   type ChangesPick,
+  filesOf,
+  itemColor,
   liveLine,
-  looseFiles,
-  ownersOf,
-  planOrder,
+  totalOfItem,
   unchangedLine,
   wholeLine,
-  workingNames,
 } from '../../utils/changes/views';
 import {TaskBanner} from '../TaskBanner';
 import {FileBlock} from './FileBlock';
+import {RequestPanel} from './RequestPanel';
 import {useReview, useTaskFolds, useTaskNotes} from './review-store';
-import {isWorking, useSendReview, useTaskDiffs} from './use-diffs';
+import {useTaskChanges} from './use-diffs';
 
 export interface ChangesScreenProps {
   projectId: string;
   taskId: string;
-  /** The work item picked, by number; the whole task without one. */
+  /** The work item picked, by number; all the task's changes without one. */
   item?: number;
 }
 
 /**
- * A task's Changes: its work items down the left, under the whole task,
- * and the picked one's changes on the right, file by file. A work item's
- * changes are its own folder's; the whole task's are its combined folder's
- * from the branch and commit it started at; what no work item made is the whole task's files
- * none of them touch. A work item's lines take review notes, sent to its
- * agent as one comment.
+ * A task's Changes: everything it changed since it started, as it is now.
+ * Down the left, All changes and its work items with their files; on the
+ * right, the files, each changed line tinted by the work items that changed
+ * it. Picking a work item shows its files, with the other changes in them
+ * faded. Notes on the lines, or words about the whole, ask for changes.
  */
-export function ChangesScreen({taskId, item}: ChangesScreenProps) {
+export function ChangesScreen({projectId, taskId, item}: ChangesScreenProps) {
+  useWatchBoard(projectId);
   const {data: task} = useTask(taskId);
-  const {data: board} = useBoard(taskId);
-  if (task === null) {
+  const {data: board} = useBoard(projectId);
+  const {data: tasks} = useBoardTasks(projectId);
+  const onBoard = tasks.find(t => t.id === taskId);
+  if (!task || !onBoard) {
     return (
       <>
         <ScreenBar>
@@ -78,59 +71,55 @@ export function ChangesScreen({taskId, item}: ChangesScreenProps) {
       </>
     );
   }
-  return <TaskChanges task={task} board={board} item={item} />;
+  return (
+    <TaskChanges task={task} onBoard={onBoard} board={board} item={item} />
+  );
 }
 
 /** Where a file's fold is kept: what it shows in, and the file. */
-const viewOf = (pick: ChangesPick) =>
-  pick.kind === 'item' ? `W${pick.number}` : pick.kind;
+const viewOf = (pick: ChangesPick) => (pick === 'whole' ? pick : `W${pick}`);
 
 function TaskChanges({
   task,
+  onBoard,
   board,
   item,
 }: {
   task: Task;
+  onBoard: BoardTask;
   board: Workflow | null;
   item?: number;
 }) {
   const navigate = useNavigate();
-  useWatchBoard(task);
-  const {data: items} = useBoardItems(task.id);
-  const {data: milestones} = useMilestones(task.id);
-  const ordered = useMemo(
-    () => planOrder(items, milestones),
-    [items, milestones],
-  );
-  const diffs = useTaskDiffs(task.id, ordered);
+  const {data: items} = useWorkItems(task.id);
+  const working = isWorking(onBoard);
+  const {loaded, files, base, failure} = useTaskChanges(task.id, working);
   const notes = useTaskNotes(task.id);
   const folds = useTaskFolds(task.id);
   const removeNotes = useReview(s => s.removeNotes);
   const remember = useReview(s => s.remember);
-  const send = useSendReview(task.id);
-  // What no work item made isn't in the link; it is picked here.
-  const [loosePicked, setLoosePicked] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // The file pressed in the list, to scroll to once it shows.
+  const [target, setTarget] = useState<{path: string} | null>(null);
+  const shown = useRef<HTMLDivElement>(null);
   // A cancelled or approved task's Changes can only be read.
   const readOnly = lockedBy(task) !== null;
 
-  const loose = looseFiles(diffs.whole, diffs.items);
-  const pick: ChangesPick =
-    item !== undefined
-      ? {kind: 'item', number: item}
-      : loosePicked && loose.length > 0
-        ? {kind: 'loose'}
-        : {kind: 'whole'};
-  const picked = ordered.find(
-    i => pick.kind === 'item' && i.number === pick.number,
-  );
-  const anyWorking = ordered.some(isWorking);
-  const columnOf = (i: BoardWorkItem) =>
-    board?.columns.find(c => c.id === i.columnId) ?? null;
+  const pick: ChangesPick = item ?? 'whole';
+  const picked = items.find(i => i.number === pick);
+  const names = workingNames(onBoard, board?.agents ?? []);
+  const canAsk = !readOnly && (files.length > 0 || notes.length > 0);
 
-  const goTo = (to: ChangesListPick) => {
-    setSendError(null);
-    setLoosePicked(to === 'loose');
+  useEffect(() => {
+    if (target === null) return;
+    [...(shown.current?.querySelectorAll('section') ?? [])]
+      .find(s => s.getAttribute('aria-label') === target.path)
+      ?.scrollIntoView({block: 'start'});
+  }, [target, pick]);
+
+  const goTo = (to: ChangesPick) => {
+    setAsking(false);
     void navigate({
       to: '/projects/$projectId/tasks/$taskId/changes',
       params: {projectId: task.projectId, taskId: task.id},
@@ -139,88 +128,85 @@ function TaskChanges({
     });
   };
 
-  const list: ChangesListItem[] = ordered.map(i => {
-    const files = diffs.items.get(i.number) ?? [];
-    const {added, removed} = totalOf(files);
-    const column = columnOf(i);
-    return {
-      number: i.number,
-      title: i.title,
-      working: isWorking(i),
-      column: column && {name: column.name, color: column.color},
-      added,
-      removed,
-      empty: files.length === 0,
-    };
-  });
+  const list: ChangesListItem[] = items.map(i => ({
+    number: i.number,
+    title: i.title,
+    color: itemColor(i.number),
+    working: working && i.status === 'active',
+    files: filesOf(files, i.number).map(f => f.path),
+  }));
 
-  async function sendNotes(number: number): Promise<void> {
-    const mine = notes.filter(n => n.number === number);
-    const paths = (diffs.items.get(number) ?? []).map(f => f.path);
-    setSendError(null);
-    try {
-      await send.mutateAsync({
-        taskId: task.id,
-        number,
-        text: reviewComment(number, mine, paths),
-      });
-      removeNotes(
-        task.id,
-        mine.map(n => n.id),
-      );
-    } catch (error) {
-      setSendError(messageOf(error));
-    }
-  }
-
+  const visible = typeof pick === 'number' ? filesOf(files, pick) : files;
   const blocks = (
-    files: readonly PatchFile[],
-    more: {owners?: boolean; number?: number} = {},
-  ) => (
-    <ChangesFiles>
-      {files.map(file => (
-        <FileBlock
-          key={file.path}
-          taskId={task.id}
-          file={file}
-          number={more.number}
-          readOnly={readOnly}
-          memory={folds[`${viewOf(pick)}:${file.path}`]}
-          onRemember={change =>
-            remember(
-              task.id,
-              `${viewOf(pick)}:${file.path}`,
-              file.fingerprint,
-              change,
-            )
-          }
-          owners={
-            more.owners
-              ? ownersOf(file, diffs.items).map(n => ({
-                  label: `W${n}`,
-                  onPick: () => goTo(n),
-                }))
-              : undefined
-          }
-        />
-      ))}
-    </ChangesFiles>
+    <div ref={shown} className="contents">
+      <ChangesFiles>
+        {visible.map(file => {
+          const key = `${viewOf(pick)}:${file.path}`;
+          return (
+            <FileBlock
+              key={file.path}
+              taskId={task.id}
+              file={file}
+              picked={typeof pick === 'number' ? pick : null}
+              readOnly={readOnly}
+              memory={folds[key]}
+              onRemember={change =>
+                remember(task.id, key, file.fingerprint, change)
+              }
+              owners={
+                pick === 'whole'
+                  ? file.owners.map(n => ({
+                      label: `W${n}`,
+                      color: itemColor(n),
+                      onPick: () => goTo(n),
+                    }))
+                  : undefined
+              }
+            />
+          );
+        })}
+      </ChangesFiles>
+    </div>
   );
+  const panel = asking && (
+    <RequestPanel
+      task={task}
+      about={picked?.number ?? null}
+      notes={notes}
+      paths={files.map(f => f.path)}
+      items={items.map(i => i.number)}
+      onAsked={why => {
+        removeNotes(
+          task.id,
+          notes.map(n => n.id),
+        );
+        setRefusal(why);
+        setAsking(false);
+      }}
+      onCancel={() => setAsking(false)}
+    />
+  );
+  const ask = {
+    notes: notes.length,
+    ...(canAsk && {
+      onSend: () => {
+        setRefusal(null);
+        setAsking(true);
+      },
+    }),
+  };
 
   let label: string;
   let right: ReactNode;
-  if (pick.kind === 'item' && !picked) {
-    label = `W${pick.number}`;
+  if (typeof pick === 'number' && !picked) {
+    label = `W${pick}`;
     right = (
-      <Empty icon={FileQuestion} title={`${task.key} has no W${pick.number}`}>
+      <Empty icon={FileQuestion} title={`${task.key} has no W${pick}`}>
         It was removed, or its link is from somewhere else.
       </Empty>
     );
-  } else if (pick.kind === 'item' && picked) {
-    const files = diffs.items.get(picked.number) ?? [];
-    const names = workingNames(picked, board?.agents ?? []);
-    const column = columnOf(picked);
-    const count = notes.filter(n => n.number === picked.number).length;
+  } else if (picked) {
+    const live = working && picked.status === 'active';
     label = `W${picked.number} ${picked.title}`;
     right = (
       <>
@@ -228,50 +214,38 @@ function TaskChanges({
           kind="item"
           number={picked.number}
           title={picked.title}
-          column={column && {name: column.name, color: column.color}}
-          {...totalOf(files)}
-          live={names.length > 0}
-          line={names.length > 0 ? liveLine(names, picked.number) : undefined}
-          notes={count}
-          onSend={readOnly ? undefined : () => sendNotes(picked.number)}
+          color={itemColor(picked.number)}
+          {...totalOfItem(files, picked.number)}
+          live={live}
+          line={live ? liveLine(names, picked.number) : undefined}
+          {...ask}
         />
-        {files.length > 0 ? (
-          blocks(files, {number: picked.number})
+        {panel}
+        {visible.length > 0 ? (
+          blocks
         ) : (
           <Empty icon={FileDiff} title="Nothing changed yet">
-            {column ? `W${picked.number} is in ${column.name}. ` : ''}
-            Its changes show here while its agent works, and stay here once it
-            finishes.
+            What changes while W{picked.number} is being done shows here.
           </Empty>
         )}
       </>
     );
-  } else if (pick.kind === 'loose') {
-    label = 'Not from a work item';
-    right = (
-      <>
-        <ChangesHead
-          kind="loose"
-          {...totalOf(loose)}
-          line={`Changes in ${task.key}'s combined folder that no work item made: your own edits, and what ran there, like installs.`}
-        />
-        {blocks(loose)}
-      </>
-    );
   } else {
-    label = 'Whole task';
+    label = 'All changes';
     right = (
       <>
         <ChangesHead
           kind="whole"
-          {...totalOf(diffs.whole)}
-          line={wholeLine(task.key, diffs.base)}
+          {...totalOf(files)}
+          line={wholeLine(task.key, base)}
+          {...ask}
         />
-        {diffs.whole.length > 0 ? (
-          blocks(diffs.whole, {owners: true})
+        {panel}
+        {files.length > 0 ? (
+          blocks
         ) : (
           <Empty icon={GitCompare} title="No changes yet">
-            {unchangedLine(task.key, diffs.base)}
+            {unchangedLine(task.key, base)}
           </Empty>
         )}
       </>
@@ -281,9 +255,18 @@ function TaskChanges({
   return (
     <>
       <ScreenBar>
+        <BackButton
+          to={task.key}
+          render={
+            <Link
+              to="/projects/$projectId/tasks/$taskId"
+              params={{projectId: task.projectId, taskId: task.id}}
+            />
+          }
+        />
         <PageTitle title="Changes">
-          {diffs.whole.length > 0 && <DiffTotals {...totalOf(diffs.whole)} />}
-          {anyWorking && (
+          {files.length > 0 && <DiffTotals {...totalOf(files)} />}
+          {working && (
             <Updating size="caption">updating as agents work</Updating>
           )}
         </PageTitle>
@@ -291,24 +274,25 @@ function TaskChanges({
       <ChangesLayout
         banner={<TaskBanner task={task} className="px-16" />}
         list={
-          // Shown once every diff has come, so no count ticks up from nothing.
-          diffs.loaded && (
+          // Shown once the diff has come, so no count ticks up from nothing.
+          loaded && (
             <ChangesList
-              whole={totalOf(diffs.whole)}
+              whole={totalOf(files)}
               items={list}
-              loose={loose.length}
-              picked={
-                pick.kind === 'item' ? (picked ? pick.number : null) : pick.kind
-              }
+              picked={pick === 'whole' || picked ? pick : null}
               onPick={goTo}
+              onPickFile={(number, path) => {
+                if (number !== pick) goTo(number);
+                setTarget({path});
+              }}
             />
           )
         }
         label={label}
         view={viewOf(pick)}
-        notice={sendError ?? diffs.failure}
+        notice={refusal ?? failure}
       >
-        {diffs.loaded && right}
+        {loaded && right}
       </ChangesLayout>
     </>
   );

@@ -43,19 +43,9 @@ export function SessionsCell() {
           });
         }
         return;
-      case 'item':
+      case 'task':
         void navigate({
-          to: '/projects/$projectId/tasks/$taskId/items/$number',
-          params: {
-            projectId: place.projectId,
-            taskId: place.taskId,
-            number: place.number,
-          },
-        });
-        return;
-      case 'board':
-        void navigate({
-          to: '/projects/$projectId/tasks/$taskId/board',
+          to: '/projects/$projectId/tasks/$taskId',
           params: {projectId: place.projectId, taskId: place.taskId},
         });
     }

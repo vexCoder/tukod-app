@@ -47,7 +47,6 @@ export function NodeView({data, selected}: NodeProps<GraphNode>) {
       kind={data.kind}
       icon={iconOf(data.node.type, data.kind)}
       name={data.name}
-      locked={data.locked}
       ways={data.ways}
       input={data.kind !== 'event'}
       selected={selected}

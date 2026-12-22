@@ -84,7 +84,7 @@ describe('ChatDock', () => {
     const {backend, projectId} = await mountDock();
 
     await expect.element(log('New chat')).toBeVisible();
-    expect(backend.sessions).toMatchObject([{projectId, workItemId: null}]);
+    expect(backend.sessions).toMatchObject([{projectId}]);
     expect(
       backend.calls.filter(c => c.path === 'sessions.getProjectSession'),
     ).toEqual([{path: 'sessions.getProjectSession', input: {projectId}}]);
@@ -115,8 +115,8 @@ describe('ChatDock', () => {
 
     await expect.poll(() => backend.sessions.length).toBe(2);
     expect(backend.sessions).toMatchObject([
-      {projectId: null, workItemId: null},
-      {projectId: null, workItemId: null},
+      {projectId: null},
+      {projectId: null},
     ]);
   });
 
@@ -157,7 +157,7 @@ describe('ChatDock', () => {
           sessionId: backend.sessions[1]!.id,
           text: 'How does the board pick a session?',
           whenBusy: 'queue',
-          view: "the list of the project's tasks",
+          view: "the project's board",
         },
       ]);
   });
@@ -243,7 +243,7 @@ describe('ChatDock', () => {
           sessionId: backend.sessions[1]!.id,
           text: 'Why is this a rule?',
           whenBusy: 'queue',
-          view: "the fact rule.never-call-xero on the list of the project's tasks",
+          view: "the fact rule.never-call-xero on the project's board",
         },
       ]);
     expect(useChatDock.getState().asking).toEqual({});
@@ -274,7 +274,7 @@ describe('ChatDock', () => {
     await say('Hello');
     await expect
       .poll(() => sent(backend).map(input => (input as {view?: string}).view))
-      .toEqual(["the list of the project's tasks"]);
+      .toEqual(["the project's board"]);
   });
 
   it('says why a message wasn’t sent, until the next one is', async () => {

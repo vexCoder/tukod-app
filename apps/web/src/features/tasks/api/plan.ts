@@ -1,19 +1,44 @@
-// A task's plan through the query cache: its questions, and the changes made
-// to its goals, milestones and work items. Each change puts what it did into
-// the cache; a change to its work items also asks again where the task is,
-// since its status follows them. Reading the board, its goals, milestones
-// and work items, and watching it, is in ./board.
+// A task's plan through the query cache: its questions, goals, milestones
+// and work items, and the changes made to them. Each change puts what it did
+// into the cache; one to its work items also asks again what its card says.
 import {
   useMutation,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query';
-import {useRefreshTaskStatus} from './tasks';
-import type {BoardWorkItem, Task} from '@/lib/api';
+import type {Task, WorkItem} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
-import {withAdded} from '../utils/plan/lists';
+import {withAdded} from '../utils/task/lists';
 
 type TaskRef = Pick<Task, 'id' | 'projectId'>;
+
+export function useMilestones(taskId: string) {
+  const trpc = useTRPC();
+  return useSuspenseQuery(
+    trpc.tasks.milestones.listMilestones.queryOptions({taskId}),
+  );
+}
+
+export function useGoals(taskId: string) {
+  const trpc = useTRPC();
+  return useSuspenseQuery(trpc.tasks.goals.listGoals.queryOptions({taskId}));
+}
+
+/** The task's work items, in the order they are done. */
+export function useWorkItems(taskId: string) {
+  const trpc = useTRPC();
+  return useSuspenseQuery(
+    trpc.tasks.workItems.listWorkItems.queryOptions({taskId}),
+  );
+}
+
+export function useTags(projectId: string) {
+  const trpc = useTRPC();
+  return useSuspenseQuery(
+    trpc.projects.tags.listTags.queryOptions({projectId}),
+  );
+}
 
 export function useQuestions(taskId: string) {
   const trpc = useTRPC();
@@ -110,7 +135,7 @@ export function useRemoveGoal(taskId: string) {
         );
         if (!goal) return;
         queryClient.setQueryData(
-          trpc.tasks.board.listWorkItems.queryKey({taskId}),
+          trpc.tasks.workItems.listWorkItems.queryKey({taskId}),
           old =>
             old?.map(item => ({
               ...item,
@@ -180,7 +205,7 @@ export function useRemoveMilestone(taskId: string) {
         );
         if (!milestone) return;
         queryClient.setQueryData(
-          trpc.tasks.board.listWorkItems.queryKey({taskId}),
+          trpc.tasks.workItems.listWorkItems.queryKey({taskId}),
           old =>
             old?.map(item =>
               item.milestoneId === milestone.id
@@ -195,27 +220,54 @@ export function useRemoveMilestone(taskId: string) {
 
 // Work items.
 
-/** Changes the task's work items in the cache, as the board lists them. */
-function usePatchItems(taskId: string) {
+/** What the task's card counts of its work items is asked for again. */
+function useRefreshCard(task: TaskRef) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  return (edit: (items: BoardWorkItem[]) => BoardWorkItem[]) => {
+  return () =>
+    queryClient.invalidateQueries({
+      queryKey: trpc.tasks.board.listTasks.queryKey({
+        projectId: task.projectId,
+      }),
+    });
+}
+
+/** Changes the task's work items in the cache. */
+export function usePatchItems(taskId: string) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  return (edit: (items: WorkItem[]) => WorkItem[]) =>
     queryClient.setQueryData(
-      trpc.tasks.board.listWorkItems.queryKey({taskId}),
+      trpc.tasks.workItems.listWorkItems.queryKey({taskId}),
       old => (old ? edit(old) : old),
     );
-    // Anything that reads them without their sessions reads them again.
-    void queryClient.invalidateQueries({
-      queryKey: trpc.tasks.workItems.listWorkItems.queryKey({taskId}),
-    });
-  };
+}
+
+/** A new work item, at the end of the task's. */
+export function useAddWorkItem(task: TaskRef) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const refresh = useRefreshCard(task);
+  return useMutation(
+    trpc.tasks.workItems.addWorkItem.mutationOptions({
+      onSuccess: item => {
+        queryClient.setQueryData(
+          trpc.tasks.workItems.listWorkItems.queryKey({taskId: task.id}),
+          old => withAdded(old, item),
+        );
+        return refresh();
+      },
+    }),
+  );
 }
 
 /**
- * Its title and description, trimmed, and its milestone and goals, named
- * by number, as the ids the plan has for them.
+ * Its title and description, trimmed, its tags, and its milestone and
+ * goals, named by number, as the ids the plan has for them.
  */
-export function useUpdateWorkItem(taskId: string) {
+export function useUpdateWorkItem(task: TaskRef) {
+  const taskId = task.id;
+  const refresh = useRefreshCard(task);
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const patch = usePatchItems(taskId);
@@ -243,6 +295,7 @@ export function useUpdateWorkItem(taskId: string) {
                   ...(edit.description !== undefined && {
                     description: edit.description.trim(),
                   }),
+                  ...(edit.tagIds !== undefined && {tagIds: edit.tagIds}),
                   ...(edit.milestone !== undefined && {
                     milestoneId: milestoneId(edit.milestone),
                   }),
@@ -253,6 +306,7 @@ export function useUpdateWorkItem(taskId: string) {
               : item,
           ),
         );
+        return refresh();
       },
     }),
   );
@@ -263,19 +317,65 @@ export function useRemoveWorkItem(task: TaskRef) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const patch = usePatchItems(task.id);
-  const refreshStatus = useRefreshTaskStatus();
+  const refresh = useRefreshCard(task);
   return useMutation(
     trpc.tasks.workItems.removeWorkItem.mutationOptions({
       onSuccess: (_, {number}) => {
         patch(items => items.filter(item => item.number !== number));
         return Promise.all([
-          refreshStatus(task),
+          refresh(),
           queryClient.invalidateQueries({
             queryKey: trpc.tasks.questions.listQuestions.queryKey({
               taskId: task.id,
             }),
           }),
         ]);
+      },
+    }),
+  );
+}
+
+// Test cases.
+
+export function useTestCases(taskId: string, number: number) {
+  const trpc = useTRPC();
+  return useSuspenseQuery(
+    trpc.tasks.testCases.listTestCases.queryOptions({taskId, number}),
+  );
+}
+
+/** How many of a work item's test cases passed, once they are in. `undefined` with none. */
+export function useTestCount(
+  taskId: string,
+  number: number,
+): {passed: number; total: number} | undefined {
+  const trpc = useTRPC();
+  const {data} = useQuery(
+    trpc.tasks.testCases.listTestCases.queryOptions({taskId, number}),
+  );
+  if (data === undefined || data.length === 0) return undefined;
+  return {
+    passed: data.filter(t => t.status === 'passed').length,
+    total: data.length,
+  };
+}
+
+/** A new test case, at the end of the work item's. */
+export function useAddTestCase(task: TaskRef, number: number) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const refresh = useRefreshCard(task);
+  return useMutation(
+    trpc.tasks.testCases.addTestCase.mutationOptions({
+      onSuccess: testCase => {
+        queryClient.setQueryData(
+          trpc.tasks.testCases.listTestCases.queryKey({
+            taskId: task.id,
+            number,
+          }),
+          old => withAdded(old, testCase),
+        );
+        return refresh();
       },
     }),
   );

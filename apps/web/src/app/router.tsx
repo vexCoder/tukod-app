@@ -26,12 +26,11 @@ import {
   FirstLaunchRoute,
   FoldersRoute,
   OverviewRoute,
-  PlanRoute,
   NoWorkflowsRoute,
   ProjectLayout,
   SettingsRoute,
   TagsRoute,
-  TasksRoute,
+  TaskRoute,
   WorkflowRoute,
   WorkflowsLayout,
   WorkItemRoute,
@@ -96,29 +95,21 @@ const projectIndexRoute = createRoute({
   },
 });
 
-const tasksRoute = createRoute({
+/** The project's board. */
+const boardRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: 'tasks',
-  // Each row's line and counts come from its task's board and questions.
-  loader: async ({context: {queryClient, trpc}, params: {projectId}}) => {
-    const tasks = await queryClient.ensureQueryData(
-      trpc.tasks.listTasks.queryOptions({projectId}),
-    );
-    await Promise.all(
-      tasks.flatMap(({id: taskId}) => [
-        queryClient.prefetchQuery(
-          trpc.tasks.board.getBoard.queryOptions({taskId}),
-        ),
-        queryClient.prefetchQuery(
-          trpc.tasks.board.listWorkItems.queryOptions({taskId}),
-        ),
-        queryClient.prefetchQuery(
-          trpc.tasks.questions.listQuestions.queryOptions({taskId}),
-        ),
-      ]),
-    );
-  },
-  component: TasksRoute,
+  loader: ({context: {queryClient, trpc}, params: {projectId}}) =>
+    Promise.all([
+      queryClient.ensureQueryData(
+        trpc.tasks.board.getBoard.queryOptions({projectId}),
+      ),
+      queryClient.ensureQueryData(
+        trpc.tasks.board.listTasks.queryOptions({projectId}),
+      ),
+      queryClient.ensureQueryData(trpc.workflows.listWorkflows.queryOptions()),
+    ]),
+  component: BoardRoute,
 });
 
 const overviewRoute = createRoute({
@@ -184,72 +175,53 @@ const foldersRoute = createRoute({
   component: FoldersRoute,
 });
 
-/** A task's pages, under its project. */
+/** A task's pages, under its project: each shows where it is on the board. */
 const taskRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: 'tasks/$taskId',
-  loader: ({context: {queryClient, trpc}, params: {taskId}}) =>
-    queryClient.ensureQueryData(trpc.tasks.getTask.queryOptions({id: taskId})),
+  loader: ({context: {queryClient, trpc}, params: {projectId, taskId}}) =>
+    Promise.all([
+      queryClient.ensureQueryData(
+        trpc.tasks.getTask.queryOptions({id: taskId}),
+      ),
+      queryClient.ensureQueryData(
+        trpc.tasks.board.getBoard.queryOptions({projectId}),
+      ),
+      queryClient.ensureQueryData(
+        trpc.tasks.board.listTasks.queryOptions({projectId}),
+      ),
+      // A task that is gone has none: its pages say so themselves.
+      queryClient.prefetchQuery(
+        trpc.tasks.workItems.listWorkItems.queryOptions({taskId}),
+      ),
+    ]),
   component: Outlet,
 });
 
 const taskIndexRoute = createRoute({
   getParentRoute: () => taskRoute,
   path: '/',
-  beforeLoad: ({params}) => {
-    throw redirect({to: '/projects/$projectId/tasks/$taskId/board', params});
-  },
-});
-
-const planRoute = createRoute({
-  getParentRoute: () => taskRoute,
-  path: 'plan',
   loader: ({context: {queryClient, trpc}, params: {taskId}}) =>
     Promise.all([
-      queryClient.ensureQueryData(
+      queryClient.prefetchQuery(
         trpc.tasks.questions.listQuestions.queryOptions({taskId}),
       ),
-      queryClient.ensureQueryData(
+      queryClient.prefetchQuery(
         trpc.tasks.goals.listGoals.queryOptions({taskId}),
       ),
-      queryClient.ensureQueryData(
+      queryClient.prefetchQuery(
         trpc.tasks.milestones.listMilestones.queryOptions({taskId}),
       ),
-      queryClient.ensureQueryData(
-        trpc.tasks.board.listWorkItems.queryOptions({taskId}),
-      ),
-      queryClient.ensureQueryData(
-        trpc.tasks.board.getBoard.queryOptions({taskId}),
+      queryClient.prefetchQuery(
+        trpc.tasks.listEvents.queryOptions({id: taskId}),
       ),
     ]),
-  component: PlanRoute,
-});
-
-const boardRoute = createRoute({
-  getParentRoute: () => taskRoute,
-  path: 'board',
-  // The board's work items carry their cards' test counts.
-  loader: ({context: {queryClient, trpc}, params: {taskId, projectId}}) =>
-    Promise.all([
-      queryClient.ensureQueryData(
-        trpc.tasks.board.getBoard.queryOptions({taskId}),
-      ),
-      queryClient.ensureQueryData(
-        trpc.tasks.board.listWorkItems.queryOptions({taskId}),
-      ),
-      queryClient.ensureQueryData(
-        trpc.tasks.milestones.listMilestones.queryOptions({taskId}),
-      ),
-      queryClient.ensureQueryData(
-        trpc.projects.tags.listTags.queryOptions({projectId}),
-      ),
-    ]),
-  component: BoardRoute,
+  component: TaskRoute,
 });
 
 /**
  * The task's Changes: its work items beside the picked one's diff. `item`
- * picks a work item by number; without it, the whole task.
+ * picks a work item by number; without it, all the task's changes.
  */
 const changesRoute = createRoute({
   getParentRoute: () => taskRoute,
@@ -258,15 +230,6 @@ const changesRoute = createRoute({
     const item = Number(search.item);
     return Number.isInteger(item) && item > 0 ? {item} : {};
   },
-  loader: ({context: {queryClient, trpc}, params: {taskId}}) =>
-    Promise.all([
-      queryClient.ensureQueryData(
-        trpc.tasks.board.getBoard.queryOptions({taskId}),
-      ),
-      queryClient.ensureQueryData(
-        trpc.tasks.board.listWorkItems.queryOptions({taskId}),
-      ),
-    ]),
   component: ChangesRoute,
 });
 
@@ -282,12 +245,6 @@ const workItemRoute = createRoute({
     params: {taskId, number, projectId},
   }) =>
     Promise.all([
-      queryClient.ensureQueryData(
-        trpc.tasks.board.getBoard.queryOptions({taskId}),
-      ),
-      queryClient.ensureQueryData(
-        trpc.tasks.board.listWorkItems.queryOptions({taskId}),
-      ),
       // A number the task has no work item for is refused here; the page
       // itself says so, rather than the route breaking.
       queryClient.prefetchQuery(
@@ -338,13 +295,10 @@ const workflowsIndexRoute = createRoute({
 const workflowRoute = createRoute({
   getParentRoute: () => workflowsRoute,
   path: '$workflowId',
-  // A task keeps its own copy of its workflow, which is never opened here.
-  loader: async ({context: {queryClient, trpc}, params: {workflowId}}) => {
-    const {workflow} = await queryClient.ensureQueryData(
+  loader: ({context: {queryClient, trpc}, params: {workflowId}}) =>
+    queryClient.ensureQueryData(
       trpc.workflows.getWorkflow.queryOptions({id: workflowId}),
-    );
-    if (workflow.taskId !== null) throw redirect({to: '/workflows'});
-  },
+    ),
   component: WorkflowRoute,
 });
 
@@ -375,18 +329,12 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   projectRoute.addChildren([
     projectIndexRoute,
-    tasksRoute,
+    boardRoute,
     overviewRoute,
     factsRoute,
     tagsRoute,
     foldersRoute,
-    taskRoute.addChildren([
-      taskIndexRoute,
-      planRoute,
-      boardRoute,
-      changesRoute,
-      workItemRoute,
-    ]),
+    taskRoute.addChildren([taskIndexRoute, changesRoute, workItemRoute]),
   ]),
   workflowsRoute.addChildren([workflowsIndexRoute, workflowRoute]),
   settingsRoute,

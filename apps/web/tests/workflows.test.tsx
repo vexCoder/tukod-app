@@ -21,11 +21,12 @@ const tab = (name: string) => page.getByRole('radio', {name, exact: true});
 const WAY_OUT = 'Drag onto another node to wire it';
 
 /** The Default workflow's nodes, by the line each shows. */
-const START = 'Start: each item in To do';
 const INTO_DOING = 'Column is: moved to In progress';
-const IN_DOING = 'Column is: in In progress';
-const DO_IT_PREFIX = 'Send: the four blocks, “Do W{item.number}';
-const FINISHED = 'On session finished: any agent';
+const INTO_DONE = 'Column is: moved to Done';
+const TO_REVIEW = 'Move: this task to Review';
+const COMMENTED = 'On comment added: The person commented on a task.';
+const PASS_COMMENT =
+  "Send: {rules}, {task}, “The person commented on {task.key}: {comment}” → the column's agent";
 
 /** The saved Default workflow the backend starts with. */
 function defaultOf(backend: FakeBackend) {
@@ -48,28 +49,8 @@ async function openEditor(
   const app = await renderAppAfter(
     async b => (await seed?.(b)) ?? '/workflows',
   );
-  await expect.element(node(START)).toBeVisible();
+  await expect.element(node(INTO_DOING)).toBeVisible();
   return app;
-}
-
-/** A project with the task `Google auth` and a work item, whose board is a copy of Default. */
-async function withTask(backend: FakeBackend) {
-  const {projectId} = withProject(backend);
-  const task = await backend.api.tasks.createTask({
-    projectId,
-    title: 'Google auth',
-    type: 'feat',
-  });
-  await backend.api.tasks.workItems.addWorkItem({
-    taskId: task.id,
-    title: 'Users table',
-  });
-  const board = backend.workflows.find(w => w.taskId === task.id)!;
-  const nodeOf = (type: string, at = 0) =>
-    backend.nodes.filter(n => n.workflowId === board.id && n.type === type)[
-      at
-    ]!;
-  return {task, board, nodeOf};
 }
 
 /** Drags from one place to another, with the pointer moving between. */
@@ -91,16 +72,16 @@ describe('the workflow editor', () => {
 
     await expect
       .element(bar())
-      .toMatchTextContent(/Defaultworkflow · used by no tasks/);
+      .toMatchTextContent(/Defaultworkflow · used by no projects/);
     await expect.element(tab('Canvas')).toHaveAttribute('aria-checked', 'true');
     const {workflow} = defaultOf(backend);
     expect(canvas().getByRole('group', {name: /: /}).elements()).toHaveLength(
       backend.nodes.filter(n => n.workflowId === workflow.id).length,
     );
-    await expect.element(node(INTO_DOING)).toBeVisible();
-    await expect
-      .element(node(START).getByRole('img', {name: 'Always on the canvas'}))
-      .toBeVisible();
+    for (const line of [INTO_DOING, TO_REVIEW, INTO_DONE, COMMENTED]) {
+      await expect.element(node(line)).toBeVisible();
+    }
+    await expect.element(node(PASS_COMMENT)).toBeVisible();
     await expect
       .element(canvas().getByRole('button', {name: 'Valid'}))
       .toBeVisible();
@@ -142,16 +123,16 @@ describe('the workflow editor', () => {
       .element()
       .querySelectorAll('.react-flow__edge-wire').length;
 
-    await drag(node(IN_DOING).getByTitle(WAY_OUT).last(), node(INTO_DOING));
+    await drag(node(INTO_DOING).getByTitle(WAY_OUT).last(), node(INTO_DONE));
 
     await expect
       .poll(() => inputsOf(backend, 'workflows.wires.addWire'))
       .toEqual([
         {
           workflowId: defaultOf(backend).workflow.id,
-          fromNodeId: nodeOf('column_is', 1).id,
+          fromNodeId: nodeOf('column_is', 0).id,
           fromPort: 'false',
-          toNodeId: nodeOf('column_is', 0).id,
+          toNodeId: nodeOf('column_is', 1).id,
         },
       ]);
     await expect
@@ -168,7 +149,7 @@ describe('the workflow editor', () => {
       .element()
       .querySelectorAll('.react-flow__edge-wire').length;
 
-    await drag(node(INTO_DOING).getByTitle(WAY_OUT).first(), node(FINISHED));
+    await drag(node(INTO_DOING).getByTitle(WAY_OUT).first(), node(COMMENTED));
 
     await expect
       .element(
@@ -183,27 +164,30 @@ describe('the workflow editor', () => {
     ).toHaveLength(before);
   });
 
-  it('removes a picked node with Delete, and never Start', async () => {
+  it('removes a picked node with Delete, an event as any other', async () => {
     const {backend} = await openEditor();
-    const inDoing = defaultOf(backend).nodeOf('column_is', 1).id;
+    const {nodeOf} = defaultOf(backend);
+    const removed = [nodeOf('column_is', 1).id, nodeOf('comment_added').id];
 
-    await node(IN_DOING).click();
+    await node(INTO_DONE).click();
     await userEvent.keyboard('{Delete}');
-    await expect.element(node(IN_DOING)).not.toBeInTheDocument();
-    await node(START).click();
+    await expect.element(node(INTO_DONE)).not.toBeInTheDocument();
+    await node(COMMENTED).click();
     await userEvent.keyboard('{Delete}');
+    await expect.element(node(COMMENTED)).not.toBeInTheDocument();
 
-    expect(inputsOf(backend, 'workflows.nodes.removeNode')).toEqual([
-      {id: inDoing},
-    ]);
-    await expect.element(node(START)).toBeVisible();
+    expect(inputsOf(backend, 'workflows.nodes.removeNode')).toEqual(
+      removed.map(id => ({id})),
+    );
   });
 
   it('removes a picked wire with Delete', async () => {
     const {backend} = await openEditor();
     const {workflow, nodeOf} = defaultOf(backend);
     const wire = backend.wires.find(
-      w => w.workflowId === workflow.id && w.fromNodeId === nodeOf('start').id,
+      w =>
+        w.workflowId === workflow.id &&
+        w.fromNodeId === nodeOf('task_moved').id,
     )!;
 
     await page
@@ -234,29 +218,24 @@ describe('the workflow editor', () => {
     await expect
       .element(picked)
       .toMatchTextContent(
-        /^Column isWhere the work item is, or is moving from or to\./,
+        /^Column isWhere the task is, or is moving from or to\./,
       );
     await picked.getByRole('radio', {name: 'Is in'}).click();
 
     await expect
       .poll(() => inputsOf(backend, 'workflows.nodes.updateNode'))
       .toEqual([{id: nodeOf('column_is', 0).id, config: {which: 'in'}}]);
-    await expect
-      .element(canvas().getByRole('group', {name: IN_DOING}).first())
-      .toBeVisible();
+    await expect.element(node('Column is: in In progress')).toBeVisible();
   });
 
-  it('says how many tasks a saved workflow is used by', async () => {
-    await openEditor(async b => {
-      const {projectId} = withProject(b);
-      for (const title of ['Google auth', 'Billing', 'Search']) {
-        await b.api.tasks.createTask({projectId, title, type: 'feat'});
-      }
+  it('says how many projects run on a saved workflow', async () => {
+    await openEditor(b => {
+      for (const name of ['tukod', 'linkhq', 'notes']) withProject(b, name);
     });
 
     await expect
       .element(bar())
-      .toMatchTextContent(/Defaultworkflow · used by 3 tasks/);
+      .toMatchTextContent(/Defaultworkflow · used by 3 projects/);
   });
 
   it('duplicates a saved workflow and opens the copy', async () => {
@@ -266,7 +245,7 @@ describe('the workflow editor', () => {
 
     await expect
       .element(bar())
-      .toMatchTextContent(/Default copyworkflow · used by no tasks/);
+      .toMatchTextContent(/Default copyworkflow · used by no projects/);
     const copy = backend.workflows.find(w => w.name === 'Default copy')!;
     expect(inputsOf(backend, 'workflows.duplicateWorkflow')).toEqual([
       {id: defaultOf(backend).workflow.id},
@@ -275,57 +254,108 @@ describe('the workflow editor', () => {
     await expect
       .element(sidebar().getByRole('link', {name: /^Default copy/}))
       .toBeVisible();
-    await expect.element(node(START)).toBeVisible();
-    expect(copy.copiedFromId).toBe(defaultOf(backend).workflow.id);
+    await expect.element(node(INTO_DOING)).toBeVisible();
   });
 
-  it('shows a Send’s agent, its message with its blanks, and the message as written', async () => {
-    await openEditor();
+  it('shows the agent that does the work items, its message with its blanks, and the message as written', async () => {
+    const {backend} = await openEditor();
 
     await canvas()
-      .getByRole('group', {
-        name: new RegExp(`^${DO_IT_PREFIX.replace(/[{}.]/g, '\\$&')}`),
-      })
-      .first()
+      .getByRole('group', {name: /^Do work items: the four blocks, /})
       .click();
-    const send = inspector('Send');
+    const work = inspector('Do work items');
 
     await expect
-      .element(send.getByRole('combobox', {name: 'Agent'}))
+      .element(work.getByRole('combobox', {name: 'Agent'}))
       .toHaveTextContent('Build');
-    await expect
-      .element(send)
-      .toMatchTextContent('Claude Code · auto · one per item');
-    const blanks = send
+    await expect.element(work.getByText('Claude Code · auto')).toBeVisible();
+    const blanks = work
       .getByRole('group', {name: 'Blanks'})
       .getByRole('button')
       .elements()
       .map(b => b.textContent);
     expect(blanks.slice(0, 2)).toEqual(['{item.number}', '{item.title}']);
-    expect(blanks.slice(-3)).toEqual(['{from}', '{to}', '{by}']);
+    expect(blanks.slice(-2)).toEqual(['{project.key}', '{project.name}']);
+    expect(
+      work
+        .getByRole('group', {name: 'Blocks'})
+        .getByRole('button')
+        .elements()
+        .map(b => b.textContent),
+    ).toEqual(['{project}', '{rules}', '{task}', '{item}']);
+    await expect
+      .element(work.getByRole('region', {name: 'Then'}))
+      .toHaveTextContent(
+        'ThenOnce all its work items are done, the task goes on along its arrow to Move.',
+      );
+    const preview = work.getByRole('group', {name: 'Preview · as written'});
+    await expect
+      .element(preview.getByRole('region', {name: 'tukod · always'}))
+      .toHaveTextContent(
+        'tukod · alwaysAdded when the agent starts on a task.',
+      );
+    await expect
+      .element(preview.getByRole('region', {name: 'This message'}))
+      .toMatchTextContent(
+        'This message{project} {rules} {task} {item} Do W{item.number}, "{item.title}", and nothing else',
+      );
+    await expect
+      .element(preview.getByRole('region', {name: 'Build · Role'}))
+      .toHaveTextContent(
+        `Build · Role## Your role as Build ${
+          backend.agents.find(a => a.name === 'Build')!.instructions
+        }`,
+      );
+  });
+
+  it('sends to the column’s agent, or to one picked: no work item to fill in, but the comment', async () => {
+    const {backend} = await openEditor();
+    const {workflow, nodeOf} = defaultOf(backend);
+    const build = backend.agents.find(a => a.workflowId === workflow.id)!;
+
+    await node(PASS_COMMENT).click();
+    const send = inspector('Send');
+    await expect
+      .element(send.getByRole('radio', {name: 'The column’s agent'}))
+      .toHaveAttribute('aria-checked', 'true');
+    expect(send.getByRole('combobox', {name: 'Agent'}).elements()).toEqual([]);
     expect(
       send
         .getByRole('group', {name: 'Blocks'})
         .getByRole('button')
         .elements()
         .map(b => b.textContent),
-    ).toEqual(['{project}', '{rules}', '{task}', '{item}']);
-    const preview = send.getByRole('group', {name: 'Preview · as written'});
+    ).toEqual(['{project}', '{rules}', '{task}']);
+    expect(
+      send
+        .getByRole('group', {name: 'Blanks'})
+        .getByRole('button')
+        .elements()
+        .map(b => b.textContent),
+    ).toEqual([
+      '{task.key}',
+      '{task.title}',
+      '{task.type}',
+      '{task.slug}',
+      '{project.key}',
+      '{project.name}',
+      '{comment}',
+    ]);
+
+    await send.getByRole('radio', {name: 'An agent'}).click();
+    await send.getByRole('combobox', {name: 'Agent'}).click();
+    await page.getByRole('option', {name: 'Build'}).click();
+
+    const {id} = nodeOf('send', 1);
     await expect
-      .element(preview.getByRole('region', {name: 'tukod · always'}))
-      .toHaveTextContent(
-        'tukod · alwaysAdded when the agent starts on a work item.',
-      );
+      .poll(() => inputsOf(backend, 'workflows.nodes.updateNode'))
+      .toEqual([
+        {id, config: {to: 'agent'}},
+        {id, config: {agentId: build.id}},
+      ]);
     await expect
-      .element(preview.getByRole('region', {name: 'This message'}))
-      .toMatchTextContent(
-        'This message{project} {rules} {task} {item} Do W{item.number}, "{item.title}": make the change in your folder',
-      );
-    await expect
-      .element(preview.getByRole('region', {name: 'Build · Role'}))
-      .toHaveTextContent(
-        "Build · Role## Your role as Build You build work items: make the change, run its tests in the combined folder, and fix what fails until they pass. Follow the project's rules.",
-      );
+      .element(node(PASS_COMMENT.replace("the column's agent", 'Build')))
+      .toBeVisible();
   });
 
   it('counts the problems, marks the node at fault, and shows it from the Problems panel', async () => {
@@ -372,7 +402,7 @@ describe('the workflow editor', () => {
     await expect
       .element(clear)
       .toMatchTextContent(
-        "Ends an agent's conversation, so the next Send to it starts a new one. What it said stays in the item's activity.",
+        "Ends an agent's conversation, so the next Send to it starts a new one. What it said stays in the task's activity.",
       );
     await clear.getByRole('combobox', {name: 'Agent'}).click();
     await page.getByRole('option', {name: 'Build'}).click();
@@ -395,7 +425,7 @@ describe('the workflow editor', () => {
     });
   });
 
-  it('lists the columns, edits one in place and adds another', async () => {
+  it('lists the columns with who gets their comments, edits one in place and adds another', async () => {
     const {backend} = await openEditor();
 
     await tab('Columns').click();
@@ -406,34 +436,44 @@ describe('the workflow editor', () => {
         .elements()
         .map(r => r.textContent),
     ).toEqual([
-      'To donew items land here1 node',
-      'In progressstarted3 nodes',
-      'Donedone: items here are finished2 nodes',
+      'To donew tasks land hereBuild0 nodes',
+      'In progressstartedBuild1 node',
+      'ReviewstartedBuild1 node',
+      'Donedone: moving a task here approves itBuild1 node',
     ]);
     await columns.getByRole('button', {name: 'In progress'}).click();
     await page.getByRole('textbox', {name: 'Name'}).fill('Doing');
+    await page.getByRole('combobox', {name: 'Comments go to'}).click();
+    await page.getByRole('option', {name: 'No agent'}).click();
     await page.getByRole('button', {name: 'Save'}).click();
     await page.getByRole('button', {name: 'Add column'}).click();
-    await page.getByRole('textbox', {name: 'Name'}).fill('Review');
+    await page.getByRole('textbox', {name: 'Name'}).fill('Ship');
     await page.getByRole('radio', {name: 'indigo'}).click();
     await page.getByRole('button', {name: 'Add column'}).click();
 
     await expect
       .element(columns.getByRole('listitem').last())
-      .toMatchTextContent(/^Reviewstarted/);
+      .toMatchTextContent(/^ShipstartedBuild0 nodes$/);
+    await expect
+      .element(columns.getByRole('listitem').nth(1))
+      .toHaveTextContent('Doingstartedno agent1 node');
+    const {workflow} = defaultOf(backend);
     expect(inputsOf(backend, 'workflows.columns.updateColumn')).toEqual([
       {
         id: expect.any(String),
         name: 'Doing',
         color: 'amber',
+        agentId: null,
         category: 'started',
       },
     ]);
     expect(inputsOf(backend, 'workflows.columns.addColumn')).toEqual([
       {
-        workflowId: defaultOf(backend).workflow.id,
-        name: 'Review',
+        workflowId: workflow.id,
+        name: 'Ship',
         color: 'indigo',
+        // Its comments go to the workflow's first agent until you pick.
+        agentId: backend.agents.find(a => a.workflowId === workflow.id)!.id,
         category: 'started',
       },
     ]);
@@ -461,9 +501,10 @@ describe('the workflow editor', () => {
           .map(r => r.textContent),
       )
       .toEqual([
-        'Donedone: items here are finished2 nodes',
-        'To donew items land here1 node',
-        'In progressstarted3 nodes',
+        'Donedone: moving a task here approves itBuild1 node',
+        'To donew tasks land hereBuild0 nodes',
+        'In progressstartedBuild1 node',
+        'ReviewstartedBuild1 node',
       ]);
     expect(inputsOf(backend, 'workflows.columns.moveColumn')).toEqual([
       {id: done.id, to: 1},
@@ -480,23 +521,21 @@ describe('the workflow editor', () => {
         .getByRole('listitem')
         .elements()
         .map(r => r.textContent),
-    ).toEqual(['BuildClaude Code · auto · one per item3 Sends']);
+    ).toEqual(['BuildClaude Code · auto2 nodes']);
     await page.getByRole('button', {name: 'Add agent'}).click();
     await page.getByRole('textbox', {name: 'Name'}).fill('Reviewer');
-    await page.getByRole('radio', {name: 'per task'}).click();
     await page.getByRole('combobox', {name: 'Mode'}).click();
     await page.getByRole('option', {name: 'Plan', exact: true}).click();
     await page.getByRole('button', {name: 'Add agent'}).click();
 
     await expect
       .element(agents.getByRole('listitem').last())
-      .toMatchTextContent(/^ReviewerClaude Code · plan · one per task0 Sends/);
+      .toMatchTextContent(/^ReviewerClaude Code · plan0 nodes$/);
     expect(inputsOf(backend, 'workflows.agents.addAgent')).toEqual([
       {
         workflowId: defaultOf(backend).workflow.id,
         name: 'Reviewer',
         agent: 'claude-code',
-        scope: 'task',
         mode: 'plan',
         model: null,
         effort: null,
@@ -504,27 +543,5 @@ describe('the workflow editor', () => {
         instructions: '',
       },
     ]);
-  });
-});
-
-describe('a task’s copy of its workflow', () => {
-  it('is never opened in the editor: its link opens the saved workflows', async () => {
-    let copy = '';
-    await openEditor(async b => {
-      const {board} = await withTask(b);
-      copy = board.id;
-      return `/workflows/${board.id}`;
-    });
-
-    await expect
-      .element(bar())
-      .toMatchTextContent(/Defaultworkflow · used by 1 task/);
-    expect(location.pathname).not.toContain(copy);
-    expect(
-      sidebar()
-        .getByRole('link')
-        .elements()
-        .map(l => l.getAttribute('aria-label')),
-    ).toEqual(['Default, 14']);
   });
 });

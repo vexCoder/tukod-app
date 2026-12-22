@@ -7,7 +7,7 @@ import {
   useSuspenseQuery,
 } from '@tanstack/react-query';
 import {useTasks} from '@/api/tasks';
-import type {BoardWorkItem, WorkItem} from '@/lib/api';
+import type {WorkItem} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
 import {withoutTag} from '../utils/tags/usage';
 
@@ -77,10 +77,6 @@ export function useRemoveTag(projectId: string) {
         );
         queryClient.setQueriesData<WorkItem[]>(
           {queryKey: trpc.tasks.workItems.listWorkItems.pathKey()},
-          old => old?.map(untag),
-        );
-        queryClient.setQueriesData<BoardWorkItem[]>(
-          {queryKey: trpc.tasks.board.listWorkItems.pathKey()},
           old => old?.map(untag),
         );
       },

@@ -1,10 +1,11 @@
 import {useSearch} from '@tanstack/react-router';
 import {beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
+import type {TaskDiff} from '@/lib/api';
 import type {FakeBackend} from '@/testing/fake-backend';
-import {renderComponent} from '@/testing/render-component';
 import {withProject} from '@/testing/render-app';
-import {callsTo} from '../../testing/seed';
+import {renderComponent} from '@/testing/render-component';
+import {addItem, callsTo, type Seeded, seedTask} from '../../testing/seed';
 import {ChangesScreen} from './ChangesScreen';
 import {useReview} from './review-store';
 
@@ -15,8 +16,29 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-/** W1's own changes: its client's grant type, and a new callback. */
-const W1 = [
+/**
+ * All TUK-1 changed, in git's order: the README, edited by hand while no
+ * work item was active; an install's lockfile and an export, W2's; a new
+ * callback, W1's; and the client, W1's but for its last line, which W2
+ * changed after it.
+ */
+const PATCH = [
+  'diff --git a/README.md b/README.md',
+  'index 8888888..9999999 100644',
+  '--- a/README.md',
+  '+++ b/README.md',
+  '@@ -3 +3 @@',
+  '-Run `pnpm dev`.',
+  '+Run `pnpm dev`, then sign in with Google.',
+  'diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml',
+  'index 6666666..7777777 100644',
+  '--- a/pnpm-lock.yaml',
+  '+++ b/pnpm-lock.yaml',
+  '@@ -10,2 +10,4 @@ packages:',
+  '   /zod@3.23.8:',
+  '+  /google-auth-library@9.0.0:',
+  '+    resolution: {integrity: sha512-abc}',
+  '     dev: false',
   'diff --git a/src/auth/callback.ts b/src/auth/callback.ts',
   'new file mode 100644',
   'index 0000000..3333333',
@@ -36,11 +58,6 @@ const W1 = [
   "+      grant_type: 'refresh_token',",
   '+      refresh_token: token.refresh,',
   '     });',
-  '',
-].join('\n');
-
-/** W2's own: the callback exported. */
-const W2 = [
   'diff --git a/src/index.ts b/src/index.ts',
   'index 4444444..5555555 100644',
   '--- a/src/index.ts',
@@ -52,26 +69,37 @@ const W2 = [
   '',
 ].join('\n');
 
-/** What no work item made: an install's lockfile, and the README edited by hand. */
-const LOOSE = [
-  'diff --git a/README.md b/README.md',
-  'index 8888888..9999999 100644',
-  '--- a/README.md',
-  '+++ b/README.md',
-  '@@ -3 +3 @@',
-  '-Run `pnpm dev`.',
-  '+Run `pnpm dev`, then sign in with Google.',
-  'diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml',
-  'index 6666666..7777777 100644',
-  '--- a/pnpm-lock.yaml',
-  '+++ b/pnpm-lock.yaml',
-  '@@ -10,2 +10,4 @@ packages:',
-  '   /zod@3.23.8:',
-  '+  /google-auth-library@9.0.0:',
-  '+    resolution: {integrity: sha512-abc}',
-  '     dev: false',
-  '',
-].join('\n');
+/** Which work items changed which lines of it, both ends of a run included. */
+const FILES: TaskDiff['files'] = [
+  {path: 'README.md', owners: [], added: [], deleted: []},
+  {
+    path: 'pnpm-lock.yaml',
+    owners: [2],
+    added: [{from: 11, to: 12, owners: [2]}],
+    deleted: [],
+  },
+  {
+    path: 'src/auth/callback.ts',
+    owners: [1],
+    added: [{from: 1, to: 3, owners: [1]}],
+    deleted: [],
+  },
+  {
+    path: 'src/google-client.ts',
+    owners: [1, 2],
+    added: [
+      {from: 85, to: 85, owners: [1]},
+      {from: 86, to: 86, owners: [1, 2]},
+    ],
+    deleted: [{from: 85, to: 85, owners: [1]}],
+  },
+  {
+    path: 'src/index.ts',
+    owners: [2],
+    added: [{from: 2, to: 2, owners: [2]}],
+    deleted: [],
+  },
+];
 
 /** A logo made bigger, and a new icon: binary files, which git only says differ. */
 const BINARY = [
@@ -84,15 +112,6 @@ const BINARY = [
   'Binary files a/public/logo.png and b/public/logo.png differ',
   '',
 ].join('\n');
-
-/** Their sizes in bytes, as the diff gives them. */
-const BINARIES = [
-  {path: 'public/icon.png', before: null, after: 812},
-  {path: 'public/logo.png', before: 18_637, after: 22_221},
-];
-
-/** The combined folder from where it started: everything, in git's order. */
-const WHOLE = LOOSE + W1 + W2;
 
 /**
  * The page reads its work item from the link, as the app's route does, and
@@ -112,56 +131,46 @@ function Routed({projectId, taskId}: {projectId: string; taskId: string}) {
   );
 }
 
+const withDiff = (b: FakeBackend, {taskId}: Seeded) =>
+  b.setDiff(taskId, PATCH, {files: FILES});
+
 /**
- * tukod's TUK-1, Google auth, with W1 Google OAuth client in no milestone
- * and W2 Callback route in M1, once `more` has set it up; open on its
- * Changes at `query`.
+ * TUK-1, Google auth, in Review with its W1 Google OAuth client and W2
+ * Callback route done, once `more` has set it up; open on its Changes at
+ * `query`.
  */
 async function openChanges(
-  more: (b: FakeBackend, taskId: string) => Promise<void> | void = (b, id) => {
-    b.setDiff(id, 'task', WHOLE);
-    b.setDiff(id, 1, W1);
-    b.setDiff(id, 2, W2);
-  },
+  more: (b: FakeBackend, seeded: Seeded) => Promise<void> | void = withDiff,
   query = '',
 ) {
-  let taskId = '';
-  let projectId = '';
+  let seeded!: Seeded;
   const mounted = await renderComponent(async b => {
-    ({projectId} = withProject(b, 'tukod'));
-    const task = await b.api.tasks.createTask({
-      projectId,
-      title: 'Google auth',
-      type: 'feat',
-    });
-    taskId = task.id;
-    await b.api.tasks.milestones.addMilestone({taskId, title: 'Sign in'});
-    await b.api.tasks.workItems.addWorkItem({
-      taskId,
-      title: 'Google OAuth client',
-    });
-    await b.api.tasks.workItems.addWorkItem({
-      taskId,
-      title: 'Callback route',
-      milestone: 1,
-    });
-    await more(b, taskId);
+    seeded = await seedTask(b);
+    await addItem(b, seeded, 'Google OAuth client', {status: 'done'});
+    await addItem(b, seeded, 'Callback route', {status: 'done'});
+    b.changeTask(seeded.taskId, {columnId: seeded.column.review});
+    await more(b, seeded);
+    const {projectId, taskId} = seeded;
     return {
       ui: <Routed projectId={projectId} taskId={taskId} />,
       route: '/projects/$projectId/tasks/$taskId/changes',
       path: `/projects/${projectId}/tasks/${taskId}/changes${query}`,
     };
   });
-  await expect
-    .element(page.getByRole('option', {name: 'Whole task'}))
-    .toBeVisible();
-  return {...mounted, taskId, projectId};
+  await expect.element(row('All changes')).toBeVisible();
+  return {...mounted, ...seeded};
 }
 
+const W1 = 'W1 Google OAuth client';
+const W2 = 'W2 Callback route';
 const bar = () => page.getByRole('banner', {name: 'Window bar'});
-const option = (name: string) => page.getByRole('option', {name});
-const right = (name: string) => page.getByRole('region', {name});
+const list = () => page.getByRole('navigation', {name: 'Changes'});
+const row = (name: string) => list().getByRole('button', {name, exact: true});
+const right = (name: string) => page.getByRole('region', {name, exact: true});
 const file = (path: string) => page.getByRole('region', {name: path});
+const form = () => page.getByRole('form', {name: 'Request changes'});
+const requestChanges = (side: string) =>
+  right(side).getByRole('button', {name: 'Request changes'}).first();
 /** What the right side's head says now. */
 const headOf = (side: string) =>
   right(side).element().querySelector('header')?.textContent;
@@ -169,44 +178,91 @@ const filesIn = (side: string) =>
   Array.from(right(side).element().querySelectorAll('section[aria-label]'), s =>
     s.getAttribute('aria-label'),
   );
-const optionTexts = () =>
-  page
-    .getByRole('option')
+/** The list's rows in order, each as it reads. */
+const rows = () =>
+  list()
+    .getByRole('button')
     .elements()
-    .map(o => o.textContent);
+    .map(r => r.textContent);
+const pickedRows = () =>
+  list()
+    .getByRole('button')
+    .elements()
+    .filter(r => r.getAttribute('aria-current') === 'true')
+    .map(r => r.getAttribute('aria-label'));
+/** A file's changed lines: each one's number, whose it is, and whether it is faded. */
+const changed = (path: string) =>
+  Array.from(
+    file(path)
+      .element()
+      .querySelectorAll('[data-kind="add"], [data-kind="remove"]'),
+    line => [
+      `${line.getAttribute('data-kind')} ${line.querySelector('[data-line-number]')?.textContent}`,
+      line.getAttribute('title'),
+      line.hasAttribute('data-faded') ? 'faded' : 'full',
+    ],
+  );
+/** The colours of the bar at a changed line's start, left to right. */
+const barOf = (path: string, text: string) => {
+  const line = file(path)
+    .getByText(text, {exact: false})
+    .element()
+    .closest('[data-kind]')!;
+  const tint = line.querySelector('[data-tint]');
+  return (
+    tint && getComputedStyle(tint).backgroundImage.match(/rgba?\([^)]*\)/g)
+  );
+};
+/** A column colour as the page draws it. */
+const hue = (color: string) => {
+  const swatch = document.createElement('span');
+  swatch.style.color = `var(--color-hue-${color})`;
+  document.body.append(swatch);
+  const drawn = getComputedStyle(swatch).color;
+  swatch.remove();
+  return drawn;
+};
 const itemOf = (history: {location: {search: string}}) =>
   new URLSearchParams(history.location.search).get('item');
+const requests = (backend: FakeBackend) =>
+  callsTo(backend, 'tasks.board.requestChanges');
+
+/** Writes a review note under the line of `path` that says `text`, its `line`th. */
+async function note(path: string, text: string, line: number, words: string) {
+  await userEvent.hover(file(path).getByText(text));
+  await file(path)
+    .getByRole('button', {name: `Add a review note on line ${line}`})
+    .last()
+    .click();
+  await userEvent.type(page.getByRole('textbox', {name: 'Review note'}), words);
+  await page.getByRole('button', {name: 'Save note'}).click();
+  await expect
+    .element(page.getByRole('textbox', {name: 'Review note'}))
+    .not.toBeInTheDocument();
+}
 
 describe('ChangesScreen', () => {
-  it('opens on the whole task: its files from where it started, and the work items down the left in plan order', async () => {
+  it('opens on All changes, first in the list, over the work items with their files under them', async () => {
     await openChanges();
 
     await expect
       .poll(() => bar().element().textContent)
-      .toBe('Changes5 files · +9 −2');
-    // W2 is in a milestone, W1 in none, so W2 first.
-    await expect
-      .poll(optionTexts)
-      .toEqual([
-        'Whole task+9−2',
-        'W2Callback route+1−0',
-        'W1Google OAuth client+5−1',
-        'Not from a work item2 files',
-      ]);
-    expect(option('Whole task').element().getAttribute('aria-selected')).toBe(
-      'true',
+      .toBe('TUK-1Changes5 files · +9 −2');
+    expect(rows()).toEqual([
+      'All changes+9−2',
+      'W1Google OAuth client',
+      'callback.tssrc/auth/',
+      'google-client.tssrc/',
+      'W2Callback route',
+      'pnpm-lock.yaml',
+      'google-client.tssrc/',
+      'index.tssrc/',
+    ]);
+    expect(pickedRows()).toEqual(['All changes']);
+    expect(headOf('All changes')).toBe(
+      "All changes5 files · +9 −2Request changesTUK-1's folder, against dev @ 3f9c2a1, where it started",
     );
-    await expect
-      .element(right('Whole task').getByRole('heading', {name: 'Whole task'}))
-      .toBeVisible();
-    await expect
-      .element(
-        page.getByText(
-          "TUK-1's combined folder, against dev @ 3f9c2a1, where it started",
-        ),
-      )
-      .toBeVisible();
-    expect(filesIn('Whole task')).toEqual([
+    expect(filesIn('All changes')).toEqual([
       'README.md',
       'pnpm-lock.yaml',
       'src/auth/callback.ts',
@@ -215,94 +271,177 @@ describe('ChangesScreen', () => {
     ]);
   });
 
-  it('shows each work item’s counts as they are from the first, never ticking up from nothing', async () => {
-    await openChanges((b, id) => {
-      b.setDiff(id, 'task', WHOLE);
-      b.setDiff(id, 1, W1);
-      b.setDiff(id, 2, W2);
-      // A work item's diff takes a snapshot of its folder first: it comes later.
-      const itemDiff = b.api.tasks.workItems.itemDiff;
-      b.api.tasks.workItems.itemDiff = async input => {
-        await new Promise(done => setTimeout(done, 300));
-        return itemDiff(input);
-      };
-    });
+  it('tints each changed line, added or deleted, by the work items that changed it, and a hand edit by none', async () => {
+    await openChanges();
 
-    expect(optionTexts()).toEqual([
-      'Whole task+9−2',
-      'W2Callback route+1−0',
-      'W1Google OAuth client+5−1',
-      'Not from a work item2 files',
+    expect(changed('src/auth/callback.ts')).toEqual([
+      ['add 1', 'W1', 'full'],
+      ['add 2', 'W1', 'full'],
+      ['add 3', 'W1', 'full'],
+    ]);
+    expect(changed('src/google-client.ts')).toEqual([
+      ['remove 85', 'W1', 'full'],
+      ['add 85', 'W1', 'full'],
+      ['add 86', 'W1, W2', 'full'],
+    ]);
+    expect(changed('src/index.ts')).toEqual([['add 2', 'W2', 'full']]);
+    expect(changed('README.md')).toEqual([
+      ['remove 3', null, 'full'],
+      ['add 3', null, 'full'],
     ]);
   });
 
-  it('names the work item each of the whole task’s files comes from, and picks it', async () => {
-    const {history} = await openChanges();
+  it('gives each work item its own colour, both to a line two changed, none of them red or green', async () => {
+    await openChanges();
+    const [blue, pink] = [hue('blue'), hue('pink')];
 
+    expect(barOf('src/auth/callback.ts', 'return null;')).toEqual([blue, blue]);
+    expect(barOf('src/index.ts', 'export {callback} from')).toEqual([
+      pink,
+      pink,
+    ]);
     expect(
-      file('README.md').getByRole('button', {name: /^W\d$/}).elements(),
-    ).toEqual([]);
-    await file('src/index.ts').getByRole('button', {name: 'W2'}).click();
-
-    await expect.element(right('W2 Callback route')).toBeVisible();
-    expect(itemOf(history)).toBe('2');
+      barOf('src/google-client.ts', 'refresh_token: token.refresh,'),
+    ).toEqual([blue, blue, pink, pink]);
+    expect(barOf('README.md', 'then sign in with Google.')).toBeNull();
   });
 
-  it('picks a work item into the link and shows its own changes, ↑ and ↓ moving through the list', async () => {
+  it('shows only a picked work item’s files, its lines in full colour and the rest faded', async () => {
     const {history} = await openChanges();
 
-    await option('W1 Google OAuth client').click();
+    await row(W2).click();
 
-    expect(itemOf(history)).toBe('1');
-    const w1 = right('W1 Google OAuth client');
+    await expect.element(right(W2)).toBeVisible();
+    expect(itemOf(history)).toBe('2');
+    expect(pickedRows()).toEqual([W2]);
+    // Its own lines only: two in the lockfile, one in each of the others.
     await expect
-      .element(w1.getByRole('heading', {name: 'Google OAuth client'}))
-      .toBeVisible();
-    await expect
-      .poll(() => headOf('W1 Google OAuth client'))
-      .toBe('W1Google OAuth clientTo do2 files · +5 −1');
-    expect(filesIn('W1 Google OAuth client')).toEqual([
+      .poll(() => headOf(W2))
+      .toBe('W2Callback route3 files · +4 −0Request changes');
+    expect(filesIn(W2)).toEqual([
+      'pnpm-lock.yaml',
+      'src/google-client.ts',
+      'src/index.ts',
+    ]);
+    expect(changed('src/google-client.ts')).toEqual([
+      ['remove 85', null, 'faded'],
+      ['add 85', null, 'faded'],
+      ['add 86', 'W1, W2', 'full'],
+    ]);
+    expect(changed('src/index.ts')).toEqual([['add 2', 'W2', 'full']]);
+
+    await row('All changes').click();
+
+    await expect.element(right('All changes')).toBeVisible();
+    expect(itemOf(history)).toBeNull();
+    expect(filesIn('All changes')).toHaveLength(5);
+    expect(changed('src/google-client.ts').map(l => l[2])).toEqual([
+      'full',
+      'full',
+      'full',
+    ]);
+  });
+
+  it('opens on the work item the link picks', async () => {
+    await openChanges(undefined, '?item=1');
+
+    await expect.element(right(W1)).toBeVisible();
+    expect(pickedRows()).toEqual([W1]);
+    expect(filesIn(W1)).toEqual([
       'src/auth/callback.ts',
       'src/google-client.ts',
     ]);
+  });
 
-    await userEvent.keyboard('{ArrowUp}');
-    await expect.element(right('W2 Callback route')).toBeVisible();
+  it('moves through the list with ↑ and ↓, the pick in the link following', async () => {
+    const {history} = await openChanges();
+    await row('All changes').click();
+
+    await userEvent.keyboard('{ArrowDown}');
+    await expect.element(right(W1)).toBeVisible();
+    expect(itemOf(history)).toBe('1');
+    await userEvent.keyboard('{ArrowDown}');
+    await expect.element(right(W2)).toBeVisible();
     expect(itemOf(history)).toBe('2');
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
-    await expect.element(right('Not from a work item')).toBeVisible();
-    expect(itemOf(history)).toBeNull();
-    expect(filesIn('Not from a work item')).toEqual([
-      'README.md',
-      'pnpm-lock.yaml',
-    ]);
-    await option('Whole task').click();
-    await expect.element(right('Whole task')).toBeVisible();
+    await userEvent.keyboard('{ArrowUp}{ArrowUp}');
+
+    await expect.element(right('All changes')).toBeVisible();
     expect(itemOf(history)).toBeNull();
   });
 
-  it('opens on the work item the link picks, at its top', async () => {
-    await openChanges(undefined, '?item=2');
+  it('picks a work item from one of its files in the list, at that file', async () => {
+    // Too short a pane for the file to be in view without scrolling to it.
+    await page.viewport(1440, 210);
+    const {history} = await openChanges();
 
-    await expect.element(right('W2 Callback route')).toBeVisible();
-    expect(
-      option('W2 Callback route').element().getAttribute('aria-selected'),
-    ).toBe('true');
-    expect(filesIn('W2 Callback route')).toEqual(['src/index.ts']);
-  });
+    await list()
+      .getByRole('button', {name: 'src/google-client.ts in W1'})
+      .click();
 
-  it('says what no work item made, folding a generated file until asked, and keeps what was done to each file for the task', async () => {
-    const {backend, taskId} = await openChanges();
-    await option('Not from a work item').click();
-    const lock = file('pnpm-lock.yaml');
-
+    await expect.element(right(W1)).toBeVisible();
+    expect(itemOf(history)).toBe('1');
+    const top = (element: Element) => element.getBoundingClientRect().top;
     await expect
-      .element(
-        page.getByText(
-          "Changes in TUK-1's combined folder that no work item made: your own edits, and what ran there, like installs.",
+      .poll(() =>
+        Math.abs(
+          top(file('src/google-client.ts').element()) -
+            top(right(W1).element()),
         ),
       )
-      .toBeVisible();
+      .toBeLessThan(1);
+  });
+
+  it('names the work items each file’s changes come from in All changes, and picks one', async () => {
+    const {history} = await openChanges();
+    const owners = (path: string) =>
+      file(path)
+        .getByRole('button', {name: /^W\d$/})
+        .elements()
+        .map(b => b.textContent);
+
+    expect(owners('README.md')).toEqual([]);
+    expect(owners('src/google-client.ts')).toEqual(['W1', 'W2']);
+    await file('src/index.ts').getByRole('button', {name: 'W2'}).click();
+
+    await expect.element(right(W2)).toBeVisible();
+    expect(itemOf(history)).toBe('2');
+    expect(owners('src/google-client.ts')).toEqual([]);
+  });
+
+  it('shows nothing of the list or the counts until the diff has come', async () => {
+    let answer!: () => void;
+    const held = new Promise<void>(resolve => (answer = resolve));
+    await renderComponent(async b => {
+      const seeded = await seedTask(b);
+      await addItem(b, seeded, 'Google OAuth client');
+      withDiff(b, seeded);
+      const {taskDiff} = b.api.tasks;
+      b.api.tasks.taskDiff = async input => {
+        await held;
+        return taskDiff(input);
+      };
+      return {
+        ui: <Routed projectId={seeded.projectId} taskId={seeded.taskId} />,
+        route: '/projects/$projectId/tasks/$taskId/changes',
+        path: `/projects/${seeded.projectId}/tasks/${seeded.taskId}/changes`,
+      };
+    });
+    await expect.element(right('All changes')).toBeInTheDocument();
+    expect(list().elements()).toEqual([]);
+    expect(right('All changes').element().textContent).toBe('');
+
+    answer();
+
+    await expect.element(row('All changes')).toBeVisible();
+    expect(rows()[0]).toBe('All changes+9−2');
+  });
+
+  it('folds a generated file until asked, and keeps what was done to each file, apart for each pick', async () => {
+    const {backend, taskId} = await openChanges();
+    const lock = file('pnpm-lock.yaml');
+    const index = () =>
+      file('src/index.ts').getByRole('button', {name: 'src/index.ts'});
+
     await expect
       .element(lock.getByText('Folded: 2 changed lines, a generated file'))
       .toBeVisible();
@@ -310,140 +449,208 @@ describe('ChangesScreen', () => {
     await expect
       .element(lock.getByText('/google-auth-library@9.0.0:'))
       .toBeVisible();
-    await file('README.md').getByRole('button', {name: 'README.md'}).click();
-    await expect
-      .element(file('README.md').getByRole('button', {name: 'README.md'}))
-      .toHaveAttribute('aria-expanded', 'false');
+    await index().click();
+    await expect.element(index()).toHaveAttribute('aria-expanded', 'false');
 
-    // Away and back, it is as it was left.
-    await option('Whole task').click();
-    await option('Not from a work item').click();
+    // In W2 they are as they first show; back in All changes, as left.
+    await row(W2).click();
+    await expect.element(right(W2)).toBeVisible();
+    await expect.element(index()).toHaveAttribute('aria-expanded', 'true');
     await expect
-      .element(file('README.md').getByRole('button', {name: 'README.md'}))
-      .toHaveAttribute('aria-expanded', 'false');
+      .element(lock.getByRole('button', {name: 'Show the diff'}))
+      .toBeVisible();
+    await row('All changes').click();
+    await expect.element(right('All changes')).toBeVisible();
+    await expect.element(index()).toHaveAttribute('aria-expanded', 'false');
     await expect
       .element(lock.getByText('/google-auth-library@9.0.0:'))
       .toBeVisible();
-    expect(
-      Object.keys(
-        JSON.parse(localStorage.getItem('tukod.review')!).state.folds[taskId],
-      ),
-    ).toEqual(['loose:pnpm-lock.yaml', 'loose:README.md']);
 
-    // Once the README changes again, it opens as a new one would.
+    // Once it changes again, it opens as a new one would; the lockfile stays.
     backend.setDiff(
       taskId,
-      'task',
-      WHOLE.replace('then sign in with Google.', 'then sign in.'),
+      PATCH.replace('{callback} from', '{callback as signIn} from'),
+      {files: FILES},
     );
-    const session = backend.addWorkItemSession(taskId, 1);
-    backend.setStatus(session.id, 'idle');
-    await expect
-      .element(file('README.md').getByRole('button', {name: 'README.md'}))
-      .toHaveAttribute('aria-expanded', 'true');
+    backend.changeTask(taskId, {title: 'Google sign-in'});
+
+    await expect.element(index()).toHaveAttribute('aria-expanded', 'true');
     await expect
       .element(lock.getByText('/google-auth-library@9.0.0:'))
       .toBeVisible();
   });
 
-  it('writes review notes on a work item’s lines and sends them to it as one comment, each quoting its file and line', async () => {
-    const {backend, taskId} = await openChanges(undefined, '?item=1');
-    const client = file('src/google-client.ts');
+  it('has a work item done again from a note on its line, and takes the task back to In progress', async () => {
+    const {backend, taskId, column} = await openChanges();
 
-    await userEvent.hover(client.getByText('refresh_token: token.refresh,'));
-    await client
-      .getByRole('button', {name: 'Add a review note on line 86'})
-      .click();
-    await userEvent.type(
-      page.getByRole('textbox', {name: 'Review note'}),
-      'Take the token from the store.',
+    await note(
+      'src/auth/callback.ts',
+      'return null;',
+      2,
+      'Set the session here.',
     );
-    await page.getByRole('button', {name: 'Save note'}).click();
-
     await expect
-      .element(client.getByRole('article', {name: 'Review note'}))
-      .toHaveTextContent(
-        'Youreview note · draftEditDeleteTake the token from the store.',
-      );
-    await expect.element(client.getByLabelText('1 review note')).toBeVisible();
-    await expect
-      .poll(() => headOf('W1 Google OAuth client'))
-      .toBe('W1Google OAuth clientTo do2 files · +5 −11 noteSend to W1');
-    const send = right('W1 Google OAuth client').getByRole('button', {
-      name: 'Send to W1',
-    });
+      .element(file('src/auth/callback.ts').getByLabelText('1 review note'))
+      .toBeVisible();
+    expect(headOf('All changes')).toContain('1 noteRequest changes');
+    await requestChanges('All changes').click();
+    await expect.element(form().getByText('W1 is done again')).toBeVisible();
+    await form().getByRole('button', {name: 'Request changes'}).click();
 
-    await send.click();
-
-    await expect
-      .element(page.getByRole('article', {name: 'Review note'}))
-      .not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.board.commentOnWorkItem')).toEqual([
+    await expect.element(form()).not.toBeInTheDocument();
+    expect(requests(backend)).toEqual([
       {
         taskId,
-        number: 1,
-        text: [
-          "A review note on W1's changes.",
-          '',
-          'src/google-client.ts, line 86:',
-          '>       refresh_token: token.refresh,',
-          '',
-          'Take the token from the store.',
-        ].join('\n'),
+        items: [
+          {
+            number: 1,
+            text: 'Set the session here.\n\nsrc/auth/callback.ts, line 2:\n>   return null;',
+          },
+        ],
       },
     ]);
-    expect(send.elements()).toEqual([]);
-    expect(headOf('W1 Google OAuth client')).toBe(
-      'W1Google OAuth clientTo do2 files · +5 −1',
+    expect(page.getByRole('article', {name: 'Review note'}).elements()).toEqual(
+      [],
     );
+    expect(headOf('All changes')).not.toContain('note');
+    expect(backend.tasks[0]!.columnId).toBe(column.doing);
+    expect(backend.workItems.map(i => [i.number, i.status])).toEqual([
+      [1, 'active'],
+      [2, 'done'],
+    ]);
+  });
+
+  it('asks the last work item that changed a line, or the picked one if it did too', async () => {
+    const {backend} = await openChanges();
+    const path = 'src/google-client.ts';
+    const line = 'refresh_token: token.refresh,';
+
+    await note(path, line, 86, 'From all.');
+    await row(W1).click();
+    await expect.element(right(W1)).toBeVisible();
+    await note(path, line, 86, 'From W1.');
+    await requestChanges(W1).click();
+    await expect
+      .element(form().getByText('W1 and W2 are done again'))
+      .toBeVisible();
+    await form().getByRole('button', {name: 'Request changes'}).click();
+
+    await expect.poll(() => requests(backend)).toHaveLength(1);
+    expect(requests(backend)[0]).toMatchObject({
+      items: [
+        {number: 1, text: expect.stringMatching(/^From W1\./)},
+        {number: 2, text: expect.stringMatching(/^From all\./)},
+      ],
+    });
+  });
+
+  it('adds a new work item from words about the whole task, without a note', async () => {
+    const {backend, taskId} = await openChanges();
+
+    await requestChanges('All changes').click();
+    await form().getByLabelText('What should change').fill('Add sign-out');
+    await expect
+      .element(form().getByText('A new work item is added'))
+      .toBeVisible();
+    await form().getByRole('button', {name: 'Request changes'}).click();
+
+    await expect.element(row('W3 Add sign-out')).toBeVisible();
+    expect(requests(backend)).toEqual([{taskId, text: 'Add sign-out'}]);
+    expect(rows().at(-1)).toBe('W3Add sign-out—');
+    await expect.element(form()).not.toBeInTheDocument();
+  });
+
+  it('asks the picked work item from words written while it is picked', async () => {
+    const {backend, taskId} = await openChanges(undefined, '?item=2');
+
+    await requestChanges(W2).click();
+    await form()
+      .getByLabelText('What W2 should change')
+      .fill('Check the state');
+    await form().getByRole('button', {name: 'Request changes'}).click();
+
+    await expect
+      .poll(() => requests(backend))
+      .toEqual([{taskId, items: [{number: 2, text: 'Check the state'}]}]);
+  });
+
+  it('says why the work didn’t start again, its notes gone as they were asked for', async () => {
+    await openChanges((b, seeded) => {
+      withDiff(b, seeded);
+      b.refusals.set(seeded.column.doing, '3 at a time');
+    });
+    await note('src/auth/callback.ts', 'return null;', 2, 'Again.');
+
+    await requestChanges('All changes').click();
+    await form().getByRole('button', {name: 'Request changes'}).click();
+
+    await expect
+      .element(right('All changes').getByRole('alert'))
+      .toHaveTextContent('3 at a time');
+    expect(form().elements()).toEqual([]);
+    expect(page.getByRole('article', {name: 'Review note'}).elements()).toEqual(
+      [],
+    );
+    // Asking again starts afresh.
+    await requestChanges('All changes').click();
+    await expect
+      .element(right('All changes').getByRole('alert'))
+      .not.toBeInTheDocument();
   });
 
   it('keeps the notes, and says why, when they couldn’t be sent', async () => {
-    const {backend} = await openChanges(undefined, '?item=1');
-    backend.api.tasks.board.commentOnWorkItem = async () => {
-      throw new Error('W1 is gone.');
+    const {backend} = await openChanges();
+    backend.api.tasks.board.requestChanges = async () => {
+      throw new Error('The board is busy.');
     };
-    const client = file('src/google-client.ts');
-    await userEvent.hover(client.getByText('refresh_token: token.refresh,'));
-    await client
-      .getByRole('button', {name: 'Add a review note on line 86'})
-      .click();
-    await userEvent.type(
-      page.getByRole('textbox', {name: 'Review note'}),
-      'Keep this.',
-    );
-    await page.getByRole('button', {name: 'Save note'}).click();
+    await note('src/auth/callback.ts', 'return null;', 2, 'Keep this.');
 
-    await page.getByRole('button', {name: 'Send to W1'}).click();
+    await requestChanges('All changes').click();
+    await form().getByRole('button', {name: 'Request changes'}).click();
 
     await expect
-      .element(right('W1 Google OAuth client').getByRole('alert'))
-      .toHaveTextContent('W1 is gone.');
+      .element(form().getByRole('alert'))
+      .toHaveTextContent('The board is busy.');
     await expect
       .element(page.getByRole('article', {name: 'Review note'}))
       .toBeVisible();
+  });
+
+  it('closes the asking on Cancel and on another pick, keeping the notes', async () => {
+    const {backend} = await openChanges();
+    await note('src/auth/callback.ts', 'return null;', 2, 'Keep this.');
+
+    await requestChanges('All changes').click();
+    await form().getByRole('button', {name: 'Cancel'}).click();
+    await expect.element(form()).not.toBeInTheDocument();
+    await requestChanges('All changes').click();
+    await expect.element(form()).toBeVisible();
+    await row(W1).click();
+
+    await expect.element(right(W1)).toBeVisible();
+    expect(form().elements()).toEqual([]);
+    await expect
+      .element(page.getByRole('article', {name: 'Review note'}))
+      .toBeVisible();
+    expect(requests(backend)).toEqual([]);
   });
 
   it('follows a working agent live, keeping the open diff’s scroll, until its turn ends', async () => {
     await page.viewport(1440, 300);
     let session = '';
-    const {backend, taskId} = await openChanges(async (b, id) => {
-      b.setDiff(id, 'task', WHOLE);
-      b.setDiff(id, 1, W1);
-      b.setDiff(id, 2, W2);
-      session = b.addWorkItemSession(id, 1).id;
+    const {backend, taskId} = await openChanges(async (b, seeded) => {
+      withDiff(b, seeded);
+      b.changeTask(seeded.taskId, {columnId: seeded.column.doing});
+      session = b.startItem(seeded.taskId, 1).id;
       b.setStatus(session, 'working');
     }, '?item=1');
-    const w1 = right('W1 Google OAuth client');
+    const w1 = right(W1);
+    const working = () => row(W1).getByRole('img', {name: 'working'});
 
     await expect
       .element(bar().getByText('updating as agents work'))
       .toBeVisible();
-    await expect
-      .element(
-        option('W1 Google OAuth client').getByRole('img', {name: 'working'}),
-      )
-      .toBeVisible();
+    await expect.element(working()).toBeInTheDocument();
     await expect
       .element(
         w1.getByText('Build is working on W1. These are its changes so far.'),
@@ -472,8 +679,7 @@ describe('ChangesScreen', () => {
     // It changes another file, then its turn ends.
     backend.setDiff(
       taskId,
-      1,
-      W1 +
+      PATCH +
         [
           'diff --git a/src/session.ts b/src/session.ts',
           'new file mode 100644',
@@ -484,12 +690,23 @@ describe('ChangesScreen', () => {
           '+export const session = null;',
           '',
         ].join('\n'),
+      {
+        files: [
+          ...FILES,
+          {
+            path: 'src/session.ts',
+            owners: [1],
+            added: [{from: 1, to: 1, owners: [1]}],
+            deleted: [],
+          },
+        ],
+      },
     );
     backend.setStatus(session, 'idle');
 
     await expect
-      .poll(() => headOf('W1 Google OAuth client'))
-      .toBe('W1Google OAuth clientTo do3 files · +6 −1');
+      .poll(() => headOf(W1))
+      .toBe('W1Google OAuth client3 files · +6 −1Request changes');
     await expect.element(file('src/session.ts')).toBeInTheDocument();
     // The lines in view stay where they were, though the head above changed.
     // To the pixel the scroll moves by.
@@ -497,15 +714,28 @@ describe('ChangesScreen', () => {
     await expect
       .element(bar().getByText('updating as agents work'))
       .not.toBeInTheDocument();
-    expect(
-      option('W1 Google OAuth client')
-        .getByRole('img', {name: 'working'})
-        .elements(),
-    ).toEqual([]);
+    expect(working().elements()).toEqual([]);
     expect(w1.getByText(/is working on W1/).elements()).toEqual([]);
   });
 
-  it('says nothing changed yet, in the whole task and in a work item', async () => {
+  it('marks only the active work item as worked on', async () => {
+    await openChanges((b, seeded) => {
+      withDiff(b, seeded);
+      b.setStatus(b.startItem(seeded.taskId, 2).id, 'working');
+    }, '?item=1');
+
+    await expect
+      .element(row(W2).getByRole('img', {name: 'working'}))
+      .toBeInTheDocument();
+    expect(row(W1).getByRole('img', {name: 'working'}).elements()).toEqual([]);
+    expect(
+      right(W1)
+        .getByText(/is working on/)
+        .elements(),
+    ).toEqual([]);
+  });
+
+  it('says nothing changed yet, in all changes and in a work item, with nothing to ask for', async () => {
     const {history} = await openChanges(() => {});
 
     await expect
@@ -514,18 +744,21 @@ describe('ChangesScreen', () => {
     await expect
       .element(
         page.getByText(
-          "TUK-1's combined folder is still at dev @ 3f9c2a1, where it started. Changes show here as its work items run.",
+          "TUK-1's folder is still at dev @ 3f9c2a1, where it started. Changes show here as its work items are done.",
         ),
       )
       .toBeVisible();
-    expect(bar().element().textContent).toBe('Changes');
-    expect(optionTexts()).toEqual([
-      'Whole task+0−0',
-      'W2Callback route—',
+    expect(bar().element().textContent).toBe('TUK-1Changes');
+    expect(rows()).toEqual([
+      'All changes+0−0',
       'W1Google OAuth client—',
+      'W2Callback route—',
     ]);
+    expect(
+      page.getByRole('button', {name: 'Request changes'}).elements(),
+    ).toEqual([]);
 
-    await option('W1 Google OAuth client').click();
+    await row(W1).click();
 
     expect(itemOf(history)).toBe('1');
     await expect
@@ -533,55 +766,74 @@ describe('ChangesScreen', () => {
       .toBeVisible();
     await expect
       .element(
-        page.getByText(
-          'W1 is in To do. Its changes show here while its agent works, and stay here once it finishes.',
-        ),
+        page.getByText('What changes while W1 is being done shows here.'),
       )
       .toBeVisible();
   });
 
-  it('says the whole task is against the commit alone when the task has no branch it was made from', async () => {
-    await openChanges((b, id) => {
-      b.tasks.find(t => t.id === id)!.fromBranch = null;
-      b.setDiff(id, 'task', WHOLE);
+  it('says it is against the commit alone when the task has no branch it was made from', async () => {
+    await openChanges((b, seeded) => {
+      b.changeTask(seeded.taskId, {fromBranch: null});
+      withDiff(b, seeded);
     });
 
     await expect
       .element(
-        page.getByText(
-          "TUK-1's combined folder, against 3f9c2a1, where it started",
-        ),
+        page.getByText("TUK-1's folder, against 3f9c2a1, where it started"),
       )
       .toBeVisible();
   });
 
-  it('says only where the whole task started when there is nothing to diff', async () => {
-    await openChanges((b, id) => {
-      b.diffs.set(`task:${id}`, {
+  it('says only where it started when there is nothing to diff', async () => {
+    await openChanges((b, {taskId}) => {
+      b.diffs.set(taskId, {
         patch: '',
         live: false,
         base: null,
         binaries: [],
+        files: [],
       });
     });
 
     await expect
-      .poll(() => headOf('Whole task'))
-      .toContain("TUK-1's combined folder, against where it started");
+      .poll(() => headOf('All changes'))
+      .toBe(
+        "All changes0 files · +0 −0TUK-1's folder, against where it started",
+      );
     await expect
       .element(
         page.getByText(
-          "TUK-1's combined folder is still where it started. Changes show here as its work items run.",
+          "Changes show here once TUK-1's work items are being done.",
         ),
       )
       .toBeVisible();
   });
 
+  it('says why the diff couldn’t be read', async () => {
+    await openChanges(b => {
+      b.api.tasks.taskDiff = async () => {
+        throw new Error('git is not there.');
+      };
+    });
+
+    await expect
+      .element(right('All changes').getByRole('alert'))
+      .toHaveTextContent('git is not there.');
+  });
+
   it('says a binary file changed with its sizes, before and after, or a new one’s after', async () => {
-    await openChanges((b, id) => {
-      b.setDiff(id, 'task', BINARY, true, BINARIES);
-      b.setDiff(id, 1, BINARY, true, BINARIES);
-    }, '?item=1');
+    await openChanges((b, {taskId}) =>
+      b.setDiff(taskId, BINARY, {
+        binaries: [
+          {path: 'public/icon.png', before: null, after: 812},
+          {path: 'public/logo.png', before: 18_637, after: 22_221},
+        ],
+        files: [
+          {path: 'public/icon.png', owners: [1], added: [], deleted: []},
+          {path: 'public/logo.png', owners: [2], added: [], deleted: []},
+        ],
+      }),
+    );
 
     await expect
       .element(file('public/logo.png').getByText('Binary file changed'))
@@ -593,14 +845,10 @@ describe('ChangesScreen', () => {
       .element(file('public/icon.png').getByText('New · 812 B'))
       .toBeVisible();
 
-    await option('Whole task').click();
+    await row(W1).click();
 
-    await expect
-      .element(file('public/logo.png').getByText('18.2 KB → 21.7 KB'))
-      .toBeVisible();
-    await expect
-      .element(file('public/icon.png').getByText('New · 812 B'))
-      .toBeVisible();
+    await expect.element(right(W1)).toBeVisible();
+    expect(filesIn(W1)).toEqual(['public/icon.png']);
   });
 
   it('says the task has no such work item when the link names one it hasn’t', async () => {
@@ -609,12 +857,7 @@ describe('ChangesScreen', () => {
     await expect
       .element(page.getByRole('heading', {name: 'TUK-1 has no W9'}))
       .toBeVisible();
-    expect(
-      page
-        .getByRole('option')
-        .elements()
-        .filter(o => o.getAttribute('aria-selected') === 'true'),
-    ).toEqual([]);
+    expect(pickedRows()).toEqual([]);
   });
 
   it('says the task is gone', async () => {
@@ -632,29 +875,40 @@ describe('ChangesScreen', () => {
       .toBeVisible();
   });
 
-  it('takes no review notes on a cancelled task’s work items', async () => {
-    await openChanges(async (b, id) => {
-      b.setDiff(id, 'task', WHOLE);
-      b.setDiff(id, 1, W1);
-      await b.api.tasks.cancelTask({id});
-    }, '?item=1');
+  it('goes back to the task', async () => {
+    const {history, projectId, taskId} = await openChanges();
 
-    await expect.element(file('src/google-client.ts')).toBeVisible();
-    expect(
-      page.getByRole('button', {name: /Add a review note/}).elements(),
-    ).toEqual([]);
+    await page.getByRole('link', {name: 'Back to TUK-1'}).click();
+
+    await expect
+      .poll(() => history.location.pathname)
+      .toBe(`/projects/${projectId}/tasks/${taskId}`);
   });
 
-  it('takes no review notes on an approved task’s work items, whose folders are gone', async () => {
-    await openChanges(async (b, id) => {
-      b.setDiff(id, 'task', WHOLE, false);
-      b.setDiff(id, 1, W1, false);
-      await b.api.tasks.approveTask({id});
-    }, '?item=1');
+  it.each([
+    [
+      'Cancelled',
+      (b: FakeBackend, taskId: string) => b.api.tasks.cancelTask({id: taskId}),
+    ],
+    ['Approved', async (b: FakeBackend, taskId: string) => b.approve(taskId)],
+  ])(
+    'takes no notes and asks for nothing under a task’s %s banner, its changes still there',
+    async (banner, close) => {
+      await openChanges(async (b, seeded) => {
+        withDiff(b, seeded);
+        await close(b, seeded.taskId);
+      });
 
-    await expect.element(file('src/google-client.ts')).toBeVisible();
-    expect(
-      page.getByRole('button', {name: /Add a review note/}).elements(),
-    ).toEqual([]);
-  });
+      await expect
+        .element(page.getByRole('region', {name: banner}))
+        .toBeVisible();
+      expect(filesIn('All changes')).toHaveLength(5);
+      expect(
+        page.getByRole('button', {name: /Add a review note/}).elements(),
+      ).toEqual([]);
+      expect(
+        page.getByRole('button', {name: 'Request changes'}).elements(),
+      ).toEqual([]);
+    },
+  );
 });

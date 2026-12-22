@@ -28,13 +28,12 @@ export function rowOf(session: RunningSession): SessionRow {
 
 /**
  * Where a session opens: a chat in its project with the dock open on it, or
- * one with no project, `null`, on the workflows' pages; a work item's agent
- * on that work item's page; an agent between items on its task's board.
+ * one with no project, `null`, on the workflows' pages; a task's agent on
+ * its task's page, where what it does shows.
  */
 export type SessionPlace =
   | {kind: 'chat'; projectId: string | null; sessionId: string}
-  | {kind: 'item'; projectId: string; taskId: string; number: number}
-  | {kind: 'board'; projectId: string; taskId: string};
+  | {kind: 'task'; projectId: string; taskId: string};
 
 export function placeOf(session: RunningSession): SessionPlace {
   if (session.project === null || session.task === null) {
@@ -44,14 +43,9 @@ export function placeOf(session: RunningSession): SessionPlace {
       sessionId: session.sessionId,
     };
   }
-  const projectId = session.project.id;
-  if (session.workItem === null) {
-    return {kind: 'board', projectId, taskId: session.task.id};
-  }
   return {
-    kind: 'item',
-    projectId,
+    kind: 'task',
+    projectId: session.project.id,
     taskId: session.task.id,
-    number: session.workItem,
   };
 }

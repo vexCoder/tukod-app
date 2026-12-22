@@ -14,7 +14,7 @@ const base = workflow({
   ],
   agents: [
     agent('build', {name: 'Build'}),
-    agent('review', {name: 'Reviewer', mode: 'plan', scope: 'task'}),
+    agent('review', {name: 'Reviewer', mode: 'plan'}),
   ],
 });
 
@@ -75,21 +75,6 @@ async function choose(label: string, option: string) {
 }
 
 describe('NodeFields', () => {
-  it('picks the column Start watches, the first not started when none', async () => {
-    const onConfig = await fieldsOf(node('n', 'start'));
-
-    await expect
-      .element(page.getByRole('combobox', {name: 'Watches'}))
-      .toHaveTextContent('The first not started: To do');
-    await choose('Watches', 'In progress');
-    await choose('Watches', 'The first not started: To do');
-
-    expect(onConfig.mock.calls).toEqual([
-      [{columnId: 'doing'}],
-      [{columnId: null}],
-    ]);
-  });
-
   it('picks the agent a session’s event listens to, or any, and shows the blanks it gives', async () => {
     const onConfig = await fieldsOf(
       node('n', 'session_finished', {agentId: 'review'}),
@@ -107,7 +92,7 @@ describe('NodeFields', () => {
         .getByText(/^\{/)
         .elements()
         .map(e => e.textContent),
-    ).toEqual(['{reply}', '{note}', '{agent}']);
+    ).toEqual(['{reply}', '{agent}']);
   });
 
   it('picks the column Column is looks at, and whether in it or moving from or to it', async () => {
@@ -127,10 +112,16 @@ describe('NodeFields', () => {
     ]);
   });
 
-  it('picks who moved it, which agent, and what the item is doing', async () => {
+  it('picks who moved it: you, the workflow or an agent', async () => {
     const moved = await fieldsOf(node('n', 'moved_by'));
+
+    await expect
+      .element(page.getByRole('radio', {name: 'You'}))
+      .toHaveAttribute('aria-checked', 'true');
     await page.getByRole('radio', {name: 'An agent'}).click();
-    expect(moved.mock.calls).toEqual([[{by: 'agent'}]]);
+    await page.getByRole('radio', {name: 'The workflow'}).click();
+
+    expect(moved.mock.calls).toEqual([[{by: 'agent'}], [{by: 'workflow'}]]);
   });
 
   it('picks the agent Agent is names', async () => {
@@ -141,8 +132,8 @@ describe('NodeFields', () => {
     expect(onConfig.mock.calls).toEqual([[{agentId: 'build'}]]);
   });
 
-  it('picks what the item is doing', async () => {
-    const onConfig = await fieldsOf(node('n', 'item_is'));
+  it('picks what the task’s agents are doing', async () => {
+    const onConfig = await fieldsOf(node('n', 'task_is'));
 
     await page.getByRole('radio', {name: 'Waiting on you'}).click();
 
@@ -201,7 +192,7 @@ describe('NodeFields', () => {
     expect(onConfig.mock.calls).toEqual([[{max: 5}]]);
   });
 
-  it('picks where Move moves to, and which work item: this one, the next in a column, or one by number', async () => {
+  it('picks where Move moves to, and which task: this one, the next in a column, or one by number', async () => {
     const onConfig = await fieldsOf(
       node('n', 'move', {columnId: 'doing', target: 'next'}),
     );
@@ -212,20 +203,22 @@ describe('NodeFields', () => {
     await choose('To', 'Done');
     await choose('From', 'In progress');
     await page.getByRole('radio', {name: 'By number'}).click();
+    await page.getByRole('radio', {name: 'This task'}).click();
 
     expect(onConfig.mock.calls).toEqual([
       [{columnId: 'done'}],
       [{fromColumnId: 'doing'}],
       [{target: 'number'}],
+      [{target: 'this'}],
     ]);
   });
 
-  it('asks a Move by number for the work item’s number', async () => {
+  it('asks a Move by number for the task’s number', async () => {
     const onConfig = await fieldsOf(
       node('n', 'move', {columnId: 'doing', target: 'number', number: 3}),
     );
 
-    await page.getByRole('textbox', {name: 'Work item'}).fill('4');
+    await page.getByRole('textbox', {name: 'Task'}).fill('4');
     await userEvent.tab();
 
     expect(onConfig.mock.calls).toEqual([[{number: 4}]]);
@@ -244,8 +237,8 @@ describe('NodeFields', () => {
     ]);
   });
 
-  it('shows the blanks an event with no settings gives, and nothing for one that gives none', async () => {
-    await fieldsOf(node('n', 'item_moved'));
+  it('shows the blanks an event with no settings gives', async () => {
+    await fieldsOf(node('n', 'task_moved'));
 
     expect(
       page
@@ -255,4 +248,13 @@ describe('NodeFields', () => {
         .map(e => e.textContent),
     ).toEqual(['{from}', '{to}', '{by}']);
   });
+
+  it.each(['task_created', 'work_items_done'])(
+    'has nothing to set for a %s, which gives no blanks',
+    async type => {
+      await fieldsOf(node('n', type));
+
+      expect(document.querySelector('.w-300')?.childElementCount).toBe(0);
+    },
+  );
 });

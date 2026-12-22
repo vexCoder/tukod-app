@@ -19,7 +19,7 @@ import {AddProjectDialog} from '@/features/projects/components/list/AddProjectDi
 import {ProjectRail} from '@/features/projects/components/list/ProjectRail';
 import {SessionsCell} from '@/features/sessions/components/SessionsCell';
 import {useChatDot} from '@/features/sessions/hooks/use-chat-dot';
-import {NewTaskDialog} from '@/features/tasks/components/list/NewTaskDialog';
+import {NewTaskDialog} from '@/features/tasks/components/board/NewTaskDialog';
 import {useTRPC} from '@/lib/trpc';
 import {useChatDock} from '@/stores/chat-dock';
 import {usePlaces} from '@/stores/places';

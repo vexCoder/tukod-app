@@ -29,6 +29,14 @@ const columnId = (backend: FakeBackend, name: string) =>
   backend.columns.find(
     c => c.workflowId === backend.workflows[0]!.id && c.name === name,
   )!.id;
+/** What each row says, left to right. */
+const texts = () =>
+  rows()
+    .elements()
+    .map(r => r.textContent);
+const checkbox = (name: string) =>
+  page.getByRole('checkbox', {name: new RegExp(`^${name}`)});
+const commentsTo = () => page.getByRole('combobox', {name: 'Comments go to'});
 const inputsOf = (backend: FakeBackend, path: string) =>
   backend.calls.filter(c => c.path === path).map(c => c.input);
 const grip = (name: string) =>
@@ -46,42 +54,59 @@ const saved = (backend: FakeBackend) =>
     .map(c => c.name);
 
 describe('ColumnsTab', () => {
-  it('makes the column new items land in the only one, starting the one that was', async () => {
+  it('says what each column is, who gets its comments and how many nodes use it', async () => {
+    await openTab(async b => {
+      b.columns.find(c => c.name === 'Review')!.agentId = null;
+      return b.workflows[0]!.id;
+    });
+
+    await expect
+      .poll(texts)
+      .toEqual([
+        'To donew tasks land hereBuild0 nodes',
+        'In progressstartedBuild1 node',
+        'Reviewstartedno agent1 node',
+        'Donedone: moving a task here approves itBuild1 node',
+      ]);
+  });
+
+  it('makes the column new tasks land in the only one, starting the one that was', async () => {
     const {backend} = await openTab();
 
     await row('In progress').click();
-    await page.getByRole('checkbox', {name: /New items land here/}).click();
+    await checkbox('New tasks land here').click();
     await page.getByRole('button', {name: 'Save'}).click();
 
     await expect
-      .poll(() =>
-        rows()
-          .elements()
-          .map(r => r.textContent?.replace(/\d+ nodes?$/, '')),
-      )
+      .poll(texts)
       .toEqual([
-        'To dostarted',
-        'In progressnew items land here',
-        'Donedone: items here are finished',
+        'To dostartedBuild0 nodes',
+        'In progressnew tasks land hereBuild1 node',
+        'ReviewstartedBuild1 node',
+        'Donedone: moving a task here approves itBuild1 node',
       ]);
     expect(inputsOf(backend, 'workflows.columns.updateColumn')).toEqual([
       {
         id: columnId(backend, 'In progress'),
         name: 'In progress',
         color: 'amber',
+        agentId: backend.agents[0]!.id,
         category: 'unstarted',
       },
       {id: columnId(backend, 'To do'), category: 'started'},
     ]);
   });
 
-  it('keeps a column from being both where new items land and done', async () => {
+  it('keeps a column from being both where new tasks land and done', async () => {
     await openTab();
 
     await row('To do').click();
-    const landing = page.getByRole('checkbox', {name: /New items land here/});
-    const done = page.getByRole('checkbox', {name: /Done/});
+    const landing = checkbox('New tasks land here');
+    const done = checkbox('Done');
     await expect.element(landing).toBeChecked();
+    await expect
+      .element(page.getByText('Moving a task here approves it.'))
+      .toBeVisible();
     await done.click();
 
     await expect.element(landing).not.toBeChecked();
@@ -90,6 +115,75 @@ describe('ColumnsTab', () => {
 
     await expect.element(landing).toBeChecked();
     await expect.element(done).not.toBeChecked();
+  });
+
+  it('picks which agent a column’s comments go to, or none', async () => {
+    const {backend} = await openTab(async b => {
+      const id = b.workflows[0]!.id;
+      await b.api.workflows.agents.addAgent({workflowId: id, name: 'Reviewer'});
+      return id;
+    });
+
+    await row('Review').click();
+    await expect.element(commentsTo()).toHaveTextContent('Build');
+    await expect
+      .element(commentsTo())
+      .toHaveAccessibleDescription(
+        'Who reads what you say on a task in this column. Name another with an @.',
+      );
+    await commentsTo().click();
+    expect(
+      page
+        .getByRole('option')
+        .elements()
+        .map(o => o.textContent),
+    ).toEqual(['No agent', 'Build', 'Reviewer']);
+    await page.getByRole('option', {name: 'Reviewer'}).click();
+    await page.getByRole('button', {name: 'Save'}).click();
+    await expect
+      .element(rows().nth(2))
+      .toHaveTextContent('ReviewstartedReviewer1 node');
+    await row('Review').click();
+    await commentsTo().click();
+    await page.getByRole('option', {name: 'No agent'}).click();
+    await page.getByRole('button', {name: 'Save'}).click();
+
+    await expect
+      .element(rows().nth(2))
+      .toHaveTextContent('Reviewstartedno agent1 node');
+    expect(inputsOf(backend, 'workflows.columns.updateColumn')).toEqual(
+      [backend.agents.find(a => a.name === 'Reviewer')!.id, null].map(
+        agentId => ({
+          id: columnId(backend, 'Review'),
+          name: 'Review',
+          color: 'blue',
+          agentId,
+          category: 'started',
+        }),
+      ),
+    );
+  });
+
+  it('adds a column at the end, its comments going to the first agent', async () => {
+    const {backend} = await openTab();
+
+    await page.getByRole('button', {name: 'Add column'}).click();
+    await expect.element(commentsTo()).toHaveTextContent('Build');
+    await page.getByRole('textbox', {name: 'Name'}).fill('Blocked');
+    await page.getByRole('button', {name: 'Add column'}).click();
+
+    await expect
+      .element(rows().nth(4))
+      .toHaveTextContent('BlockedstartedBuild0 nodes');
+    expect(inputsOf(backend, 'workflows.columns.addColumn')).toEqual([
+      {
+        workflowId: backend.workflows[0]!.id,
+        name: 'Blocked',
+        color: 'gray',
+        agentId: backend.agents[0]!.id,
+        category: 'started',
+      },
+    ]);
   });
 
   it('drags a column into order by its grip, which shows on hover', async () => {
@@ -105,8 +199,10 @@ describe('ColumnsTab', () => {
     await expect
       .poll(() => inputsOf(backend, 'workflows.columns.moveColumn'))
       .toEqual([{id: columnId(backend, 'Done'), to: 1}]);
-    await expect.poll(names).toEqual(['Done', 'To do', 'In progress']);
-    expect(saved(backend)).toEqual(['Done', 'To do', 'In progress']);
+    await expect
+      .poll(names)
+      .toEqual(['Done', 'To do', 'In progress', 'Review']);
+    expect(saved(backend)).toEqual(['Done', 'To do', 'In progress', 'Review']);
   });
 
   it('moves a column one place with the arrow keys on its grip, and not past either end', async () => {
@@ -115,17 +211,26 @@ describe('ColumnsTab', () => {
     await grip('To do').click();
     await userEvent.keyboard('{ArrowUp}');
     await userEvent.keyboard('{ArrowDown}');
-    await expect.poll(names).toEqual(['In progress', 'To do', 'Done']);
+    await expect
+      .poll(names)
+      .toEqual(['In progress', 'To do', 'Review', 'Done']);
     await expect.element(grip('To do')).toHaveFocus();
     await userEvent.keyboard('{ArrowDown}');
-    await expect.poll(names).toEqual(['In progress', 'Done', 'To do']);
+    await expect
+      .poll(names)
+      .toEqual(['In progress', 'Review', 'To do', 'Done']);
+    await userEvent.keyboard('{ArrowDown}');
+    await expect
+      .poll(names)
+      .toEqual(['In progress', 'Review', 'Done', 'To do']);
     await userEvent.keyboard('{ArrowDown}');
 
     expect(inputsOf(backend, 'workflows.columns.moveColumn')).toEqual([
       {id: columnId(backend, 'To do'), to: 2},
       {id: columnId(backend, 'To do'), to: 3},
+      {id: columnId(backend, 'To do'), to: 4},
     ]);
-    expect(saved(backend)).toEqual(['In progress', 'Done', 'To do']);
+    expect(saved(backend)).toEqual(['In progress', 'Review', 'Done', 'To do']);
   });
 
   it('puts a refused move back, saying why', async () => {
@@ -140,7 +245,7 @@ describe('ColumnsTab', () => {
     await userEvent.keyboard('{ArrowUp}');
 
     await expect.element(page.getByText('The workflow is busy.')).toBeVisible();
-    expect(names()).toEqual(['To do', 'In progress', 'Done']);
+    expect(names()).toEqual(['To do', 'In progress', 'Review', 'Done']);
   });
 
   it('changes nothing when the edit is cancelled', async () => {
@@ -180,19 +285,15 @@ describe('ColumnsTab', () => {
     expect(inputsOf(backend, 'workflows.columns.removeColumn')).toHaveLength(1);
   });
 
-  it('keeps a column work items are in, saying why', async () => {
+  it('keeps a column tasks are in, saying why', async () => {
     await openTab(async b => {
       const {projectId} = withProject(b);
-      const task = await b.api.tasks.createTask({
+      await b.api.tasks.createTask({
         projectId,
         title: 'Google auth',
         type: 'feat',
       });
-      await b.api.tasks.workItems.addWorkItem({
-        taskId: task.id,
-        title: 'Users table',
-      });
-      return b.workflows.find(w => w.taskId === task.id)!.id;
+      return b.workflows[0]!.id;
     });
 
     await row('To do').hover();
@@ -202,7 +303,7 @@ describe('ColumnsTab', () => {
     await expect
       .element(
         page.getByText(
-          'Work items are in that column. Move them out before removing it.',
+          'Tasks are in that column. Move them out before removing it.',
         ),
       )
       .toBeVisible();

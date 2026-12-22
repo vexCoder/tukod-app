@@ -1,14 +1,14 @@
 // What a Send's agent gets (handover §6, The inspector; The Agents tab), as
 // the backend builds it: tukod's own instructions, the agent's role, and
 // the message. Nothing else is added: project, rules, task and item reach
-// the agent only through the message's blocks. Only a task's work item has
-// tukod's part and the message's blocks and blanks filled; without one, the
-// message is as written.
+// the agent only through the message's blocks. Only for a task are tukod's
+// part and the message's blocks and blanks filled; without one, the message
+// is as written.
 import type {PromptPart} from '@tukod/ui';
 import type {SendPreview, WorkflowAgent} from '@/lib/api';
 
-/** Said in tukod's part when there is no work item to build it for. */
-export const TUKOD_LATER = 'Added when the agent starts on a work item.';
+/** Said in tukod's part when there is no task to build it for. */
+export const TUKOD_LATER = 'Added when the agent starts on a task.';
 
 /** Said in the agent's part when it has no role. */
 export const NO_ROLE = 'No role yet: write one in the Agents tab.';

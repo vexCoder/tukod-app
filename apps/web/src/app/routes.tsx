@@ -14,8 +14,7 @@ import {SettingsSidebar} from '@/features/settings/components/SettingsSidebar';
 import {pageOf} from '@/features/settings/utils/pages';
 import {BoardScreen} from '@/features/tasks/components/board/BoardScreen';
 import {ChangesScreen} from '@/features/tasks/components/changes/ChangesScreen';
-import {TasksScreen} from '@/features/tasks/components/list/TasksScreen';
-import {PlanScreen} from '@/features/tasks/components/plan/PlanScreen';
+import {TaskScreen} from '@/features/tasks/components/task/TaskScreen';
 import {WorkItemScreen} from '@/features/tasks/components/work-item/WorkItemScreen';
 import {WorkflowEditor} from '@/features/workflows/components/WorkflowEditor';
 import {WorkflowsSidebar} from '@/features/workflows/components/WorkflowsSidebar';
@@ -63,8 +62,9 @@ export function ProjectLayout() {
   );
 }
 
-export function TasksRoute() {
-  return <TasksScreen projectId={project.useParams().projectId} />;
+/** The project's board. */
+export function BoardRoute() {
+  return <BoardScreen projectId={project.useParams().projectId} />;
 }
 
 export function OverviewRoute() {
@@ -83,14 +83,9 @@ export function FoldersRoute() {
   return <FoldersScreen projectId={project.useParams().projectId} />;
 }
 
-export function PlanRoute() {
+export function TaskRoute() {
   const {projectId, taskId} = task.useParams();
-  return <PlanScreen projectId={projectId} taskId={taskId} />;
-}
-
-export function BoardRoute() {
-  const {projectId, taskId} = task.useParams();
-  return <BoardScreen projectId={projectId} taskId={taskId} />;
+  return <TaskScreen projectId={projectId} taskId={taskId} />;
 }
 
 export function ChangesRoute() {
@@ -120,8 +115,8 @@ export function NoWorkflowsRoute() {
   return (
     <EmptyLayout>
       <EmptyState icon={Workflow} title="No saved workflows">
-        Each new task copies its board from a saved workflow. Make one with New
-        workflow, the + at the top of the sidebar.
+        A project’s board runs on a saved workflow. Make one with New workflow,
+        the + at the top of the sidebar.
       </EmptyState>
     </EmptyLayout>
   );

@@ -10,10 +10,18 @@ import {
   ListRow,
   MoreMenu,
   RowMeta,
+  Select,
   SPRING,
   TextField,
 } from '@tukod/ui';
-import {Columns3, GripVertical, Pencil, Split, Trash2} from 'lucide-react';
+import {
+  Columns3,
+  GripVertical,
+  MessageSquare,
+  Pencil,
+  Split,
+  Trash2,
+} from 'lucide-react';
 import {Reorder, useDragControls} from 'motion/react';
 import {type KeyboardEvent, useRef, useState} from 'react';
 import {type Column, messageOf, type Workflow} from '@/lib/api';
@@ -33,12 +41,15 @@ import {
   othersToStart,
 } from '../../utils/lists';
 
+/** What the comment agent's Select offers for none. */
+const NO_AGENT = 'none';
+
 /** What is open in place: a column by id, `new` for a new one, or nothing. */
 type Editing = string | null;
 
 /**
  * The workflow's columns as a list (handover §6, The Columns tab): each with
- * its colour, what it counts as and what uses it, dragged into order by its
+ * its colour, what it counts as, who gets its comments and what uses it, dragged into order by its
  * grip, edited in place, ending in Add column.
  */
 export function ColumnsTab({whole}: {whole: Workflow}) {
@@ -219,9 +230,15 @@ function ColumnRow({
           </span>
         }
         meta={
-          <RowMeta icon={Split} width={84}>
-            {counted(nodesUsing(column.id, whole.nodes), 'node')}
-          </RowMeta>
+          <>
+            <RowMeta icon={MessageSquare} width={120}>
+              {whole.agents.find(a => a.id === column.agentId)?.name ??
+                'no agent'}
+            </RowMeta>
+            <RowMeta icon={Split} width={84}>
+              {counted(nodesUsing(column.id, whole.nodes), 'node')}
+            </RowMeta>
+          </>
         }
         actions={
           <MoreMenu
@@ -251,14 +268,21 @@ interface ColumnEditorProps {
 }
 
 /**
- * A column opened in place: its name, colour, and whether new items land
- * in it or items in it are finished. New items land in one column only.
+ * A column opened in place: its name, colour, the agent that gets its
+ * comments, and whether new tasks land in it or moving one in approves it.
+ * New tasks land in one column only.
  */
 function ColumnEditor({whole, column, onDone}: ColumnEditorProps) {
   const [draft, setDraft] = useState<ColumnDraft>(() =>
     column
       ? draftOf(column, whole.columns)
-      : {name: '', color: 'gray', landing: false, done: false},
+      : {
+          name: '',
+          color: 'gray',
+          agentId: whole.agents[0]?.id ?? null,
+          landing: false,
+          done: false,
+        },
   );
   const [error, setError] = useState<string | null>(null);
   const add = useAddColumn(whole.workflow);
@@ -269,6 +293,7 @@ function ColumnEditor({whole, column, onDone}: ColumnEditorProps) {
     const fields = {
       name: draft.name,
       color: draft.color,
+      agentId: draft.agentId,
       category: categoryOf(draft),
     };
     try {
@@ -313,6 +338,18 @@ function ColumnEditor({whole, column, onDone}: ColumnEditorProps) {
           onValueChange={color => setDraft(d => ({...d, color}))}
         />
       </InspectorField>
+      <Select
+        label="Comments go to"
+        options={[
+          {value: NO_AGENT, label: 'No agent'},
+          ...whole.agents.map(a => ({value: a.id, label: a.name})),
+        ]}
+        value={draft.agentId ?? NO_AGENT}
+        onValueChange={next =>
+          setDraft(d => ({...d, agentId: next === NO_AGENT ? null : next}))
+        }
+        hint="Who reads what you say on a task in this column. Name another with an @."
+      />
       <div className="flex flex-col gap-8">
         <Checkbox
           checked={draft.landing}
@@ -321,14 +358,14 @@ function ColumnEditor({whole, column, onDone}: ColumnEditorProps) {
           }
           description="Only one column: the others that took them are started."
         >
-          New items land here
+          New tasks land here
         </Checkbox>
         <Checkbox
           checked={draft.done}
           onCheckedChange={done =>
             setDraft(d => ({...d, done, landing: done ? false : d.landing}))
           }
-          description="Items here are finished."
+          description="Moving a task here approves it."
         >
           Done
         </Checkbox>

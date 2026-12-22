@@ -63,9 +63,10 @@ describe('while the coding agents start', () => {
 
     await expect
       .element(
-        page
-          .getByRole('region', {name: 'Canvas'})
-          .getByRole('group', {name: 'Start: each item in To do', exact: true}),
+        page.getByRole('region', {name: 'Canvas'}).getByRole('group', {
+          name: 'Column is: moved to In progress',
+          exact: true,
+        }),
       )
       .toBeVisible();
   });

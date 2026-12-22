@@ -34,13 +34,7 @@ import {
 } from '../api/workflows';
 import {usePalette} from '../stores/palette';
 import {workflowLine} from '../utils/bar';
-import {
-  descriptionOf,
-  iconOf,
-  infoOf,
-  labelOf,
-  paletteOf,
-} from '../utils/catalog';
+import {descriptionOf, iconOf, labelOf, paletteOf} from '../utils/catalog';
 import type {Point} from '../utils/geometry';
 import {errorCount} from '../utils/problems';
 import {CanvasZoom} from './CanvasZoom';
@@ -180,7 +174,6 @@ function Editor({whole, types}: EditorProps) {
     picked?.kind === 'node'
       ? whole.nodes.find(n => n.id === picked.id)
       : undefined;
-  const info = node && infoOf(types, node.type);
 
   function pick(next: Picked): void {
     setPicked(next);
@@ -197,9 +190,7 @@ function Editor({whole, types}: EditorProps) {
         icon={iconOf(node.type, node.kind)}
         title={labelOf(node, types)}
         description={descriptionOf(types, node.type)}
-        {...(!info?.fixed && {
-          onRemove: () => remove({kind: 'node', id: node.id}),
-        })}
+        onRemove={() => remove({kind: 'node', id: node.id})}
       >
         <motion.div
           initial={{opacity: 0}}
