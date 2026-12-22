@@ -670,6 +670,18 @@ export class GraphRunner {
       : null;
   }
 
+  /**
+   * A refusal as the task's story keeps it. One because its work can't start
+   * yet is marked: it stands only until there is work to do.
+   */
+  private async reason(
+    taskId: string,
+    message: string,
+  ): Promise<{message: string; unready?: true}> {
+    const unready = message === (await this.notReady(taskId));
+    return {message, ...(unready && {unready})};
+  }
+
   private async move(
     taskId: string,
     toColumnId: string,
@@ -694,7 +706,10 @@ export class GraphRunner {
     };
     const refusal = await this.checkMove(task, to.id, by);
     if (refusal !== null) {
-      await this.log(taskId, 'move_refused', {...how, message: refusal});
+      await this.log(taskId, 'move_refused', {
+        ...how,
+        ...(await this.reason(taskId, refusal)),
+      });
       return {moved: false, columnId: task.columnId, refusal};
     }
     if (task.runningNodeId !== null || to.category === 'unstarted') {
@@ -786,7 +801,11 @@ export class GraphRunner {
       case 'do_work_items': {
         const refusal = await this.workFrom(run.task, node, run.depth);
         if (refusal !== null) {
-          await this.log(run.task.id, 'work_refused', {message: refusal});
+          await this.log(
+            run.task.id,
+            'work_refused',
+            await this.reason(run.task.id, refusal),
+          );
         }
         // What comes after it runs once the work items are done.
         return null;

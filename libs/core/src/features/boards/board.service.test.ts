@@ -745,6 +745,32 @@ describe('a card', () => {
       }
     });
 
+    it('is no longer a refusal for want of work once there is some to do', async () => {
+      const refused = (type: string, data: object, items: WorkItemRecord[]) =>
+        attention({items, events: [event(1, type, data)]});
+      const unready = {
+        to: 'In progress',
+        message: 'It has no work items yet. Add one first.',
+        unready: true,
+      };
+
+      expect((await refused('move_refused', unready, []))?.kind).toBe(
+        'refused',
+      );
+      expect(
+        (await refused('move_refused', unready, [item(1, {status: 'done'})]))
+          ?.kind,
+      ).toBe('refused');
+      expect(await refused('move_refused', unready, [item(1)])).toBeNull();
+      expect(await refused('work_refused', unready, [item(1)])).toBeNull();
+      // One the workflow gives stands until the task moves.
+      expect(
+        await refused('move_refused', {to: 'Done', message: 'Tests first.'}, [
+          item(1),
+        ]),
+      ).toMatchObject({kind: 'refused'});
+    });
+
     it('is nothing while its agents work, or have something queued', async () => {
       const events = [event(1, 'turn_stuck', {message: 'It crashed.'})];
 

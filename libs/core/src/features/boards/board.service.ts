@@ -529,7 +529,7 @@ export class BoardService {
         total: cases.length,
       },
       sessions,
-      attention: open ? await this.attentionOf(task, sessions) : null,
+      attention: open ? await this.attentionOf(task, items, sessions) : null,
       stopped:
         open &&
         (task.heldSend !== null ||
@@ -540,6 +540,7 @@ export class BoardService {
 
   private async attentionOf(
     task: TaskState,
+    items: WorkItemRecord[],
     sessions: SessionState[],
   ): Promise<Attention | null> {
     const questions = (
@@ -574,7 +575,14 @@ export class BoardService {
     }
     const story = await this.sessionService.storyOf(task);
     const last = await this.sessionService.latestEvent(story.id, STORY_STATES);
-    return last === null ? null : attentionFrom(last);
+    if (last === null) return null;
+    // It was refused for having nothing to do, or a question not answered,
+    // which would show above. Now it could start.
+    const {unready} = (last.data ?? {}) as {unready?: unknown};
+    if (unready === true && items.some(item => item.status !== 'done')) {
+      return null;
+    }
+    return attentionFrom(last);
   }
 
   /** The task's named agents' sessions, but those that were cleared. */

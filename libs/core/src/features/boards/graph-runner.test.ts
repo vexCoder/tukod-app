@@ -1835,10 +1835,10 @@ describe('Do work items', () => {
     };
 
     expect(await reason({items: []})).toEqual([
-      {message: 'It has no work items yet. Add one first.'},
+      {message: 'It has no work items yet. Add one first.', unready: true},
     ]);
     expect(await reason({questions: [question(1, null, null)]})).toEqual([
-      {message: "Q1 isn't answered yet."},
+      {message: "Q1 isn't answered yet.", unready: true},
     ]);
     expect(
       await reason({

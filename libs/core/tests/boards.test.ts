@@ -154,7 +154,14 @@ describe('starting a task', () => {
       refusal: 'It has no work items yet. Add one first.',
     });
 
+    expect((await card(id)).attention).toMatchObject({
+      kind: 'refused',
+      message:
+        'Not moved to In progress. It has no work items yet. Add one first.',
+    });
+
     await services.workItemService.addWorkItem(id, {title: 'Table'});
+    expect((await card(id)).attention).toBeNull();
     await services.questionService.askQuestion(id, {text: 'Which database?'});
     expect(await move(id, 'In progress')).toMatchObject({
       moved: false,
@@ -169,6 +176,7 @@ describe('starting a task', () => {
     expect(await prompts(id)).toEqual([]);
 
     await services.questionService.answerQuestion(id, 1, {text: 'SQLite'});
+    expect((await card(id)).attention).toBeNull();
     expect((await move(id, 'In progress')).moved).toBe(true);
   });
 
