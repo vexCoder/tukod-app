@@ -32,7 +32,7 @@ export class NoBaseBranchError extends Error {
   }
 }
 
-/** The task's worktree was removed once it was merged. */
+/** The task's folder was removed once it was approved. */
 export class NoWorktreeError extends Error {
   override readonly name = 'NoWorktreeError';
 

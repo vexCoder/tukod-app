@@ -4,13 +4,12 @@ import type {AgentTool} from '@tukod/infra-agent';
 import {openDatabase, type Database} from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
-  MilestoneNotFoundError,
   QuestionNotFoundError,
   TagNotFoundError,
   TaskNotFoundError,
   TestCaseNotFoundError,
   taskTools,
-  WorkflowNotFoundError,
+  WorkItemActiveError,
   WorkItemNotFoundError,
 } from '../src/index';
 import {git, makeRepo, type TestRepo} from './repo';
@@ -59,11 +58,13 @@ beforeEach(async () => {
   repo = makeRepo('tukod-task-tools-');
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
   services = servicesFor(db, {worktreeRoot: repo.worktreeRoot});
+  await services.workflowService.seedWorkflows();
   ({id: projectId} = await db.projects.createProject({
     name: 'tukod',
     key: 'TUK',
     path: repo.repo,
     baseBranch: 'dev',
+    workflowId: (await services.workflowService.workflowForNewProject())?.id,
   }));
   tools = taskTools(services, projectId);
 });
@@ -81,13 +82,12 @@ afterEach(async () => {
 });
 
 describe("a project's task tools", () => {
-  it('are the ones to see and plan tasks', () => {
+  it('are the ones to see and plan tasks: none starts or approves one', () => {
     expect(tools.map(t => t.name)).toEqual([
       'list_tasks',
       'get_task',
       'create_task',
       'update_task',
-      'approve_task',
       'ask_question',
       'remove_question',
       'add_milestone',
@@ -97,7 +97,6 @@ describe("a project's task tools", () => {
       'add_work_item',
       'update_work_item',
       'remove_work_item',
-      'start_work_items',
       'add_test_case',
       'update_test_case',
       'remove_test_case',
@@ -139,7 +138,6 @@ describe("a project's task tools", () => {
   });
 
   it('plan a whole task, and give it back as text, numbered as it is referred to', async () => {
-    await services.workflowService.seedDefaultWorkflow();
     await call('create_task', {
       type: 'feat',
       title: 'Sessions',
@@ -215,8 +213,8 @@ describe("a project's task tools", () => {
       [
         '# Task TUK-1: Sessions',
         'Type: feat',
-        'Status: planning',
-        `Combined folder: ${join(repo.worktreeRoot, 'TUK', 'TUK-1', 'combined')}`,
+        'Status: planning, in the column "To do"',
+        `Folder: ${join(repo.worktreeRoot, 'TUK', 'TUK-1')}`,
         'Goal: Talk to the agent',
         'Scope: No UI',
         '',
@@ -241,24 +239,23 @@ describe("a project's task tools", () => {
         '  Over ACP, as a session that resumes',
         '',
         '## Work items',
-        '- W1: Schema (To do) [M1, G1, db]',
+        '- W1: Schema (to do) [M1, G1, db]',
         '  The tables',
         '  T1: Saving a used key Expected: It replaces the fact [untested]',
-        '- W2: Service (To do)',
+        '- W2: Service (to do)',
       ].join('\n'),
     );
   });
 
-  it('say when a part of a task has nothing yet, or a work item has no column', async () => {
+  it('say when a part of a task has nothing yet', async () => {
     await call('create_task', {type: 'feat', title: 'Empty'});
-    await call('add_work_item', {task: 'TUK-1', title: 'Loose'});
 
     expect(await call('get_task', {task: 'TUK-1'})).toBe(
       [
         '# Task TUK-1: Empty',
         'Type: feat',
-        'Status: planning',
-        `Combined folder: ${join(repo.worktreeRoot, 'TUK', 'TUK-1', 'combined')}`,
+        'Status: planning, in the column "To do"',
+        `Folder: ${join(repo.worktreeRoot, 'TUK', 'TUK-1')}`,
         'Goal: Not set.',
         'Scope: Not set.',
         '',
@@ -272,7 +269,7 @@ describe("a project's task tools", () => {
         'None yet.',
         '',
         '## Work items',
-        '- W1: Loose (no column)',
+        'None yet.',
       ].join('\n'),
     );
   });
@@ -328,30 +325,93 @@ describe("a project's task tools", () => {
     ).rejects.toStrictEqual(new QuestionNotFoundError(1));
   });
 
-  it('make a task on the saved workflow named, and refuse one not saved', async () => {
-    const {workflowService} = services;
-    await workflowService.createWorkflow('First');
-    const second = await workflowService.createWorkflow('Bug fix');
-    await workflowService.addColumn(second.id, {name: 'Triage'});
-
-    await call('create_task', {
-      type: 'feat',
-      title: 'Crash',
-      workflow: 'Bug fix',
-    });
+  it('say how far each work item is, what to change in it, what came of it, and which one asked', async () => {
     await call('create_task', {type: 'feat', title: 'Sessions'});
-
-    const crash = await workflowService.getBoard((await taskOf('TUK-1')).id);
-    const sessions = await workflowService.getBoard((await taskOf('TUK-2')).id);
-    expect(crash?.workflow.name).toBe('Bug fix');
-    expect(crash?.columns.map(c => c.name)).toEqual(['Triage']);
-    expect(sessions?.workflow.name).toBe('First');
-    await expect(
-      call('create_task', {type: 'feat', title: 'x', workflow: 'Nope'}),
-    ).rejects.toStrictEqual(new WorkflowNotFoundError('Nope'));
-    expect(await call('list_tasks', {})).toBe(
-      ['- TUK-1: Crash [planning]', '- TUK-2: Sessions [planning]'].join('\n'),
+    for (const title of ['Schema', 'Service', 'Tools']) {
+      await call('add_work_item', {task: 'TUK-1', title});
+    }
+    await call('add_test_case', {
+      task: 'TUK-1',
+      item: 1,
+      text: 'Saving',
+      expected: '',
+    });
+    const {id} = await taskOf('TUK-1');
+    const {workItemService, testCaseService, questionService} = services;
+    const one = await workItemService.getWorkItem(id, 1);
+    const two = await workItemService.getWorkItem(id, 2);
+    await db.workItems.updateWorkItem(one.id, {
+      status: 'done',
+      outcome: 'Two tables',
+    });
+    await db.workItems.updateWorkItem(two.id, {
+      status: 'active',
+      request: 'Name it users',
+    });
+    await testCaseService.setTestResult(id, 1, 1, {
+      status: 'failed',
+      note: 'Threw',
+    });
+    const story = await services.sessionService.storyOf({id, projectId});
+    await questionService.askQuestion(
+      id,
+      {text: 'Which name?'},
+      {sessionId: story.id, workItemId: two.id},
     );
+
+    const text = await call('get_task', {task: 'TUK-1'});
+
+    expect(text).toContain(
+      '- Q1: Which name? (asked by W2)\n  Not answered yet.',
+    );
+    expect(text).toContain(
+      [
+        '## Work items',
+        '- W1: Schema (done)',
+        '  Outcome: Two tables',
+        '  T1: Saving [failed: Threw]',
+        '- W2: Service (being done now)',
+        '  To change: Name it users',
+        '- W3: Tools (to do)',
+      ].join('\n'),
+    );
+  });
+
+  it('say where a task is, and once it is approved, that its folder is gone', async () => {
+    await call('create_task', {type: 'feat', title: 'Sessions'});
+    await call('create_task', {type: 'feat', title: 'Boards'});
+    const {id} = await taskOf('TUK-1');
+    await services.boardService.moveTask(id, 'Review');
+    expect(await call('list_tasks', {})).toBe(
+      ['- TUK-1: Sessions [in_progress]', '- TUK-2: Boards [planning]'].join(
+        '\n',
+      ),
+    );
+    expect(await call('get_task', {task: 'TUK-1'})).toContain(
+      'Status: in_progress, in the column "Review"',
+    );
+
+    await services.taskService.approveTask(id);
+
+    expect(await call('list_tasks', {})).toBe(
+      ['- TUK-1: Sessions [approved]', '- TUK-2: Boards [planning]'].join('\n'),
+    );
+    expect(await call('get_task', {task: 'TUK-1'})).toContain(
+      'Folder: none: it was removed when the task was approved.',
+    );
+  });
+
+  it("don't remove a work item being done now", async () => {
+    await call('create_task', {type: 'feat', title: 'Sessions'});
+    await call('add_work_item', {task: 'TUK-1', title: 'Schema'});
+    const {id} = await taskOf('TUK-1');
+    const one = await services.workItemService.getWorkItem(id, 1);
+    await db.workItems.updateWorkItem(one.id, {status: 'active'});
+
+    await expect(
+      call('remove_work_item', {task: 'TUK-1', number: 1}),
+    ).rejects.toStrictEqual(new WorkItemActiveError(1));
+    expect(await services.workItemService.listWorkItems(id)).toHaveLength(1);
   });
 
   it("add, change and remove a work item's test cases", async () => {
@@ -394,63 +454,6 @@ describe("a project's task tools", () => {
     ).rejects.toStrictEqual(new WorkItemNotFoundError(2));
   });
 
-  it('start work items by number and by milestone, each running through its workflow, and leave the ones started', async () => {
-    const {workflowService, workItemService} = services;
-    await workflowService.seedDefaultWorkflow();
-    await call('create_task', {type: 'feat', title: 'Sessions'});
-    await call('add_milestone', {task: 'TUK-1', title: 'Backend'});
-    for (const title of ['Schema', 'Service', 'Tools', 'UI']) {
-      await call('add_work_item', {
-        task: 'TUK-1',
-        title,
-        ...(title !== 'UI' && title !== 'Schema' && {milestone: 1}),
-      });
-    }
-    const {id} = await taskOf('TUK-1');
-    const board = await workflowService.getBoard(id);
-    const nameOf = (columnId: string | null) =>
-      board?.columns.find(c => c.id === columnId)?.name;
-    const columns = async () =>
-      (await workItemService.listWorkItems(id)).map(w => [
-        w.number,
-        nameOf(w.columnId),
-      ]);
-
-    expect(await call('start_work_items', {task: 'TUK-1', items: [1]})).toBe(
-      '- W1: started.',
-    );
-    expect(
-      await call('start_work_items', {task: 'TUK-1', items: [1], milestone: 1}),
-    ).toBe(
-      [
-        '- W1: not started. Nothing in the workflow moved it.',
-        '- W2: started.',
-        '- W3: started.',
-      ].join('\n'),
-    );
-
-    // Build does each, and the workflow moves it on to Done.
-    await vi.waitFor(
-      async () =>
-        expect(await columns()).toEqual([
-          [1, 'Done'],
-          [2, 'Done'],
-          [3, 'Done'],
-          [4, 'To do'],
-        ]),
-      {timeout: 15_000, interval: 20},
-    );
-    expect(await call('start_work_items', {task: 'TUK-1'})).toBe(
-      'No work items were named.',
-    );
-    await expect(
-      call('start_work_items', {task: 'TUK-1', milestone: 2}),
-    ).rejects.toStrictEqual(new MilestoneNotFoundError(2));
-    await expect(
-      call('start_work_items', {task: 'TUK-1', items: [9]}),
-    ).rejects.toStrictEqual(new WorkItemNotFoundError(9));
-  });
-
   it("refuse a tag the project doesn't have", async () => {
     await call('create_task', {type: 'feat', title: 'Sessions'});
 
@@ -482,84 +485,15 @@ describe("a project's task tools", () => {
     expect(await call('get_task', {task: 'TUK-1'})).toContain(
       '- Q1: Which table?\n  Not answered yet.',
     );
-  });
 
-  it('approve a task once nothing would be lost, or say what would be and approve it anyway when told, deleting its folders and keeping its branches', async () => {
-    await call('create_task', {type: 'feat', title: 'Sessions'});
-    await call('add_work_item', {task: 'TUK-1', title: 'Schema'});
-    const task = await taskOf('TUK-1');
-    const combined = task.worktreePath as string;
-    const w1 = await services.workItemService.getWorkItem(task.id, 1);
-    git(combined, 'switch', '--quiet', '--create', 'feat/0001-sessions');
-    git(combined, 'switch', '--quiet', '--detach');
-    writeFileSync(join(combined, 'built.txt'), 'built\n');
-    git(combined, 'add', 'built.txt');
-    git(combined, 'commit', '--quiet', '-m', 'build');
-    writeFileSync(join(combined, 'README.md'), '# app\nmore\n');
-    writeFileSync(join(w1.worktreePath as string, 'w1.txt'), 'never sent\n');
+    await services.questionService.answerQuestion(task.id, 1, {text: 'facts'});
 
-    expect(await call('approve_task', {task: 'TUK-1'})).toBe(
-      [
-        "TUK-1 isn't approved yet: this would be lost.",
-        "- Changes in the combined folder the project's folder doesn't have: README.md",
-        '- 1 commit in the combined folder no branch has',
-        '- W1 never sent: w1.txt',
-        'Ask the person. If they say to approve it anyway, call approve_task again with anyway.',
-      ].join('\n'),
-    );
-    expect(existsSync(combined)).toBe(true);
-    expect(await call('list_tasks', {})).toBe('- TUK-1: Sessions [planning]');
-
-    expect(await call('approve_task', {task: 'TUK-1', anyway: true})).toBe(
-      'Approved TUK-1: its folders are deleted, its branches stay.',
-    );
-
-    expect(existsSync(combined)).toBe(false);
-    expect(existsSync(w1.worktreePath as string)).toBe(false);
-    expect(git(repo.repo, 'branch', '--list', 'feat/0001-sessions')).toContain(
-      'feat/0001-sessions',
-    );
-    expect(await call('list_tasks', {})).toBe('- TUK-1: Sessions [approved]');
-    expect(await call('get_task', {task: 'TUK-1'})).toContain(
-      'Combined folder: none: its folders were removed when it was approved.',
-    );
-    expect(await call('approve_task', {task: 'TUK-1'})).toBe(
-      'Approved TUK-1: its folders are deleted, its branches stay.',
-    );
-
-    // One with nothing to lose is approved at once.
-    await call('create_task', {type: 'feat', title: 'Clean'});
-    expect(await call('approve_task', {task: 'TUK-2'})).toBe(
-      'Approved TUK-2: its folders are deleted, its branches stay.',
-    );
-  });
-
-  it('say how many commits no branch has, and each work item that never sent', async () => {
-    await call('create_task', {type: 'feat', title: 'Sessions'});
-    await call('add_work_item', {task: 'TUK-1', title: 'Schema'});
-    await call('add_work_item', {task: 'TUK-1', title: 'Service'});
-    const task = await taskOf('TUK-1');
-    const combined = task.worktreePath as string;
-    for (const n of [1, 2]) {
-      writeFileSync(join(combined, `built${n}.txt`), 'built\n');
-      git(combined, 'add', `built${n}.txt`);
-      git(combined, 'commit', '--quiet', '-m', `build ${n}`);
-    }
-    for (const n of [1, 2]) {
-      const item = await services.workItemService.getWorkItem(task.id, n);
-      for (const name of ['a.txt', 'b.txt']) {
-        writeFileSync(join(item.worktreePath as string, name), `W${n}\n`);
-      }
-    }
-
-    expect(await call('approve_task', {task: 'TUK-1'})).toBe(
-      [
-        "TUK-1 isn't approved yet: this would be lost.",
-        '- 2 commits in the combined folder no branch has',
-        '- W1 never sent: a.txt, b.txt',
-        '- W2 never sent: a.txt, b.txt',
-        'Ask the person. If they say to approve it anyway, call approve_task again with anyway.',
-      ].join('\n'),
+    await vi.waitFor(async () =>
+      expect(
+        (await db.sessionEvents.listEventsBySession(chat.id))
+          .filter(e => e.type === 'prompt')
+          .map(e => (e.data as {text: string}).text),
+      ).toEqual(['The person answered Q1, "Which table?": facts']),
     );
   });
 
@@ -580,15 +514,18 @@ describe("a project's task tools", () => {
       for (const [name, input] of [
         ['get_task', {}],
         ['update_task', {title: 'Mine now'}],
-        ['approve_task', {}],
         ['ask_question', {text: 'x'}],
         ['add_milestone', {title: 'x'}],
         ['update_milestone', {number: 1, title: 'x'}],
         ['add_goal', {text: 'x'}],
         ['update_goal', {number: 1, text: 'x'}],
         ['add_work_item', {title: 'x'}],
-        ['start_work_items', {items: [1]}],
+        ['update_work_item', {number: 1, title: 'x'}],
+        ['remove_work_item', {number: 1}],
+        ['remove_question', {number: 1}],
         ['add_test_case', {item: 1, text: 'x', expected: 'y'}],
+        ['update_test_case', {item: 1, number: 1, text: 'x'}],
+        ['remove_test_case', {item: 1, number: 1}],
       ] as const) {
         await expect(call(name, {task: key, ...input})).rejects.toStrictEqual(
           new TaskNotFoundError(key),
@@ -598,7 +535,7 @@ describe("a project's task tools", () => {
     expect(await call('list_tasks', {})).toBe('None yet.');
     expect(await services.taskService.getTask(theirs.id)).toMatchObject({
       title: 'Theirs',
-      worktreePath: join(repo.worktreeRoot, 'OTH', 'OTH-1', 'combined'),
+      worktreePath: join(repo.worktreeRoot, 'OTH', 'OTH-1'),
     });
     expect(await services.questionService.listQuestions(theirs.id)).toEqual([]);
   });

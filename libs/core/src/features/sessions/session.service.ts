@@ -18,6 +18,7 @@ import {
   LiveSession,
   type SendOptions,
   type StatusUpdate,
+  type TurnCause,
   type TurnEnd,
   type Watcher,
 } from './live-session';
@@ -37,10 +38,8 @@ export interface SessionScopes {
 export interface NewTaskSession {
   projectId: string;
   taskId: string;
-  /** The named agent; `null` for a work item's story, which no agent works in. */
-  agentId: string | null;
-  /** The work item it's tied to; `null` for one for the whole task. */
-  workItemId: string | null;
+  /** The named agent. */
+  agentId: string;
   /** The coding agent it runs on; the host's own when not given. */
   agent?: string;
 }
@@ -106,9 +105,9 @@ const IDLE: StatusUpdate = {status: 'idle', queued: []};
 /**
  * Conversations with an agent, kept across restarts. It holds nothing
  * itself: what is saved is in the repositories, and what a session is doing
- * now is its LiveSession, kept by the agent host. A session belongs to its
- * project: it is one of the project's chats, or one a work item's agent works
- * in, maybe tied to a column. It runs with the options its scope gives it.
+ * now is its LiveSession, kept by the agent host. A session is a chat, one a
+ * task's named agent works in, or a task's story, where what happens to the
+ * task is logged. It runs with the options its scope gives it.
  */
 export class SessionService {
   private readonly projectRepository: ProjectRepository;
@@ -121,6 +120,8 @@ export class SessionService {
   private readonly turnEndListeners = new Set<TurnEndListener>();
   /** Ended turns whose listeners haven't been told yet. */
   private readonly telling = new Set<Promise<void>>();
+  /** Tasks' stories being found or made, so two asks at once make one. */
+  private readonly stories = new Map<string, Promise<SessionState>>();
 
   constructor({
     projectRepository,
@@ -147,8 +148,7 @@ export class SessionService {
 
   /**
    * The project's chats, oldest first, each named by its first message; with
-   * `null`, the chats with no project. Its work items' sessions aren't among
-   * them.
+   * `null`, the chats with no project. Its tasks' sessions aren't among them.
    */
   async listProjectSessions(projectId: string | null): Promise<ChatState[]> {
     await this.known(projectId);
@@ -178,7 +178,6 @@ export class SessionService {
       ...this.stateOf(
         await this.sessionRepository.createSession({
           projectId,
-          workItemId: null,
           agent: agent ?? this.agentHost.agentId,
         }),
       ),
@@ -246,7 +245,7 @@ export class SessionService {
     });
   }
 
-  /** A new session of one of a task's named agents, or a work item's story. */
+  /** A new session of one of a task's named agents. */
   async createTaskSession(session: NewTaskSession): Promise<SessionState> {
     return this.stateOf(
       await this.sessionRepository.createSession({
@@ -257,25 +256,38 @@ export class SessionService {
   }
 
   /**
-   * The named agent's session for the work item, or for the whole task with
-   * `null`. `null` if it has none yet.
+   * The task's story: where the board logs what happens to it, like its
+   * moves and comments. Made the first time it's asked for.
    */
+  async storyOf(task: {id: string; projectId: string}): Promise<SessionState> {
+    const making = this.stories.get(task.id);
+    if (making) return making;
+    const story = (async () => {
+      const sessions = await this.sessionRepository.listSessionsByTask(task.id);
+      return this.stateOf(
+        sessions.find(s => s.story) ??
+          (await this.sessionRepository.createSession({
+            projectId: task.projectId,
+            taskId: task.id,
+            story: true,
+            agent: this.agentHost.agentId,
+          })),
+      );
+    })().finally(() => this.stories.delete(task.id));
+    this.stories.set(task.id, story);
+    return story;
+  }
+
+  /** The named agent's session for the task. `null` if it has none yet. */
   async findAgentSession(
     agentId: string,
-    workItemId: string | null,
+    taskId: string,
   ): Promise<SessionState | null> {
     const found = await this.sessionRepository.findAgentSession(
       agentId,
-      workItemId,
+      taskId,
     );
     return found === null ? null : this.stateOf(found);
-  }
-
-  /** The sessions tied to a work item, oldest first. */
-  async listWorkItemSessions(workItemId: string): Promise<SessionState[]> {
-    const sessions =
-      await this.sessionRepository.listSessionsByWorkItem(workItemId);
-    return sessions.map(session => this.stateOf(session));
   }
 
   /** A task's sessions, oldest first. */
@@ -292,7 +304,17 @@ export class SessionService {
     return this.sessionEventRepository.listEventsByWorkItem(workItemId);
   }
 
-  /** The work item the session's turn running now is for, if any. */
+  /** Everything logged for a task, from all its sessions, in the order it happened. */
+  listTaskEvents(taskId: string): Promise<SessionEventRecord[]> {
+    return this.sessionEventRepository.listEventsByTask(taskId);
+  }
+
+  /** What set off the session's turn running now; `null` when none is. */
+  currentCause(sessionId: string): TurnCause | null {
+    return this.agentHost.findLiveSession(sessionId)?.currentCause ?? null;
+  }
+
+  /** The work item the session's turn running now does, if any. */
   currentItem(sessionId: string): string | null {
     return this.agentHost.findLiveSession(sessionId)?.currentItem ?? null;
   }
@@ -332,9 +354,9 @@ export class SessionService {
   }
 
   /**
-   * Saves an event of tukod's own to the session's log, like a work item
-   * moving, tagged with the work item given or the one the session is tied
-   * to. Watchers hear it in order with the agent's.
+   * Saves an event of tukod's own to the session's log, like a task moving,
+   * tagged with the work item given, or the one its turn does. Watchers hear
+   * it in order with the agent's.
    */
   async log(
     sessionId: string,
@@ -380,7 +402,6 @@ export class SessionService {
     await this.agentHost.findLiveSession(sessionId)?.afterTurn();
   }
 
-  /** Stops the session's turn, and drops what was queued after it. */
   /**
    * Resolves once every turn that has ended has been told to the turn-end
    * listeners.
@@ -389,6 +410,7 @@ export class SessionService {
     while (this.telling.size > 0) await Promise.all(this.telling);
   }
 
+  /** Stops the session's turn, and drops what was queued after it. */
   async stop(sessionId: string): Promise<void> {
     await this.agentHost.findLiveSession(sessionId)?.stop();
   }

@@ -160,6 +160,7 @@ export class ProjectService {
       path: root,
       folders: otherFolders(folders, root),
       baseBranch,
+      workflowId: await this.firstWorkflow(),
     });
   }
 
@@ -192,7 +193,14 @@ export class ProjectService {
       path: root,
       folders: otherFolders(folders, root),
       baseBranch,
+      workflowId: await this.firstWorkflow(),
     });
+  }
+
+  /** The workflow a new project runs on: the first. `null` if there is none. */
+  private async firstWorkflow(): Promise<string | null> {
+    const {workflowService} = this.taskToolServices;
+    return (await workflowService.workflowForNewProject())?.id ?? null;
   }
 
   /** By name, ignoring case. */

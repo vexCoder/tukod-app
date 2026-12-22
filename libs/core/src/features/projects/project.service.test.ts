@@ -58,6 +58,7 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
           id: 'p1',
           ...project,
           folders: project.folders ?? [],
+          workflowId: project.workflowId ?? null,
           createdAt: new Date(),
           updatedAt: new Date(),
         }),
@@ -102,6 +103,17 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
       .fn<SessionService['removeProjectSession']>()
       .mockResolvedValue(),
   };
+  // Like the real one: the first workflow, null when there is none.
+  const workflowService = {
+    workflowForNewProject: vi
+      .fn<WorkflowService['workflowForNewProject']>()
+      .mockResolvedValue({
+        id: 'wf1',
+        name: 'Default',
+        createdAt: now,
+        updatedAt: now,
+      }),
+  };
   // ProjectService only uses these methods, so only those are mocked.
   const service = new ProjectService({
     git: git as unknown as Git,
@@ -115,7 +127,7 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     milestoneService: {} as MilestoneService,
     goalService: {} as GoalService,
     workItemService: {} as WorkItemService,
-    workflowService: {} as WorkflowService,
+    workflowService: workflowService as unknown as WorkflowService,
     testCaseService: {} as TestCaseService,
     boardService: {} as BoardService,
     workflowEvents: {} as WorkflowEvents,
@@ -136,6 +148,7 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     factService,
     taskService,
     sessionService,
+    workflowService,
     service,
     repoAt,
   };
@@ -148,6 +161,7 @@ const linkhq: ProjectRecord = {
   path: '/work/linkhq',
   folders: [],
   baseBranch: 'dev',
+  workflowId: null,
   createdAt: now,
   updatedAt: now,
 };
@@ -217,6 +231,7 @@ describe('add', () => {
       path: '/work/linkhq',
       folders: [],
       baseBranch: 'dev',
+      workflowId: 'wf1',
     };
     expect(projectRepository.createProject).toHaveBeenCalledWith(saved);
     expect(project).toEqual({
@@ -225,6 +240,18 @@ describe('add', () => {
       createdAt: now,
       updatedAt: now,
     });
+  });
+
+  it('runs on no workflow when there is none', async () => {
+    const {projectRepository, workflowService, service, repoAt} = setup();
+    repoAt('/work/linkhq', ['dev']);
+    workflowService.workflowForNewProject.mockResolvedValue(null);
+
+    await service.addProject({folder: '/work/linkhq', baseBranch: 'dev'});
+
+    expect(projectRepository.createProject).toHaveBeenCalledWith(
+      expect.objectContaining({workflowId: null}),
+    );
   });
 
   it('saves the name it is given, trimmed', async () => {
@@ -385,6 +412,7 @@ describe('create', () => {
       path: folder,
       folders: [],
       baseBranch: 'dev',
+      workflowId: 'wf1',
       createdAt: now,
       updatedAt: now,
     });
@@ -394,6 +422,7 @@ describe('create', () => {
       path: folder,
       folders: [],
       baseBranch: 'dev',
+      workflowId: 'wf1',
     });
   });
 
@@ -602,6 +631,7 @@ const tukod: ProjectRecord = {
   path: 'W:\\work\\tukod',
   folders: [],
   baseBranch: 'dev',
+  workflowId: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),
 };
@@ -805,7 +835,6 @@ describe('sessionOptions', () => {
       'get_task',
       'create_task',
       'update_task',
-      'approve_task',
       'ask_question',
       'remove_question',
       'add_milestone',
@@ -815,13 +844,14 @@ describe('sessionOptions', () => {
       'add_work_item',
       'update_work_item',
       'remove_work_item',
-      'start_work_items',
       'add_test_case',
       'update_test_case',
       'remove_test_case',
       'get_board',
-      'move_work_item',
-      'comment_on_work_item',
+      'move_task',
+      'approve_anyway',
+      'request_changes',
+      'comment_on_task',
       'list_workflows',
       'get_workflow',
       'list_node_types',

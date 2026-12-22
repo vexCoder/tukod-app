@@ -5,7 +5,6 @@ export {
   type AgentScope,
   type EventRange,
   sessionScopes,
-  WAIT_MINUTES,
 } from './agent-session.service';
 export {
   type AgentToolScope,
@@ -15,21 +14,22 @@ export {
 export {BoardEvents} from './board-events';
 export {
   BlankCommentError,
-  NoMoveThereError,
+  BlankRequestError,
   NotAnAgentSessionError,
-  NoWorkItemSessionError,
-  OwnWorkItemError,
+  ProjectBusyError,
+  TaskClosedError,
   UnknownColumnError,
-  WaitLoopError,
   WhichWorkItemError,
 } from './board.errors';
 export {
+  type AgentMoveResult,
+  type Attention,
   BoardService,
   type BoardServiceDeps,
+  type BoardTask,
   type BoardWorkItem,
-  type StartResult,
+  type ChangeRequest,
   type TestCount,
-  type WorkItemFailure,
 } from './board.service';
 export {
   boardText,
@@ -40,11 +40,11 @@ export {
 export {fillTemplate, itemValues, slug} from './fill-ins';
 export {
   type EventInput,
-  globOf,
   GraphRunner,
   type GraphRunnerDeps,
   LOOP_LIMIT,
   type MoveOutcome,
   type Mover,
 } from './graph-runner';
+export {globOf} from './glob';
 export {Locks} from './locks';

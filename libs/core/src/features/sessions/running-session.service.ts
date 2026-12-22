@@ -134,9 +134,7 @@ export class RunningSessionService {
       session.agentId === null
         ? null
         : await this.workflowAgentRepository.getAgent(session.agentId);
-    // A column's agent works on whichever item its turn is for.
-    const itemId =
-      session.workItemId ?? this.sessionService.currentItem(sessionId);
+    const itemId = this.sessionService.currentItem(sessionId);
     const item =
       itemId === null
         ? null

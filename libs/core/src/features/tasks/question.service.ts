@@ -5,7 +5,9 @@ import type {
   TaskRepository,
   WorkItemRepository,
 } from '@tukod/infra-db';
+import type {BoardEvents} from '../boards/board-events';
 import type {GraphRunner} from '../boards/graph-runner';
+import type {SendOptions} from '../sessions/live-session';
 import type {SessionService} from '../sessions/session.service';
 import {
   BlankAnswerError,
@@ -23,9 +25,10 @@ export interface QuestionServiceDeps {
   workItemRepository: WorkItemRepository;
   sessionService: SessionService;
   graphRunner: GraphRunner;
+  boardEvents: BoardEvents;
 }
 
-/** The agent that asked a question: its session, and its work item if it has one. */
+/** The agent that asked a question: its session, and the work item it was doing, if any. */
 export interface Asker {
   sessionId: string;
   workItemId: string | null;
@@ -51,8 +54,8 @@ export interface Answer {
 /**
  * A task's questions: what is still to be decided, numbered Q1, Q2, … An
  * agent asks them, or the person adds them; the person answers. A question
- * an agent asked is in its session's log, linked to its work item if it has
- * one, and the answer goes back to that agent.
+ * an agent asked is in its session's log, linked to the work item it was
+ * doing, and the answer goes back to that agent, to go on with.
  */
 export class QuestionService {
   private readonly taskRepository: TaskRepository;
@@ -60,6 +63,7 @@ export class QuestionService {
   private readonly workItemRepository: WorkItemRepository;
   private readonly sessionService: SessionService;
   private readonly graphRunner: GraphRunner;
+  private readonly boardEvents: BoardEvents;
 
   constructor({
     taskRepository,
@@ -67,12 +71,14 @@ export class QuestionService {
     workItemRepository,
     sessionService,
     graphRunner,
+    boardEvents,
   }: QuestionServiceDeps) {
     this.taskRepository = taskRepository;
     this.questionRepository = questionRepository;
     this.workItemRepository = workItemRepository;
     this.sessionService = sessionService;
     this.graphRunner = graphRunner;
+    this.boardEvents = boardEvents;
   }
 
   /** By number. */
@@ -86,8 +92,9 @@ export class QuestionService {
   }
 
   /**
-   * Adds the question to the task. Asked by an agent, it is linked to its
-   * work item, if it has one, and logged in its session.
+   * Adds the question to the task. Asked by an agent, it is linked to the
+   * work item it was doing, if any, and logged in its session, with what its
+   * turn was for.
    */
   async askQuestion(
     taskId: string,
@@ -108,7 +115,9 @@ export class QuestionService {
       workItemId: asker?.workItemId ?? null,
       sessionId: asker?.sessionId ?? null,
     });
+    this.boardEvents.changed(taskId);
     if (asker) {
+      const cause = this.sessionService.currentCause(asker.sessionId);
       await this.sessionService.log(
         asker.sessionId,
         'question_asked',
@@ -117,18 +126,14 @@ export class QuestionService {
           text,
           options,
           multiple: question.multiple,
+          event: cause?.event ?? null,
         },
         asker.workItemId,
       );
       const session = await this.sessionService.getSession(asker.sessionId);
-      const item =
-        asker.workItemId === null
-          ? null
-          : await this.workItemRepository.getWorkItem(asker.workItemId);
       if (session.taskId !== null) {
         void this.graphRunner
           .fire(session.taskId, 'question_asked', {
-            item,
             agentId: session.agentId,
             values: {question: text},
           })
@@ -140,7 +145,9 @@ export class QuestionService {
 
   /**
    * Saves the answer, replacing any before it. An agent's question has its
-   * answer logged in that agent's session, and sent to it.
+   * answer logged in that agent's session, and sent to it to go on with. If
+   * the work item it asked about was stopped since, the answer waits in the
+   * plan for when it is done again.
    */
   async answerQuestion(
     taskId: string,
@@ -164,9 +171,8 @@ export class QuestionService {
     const changes = {chosenOptions, customAnswer, answeredAt: new Date()};
     await this.questionRepository.updateQuestion(question.id, changes);
     const answered = {...question, ...changes, updatedAt: changes.answeredAt};
-    if (question.workItemId !== null) {
-      await this.graphRunner.personActed(question.workItemId);
-    }
+    this.boardEvents.changed(taskId);
+    await this.graphRunner.personActed(taskId);
     if (question.sessionId !== null) {
       const said = answerText(answered) ?? '';
       await this.sessionService.log(
@@ -175,21 +181,69 @@ export class QuestionService {
         {number, answer: said},
         question.workItemId,
       );
-      // How the turn goes is in the session's log.
-      this.sessionService
-        .send(
-          question.sessionId,
-          `The person answered Q${number}, "${question.text}": ${said}`,
-          {workItemId: question.workItemId},
-        )
-        .catch(() => {});
+      const told = await this.tellAsker(
+        question,
+        `The person answered Q${number}, "${question.text}": ${said}`,
+      );
+      if (told) return answered;
     }
+    await this.graphRunner.approveIfReady(taskId);
     return answered;
   }
 
-  async removeQuestion(taskId: string, number: number): Promise<void> {
+  /**
+   * Removes the question. An agent waiting on its answer is told to go on
+   * without one, unless it is the one removing it.
+   */
+  async removeQuestion(
+    taskId: string,
+    number: number,
+    bySessionId?: string,
+  ): Promise<void> {
     const question = await this.question(taskId, number);
     await this.questionRepository.deleteQuestion(question.id);
+    this.boardEvents.changed(taskId);
+    if (question.answeredAt === null && question.sessionId !== bySessionId) {
+      const told = await this.tellAsker(
+        question,
+        `The person took back Q${number}, "${question.text}", without an answer. Go on as you think best.`,
+      );
+      if (told) return;
+    }
+    await this.graphRunner.approveIfReady(taskId);
+  }
+
+  /**
+   * Sends the agent that asked what came of it, as part of what it was
+   * doing. Resolves with whether one of the task's own agents goes on.
+   */
+  private async tellAsker(
+    {sessionId, workItemId, number}: QuestionRecord,
+    text: string,
+  ): Promise<boolean> {
+    if (sessionId === null) return false;
+    if (workItemId !== null) {
+      const item = await this.workItemRepository.getWorkItem(workItemId);
+      if (item?.status !== 'active') return false;
+    }
+    const session = await this.sessionService.getSession(sessionId);
+    const options: SendOptions = {workItemId};
+    if (session.taskId !== null) {
+      const events = await this.sessionService.listEvents(sessionId);
+      const asked = events.findLast(
+        ({type, data}) =>
+          type === 'question_asked' &&
+          (data as {number?: unknown}).number === number,
+      );
+      const event = (asked?.data as {event?: unknown} | undefined)?.event;
+      options.cause = {
+        event: typeof event === 'string' ? event : null,
+        byPerson: true,
+      };
+    }
+    // How the turn goes is in the session's log.
+    this.sessionService.send(sessionId, text, options).catch(() => {});
+    return session.taskId !== null;
   }
 
   private async question(

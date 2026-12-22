@@ -20,6 +20,7 @@ const project: ProjectRecord = {
   path: '/work/linkhq',
   folders: [],
   baseBranch: 'dev',
+  workflowId: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),
 };

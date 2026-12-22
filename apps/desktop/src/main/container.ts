@@ -53,7 +53,6 @@ import {
   type WorkItemRepository,
 } from '@tukod/infra-db';
 import {Git} from '@tukod/infra-git';
-import {Shell} from '@tukod/infra-shell';
 import {
   asClass,
   asFunction,
@@ -78,7 +77,6 @@ export interface Cradle extends ApiContext {
   graphRunner: GraphRunner;
   database: Database;
   git: Git;
-  shell: Shell;
   locks: Locks;
   boardEvents: BoardEvents;
   workflowEvents: WorkflowEvents;
@@ -170,7 +168,6 @@ export async function createAppContainer({
         await db.close();
       }),
     git: asClass(Git).singleton(),
-    shell: asClass(Shell).singleton(),
     locks: asClass(Locks).singleton(),
     boardEvents: asClass(BoardEvents).singleton(),
     workflowEvents: asClass(WorkflowEvents).singleton(),
@@ -241,18 +238,14 @@ export async function createAppContainer({
       .inject(() => lazily('graphRunner')),
     milestoneService: asClass(MilestoneService).singleton(),
     goalService: asClass(GoalService).singleton(),
-    workItemService: asClass(WorkItemService)
-      .singleton()
-      .inject(() => lazily('graphRunner')),
+    workItemService: asClass(WorkItemService).singleton(),
     testCaseService: asClass(TestCaseService).singleton(),
 
     // Boards
     graphRunner: asClass(GraphRunner)
       .singleton()
       .inject(() => lazily('agentSessionService')),
-    boardService: asClass(BoardService)
-      .singleton()
-      .inject(() => lazily('agentSessionService')),
+    boardService: asClass(BoardService).singleton(),
     agentSessionService: asClass(AgentSessionService).singleton(),
 
     // Sessions
@@ -294,7 +287,7 @@ export async function createAppContainer({
     fileShower: asValue(fileShower),
     windowControls: asValue(windowControls),
   });
-  await container.cradle.workflowService.seedDefaultWorkflow();
+  await container.cradle.workflowService.seedWorkflows();
   container.cradle.runningSessionService.listen();
   // A turn refused for want of a login signs its coding agent out.
   container.cradle.codingAgentService.watchLogins(
@@ -302,6 +295,8 @@ export async function createAppContainer({
   );
   runner = container.cradle.graphRunner;
   runner.listen();
+  // What was going when the app last closed waits on the person now.
+  await runner.recover();
   return container;
 }
 

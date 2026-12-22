@@ -45,9 +45,6 @@ importers:
       '@tukod/infra-git':
         specifier: workspace:*
         version: link:../../libs/infra-git
-      '@tukod/infra-shell':
-        specifier: workspace:*
-        version: link:../../libs/infra-shell
       awilix:
         specifier: ^14.0.1
         version: 14.0.1
@@ -161,9 +158,6 @@ importers:
       '@tukod/infra-git':
         specifier: workspace:*
         version: link:../infra-git
-      '@tukod/infra-shell':
-        specifier: workspace:*
-        version: link:../infra-shell
       zod:
         specifier: ^4.6.7
         version: 4.6.7

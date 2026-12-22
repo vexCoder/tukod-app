@@ -9,19 +9,20 @@ import type {
 import {describe, expect, it, vi} from 'vite-plus/test';
 import type {BoardEvents} from '../boards/board-events';
 import type {SessionService, SessionState} from '../sessions/session.service';
+import {TaskNotFoundError} from './task.errors';
 import {BlankTestCaseError, TestCaseNotFoundError} from './test-case.errors';
 import {TestCaseService} from './test-case.service';
 import {WorkItemNotFoundError} from './work-item.errors';
 
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
 
-/** One of W1's sessions: a named agent's, or with `null`, its story. */
-const session = (id: string, agentId: string | null): SessionState => ({
-  id,
+/** t1's story: where what happens to it is logged. */
+const story: SessionState = {
+  id: 'story',
   projectId: 'p1',
   taskId: 't1',
-  workItemId: 'w1',
-  agentId,
+  story: true,
+  agentId: null,
   agent: 'fake',
   agentSessionId: null,
   clearedAt: null,
@@ -32,7 +33,7 @@ const session = (id: string, agentId: string | null): SessionState => ({
   status: 'idle',
   queued: [],
   ...stamped,
-});
+};
 
 const testCase = (number: number): TestCaseRecord => ({
   id: `tc${number}`,
@@ -47,11 +48,10 @@ const testCase = (number: number): TestCaseRecord => ({
 
 /**
  * Mocks that answer the way the real ones do: task t1, of project p1, has W1,
- * with T1 and T2, and W1 has `sessions`.
+ * with T1 and T2, and its story.
  */
-function setup(sessions: SessionState[] = []) {
+function setup() {
   const cases = [testCase(1), testCase(2)];
-  const made = [...sessions];
   const taskRepository = {
     getTask: vi
       .fn<TaskRepository['getTask']>()
@@ -99,21 +99,7 @@ function setup(sessions: SessionState[] = []) {
       .mockResolvedValue(true),
   };
   const sessionService = {
-    listWorkItemSessions: vi
-      .fn<SessionService['listWorkItemSessions']>()
-      .mockImplementation(workItemId =>
-        Promise.resolve(made.filter(s => s.workItemId === workItemId)),
-      ),
-    createTaskSession: vi
-      .fn<SessionService['createTaskSession']>()
-      .mockImplementation(input => {
-        const created = {
-          ...session(`s${made.length + 1}`, input.agentId),
-          ...input,
-        };
-        made.push(created);
-        return Promise.resolve(created);
-      }),
+    storyOf: vi.fn<SessionService['storyOf']>().mockResolvedValue(story),
     log: vi
       .fn<SessionService['log']>()
       .mockImplementation((sessionId, type, data, workItemId) =>
@@ -137,7 +123,13 @@ function setup(sessions: SessionState[] = []) {
     sessionService: sessionService as unknown as SessionService,
     boardEvents: boardEvents as unknown as BoardEvents,
   });
-  return {service, testCaseRepository, sessionService, boardEvents};
+  return {
+    service,
+    taskRepository,
+    testCaseRepository,
+    sessionService,
+    boardEvents,
+  };
 }
 
 describe('TestCaseService', () => {
@@ -213,7 +205,7 @@ describe('TestCaseService', () => {
   });
 
   it('tells the board of each change to its test cases, and of nothing it refuses', async () => {
-    const {service, boardEvents} = setup([session('s1', null)]);
+    const {service, boardEvents} = setup();
 
     await service.addTestCase('t1', 1, {text: 'Saving'});
     await service.updateTestCase('t1', 1, 1, {text: 'Saving a fact'});
@@ -234,11 +226,8 @@ describe('TestCaseService', () => {
     ]);
   });
 
-  it("logs a result in the work item's story, not a named agent's session", async () => {
-    const {service, sessionService, testCaseRepository} = setup([
-      session('review', 'reviewer'),
-      session('own', null),
-    ]);
+  it("logs a result in its task's story once it is saved, tagged with the work item", async () => {
+    const {service, sessionService, testCaseRepository} = setup();
 
     await service.setTestResult('t1', 1, 2, {
       status: 'failed',
@@ -246,27 +235,32 @@ describe('TestCaseService', () => {
     });
     await service.setTestResult('t1', 1, 1, {status: 'passed'});
 
+    expect(sessionService.storyOf.mock.calls).toEqual([
+      [{id: 't1', projectId: 'p1'}],
+      [{id: 't1', projectId: 'p1'}],
+    ]);
     expect(sessionService.log.mock.calls).toEqual([
-      ['own', 'test_marked', {number: 2, status: 'failed', note: 'Threw'}],
-      ['own', 'test_marked', {number: 1, status: 'passed', note: null}],
+      [
+        'story',
+        'test_marked',
+        {number: 2, status: 'failed', note: 'Threw'},
+        'w1',
+      ],
+      ['story', 'test_marked', {number: 1, status: 'passed', note: null}, 'w1'],
     ]);
     expect(sessionService.log.mock.invocationCallOrder[0] ?? 0).toBeGreaterThan(
       testCaseRepository.updateTestCase.mock.invocationCallOrder[0] ?? 0,
     );
-    expect(sessionService.createTaskSession).not.toHaveBeenCalled();
   });
 
-  it('makes the work item its story, in its task, to log a result in when it has none', async () => {
-    const {service, sessionService} = setup([session('review', 'reviewer')]);
+  it('logs nothing once its task is gone', async () => {
+    const {service, taskRepository, sessionService} = setup();
+    taskRepository.getTask.mockResolvedValue(null);
 
-    await service.setTestResult('t1', 1, 1, {status: 'passed'});
-
-    expect(sessionService.createTaskSession.mock.calls).toEqual([
-      [{projectId: 'p1', taskId: 't1', agentId: null, workItemId: 'w1'}],
-    ]);
-    expect(sessionService.log.mock.calls).toEqual([
-      ['s2', 'test_marked', {number: 1, status: 'passed', note: null}],
-    ]);
+    await expect(
+      service.setTestResult('t1', 1, 1, {status: 'passed'}),
+    ).rejects.toStrictEqual(new TaskNotFoundError('t1'));
+    expect(sessionService.log).not.toHaveBeenCalled();
   });
 
   it('removes one, and refuses a number it lacks', async () => {

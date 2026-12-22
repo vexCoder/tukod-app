@@ -13,6 +13,7 @@ export {
   type SessionStatus,
   type SessionUpdate,
   type StatusUpdate,
+  type TurnCause,
   type TurnEnd,
   type TurnFailure,
   type TurnHooks,

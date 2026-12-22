@@ -18,7 +18,6 @@
     "@tukod/infra-agent": "workspace:*",
     "@tukod/infra-db": "workspace:*",
     "@tukod/infra-git": "workspace:*",
-    "@tukod/infra-shell": "workspace:*",
     "awilix": "^14.0.1",
     "electron-trpc": "^1.0.0",
     "superjson": "^2.2.7",

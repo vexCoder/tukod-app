@@ -97,10 +97,23 @@ describe('add', () => {
       path: folder,
       folders: [],
       baseBranch: 'dev',
+      workflowId: null,
       createdAt: now,
       updatedAt: now,
     });
     expect(await projects.listProjects()).toEqual([project]);
+  });
+
+  it('runs on the first workflow, and stays on it when a new one is made', async () => {
+    const {workflowService} = services;
+    await workflowService.seedWorkflows();
+    const [first] = await workflowService.listWorkflows();
+
+    const {id} = await projects.addProject({folder: repo('kit')});
+    await workflowService.createWorkflow('Mine');
+
+    expect(first?.name).toBe('Default');
+    expect((await projects.getProject(id))?.workflowId).toBe(first?.id);
   });
 
   it('takes the name it is given, trimmed', async () => {
@@ -154,6 +167,7 @@ describe('create', () => {
       path: folder,
       folders: [],
       baseBranch: 'dev',
+      workflowId: null,
       createdAt: now,
       updatedAt: now,
     });

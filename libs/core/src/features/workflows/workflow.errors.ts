@@ -1,6 +1,6 @@
 // What WorkflowService refuses to do, one class per reason.
 
-/** No saved workflow, or no board, has that id. */
+/** No workflow has that id. */
 export class WorkflowNotFoundError extends Error {
   override readonly name = 'WorkflowNotFoundError';
 
@@ -9,12 +9,26 @@ export class WorkflowNotFoundError extends Error {
   }
 }
 
-/** It's the only saved workflow: new tasks need one to make their board from. */
+/** It's the only workflow: new projects need one to run on. */
 export class LastWorkflowError extends Error {
   override readonly name = 'LastWorkflowError';
 
   constructor(readonly id: string) {
     super("The last workflow can't be removed.");
+  }
+}
+
+/** Projects run on the workflow, so it can't go. */
+export class WorkflowInUseError extends Error {
+  override readonly name = 'WorkflowInUseError';
+
+  constructor(
+    readonly id: string,
+    readonly projects: number,
+  ) {
+    super(
+      `${projects} project${projects === 1 ? ' runs' : 's run'} on this workflow. Put ${projects === 1 ? 'it' : 'them'} on another one first.`,
+    );
   }
 }
 
@@ -45,12 +59,12 @@ export class BlankColumnNameError extends Error {
   }
 }
 
-/** Work items are in the column, so it can't go. */
+/** Tasks are in the column, so it can't go. */
 export class ColumnInUseError extends Error {
   override readonly name = 'ColumnInUseError';
 
   constructor(readonly id: string) {
-    super('Work items are in that column. Move them out before removing it.');
+    super('Tasks are in that column. Move them out before removing it.');
   }
 }
 
@@ -87,17 +101,6 @@ export class UnknownNodeTypeError extends Error {
 
   constructor(readonly type: string) {
     super(`There is no node "${type}".`);
-  }
-}
-
-/** Start and End are always on the canvas, once each. */
-export class FixedNodeError extends Error {
-  override readonly name = 'FixedNodeError';
-
-  constructor(readonly type: string) {
-    super(
-      `"${type}" is always on the canvas, once: it can't be added or removed.`,
-    );
   }
 }
 

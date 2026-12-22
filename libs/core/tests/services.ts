@@ -5,7 +5,6 @@ import type {Agent} from '@tukod/infra-agent';
 import {FakeAgent} from '@tukod/infra-agent/testing';
 import type {Database} from '@tukod/infra-db';
 import {Git} from '@tukod/infra-git';
-import {Shell} from '@tukod/infra-shell';
 import {
   AgentHost,
   AgentSessionService,
@@ -92,7 +91,6 @@ export function servicesFor(
     appSettingsRepository: db.appSettings,
   };
   const git = new Git();
-  const shell = new Shell();
   const locks = new Locks();
   const boardEvents = new BoardEvents();
   const workflowEvents = new WorkflowEvents();
@@ -123,7 +121,6 @@ export function servicesFor(
   const worktreeService = new WorktreeService({
     ...repositories,
     git,
-    shell,
     locks,
     appSettingsService,
   });
@@ -146,16 +143,13 @@ export function servicesFor(
   });
   const workItemService = new WorkItemService({
     ...repositories,
-    workflowService,
     boardEvents,
-    worktreeService,
-    sessionService,
-    graphRunner: lazy.graphRunner,
   });
   const questionService = new QuestionService({
     ...repositories,
     sessionService,
     graphRunner: lazy.graphRunner,
+    boardEvents,
   });
   const testCaseService = new TestCaseService({
     ...repositories,
@@ -165,9 +159,9 @@ export function servicesFor(
   taskService = new TaskService({
     ...repositories,
     workflowService,
-    sessionService,
     worktreeService,
     graphRunner: lazy.graphRunner,
+    boardEvents,
     git,
     locks,
   });
@@ -192,9 +186,10 @@ export function servicesFor(
   });
   boardService = new BoardService({
     ...repositories,
+    taskService,
     workflowService,
     sessionService,
-    agentSessionService: lazy.agentSessionService,
+    codingAgentService,
     graphRunner,
     boardEvents,
   });
@@ -216,9 +211,7 @@ export function servicesFor(
     projectService,
     taskService,
     sessionService,
-    worktreeService,
     boardService,
-    graphRunner,
   });
   const runningSessionService = new RunningSessionService({
     ...repositories,

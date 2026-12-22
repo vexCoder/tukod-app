@@ -1,10 +1,11 @@
-import {type BoardWorkItem, TASK_TYPES} from '@tukod/core';
+import {type BoardTask, TASK_TYPES} from '@tukod/core';
 import {z} from 'zod';
 import {images} from '../trpc/inputs';
 import {listen} from '../trpc/listen';
 import {procedure, router} from '../trpc/procedure';
 
 const byId = z.object({id: z.string()});
+const byProject = z.object({projectId: z.string()});
 const byTask = z.object({taskId: z.string()});
 const number = z.number().int().min(1);
 const byNumber = z.object({taskId: z.string(), number});
@@ -40,8 +41,6 @@ export const taskRouter = router({
         type: z.enum(TASK_TYPES),
         goal: z.string().optional(),
         scope: z.string().optional(),
-        /** The saved workflow its board is copied from. Defaults to the first. */
-        workflowId: z.string().optional(),
         /** The branch its worktree starts from; the project's usual one without. */
         from: z.string().optional(),
       }),
@@ -72,18 +71,24 @@ export const taskRouter = router({
     .input(byId)
     .mutation(({ctx, input}) => ctx.taskService.removeTask(input.id)),
   /**
-   * Approves the task: its End chains run, then, unless `anyway`, what would
-   * be lost refuses it and comes back. Approved, its folders are deleted.
+   * Everything the task changed, from where it started to its folder now,
+   * with the work items each changed part belongs to.
    */
-  approveTask: procedure
-    .input(z.object({id: z.string(), anyway: z.boolean().optional()}))
-    .mutation(({ctx, input}) =>
-      ctx.taskService.approveTask(input.id, {anyway: input.anyway}),
-    ),
-  /** Everything the task changed: its combined folder from where it started. */
   taskDiff: procedure
     .input(byId)
     .query(({ctx, input}) => ctx.worktreeService.taskDiff(input.id)),
+  /**
+   * Everything that happened in the task, from all its sessions, each with
+   * who it's from: a named agent's name, or tukod.
+   */
+  listEvents: procedure.input(byId).query(async ({ctx, input}) => {
+    const events = await ctx.sessionService.listTaskEvents(input.id);
+    const names = await ctx.agentSessionService.authors(input.id, events);
+    return events.map(event => ({
+      ...event,
+      author: names.get(event.sessionId) ?? 'tukod',
+    }));
+  }),
 
   questions: router({
     listQuestions: procedure
@@ -245,30 +250,6 @@ export const taskRouter = router({
       .mutation(({ctx, input: {taskId, number: n, ...edit}}) =>
         ctx.workItemService.updateWorkItem(taskId, n, edit),
       ),
-    /** The work item's own changes, from its folder's snapshots. */
-    itemDiff: procedure.input(byNumber).query(async ({ctx, input}) => {
-      const item = await ctx.workItemService.getWorkItem(
-        input.taskId,
-        input.number,
-      );
-      return ctx.worktreeService.itemDiff(item.id);
-    }),
-    /**
-     * Everything logged for the work item, from every session that worked on
-     * it, each with who it's from: a named agent's name, or tukod.
-     */
-    listEvents: procedure.input(byNumber).query(async ({ctx, input}) => {
-      const item = await ctx.workItemService.getWorkItem(
-        input.taskId,
-        input.number,
-      );
-      const events = await ctx.sessionService.listWorkItemEvents(item.id);
-      const names = await ctx.agentSessionService.authors(input.taskId, events);
-      return events.map(event => ({
-        ...event,
-        author: names.get(event.sessionId) ?? 'tukod',
-      }));
-    }),
     removeWorkItem: procedure
       .input(byNumber)
       .mutation(({ctx, input}) =>
@@ -319,76 +300,88 @@ export const taskRouter = router({
       ),
   }),
 
-  /** The task's board, and its work items moving along it. */
+  /** A project's board, and its tasks moving along it. */
   board: router({
-    /** Its columns, named agents and graph. `null` if the task has no board. */
+    /** Its columns, named agents and graph. `null` if it has no workflow. */
     getBoard: procedure
-      .input(byTask)
-      .query(({ctx, input}) => ctx.workflowService.getBoard(input.taskId)),
-    /** The task's work items by number, each with the sessions its agents work in. */
-    listWorkItems: procedure
-      .input(byTask)
-      .query(({ctx, input}) => ctx.boardService.listWorkItems(input.taskId)),
+      .input(byProject)
+      .query(({ctx, input}) => ctx.workflowService.boardOf(input.projectId)),
+    /** The project's tasks by number, each with everything its card says. */
+    listTasks: procedure
+      .input(byProject)
+      .query(({ctx, input}) => ctx.boardService.listTasks(input.projectId)),
     /**
-     * The task's work items with their sessions now, and again each time
-     * one is added, edited, moved or removed, or one of its agents starts or
-     * stops.
+     * The project's tasks now, and again each time one is added, edited,
+     * moved or removed, or one of its agents starts or stops.
      */
-    watchBoard: procedure.input(byTask).subscription(async function* ({
+    watchBoard: procedure.input(byProject).subscription(async function* ({
       ctx,
       input,
       signal,
     }) {
-      yield* listen<BoardWorkItem[]>(
-        listener => ctx.boardService.watchBoard(input.taskId, listener),
+      yield* listen<BoardTask[]>(
+        listener => ctx.boardService.watchBoard(input.projectId, listener),
         signal ?? new AbortController().signal,
       );
     }),
     /**
-     * The person drags a work item to a column, by its id or name. The
-     * workflow's Before item moved chains may refuse it, saying why.
+     * The person drags a task to a column, by its id or name. The workflow's
+     * Before task moved chains may refuse it, saying why.
      */
-    moveWorkItem: procedure
-      .input(z.object({taskId: z.string(), number, to: z.string()}))
+    moveTask: procedure
+      .input(z.object({taskId: z.string(), to: z.string()}))
       .mutation(({ctx, input}) =>
-        ctx.boardService.moveWorkItem(input.taskId, input.number, input.to),
+        ctx.boardService.moveTask(input.taskId, input.to),
       ),
     /**
-     * Why each column would refuse the work item if the person dragged it
-     * there, by column id: `null` where it wouldn't. Asked as a drag starts.
+     * Why each column would refuse the task if the person dragged it there,
+     * by column id: `null` where it wouldn't. Asked as a drag starts.
      */
     moveChecks: procedure
-      .input(byNumber)
-      .query(({ctx, input}) =>
-        ctx.boardService.moveChecks(input.taskId, input.number),
+      .input(byTask)
+      .query(({ctx, input}) => ctx.boardService.moveChecks(input.taskId)),
+    /** In its activity; the workflow's On comment added chains get it. */
+    commentOnTask: procedure
+      .input(z.object({taskId: z.string(), text: z.string(), images}))
+      .mutation(({ctx, input}) =>
+        ctx.boardService.commentOnTask(input.taskId, input.text, input.images),
       ),
-    /** Sends what a stopped loop held back, and lets it go on. */
+    /** The names of the agents a comment that names none goes to now. */
+    commentReaders: procedure
+      .input(byTask)
+      .query(({ctx, input}) => ctx.boardService.commentReaders(input.taskId)),
+    /**
+     * The person asks for changes: work items to do again, each with what to
+     * change, or a change to the whole task, which becomes a new one.
+     */
+    requestChanges: procedure
+      .input(
+        z.object({
+          taskId: z.string(),
+          items: z.array(z.object({number, text: z.string()})).optional(),
+          text: z.string().optional(),
+        }),
+      )
+      .mutation(({ctx, input: {taskId, ...request}}) =>
+        ctx.boardService.requestChanges(taskId, request),
+      ),
+    /** Goes on with what stopped. Gives why it can't, or `null`. */
     keepGoing: procedure
-      .input(byNumber)
-      .mutation(({ctx, input}) =>
-        ctx.boardService.keepGoing(input.taskId, input.number),
-      ),
-    /** Drops what a stopped loop held back. */
+      .input(byTask)
+      .mutation(({ctx, input}) => ctx.boardService.keepGoing(input.taskId)),
+    /** Drops what stopped. */
     stopHere: procedure
-      .input(byNumber)
+      .input(byTask)
+      .mutation(({ctx, input}) => ctx.boardService.stopHere(input.taskId)),
+    /** Approves the task though its folder still holds what would be lost. */
+    approveAnyway: procedure
+      .input(byTask)
+      .mutation(({ctx, input}) => ctx.boardService.approveAnyway(input.taskId)),
+    /** Puts the project, and each of its tasks, on another saved workflow. */
+    useWorkflow: procedure
+      .input(z.object({projectId: z.string(), workflowId: z.string()}))
       .mutation(({ctx, input}) =>
-        ctx.boardService.stopHere(input.taskId, input.number),
-      ),
-    startWorkItems: procedure
-      .input(z.object({taskId: z.string(), numbers: z.array(number)}))
-      .mutation(({ctx, input}) =>
-        ctx.boardService.startWorkItems(input.taskId, input.numbers),
-      ),
-    /** In its story; the workflow's On comment added chains get it. */
-    commentOnWorkItem: procedure
-      .input(z.object({taskId: z.string(), number, text: z.string(), images}))
-      .mutation(({ctx, input}) =>
-        ctx.boardService.commentOnWorkItem(
-          input.taskId,
-          input.number,
-          input.text,
-          input.images,
-        ),
+        ctx.boardService.useWorkflow(input.projectId, input.workflowId),
       ),
   }),
 });

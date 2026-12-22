@@ -1,13 +1,17 @@
+import {existsSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import type {AgentTool} from '@tukod/infra-agent';
 import {FakeAgent} from '@tukod/infra-agent/testing';
 import {openDatabase, type Database} from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
   BlankCommentError,
+  BlankRequestError,
   boardTools,
   DEFAULT_WORKFLOW,
-  NoMoveThereError,
   TaskNotFoundError,
+  UnknownColumnError,
+  WorkItemNotFoundError,
 } from '../src/index';
 import {makeRepo, type TestRepo} from './repo';
 import {servicesFor} from './services';
@@ -30,98 +34,64 @@ function call(name: string, input: Record<string, unknown>): Promise<unknown> {
   return tool.run(tool.input.parse(input));
 }
 
-/** What the session's agent was told, in order. */
-async function prompts(sessionId: string | undefined) {
-  if (sessionId === undefined) return [];
-  return (await db.sessionEvents.listEventsBySession(sessionId))
+/** Everything the task's agents were told, in order. */
+async function prompts(taskId: string): Promise<string[]> {
+  return (await services.sessionService.listTaskEvents(taskId))
     .filter(e => e.type === 'prompt')
     .map(e => (e.data as {text: string}).text);
 }
 
-/** Waits until no agent is on a turn or has one queued, for a while. */
-async function quiet() {
-  let calm = 0;
-  await vi.waitFor(
-    () => {
-      const busy = services.agentHost
-        .liveSessions()
-        .some(l => l.status.status !== 'idle' || l.status.queued.length > 0);
-      calm = busy ? 0 : calm + 1;
-      if (calm < 4) throw new Error('An agent is still at work.');
-    },
-    {timeout: 10_000, interval: 50},
-  );
-}
-
 /** Waits for `check` to pass, as long as agents' turns may take. */
 const until = <T>(check: () => T | Promise<T>) =>
-  vi.waitFor(check, {timeout: 15_000, interval: 20});
+  vi.waitFor(check, {timeout: 40_000, interval: 20});
 
-/** A Send's text in the Default workflow, by its node's ref. */
+/** A node's text in the Default workflow, by its ref. */
 const defaultText = (ref: string) =>
   DEFAULT_WORKFLOW.nodes.find(n => n.ref === ref)?.config.text as string;
 
-/** TUK-1, "Sessions", on the Default board, with W1 and W2. */
-async function taskOnDefault() {
-  await services.workflowService.seedDefaultWorkflow();
+/** The project's next task, with work items of these titles. */
+async function taskWith(title: string, ...items: string[]): Promise<string> {
   const task = await services.taskService.createTask(projectId, {
     type: 'feat',
-    title: 'Sessions',
+    title,
   });
-  await services.workItemService.addWorkItem(task.id, {title: 'Schema'});
-  await services.workItemService.addWorkItem(task.id, {title: 'Service'});
-  return task;
+  for (const item of items) {
+    await services.workItemService.addWorkItem(task.id, {title: item});
+  }
+  return task.id;
 }
 
-/**
- * TUK-1 with W1 on a board of To do, Doing and Done, whose Before item
- * moved chain refuses a move into Done.
- */
-async function taskOnGatedBoard() {
-  const {workflowService, taskService, workItemService} = services;
-  const gated = await workflowService.createWorkflow('Gated');
-  await workflowService.addColumn(gated.id, {
-    name: 'To do',
-    category: 'unstarted',
-  });
-  await workflowService.addColumn(gated.id, {name: 'Doing'});
-  const done = await workflowService.addColumn(gated.id, {
-    name: 'Done',
-    category: 'done',
-  });
-  const before = await workflowService.addNode(gated.id, {
-    type: 'before_item_moved',
-    x: 0,
-    y: 0,
-  });
-  const toDone = await workflowService.addNode(gated.id, {
-    type: 'column_is',
-    x: 0,
-    y: 0,
-    config: {columnId: done.id, which: 'to'},
-  });
-  const refuse = await workflowService.addNode(gated.id, {
-    type: 'refuse',
-    x: 0,
-    y: 0,
-    config: {reason: 'Not before review.'},
-  });
-  await workflowService.addWire(gated.id, {
-    fromNodeId: before.id,
-    fromPort: 'out',
-    toNodeId: toDone.id,
-  });
-  await workflowService.addWire(gated.id, {
-    fromNodeId: toDone.id,
-    fromPort: 'true',
-    toNodeId: refuse.id,
-  });
-  const task = await taskService.createTask(projectId, {
-    type: 'feat',
-    title: 'Sessions',
-  });
-  await workItemService.addWorkItem(task.id, {title: 'Schema'});
-  return task;
+/** The name of the column the task is in. */
+async function columnOf(taskId: string): Promise<string | undefined> {
+  const {columnId} = await services.boardService.getTask(taskId);
+  const columns = await services.workflowService.columnsOf(projectId);
+  return columns.find(c => c.id === columnId)?.name;
+}
+
+/** Where each of the task's work items is, in order. */
+const items = async (taskId: string) =>
+  (await services.boardService.getTask(taskId)).workItems.map(i => i.status);
+
+/** A workflow of the project's own, To do and Done, and ways to add to it. */
+async function ownWorkflow(name: string) {
+  const {workflowService, boardService} = services;
+  const {id} = await workflowService.createWorkflow(name);
+  await boardService.useWorkflow(projectId, id);
+  const columns = await workflowService.columnsOf(projectId);
+  return {
+    id,
+    todo: columns[0]?.id as string,
+    done: columns[1]?.id as string,
+    /** Adds a node, and gives its id. */
+    add: async (type: string, config: Record<string, unknown> = {}) =>
+      (await workflowService.addNode(id, {type, x: 0, y: 0, config})).id,
+    wire: (from: string, port: 'out' | 'true' | 'false', to: string) =>
+      workflowService.addWire(id, {
+        fromNodeId: from,
+        fromPort: port,
+        toNodeId: to,
+      }),
+  };
 }
 
 beforeEach(async () => {
@@ -129,17 +99,21 @@ beforeEach(async () => {
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
   agent = new FakeAgent();
   services = servicesFor(db, {agent, worktreeRoot: repo.worktreeRoot});
-  ({id: projectId} = await db.projects.createProject({
-    name: 'tukod',
+  await services.workflowService.seedWorkflows();
+  ({id: projectId} = await services.projectService.addProject({
+    folder: repo.repo,
+    name: 'app',
     key: 'TUK',
-    path: repo.repo,
     baseBranch: 'dev',
   }));
   tools = boardTools(services, projectId);
 });
 
 afterEach(async () => {
-  await quiet();
+  // A turn left open would hold the end up.
+  for (const {id} of await db.tasks.listTasksByProject(projectId)) {
+    await services.graphRunner.halt(id);
+  }
   // What agents' ended turns set off is over before anything closes.
   await services.graphRunner.settle();
   services.stopListening();
@@ -151,246 +125,359 @@ afterEach(async () => {
 });
 
 describe("a project's board tools", () => {
-  it('are the ones to see a board, move work items along it, and comment on them', () => {
+  it('are the ones to see the board, move and approve tasks, ask for changes, and comment', () => {
     expect(tools.map(t => t.name)).toEqual([
       'get_board',
-      'move_work_item',
-      'comment_on_work_item',
+      'move_task',
+      'approve_anyway',
+      'request_changes',
+      'comment_on_task',
     ]);
   });
 
-  it('show a board whole: its columns with what is in them, its named agents, and every chain of its workflow', async () => {
-    const task = await taskOnDefault();
-    await services.boardService.startWorkItems(task.id, [2]);
-    await until(async () =>
-      expect(
-        (await services.workItemService.getWorkItem(task.id, 2)).columnId,
-      ).toBe((await services.workflowService.listBoardColumns(task.id))[2]?.id),
-    );
+  it('show the board whole: its columns with their tasks and what waits on the person, its named agents, and every chain of its workflow', async () => {
+    const asking = await taskWith('Add sessions', 'Table', 'Login');
+    await services.questionService.askQuestion(asking, {
+      text: 'Which database?',
+    });
+    const built = await taskWith('Add a menu', 'Menu');
+    await taskWith('Fix the title');
+    // Cancelled: no longer on the board.
+    await services.taskService.cancelTask(await taskWith('Old idea'));
+    await services.boardService.moveTask(built, 'In progress');
+    await until(async () => expect(await columnOf(built)).toBe('Review'));
 
-    expect(await call('get_board', {task: 'TUK-1'})).toBe(
+    expect(await call('get_board', {})).toBe(
       [
-        '# Board of TUK-1: Default',
+        '# The board, on the workflow Default',
         '',
         '## Columns',
-        '- To do (not started): W1',
-        '- In progress (started): empty',
-        '- Done (done): W2',
+        '- To do (not started, comments go to Build)',
+        '  - TUK-1: Add sessions (0 of 2 work items done) Waits on the person: Which database?',
+        '  - TUK-3: Fix the title (0 of 0 work items done)',
+        '- In progress (started, comments go to Build): empty',
+        '- Review (started, comments go to Build)',
+        '  - TUK-2: Add a menu (1 of 1 work items done)',
+        '- Done (done, comments go to Build): empty',
         '',
         '## Named agents',
-        `- Build: claude-code, auto, one per work item. ${DEFAULT_WORKFLOW.agents[0]?.instructions}`,
+        `- Build: claude-code, auto. ${DEFAULT_WORKFLOW.agents[0]?.instructions}`,
         '',
         '## Workflow',
-        '- Start: work items in "To do"',
-        '  → Move it to "In progress"',
-        '- On item moved',
+        '- On task moved',
         '  → Column is: moving to "In progress"',
-        `    true → Send to Build: "${defaultText('do-it')}"`,
-        '- On session finished: any agent',
-        '  → Column is: in "In progress"',
-        '    true → Move it to "Done"',
-        '- On item moved',
+        `    true → Do work items with Build: "${defaultText('do-items')}"`,
+        '      → Move it to "Review"',
+        '- On task moved',
         '  → Column is: moving to "Done"',
         `    true → Send to Build: "${defaultText('hand-over')}"`,
         '- On comment added',
-        `  → Send to Build: "${defaultText('pass-comment')}"`,
-        '- End',
+        `  → Send to the column's agent: "${defaultText('pass-comment')}"`,
       ].join('\n'),
     );
   });
 
-  it("show each way through a chain, a condition's true before its false, and what each node is set to", async () => {
-    const {workflowService, taskService} = services;
-    const mine = await workflowService.createWorkflow('Mine');
-    const todo = await workflowService.addColumn(mine.id, {
-      name: 'To do',
-      category: 'unstarted',
-    });
-    const review = await workflowService.addAgent(mine.id, {
-      name: 'Review',
-      scope: 'task',
-      mode: '',
-    });
-    const add = (type: string, config: Record<string, unknown> = {}) =>
-      workflowService.addNode(mine.id, {type, x: 0, y: 0, config});
-    const moved = await add('item_moved');
+  it("show each way through a chain, a condition's true before its false, and where one loops back", async () => {
+    const {id, todo, add, wire} = await ownWorkflow('Mine');
+    const review = (
+      await services.workflowService.addAgent(id, {name: 'Reviewer', mode: ''})
+    ).id;
+    const moved = await add('task_moved');
     const tagged = await add('has_tag', {tag: 'db'});
     const files = await add('touches_files', {pattern: 'src/db/**'});
-    const send = await add('send', {agentId: review.id, text: 'Look at it'});
+    const send = await add('send', {agentId: review, text: 'Look at it'});
     const next = await add('move', {
-      columnId: todo.id,
+      columnId: todo,
       target: 'number',
       number: 3,
     });
-    const wire = (from: string, port: 'out' | 'true' | 'false', to: string) =>
-      workflowService.addWire(mine.id, {
-        fromNodeId: from,
-        fromPort: port,
-        toNodeId: to,
-      });
-    await wire(moved.id, 'out', tagged.id);
-    await wire(tagged.id, 'true', send.id);
-    await wire(tagged.id, 'false', files.id);
-    await wire(files.id, 'true', send.id);
-    await wire(send.id, 'out', next.id);
-    await taskService.createTask(projectId, {type: 'feat', title: 'Sessions'});
+    await wire(moved, 'out', tagged);
+    await wire(tagged, 'false', files);
+    await wire(tagged, 'true', send);
+    await wire(files, 'true', send);
+    await wire(send, 'out', next);
+    await wire(next, 'out', tagged);
 
-    expect(await call('get_board', {task: 'TUK-1'})).toBe(
+    expect(await call('get_board', {})).toBe(
       [
-        '# Board of TUK-1: Mine',
+        '# The board, on the workflow Mine',
         '',
         '## Columns',
         '- To do (not started): empty',
+        '- Done (done): empty',
         '',
         '## Named agents',
-        '- Review: claude-code, one for the whole task',
+        '- Reviewer: claude-code',
         '',
         '## Workflow',
-        '- Start: work items in the first not-started column',
-        '- End',
-        '- On item moved',
+        '- On task moved',
         '  → Has tag: db',
-        '    true → Send to Review: "Look at it"',
-        '      → Move W3 to "To do"',
+        '    true → Send to Reviewer: "Look at it"',
+        '      → Move task 3 to "To do"',
+        '        → Has tag: db (above)',
         '    false → Touches files: src/db/**',
-        '      true → Send to Review: "Look at it"',
-        '        → Move W3 to "To do"',
+        '      true → Send to Reviewer: "Look at it"',
+        '        → Move task 3 to "To do"',
+        '          → Has tag: db (above)',
       ].join('\n'),
     );
   });
 
-  it('say when a task has no board, or nothing on it yet', async () => {
-    await services.taskService.createTask(projectId, {
-      type: 'feat',
-      title: 'Bare',
-    });
-    await services.workflowService.createWorkflow('Empty');
-    await services.taskService.createTask(projectId, {
-      type: 'feat',
-      title: 'Empty',
-    });
-
-    expect(await call('get_board', {task: 'TUK-1'})).toBe(
-      'TUK-1 has no board.',
+  it('say what each node is set to', async () => {
+    const {id, todo, done, add, wire} = await ownWorkflow('Every node');
+    const build = (await services.workflowService.addAgent(id, {name: 'Build'}))
+      .id;
+    /** An event with each of these straight after it. */
+    const chain = async (
+      event: [string, Record<string, unknown>?],
+      ...after: Array<[string, Record<string, unknown>?]>
+    ) => {
+      const from = await add(...event);
+      for (const node of after) await wire(from, 'out', await add(...node));
+    };
+    await chain(
+      ['before_task_moved'],
+      ['column_is', {columnId: todo, which: 'from'}],
+      ['column_is', {columnId: todo, which: 'in'}],
+      ['column_is', {columnId: 'gone', which: 'to'}],
+      ['moved_by', {by: 'agent'}],
+      ['refuse', {reason: 'Not yet.'}],
     );
-    expect(await call('get_board', {task: 'TUK-2'})).toBe(
+    await chain(
+      ['session_finished', {agentId: build}],
+      ['agent_is', {agentId: build}],
+      ['task_is', {state: 'stuck'}],
+      ['work_items_done'],
+      ['test_cases_pass'],
+      ['test_cases_pass', {atLeast: 3}],
+      ['column_has_room', {columnId: done, max: 2}],
+    );
+    await chain(
+      ['session_stuck'],
+      ['move', {columnId: done, target: 'next', fromColumnId: todo}],
+      ['move', {columnId: done, target: 'next'}],
+    );
+    await chain(['question_asked', {agentId: build}]);
+    await chain(['task_created']);
+
+    const text = (await call('get_board', {})) as string;
+
+    expect(text.slice(text.indexOf('## Workflow'))).toBe(
       [
-        '# Board of TUK-2: Empty',
+        '## Workflow',
+        '- Before task moved',
+        '  → Column is: moving from "To do"',
+        '  → Column is: in "To do"',
+        '  → Column is: moving to "?"',
+        '  → Moved by: agent',
+        '  → Refuse: "Not yet."',
+        '- On session finished: Build',
+        '  → Agent is: Build',
+        '  → Task is: stuck',
+        '  → Work items done',
+        '  → Test cases pass: all',
+        '  → Test cases pass: at least 3',
+        '  → Column has room: fewer than 2 in "Done"',
+        '- On session stuck: any agent',
+        '  → Move the next task in "To do" to "Done"',
+        '  → Move the next task in the first not-started column to "Done"',
+        '- On question asked: Build',
+        '- On task created',
+      ].join('\n'),
+    );
+  });
+
+  it('say when the project has no board, or one with nothing on it yet', async () => {
+    await ownWorkflow('Empty');
+
+    expect(await call('get_board', {})).toBe(
+      [
+        '# The board, on the workflow Empty',
         '',
         '## Columns',
-        'None yet.',
+        '- To do (not started): empty',
+        '- Done (done): empty',
         '',
         '## Named agents',
         'None yet.',
         '',
         '## Workflow',
-        '- Start: work items in the first not-started column',
-        '- End',
+        'None yet.',
       ].join('\n'),
     );
+
+    await db.projects.updateProject(projectId, {workflowId: null});
+    expect(await call('get_board', {})).toBe('The project has no board.');
   });
 
-  it('move a work item to the column named, for the person, and say why when the workflow refuses', async () => {
-    await taskOnGatedBoard();
+  it('move a task to the column named, for the person, and say why when it is refused', async () => {
+    const {id, done, add, wire} = await ownWorkflow('Gated');
+    await services.workflowService.addColumn(id, {name: 'Doing'});
+    const before = await add('before_task_moved');
+    const toDone = await add('column_is', {columnId: done, which: 'to'});
+    const byPerson = await add('moved_by', {by: 'person'});
+    const refuse = await add('refuse', {reason: 'Not before review.'});
+    await wire(before, 'out', toDone);
+    await wire(toDone, 'true', byPerson);
+    await wire(byPerson, 'true', refuse);
+    const task = await taskWith('Add sessions', 'Table');
 
-    expect(
-      await call('move_work_item', {task: 'TUK-1', item: 1, to: 'Done'}),
-    ).toBe('W1 stayed in "To do": Not before review.');
-    expect(
-      await call('move_work_item', {task: 'TUK-1', item: 1, to: 'doing'}),
-    ).toBe('W1 is in "Doing" now.');
-    expect(
-      await call('move_work_item', {task: 'TUK-1', item: 1, to: 'Doing'}),
-    ).toBe('W1 is in "Doing" already.');
+    expect(await call('move_task', {task: 'TUK-1', to: 'Done'})).toBe(
+      'TUK-1 stayed in "To do": Not before review.',
+    );
+    expect(await call('move_task', {task: 'TUK-1', to: 'doing'})).toBe(
+      'TUK-1 is in "Doing" now.',
+    );
+    expect(await call('move_task', {task: 'TUK-1', to: 'Doing'})).toBe(
+      'TUK-1 is in "Doing" already.',
+    );
     await expect(
-      call('move_work_item', {task: 'TUK-1', item: 1, to: 'Review'}),
+      call('move_task', {task: 'TUK-1', to: 'Review'}),
     ).rejects.toStrictEqual(
-      new NoMoveThereError(1, 'Review', ['To do', 'Doing', 'Done']),
+      new UnknownColumnError('Review', ['To do', 'Done', 'Doing']),
     );
-    expect(await call('get_board', {task: 'TUK-1'})).toContain(
-      '- Doing (started): W1',
-    );
+    expect(await columnOf(task)).toBe('Doing');
   });
 
-  it('move a work item where the workflow then has Build work on it', async () => {
-    const task = await taskOnDefault();
+  it('start a task by moving it to In progress, as the person would', async () => {
+    const task = await taskWith('Add sessions', 'Table');
 
-    expect(
-      await call('move_work_item', {task: 'TUK-1', item: 1, to: 'In progress'}),
-    ).toBe('W1 is in "In progress" now.');
+    expect(await call('move_task', {task: 'TUK-1', to: 'In progress'})).toBe(
+      'TUK-1 is in "In progress" now.',
+    );
 
-    const item = await services.workItemService.getWorkItem(task.id, 1);
-    const build = (await services.workflowService.getBoard(task.id))?.agents[0];
+    await until(async () => expect(await columnOf(task)).toBe('Review'));
+    expect(await items(task)).toEqual(['done']);
+    expect(await prompts(task)).toHaveLength(1);
+    expect((await prompts(task))[0]).toContain('Do W1, "Table"');
+  });
+
+  it('approve a task whose folder would lose something only when told to anyway', async () => {
+    const task = await taskWith('Add sessions', 'Table');
+    agent.work = (text, {cwd}) => {
+      if (text.includes('Do W1')) writeFileSync(join(cwd, 'a.ts'), 'x\n');
+    };
+    await call('move_task', {task: 'TUK-1', to: 'In progress'});
+    await until(async () => expect(await columnOf(task)).toBe('Review'));
+    const folder = (await services.boardService.getTask(task))
+      .worktreePath as string;
+
+    expect(await call('approve_anyway', {task: 'TUK-1'})).toBe(
+      "TUK-1 isn't in a done column, or is approved already.",
+    );
+    await call('move_task', {task: 'TUK-1', to: 'Done'});
     await until(async () =>
-      expect(
-        await prompts(
-          (
-            await services.sessionService.findAgentSession(
-              build?.id as string,
-              item.id,
-            )
-          )?.id,
-        ),
-      ).toHaveLength(2),
+      expect(await call('get_board', {})).toContain(
+        '  - TUK-1: Add sessions (1 of 1 work items done) Waits on the person: Its folder still has 1 changed file not handed over.',
+      ),
+    );
+    expect(existsSync(folder)).toBe(true);
+
+    expect(await call('approve_anyway', {task: 'TUK-1'})).toBe(
+      'Approved TUK-1: its folder is deleted, its branches stay.',
+    );
+    expect(existsSync(folder)).toBe(false);
+    // An approved task is over: it is off the board.
+    expect(await call('get_board', {})).toContain(
+      '- Done (done, comments go to Build): empty',
+    );
+    expect(await call('approve_anyway', {task: 'TUK-1'})).toBe(
+      "TUK-1 isn't in a done column, or is approved already.",
     );
   });
 
-  it("add the person's comment to a work item, which reaches Build on the Default board", async () => {
-    const task = await taskOnDefault();
+  it('ask for changes to a work item, or for a new one, and have them made', async () => {
+    const task = await taskWith('Add sessions', 'Table', 'Login');
+    await call('move_task', {task: 'TUK-1', to: 'In progress'});
+    await until(async () => expect(await columnOf(task)).toBe('Review'));
 
     expect(
-      await call('comment_on_work_item', {
+      await call('request_changes', {
         task: 'TUK-1',
-        item: 2,
+        item: 1,
+        text: 'Name it users',
+      }),
+    ).toBe('Asked for: it is worked on now.');
+    await until(async () => expect(await columnOf(task)).toBe('Review'));
+    expect(await prompts(task)).toHaveLength(3);
+    expect((await prompts(task))[2]).toContain('Do W1, "Table"');
+    expect((await prompts(task))[2]).toContain('Name it users');
+
+    await call('request_changes', {task: 'TUK-1', text: 'Update the readme'});
+    await until(async () =>
+      expect(await items(task)).toEqual(['done', 'done', 'done']),
+    );
+    expect((await prompts(task))[3]).toContain('Do W3, "Update the readme"');
+  });
+
+  it("say when the changes asked for can't be worked on yet, or can't be asked for", async () => {
+    const task = await taskWith('Add sessions', 'Table');
+    await services.questionService.askQuestion(task, {text: 'Which database?'});
+
+    expect(
+      await call('request_changes', {task: 'TUK-1', text: 'Add an index'}),
+    ).toBe("Added, but its work can't start: Q1 isn't answered yet.");
+    expect(await items(task)).toEqual(['todo', 'todo']);
+
+    await expect(
+      call('request_changes', {task: 'TUK-1', item: 9, text: 'x'}),
+    ).rejects.toStrictEqual(new WorkItemNotFoundError(9));
+    await expect(
+      call('request_changes', {task: 'TUK-1', text: ' '}),
+    ).rejects.toStrictEqual(new BlankRequestError());
+    expect(await prompts(task)).toEqual([]);
+  });
+
+  it("add the person's comment to a task, which reaches the agent of its column and leaves it where it is", async () => {
+    const task = await taskWith('Add sessions', 'Table');
+
+    expect(
+      await call('comment_on_task', {
+        task: 'TUK-1',
         text: ' Use snake case. ',
       }),
-    ).toBe('Added to W2.');
+    ).toBe('Added to TUK-1.');
 
-    const item = await services.workItemService.getWorkItem(task.id, 2);
-    const build = (await services.workflowService.getBoard(task.id))?.agents[0];
-    await until(async () =>
-      expect(
-        await prompts(
-          (
-            await services.sessionService.findAgentSession(
-              build?.id as string,
-              item.id,
-            )
-          )?.id,
-        ),
-      ).toEqual(['The person commented on W2: Use snake case.']),
+    await until(async () => expect(await prompts(task)).toHaveLength(1));
+    // With no work item being done, it is told to only answer.
+    expect((await prompts(task))[0]).toContain(
+      "The person commented on TUK-1: Use snake case.\n\nNone of the task's work items is being done now, so only answer:",
     );
+    await services.graphRunner.settle();
+    expect(await columnOf(task)).toBe('To do');
     await expect(
-      call('comment_on_work_item', {task: 'TUK-1', item: 2, text: ' '}),
+      call('comment_on_task', {task: 'TUK-1', text: ' '}),
     ).rejects.toStrictEqual(new BlankCommentError());
   });
 
   it("only ever touch their own project's tasks", async () => {
     other = makeRepo('tukod-other-');
-    const project = await db.projects.createProject({
+    const project = await services.projectService.addProject({
+      folder: other.repo,
       name: 'other',
       key: 'OTH',
-      path: other.repo,
       baseBranch: 'dev',
     });
-    await services.workflowService.seedDefaultWorkflow();
     const theirs = await services.taskService.createTask(project.id, {
       type: 'feat',
       title: 'Theirs',
     });
     await services.workItemService.addWorkItem(theirs.id, {title: 'x'});
 
-    for (const key of [theirs.key, 'TUK-1', 'nope']) {
+    expect(theirs.key).toBe('OTH-1');
+    for (const key of ['OTH-1', 'TUK-1', 'nope']) {
       for (const [name, input] of [
-        ['get_board', {}],
-        ['move_work_item', {item: 1, to: 'Done'}],
-        ['comment_on_work_item', {item: 1, text: 'x'}],
+        ['move_task', {to: 'In progress'}],
+        ['approve_anyway', {}],
+        ['request_changes', {text: 'x'}],
+        ['comment_on_task', {text: 'x'}],
       ] as const) {
         await expect(call(name, {task: key, ...input})).rejects.toStrictEqual(
           new TaskNotFoundError(key),
         );
       }
     }
+    expect(await call('get_board', {})).not.toContain('Theirs');
     expect(agent.started).toEqual([]);
   });
 });

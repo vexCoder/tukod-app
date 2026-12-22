@@ -8,10 +8,12 @@ const byId = z.object({id: z.string()});
 
 /** What a column is, apart from its name. */
 const columnFields = {
-  /** Not started (new work items land in the first such), started, or done. */
+  /** Not started (new tasks land in the first such), started, or done. */
   category: z.enum(['unstarted', 'started', 'done']),
   /** How it shows, by name from the palette. */
   color: z.enum(COLUMN_COLORS),
+  /** The named agent that gets its comments; `null` for none. */
+  agentId: z.string().nullable(),
 };
 
 /**
@@ -24,8 +26,6 @@ const agentFields = {
   mode: z.string().nullable(),
   model: z.string().nullable(),
   effort: z.string().nullable(),
-  /** One session per work item, or one for the whole task. */
-  scope: z.enum(['item', 'task']),
   /** Its role, added to what every agent is told. */
   instructions: z.string(),
   /** When its conversations compact themselves, taken as each one starts. */
@@ -35,15 +35,15 @@ const agentFields = {
 const config = z.record(z.string(), z.unknown());
 
 /**
- * What the UI can ask of workflows: the saved ones tasks pick from, and the
- * columns, named agents, nodes and wires of any workflow, a task's board
- * among them. Each one hands off to WorkflowService.
+ * What the UI can ask of workflows: the ones projects use, with their
+ * columns, named agents, nodes and wires. Each one hands off to
+ * WorkflowService.
  */
 export const workflowRouter = router({
   listWorkflows: procedure.query(({ctx}) =>
     ctx.workflowService.listWorkflows(),
   ),
-  /** A saved workflow or a board, whole. */
+  /** A workflow, whole. */
   getWorkflow: procedure
     .input(byId)
     .query(({ctx, input}) => ctx.workflowService.getWorkflow(input.id)),
@@ -53,7 +53,7 @@ export const workflowRouter = router({
     .query(({ctx, input}) => ctx.workflowService.problems(input.id)),
   /** Every kind of node a workflow can have, for the palette and the inspector. */
   nodeTypes: procedure.query(() => Object.values(NODE_TYPES)),
-  /** The id of each workflow or board changed other than from its editor, as by a chat. */
+  /** The id of each workflow changed other than from its editor, as by a chat. */
   watchChanges: procedure.subscription(async function* ({ctx, signal}) {
     yield* listen<string>(
       listener => ctx.workflowEvents.watch(listener),
@@ -61,25 +61,25 @@ export const workflowRouter = router({
     );
   }),
   /**
-   * What a Send node tells its named agent, in the three parts it gets: as
-   * the work item numbered `number` gets it, on a task's board.
+   * What a Send or a Do work items tells its named agent, in the three parts
+   * it gets: as the task given would get it now.
    */
   previewSend: procedure
     .input(
       z.object({
         workflowId: z.string(),
         nodeId: z.string(),
-        number: z.number().int().min(1).optional(),
+        taskId: z.string().optional(),
       }),
     )
     .query(({ctx, input}) =>
       ctx.agentSessionService.previewSend(
         input.workflowId,
         input.nodeId,
-        input.number,
+        input.taskId,
       ),
     ),
-  /** A new one with only its Start and End. */
+  /** A new one with a To do and a Done column. */
   createWorkflow: procedure
     .input(z.object({name: z.string()}))
     .mutation(({ctx, input}) => ctx.workflowService.createWorkflow(input.name)),
@@ -128,14 +128,14 @@ export const workflowRouter = router({
       .mutation(({ctx, input}) =>
         ctx.workflowService.moveColumn(input.id, input.to),
       ),
-    /** One with work items in it stays. */
+    /** One with tasks in it stays. */
     removeColumn: procedure
       .input(byId)
       .mutation(({ctx, input}) => ctx.workflowService.removeColumn(input.id)),
   }),
 
   agents: router({
-    /** At the end of the list. What isn't given is Claude Code in auto, one per work item. */
+    /** At the end of the list. What isn't given is Claude Code in auto. */
     addAgent: procedure
       .input(
         z.object({
@@ -164,7 +164,7 @@ export const workflowRouter = router({
   }),
 
   nodes: router({
-    /** Of a type the workflow can have; Start and End are always there. */
+    /** Of a type a workflow can have. */
     addNode: procedure
       .input(
         z.object({
@@ -191,7 +191,7 @@ export const workflowRouter = router({
       .mutation(({ctx, input: {id, ...edit}}) =>
         ctx.workflowService.updateNode(id, edit),
       ),
-    /** With its wires. Start and End stay. */
+    /** With its wires. */
     removeNode: procedure
       .input(byId)
       .mutation(({ctx, input}) => ctx.workflowService.removeNode(input.id)),

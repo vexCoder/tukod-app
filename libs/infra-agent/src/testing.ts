@@ -24,6 +24,16 @@ type Decide = (
   request: PermissionRequest,
 ) => PermissionDecision | Promise<PermissionDecision>;
 
+/**
+ * What a fake agent does in a turn before it answers, like changing files in
+ * `options.cwd` or using one of `options.tools`. The turn is over once it is,
+ * and fails if it does.
+ */
+export type FakeWork = (
+  text: string,
+  options: SessionOptions,
+) => void | Promise<void>;
+
 /** What a fake session's context holds, as Claude Code's `/context` reports it. */
 export const SAMPLE_CONTEXT: ContextReport = {
   model: 'claude-opus-5-5',
@@ -66,6 +76,8 @@ export const SAMPLE_CONTEXT: ContextReport = {
  *   `stop()`. A stopped turn still logs what it streamed, as the real ones do.
  * - `fail` fails the turn, and `login` fails it because the agent needs a login.
  *
+ * `work`, when it's set, is what it does in each turn before it answers.
+ *
  * `readContext()` answers with `context`, and logs it as a `context` event.
  */
 export class FakeAgent implements Agent {
@@ -82,6 +94,8 @@ export class FakeAgent implements Agent {
   /** Every session it opened, in order. */
   readonly sessions: FakeSession[] = [];
   closed = false;
+  /** What it does in each turn, if anything. */
+  work: FakeWork | null = null;
   /** As an agent not logged in: it opens no session until `login`. */
   needsLogin = false;
   /** Its one login, as an agent names it. */
@@ -183,6 +197,7 @@ export class FakeAgent implements Agent {
   private open(id: string, options: SessionOptions): FakeSession {
     const session = FakeSession.with(id, options, () => this.context);
     session.canSeeImages = this.canSeeImages;
+    session.work = text => this.work?.(text, options);
     this.sessions.push(session);
     return session;
   }
@@ -233,6 +248,9 @@ export class FakeSession implements Session {
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private readonly chunkListeners = new Set<(chunk: TextChunk) => void>();
   private turn: Turn | null = null;
+
+  /** What it does in each turn, if anything. */
+  work: ((text: string) => void | Promise<void>) | null = null;
 
   /** How many times its context was read. */
   contextReads = 0;
@@ -318,6 +336,12 @@ export class FakeSession implements Session {
     this.turn = turn;
     try {
       let reply = `You said: ${text}`;
+      const worked = await Promise.race([
+        Promise.resolve(this.work?.(text)).then(() => 'worked' as const),
+        cancelled,
+        aborted,
+      ]);
+      if (worked === 'cancelled') return this.stopped('cancelled');
       const asked = /^ask (\S+)$/.exec(text);
       if (asked) {
         const toolCall = {

@@ -11,6 +11,7 @@ const project: ProjectRecord = {
   path: '/work/tukod',
   folders: [],
   baseBranch: 'dev',
+  workflowId: 'board',
   ...stamped,
 };
 
@@ -26,6 +27,10 @@ const task: TaskRecord = {
   worktreePath: '/wt/TUK-12',
   approvedAt: null,
   fromBranch: 'dev',
+  columnId: 'doing',
+  runningNodeId: null,
+  sendCounts: {},
+  heldSend: null,
   ...stamped,
 };
 
@@ -35,14 +40,12 @@ const item: WorkItemRecord = {
   number: 3,
   title: 'Save the token',
   description: 'In the keychain.',
-  columnId: 'doing',
+  status: 'active',
+  request: null,
   milestoneId: null,
   goalIds: [],
   tagIds: [],
   outcome: null,
-  worktreePath: '/wt/TUK-12/W3',
-  sendCounts: {},
-  heldSend: null,
   ...stamped,
 };
 
@@ -96,7 +99,7 @@ describe('itemValues', () => {
     });
   });
 
-  it("has no work item's blanks for an event about the whole task", () => {
+  it("has no work item's blanks while none is being done", () => {
     expect(itemValues(project, task, null)).toEqual({
       'project.key': 'TUK',
       'project.name': 'tukod',

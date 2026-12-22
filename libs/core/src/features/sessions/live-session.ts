@@ -33,10 +33,20 @@ export interface LiveSessionDeps {
   turnHooks: TurnHooks;
 }
 
+/** What set a turn off. */
+export interface TurnCause {
+  /** The workflow's event that led to it, like `comment_added`, if one did. */
+  event: string | null;
+  /** It carries the person's own words: a message, a comment or an answer. */
+  byPerson: boolean;
+}
+
 /** How a turn ended: its stop reason, or why it failed. */
 export interface TurnEnd {
   stopReason: StopReason | null;
   failure: TurnFailure | null;
+  /** What set it off. */
+  cause: TurnCause;
 }
 
 /** What runs around each turn. */
@@ -96,11 +106,13 @@ export interface SendOptions {
    * where they were said the same.
    */
   view?: string;
-  /**
-   * The work item the turn is for. Everything the turn logs is tagged with
-   * it. Left out, the one the session is tied to, if any.
-   */
+  /** The work item the turn does. Everything the turn logs is tagged with it. */
   workItemId?: string | null;
+  /**
+   * What set it off, kept in the log with the prompt. Left out, the person
+   * did, or the workflow when it has a `source`.
+   */
+  cause?: TurnCause;
   /** Pictures sent with the text, like a pasted screenshot. */
   images?: PromptImage[];
 }
@@ -124,7 +136,9 @@ type Queued =
       images: PromptImage[];
       view: string | undefined;
       source: PromptSource | undefined;
-      workItemId: string | null | undefined;
+      workItemId: string | null;
+      cause: TurnCause;
+      logCause: boolean;
       resolve: (stopReason: StopReason) => void;
       reject: (error: unknown) => void;
     }
@@ -147,10 +161,12 @@ export class LiveSession {
   private readonly sessionEventRepository: SessionEventRepository;
   private readonly onStatus: (status: StatusUpdate) => void;
   private readonly turnHooks: TurnHooks;
-  /** The work item the session is tied to; `undefined` until read. */
-  private tiedItem: string | null | undefined;
-  /** The work item the turn running now is for. */
+  /** The work item the turn running now does. */
   private turnItem: string | null = null;
+  /** What set off the turn running now. */
+  private turnCause: TurnCause | null = null;
+  /** The running turn's cause was given, so the log keeps it. */
+  private logCause = false;
 
   /** Its conversation with the agent, and the program run it is in. */
   private conversation: {session: Session; run: AgentRun} | null = null;
@@ -209,9 +225,14 @@ export class LiveSession {
     this.turnHooks = turnHooks;
   }
 
-  /** The work item the turn running now is for, if any. */
+  /** The work item the turn running now does, if any. */
   get currentItem(): string | null {
     return this.turnRunning ? this.turnItem : null;
+  }
+
+  /** What set off the turn running now. `null` when none is. */
+  get currentCause(): TurnCause | null {
+    return this.turnRunning ? this.turnCause : null;
   }
 
   get status(): StatusUpdate {
@@ -240,7 +261,8 @@ export class LiveSession {
       whenBusy = 'queue',
       view,
       source,
-      workItemId,
+      workItemId = null,
+      cause,
       images = [],
     }: SendOptions = {},
   ): Promise<StopReason> {
@@ -255,6 +277,8 @@ export class LiveSession {
         view,
         source,
         workItemId,
+        cause: cause ?? {event: null, byPerson: source === undefined},
+        logCause: cause !== undefined,
         resolve,
         reject,
       };
@@ -274,7 +298,6 @@ export class LiveSession {
     return done;
   }
 
-  /** Stops the agent's turn, and drops the prompts queued after it. */
   /**
    * Reads what fills the session's context window, once the turn running
    * now and the prompts before it are done. It doesn't show the session as
@@ -289,6 +312,7 @@ export class LiveSession {
     return done;
   }
 
+  /** Stops the agent's turn, and drops the prompts queued after it. */
   async stop(): Promise<void> {
     this.dropQueued();
     await this.stopTurn();
@@ -341,12 +365,14 @@ export class LiveSession {
   }
 
   /**
-   * Resolves once the turn running now has ended, however it ended; at once
-   * if no turn is running.
+   * Resolves once the turn running now has ended, however it ended, and all
+   * it logged is saved, so the session can go.
    */
-  afterTurn(): Promise<void> {
-    if (!this.turnRunning) return Promise.resolve();
-    return new Promise(resolve => this.turnEnds.push(resolve));
+  async afterTurn(): Promise<void> {
+    if (this.turnRunning) {
+      await new Promise<void>(resolve => this.turnEnds.push(resolve));
+    }
+    await this.order;
   }
 
   /**
@@ -408,9 +434,10 @@ export class LiveSession {
       this.publishStatus();
       try {
         if (next.kind === 'prompt') {
-          this.turnItem =
-            next.workItemId === undefined ? await this.tied() : next.workItemId;
-          const item = this.turnItem;
+          const {workItemId: item, cause} = next;
+          this.turnItem = item;
+          this.turnCause = cause;
+          this.logCause = next.logCause;
           await this.turnHooks.before(this.sessionId, item).catch(() => {});
           this.lastFailure = null;
           try {
@@ -423,6 +450,7 @@ export class LiveSession {
             this.turnHooks.after(this.sessionId, item, {
               stopReason,
               failure: null,
+              cause,
             });
             next.resolve(stopReason);
           } catch (error) {
@@ -431,6 +459,7 @@ export class LiveSession {
               failure: this.closing
                 ? null
                 : (this.lastFailure ?? failureOf(error, null)),
+              cause,
             });
             throw error;
           }
@@ -578,13 +607,22 @@ export class LiveSession {
 
   /**
    * The event as the log keeps it: a prompt the person didn't write says
-   * where it comes from. A turn has one prompt, its own.
+   * where it comes from, and what set it off if that was given. A turn has
+   * one prompt, its own.
    */
   private sourced(
     event: SessionEvent,
   ): SessionEvent | {type: string; at: Date; data: unknown} {
-    if (event.type !== 'prompt' || this.turnSource === undefined) return event;
-    return {...event, data: {...event.data, source: this.turnSource}};
+    if (event.type !== 'prompt') return event;
+    if (this.turnSource === undefined && !this.logCause) return event;
+    return {
+      ...event,
+      data: {
+        ...event.data,
+        ...(this.turnSource !== undefined && {source: this.turnSource}),
+        ...(this.logCause && {cause: this.turnCause}),
+      },
+    };
   }
 
   /** Puts the agent's question to the person, and waits for their answer. */
@@ -645,24 +683,15 @@ export class LiveSession {
     });
   }
 
-  /** The work item the session is tied to, read once. */
-  private async tied(): Promise<string | null> {
-    this.tiedItem ??=
-      (await this.sessionRepository.getSession(this.sessionId))?.workItemId ??
-      null;
-    return this.tiedItem;
-  }
-
   /**
    * Resolves with the event once it is saved and watchers have heard it.
-   * It's tagged with the work item given, or else the one its turn is for,
-   * or the one the session is tied to.
+   * It's tagged with the work item given, or else the one its turn does.
    */
   private save(
     event: SessionEvent | {type: string; at: Date; data: unknown},
     workItemId?: string | null,
   ): Promise<SessionEventRecord> {
-    const during = this.turnRunning ? this.turnItem : undefined;
+    const during = this.currentItem;
     return new Promise((resolve, reject) => {
       this.inOrder(async () => {
         try {
@@ -671,7 +700,7 @@ export class LiveSession {
             createdAt: event.at,
             type: event.type,
             data: event.data,
-            workItemId: workItemId ?? during ?? (await this.tied()),
+            workItemId: workItemId ?? during,
           });
           // The streamed text is done once it is saved whole, or its turn
           // is over.

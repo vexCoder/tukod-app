@@ -22,9 +22,7 @@ export interface WorkflowToolServices {
   workflowEvents: WorkflowEvents;
 }
 
-const workflowName = z
-  .string()
-  .describe("A saved workflow's name, like Default.");
+const workflowName = z.string().describe("A workflow's name, like Default.");
 const columnName = z.string().describe("The column's name.");
 const agentName = z.string().describe("The named agent's name.");
 const nodeId = z.string().describe("The node's id, as get_workflow gives it.");
@@ -34,7 +32,7 @@ const way = z
 const category = z
   .enum(['unstarted', 'started', 'done'])
   .describe(
-    'What a work item in it is: not started, started, or done. Done columns end its work.',
+    'What a task in it is: not started, started, or done. Moving one to a done column approves it.',
   );
 const color = z.enum(COLUMN_COLORS);
 const autoCompact = z
@@ -54,9 +52,6 @@ const agentFields = {
   mode: z.string().nullable(),
   model: z.string().nullable(),
   effort: z.string().nullable(),
-  scope: z
-    .enum(['item', 'task'])
-    .describe('One conversation per work item, or one for the whole task.'),
   instructions: z
     .string()
     .describe('Its role, added to what every agent is told.'),
@@ -72,15 +67,21 @@ const config = z
     "Its settings, laid over what it has. A column or named agent can be given by its name, like {columnId: 'Review'}.",
   );
 
+const columnAgent = z
+  .string()
+  .nullable()
+  .describe(
+    'The named agent that answers the comments on tasks in it, by name. null for none.',
+  );
+
 /** The keys of a node's settings that name a column, or a named agent. */
 const COLUMN_KEYS = new Set(['columnId', 'fromColumnId']);
 const AGENT_KEYS = new Set(['agentId']);
 
 /**
- * The tools a chat changes workflows with, for the person: the saved ones
- * tasks are made from. A task's own copy is never shown or changed. Each
- * change is checked as the editor's are, and a screen showing it reads it
- * again.
+ * The tools a chat changes workflows with, for the person. A project runs on
+ * its workflow as it is now, so each change reaches its tasks at once. Each
+ * is checked as the editor's are, and a screen showing it reads it again.
  */
 export function workflowTools({
   workflowService,
@@ -141,17 +142,17 @@ export function workflowTools({
     defineTool({
       name: 'list_workflows',
       description:
-        'The saved workflows a new task can be made from, oldest first: the first is what a task gets unless it picks another. Each says how many tasks were made from it.',
+        'The workflows projects run on, oldest first: a new project gets the first. Each says how many projects run on it.',
       input: z.object({}),
       run: async () =>
         (await workflowService.listWorkflows())
-          .map(w => `- ${w.name}: used by ${w.usedBy} task(s)`)
+          .map(w => `- ${w.name}: used by ${w.usedBy} project(s)`)
           .join('\n'),
     }),
     defineTool({
       name: 'get_workflow',
       description:
-        'A saved workflow whole, as JSON: its columns left to right, its named agents, its nodes with their ids, settings and where each is on the canvas, the wires between them, and what is wrong with it.',
+        'A workflow whole, as JSON: its columns left to right, its named agents, its nodes with their ids, settings and where each is on the canvas, the wires between them, and what is wrong with it.',
       input: z.object({workflow: workflowName}),
       run: async ({workflow}) => {
         const whole = await target(workflow);
@@ -164,6 +165,7 @@ export function workflowTools({
               name: c.name,
               category: c.category,
               color: c.color,
+              agent: whole.agents.find(a => a.id === c.agentId)?.name ?? null,
             })),
             agents: whole.agents.map(a => ({
               id: a.id,
@@ -172,7 +174,6 @@ export function workflowTools({
               mode: a.mode,
               model: a.model,
               effort: a.effort,
-              scope: a.scope,
               autoCompact: a.autoCompact,
               instructions: a.instructions,
             })),
@@ -198,7 +199,7 @@ export function workflowTools({
     defineTool({
       name: 'list_node_types',
       description:
-        "Every kind of node a workflow can have, as JSON: events start a chain, conditions split it on true or false, actions do one thing. Each with its ways out and its settings' defaults. Start and End are always there, once.",
+        "Every kind of node a workflow can have, as JSON: events start a chain, conditions split it on true or false, actions do one thing. Each with its ways out and its settings' defaults.",
       input: z.object({}),
       run: () =>
         Promise.resolve(
@@ -210,7 +211,6 @@ export function workflowTools({
               description: t.description,
               ways: t.ports,
               settings: t.defaults,
-              ...(t.fixed && {fixed: true}),
             })),
             null,
             2,
@@ -220,7 +220,7 @@ export function workflowTools({
     defineTool({
       name: 'create_workflow',
       description:
-        'Saves a new workflow with only its Start and End, for new tasks to pick.',
+        'Makes a new workflow, with a To do and a Done column and nothing else yet.',
       input: z.object({name: z.string()}),
       run: async ({name}) => {
         const made = await workflowService.createWorkflow(name);
@@ -230,7 +230,7 @@ export function workflowTools({
     }),
     defineTool({
       name: 'duplicate_workflow',
-      description: 'Saves a copy of a saved workflow, under another name.',
+      description: 'Makes a copy of a workflow, under another name.',
       input: z.object({workflow: workflowName, name: z.string().optional()}),
       run: async ({workflow, name}) => {
         const copy = await workflowService.duplicateWorkflow(
@@ -243,7 +243,7 @@ export function workflowTools({
     }),
     defineTool({
       name: 'rename_workflow',
-      description: 'Renames a saved workflow.',
+      description: 'Renames a workflow.',
       input: z.object({workflow: workflowName, name: z.string()}),
       run: async ({workflow, name}) => {
         const found = await saved(workflow);
@@ -255,7 +255,7 @@ export function workflowTools({
     defineTool({
       name: 'remove_workflow',
       description:
-        "Deletes a saved workflow. Tasks made from it keep their boards. The last one can't go. Ask the person first.",
+        "Deletes a workflow. One a project runs on can't go, nor the last one. Ask the person first.",
       input: z.object({workflow: workflowName}),
       run: async ({workflow}) => {
         const found = await saved(workflow);
@@ -273,14 +273,16 @@ export function workflowTools({
         name: z.string(),
         category: category.optional(),
         color: color.optional(),
+        agent: columnAgent.optional(),
         position: z.number().int().min(1).optional(),
       }),
-      run: async ({workflow, name, category, color, position}) => {
+      run: async ({workflow, name, category, color, agent, position}) => {
         const whole = await target(workflow);
         const column = await workflowService.addColumn(whole.workflow.id, {
           name,
           category,
           color,
+          agentId: agent ? agentOf(whole, agent).id : null,
         });
         if (position !== undefined) {
           await workflowService.moveColumn(column.id, position);
@@ -299,12 +301,18 @@ export function workflowTools({
         name: z.string().optional(),
         category: category.optional(),
         color: color.optional(),
+        agent: columnAgent.optional(),
         position: z.number().int().min(1).optional(),
       }),
-      run: async ({workflow, column, position, ...edit}) => {
+      run: async ({workflow, column, agent, position, ...edit}) => {
         const whole = await target(workflow);
         const found = columnOf(whole, column);
-        await workflowService.updateColumn(found.id, edit);
+        await workflowService.updateColumn(found.id, {
+          ...edit,
+          ...(agent !== undefined && {
+            agentId: agent === null ? null : agentOf(whole, agent).id,
+          }),
+        });
         if (position !== undefined) {
           await workflowService.moveColumn(found.id, position);
         }
@@ -314,7 +322,7 @@ export function workflowTools({
     }),
     defineTool({
       name: 'remove_column',
-      description: 'Deletes a column.',
+      description: 'Deletes a column. One with tasks in it stays.',
       input: z.object({workflow: workflowName, column: columnName}),
       run: async ({workflow, column}) => {
         const whole = await target(workflow);
@@ -327,7 +335,7 @@ export function workflowTools({
     defineTool({
       name: 'add_named_agent',
       description:
-        'Adds a named agent: a role the workflow sends work items to. Claude Code in auto, one per work item, unless told.',
+        'Adds a named agent: a role the workflow gives work to, with one conversation per task. Claude Code in auto, unless told.',
       input: z.object({
         workflow: workflowName,
         name: z.string(),
@@ -417,7 +425,7 @@ export function workflowTools({
     }),
     defineTool({
       name: 'remove_node',
-      description: "Deletes a node with its wires. Start and End can't go.",
+      description: 'Deletes a node with its wires.',
       input: z.object({workflow: workflowName, node: nodeId}),
       run: async ({workflow, node}) => {
         const whole = await target(workflow);

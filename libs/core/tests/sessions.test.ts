@@ -62,6 +62,14 @@ const log = async (sessionId: string) =>
 const types = async (sessionId: string) =>
   (await log(sessionId)).map(([type]) => type);
 
+/** A ready-made workflow: a task's sessions are its named agents'. */
+async function workflow() {
+  const {workflowService} = servicesFor(db);
+  await workflowService.seedWorkflows();
+  const [first] = await workflowService.listWorkflows();
+  return workflowService.getWorkflow(first?.id as string);
+}
+
 /** An update, short enough to compare. */
 function short(update: SessionUpdate): string {
   if (update.type === 'event') {
@@ -187,27 +195,12 @@ describe("a project's chats", () => {
       scope: '',
       type: 'feat',
     });
-    const item = await db.workItems.createWorkItem({
-      taskId: task.id,
-      title: 'Schema',
-      description: '',
-      columnId: null,
-      milestoneId: null,
-      goalIds: [],
-      tagIds: [],
-    });
-    // A work item's story, and a session for the whole task.
-    const story = await sessions.createTaskSession({
+    const {agents} = await workflow();
+    const story = await sessions.storyOf(task);
+    const build = await sessions.createTaskSession({
       projectId,
       taskId: task.id,
-      agentId: null,
-      workItemId: item.id,
-    });
-    const whole = await sessions.createTaskSession({
-      projectId,
-      taskId: task.id,
-      agentId: null,
-      workItemId: null,
+      agentId: agents[0]?.id as string,
     });
     const other = await db.projects.createProject({
       name: 'other',
@@ -222,11 +215,70 @@ describe("a project's chats", () => {
     ).toEqual([chat.id]);
     expect((await sessions.listTaskSessions(task.id)).map(s => s.id)).toEqual([
       story.id,
-      whole.id,
+      build.id,
     ]);
+  });
+});
+
+describe("a task's sessions", () => {
+  it('are its story, made once, and one for each of its agents, until it is cleared; what they log is told in the order it happened', async () => {
+    const sessions = service();
+    const task = await db.tasks.createTask({
+      projectId,
+      title: 'Sessions',
+      goal: '',
+      scope: '',
+      type: 'feat',
+    });
+    const other = await db.tasks.createTask({
+      projectId,
+      title: 'Another',
+      goal: '',
+      scope: '',
+      type: 'feat',
+    });
+    const {agents} = await workflow();
+    const build = agents[0]?.id as string;
+
+    const [story, same] = await Promise.all([
+      sessions.storyOf(task),
+      sessions.storyOf(task),
+    ]);
+    expect(same.id).toBe(story.id);
+    expect(await sessions.storyOf(task)).toEqual(story);
+    expect(story).toMatchObject({
+      taskId: task.id,
+      story: true,
+      agentId: null,
+    });
+
+    expect(await sessions.findAgentSession(build, task.id)).toBeNull();
+    const made = await sessions.createTaskSession({
+      projectId,
+      taskId: task.id,
+      agentId: build,
+    });
+    expect(await sessions.findAgentSession(build, task.id)).toEqual(made);
+    expect(await sessions.findAgentSession(build, other.id)).toBeNull();
+
+    await sessions.log(story.id, 'moved', {to: 'In progress'});
+    await sessions.log(made.id, 'finished', {outcome: 'Done.'});
+    await sessions.log(story.id, 'moved', {to: 'Review'});
+    await sessions.log((await sessions.storyOf(other)).id, 'moved', {});
     expect(
-      (await sessions.listWorkItemSessions(item.id)).map(s => s.id),
-    ).toEqual([story.id]);
+      (await sessions.listTaskEvents(task.id)).map(e => [e.type, e.data]),
+    ).toEqual([
+      ['moved', {to: 'In progress'}],
+      ['finished', {outcome: 'Done.'}],
+      ['moved', {to: 'Review'}],
+    ]);
+
+    await sessions.clearSession(made.id);
+    expect(await sessions.findAgentSession(build, task.id)).toBeNull();
+    expect((await sessions.listTaskSessions(task.id)).map(s => s.id)).toEqual([
+      story.id,
+      made.id,
+    ]);
   });
 });
 
@@ -349,7 +401,7 @@ describe('send', () => {
     });
   });
 
-  it('tells who listens as each turn starts, before the agent hears it, and how it ended, with the work item it was for', async () => {
+  it('tells who listens as each turn starts, before the agent hears it, how it ended and what set it off, with the work item it does', async () => {
     const sessions = service();
     const {id} = await sessions.getProjectSession(projectId);
     const task = await db.tasks.createTask({
@@ -363,7 +415,6 @@ describe('send', () => {
       taskId: task.id,
       title: 'Schema',
       description: '',
-      columnId: null,
       milestoneId: null,
       goalIds: [],
       tagIds: [],
@@ -377,7 +428,8 @@ describe('send', () => {
       heard.push(['end', session.id, workItemId, end]);
     });
 
-    await sessions.send(id, 'one', {workItemId: item.id});
+    const cause = {event: 'do_work_items', byPerson: false};
+    await sessions.send(id, 'one', {workItemId: item.id, cause});
     await expect(sessions.send(id, 'fail')).rejects.toThrow(
       'The agent hit an error.',
     );
@@ -385,7 +437,7 @@ describe('send', () => {
     await vi.waitFor(() => expect(heard).toHaveLength(4));
     expect(heard).toEqual([
       ['start', id, item.id, []],
-      ['end', id, item.id, {stopReason: 'end_turn', failure: null}],
+      ['end', id, item.id, {stopReason: 'end_turn', failure: null, cause}],
       ['start', id, null, ['prompt', 'message', 'stop']],
       [
         'end',
@@ -394,8 +446,14 @@ describe('send', () => {
         {
           stopReason: null,
           failure: {reason: 'error', message: 'The agent hit an error.'},
+          cause: {event: null, byPerson: true},
         },
       ],
+    ]);
+    // What set it off is kept with the prompt, when it was given.
+    expect((await log(id)).filter(([type]) => type === 'prompt')).toEqual([
+      ['prompt', {text: 'one', cause}],
+      ['prompt', {text: 'fail'}],
     ]);
     // What the turn logged is tagged with its work item.
     expect(

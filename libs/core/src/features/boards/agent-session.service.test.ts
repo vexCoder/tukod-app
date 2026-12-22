@@ -1,16 +1,16 @@
 import type {
   ColumnCategory,
-  ColumnColor,
   ColumnRecord,
   ProjectRecord,
   SessionEventRecord,
   SessionRecord,
+  TestCaseRecord,
   WorkflowAgentRecord,
   WorkflowNodeRecord,
   WorkItemRecord,
   WorkItemRepository,
 } from '@tukod/infra-db';
-import {afterEach, describe, expect, it, vi} from 'vite-plus/test';
+import {describe, expect, it, vi} from 'vite-plus/test';
 import {agentInstructions} from '../prompts/built-in';
 import {ProjectNotFoundError} from '../projects/project.errors';
 import type {CodingAgentService} from '../agents/coding-agent.service';
@@ -20,12 +20,11 @@ import type {SessionService, SessionState} from '../sessions/session.service';
 import type {GoalService} from '../tasks/goal.service';
 import type {MilestoneService} from '../tasks/milestone.service';
 import type {QuestionService} from '../tasks/question.service';
-import {NoWorktreeError} from '../tasks/task.errors';
+import {NoWorktreeError, TaskNotFoundError} from '../tasks/task.errors';
 import type {TaskService, TaskState} from '../tasks/task.service';
 import type {TestCaseService} from '../tasks/test-case.service';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
 import type {WorkItemService} from '../tasks/work-item.service';
-import type {WorktreeService} from '../tasks/worktree.service';
 import {
   AgentNotFoundError,
   NodeNotFoundError,
@@ -33,15 +32,8 @@ import {
 } from '../workflows/workflow.errors';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import {AgentSessionService, sessionScopes} from './agent-session.service';
-import {
-  NotAnAgentSessionError,
-  NoWorkItemSessionError,
-  OwnWorkItemError,
-  UnknownColumnError,
-  WaitLoopError,
-} from './board.errors';
-import type {BoardService, BoardWorkItem} from './board.service';
-import type {GraphRunner} from './graph-runner';
+import {NotAnAgentSessionError} from './board.errors';
+import type {BoardService} from './board.service';
 
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
 
@@ -52,6 +44,7 @@ const project: ProjectRecord = {
   path: '/work/tukod',
   folders: ['/work/docs'],
   baseBranch: 'dev',
+  workflowId: 'flow',
   ...stamped,
 };
 
@@ -67,6 +60,10 @@ const task: TaskState = {
   worktreePath: '/wt/TUK-12',
   approvedAt: null,
   fromBranch: 'dev',
+  columnId: 'doing',
+  runningNodeId: null,
+  sendCounts: {},
+  heldSend: null,
   key: 'TUK-12',
   status: 'in_progress',
   ...stamped,
@@ -76,22 +73,24 @@ const column = (
   id: string,
   name: string,
   category: ColumnCategory,
-  color: ColumnColor,
+  agentId: string | null,
 ): ColumnRecord => ({
   id,
-  workflowId: 'board',
+  workflowId: 'flow',
   name,
   position: 1,
   category,
-  color,
+  color: 'gray',
+  agentId,
   ...stamped,
 });
 
+/** Comments go to Build in progress, to the Reviewer in review, else to none. */
 const columns = [
-  column('todo', 'To do', 'unstarted', 'gray'),
-  column('doing', 'In progress', 'started', 'amber'),
-  column('review', 'Review', 'started', 'purple'),
-  column('done', 'Done', 'done', 'green'),
+  column('todo', 'To do', 'unstarted', null),
+  column('doing', 'In progress', 'started', 'build'),
+  column('review', 'Review', 'started', 'reviewer'),
+  column('done', 'Done', 'done', null),
 ];
 
 const agent = (
@@ -100,38 +99,37 @@ const agent = (
   changes: Partial<WorkflowAgentRecord> = {},
 ): WorkflowAgentRecord => ({
   id,
-  workflowId: 'board',
+  workflowId: 'flow',
   name,
   position: 1,
   agent: 'claude-code',
   mode: null,
   model: null,
   effort: null,
-  scope: 'item',
   instructions: '',
   autoCompact: null,
   ...stamped,
   ...changes,
 });
 
-/** Build keeps a session per work item; Reviewer one for the whole task. */
 const build = agent('build', 'Build', {
   mode: 'auto',
   model: 'opus',
   effort: 'high',
   instructions: 'You build work items.',
 });
-const reviewer = agent('reviewer', 'Reviewer', {scope: 'task'});
-const fixer = agent('fixer', 'Fixer');
+/** One with no role of its own, on another coding agent. */
+const reviewer = agent('reviewer', 'Reviewer', {agent: 'antigravity'});
 
-const sendNode = (
+const node = (
   id: string,
-  config: Record<string, unknown>,
+  type: string,
+  config: Record<string, unknown> = {},
 ): WorkflowNodeRecord => ({
   id,
-  workflowId: 'board',
-  kind: 'action',
-  type: 'send',
+  workflowId: 'flow',
+  kind: type === 'comment_added' ? 'event' : 'action',
+  type,
   config,
   x: 0,
   y: 0,
@@ -139,34 +137,32 @@ const sendNode = (
 });
 
 const board: Workflow = {
-  workflow: {
-    id: 'board',
-    name: 'Board',
-    taskId: 't1',
-    copiedFromId: 'saved',
-    ...stamped,
-  },
+  workflow: {id: 'flow', name: 'Default', ...stamped},
   columns,
-  agents: [build, reviewer, fixer],
+  agents: [build, reviewer],
   nodes: [
-    sendNode('do-it', {
+    node('commented', 'comment_added'),
+    node('do-items', 'do_work_items', {
       agentId: 'build',
       text: 'Do W{item.number}, "{item.title}", for {task.key}. {comment}',
     }),
-    sendNode('review-it', {agentId: 'reviewer', text: 'Review it.'}),
-    sendNode('with-context', {
+    node('do-with-context', 'do_work_items', {
       agentId: 'build',
       text: '{project}\n\n{rules}\n\n{task}\n\n{item}\n\nDo W{item.number}.',
     }),
-    {...sendNode('end', {}), kind: 'event', type: 'end'},
+    node('review-it', 'send', {
+      to: 'agent',
+      agentId: 'reviewer',
+      text: 'Review {task.key} on {project.name}.',
+    }),
+    node('pass-comment', 'send', {
+      to: 'column',
+      agentId: null,
+      text: 'They said on {task.key}: {comment}',
+    }),
+    node('nobody', 'send', {to: 'agent', agentId: 'ghost'}),
   ],
   wires: [],
-};
-
-/** The saved workflow the board was copied from: the same, on no task. */
-const savedFlow: Workflow = {
-  ...board,
-  workflow: {...board.workflow, id: 'saved', taskId: null, copiedFromId: null},
 };
 
 const item = (
@@ -178,14 +174,34 @@ const item = (
   number,
   title: `Item ${number}`,
   description: '',
-  columnId: 'doing',
+  status: 'todo',
+  request: null,
   milestoneId: null,
   goalIds: [],
   tagIds: [],
   outcome: null,
-  worktreePath: `/wt/TUK-12/W${number}`,
-  sendCounts: {},
-  heldSend: null,
+  ...stamped,
+  ...changes,
+});
+
+/** A session as it is saved: `agentId`'s for the task, or its story. */
+const record = (
+  id: string,
+  agentId: string | null,
+  changes: Partial<SessionRecord> = {},
+): SessionRecord => ({
+  id,
+  projectId: 'p1',
+  taskId: 't1',
+  story: agentId === null,
+  agentId,
+  agent: 'claude-code',
+  agentSessionId: null,
+  clearedAt: null,
+  mode: null,
+  model: null,
+  effort: null,
+  autoCompact: null,
   ...stamped,
   ...changes,
 });
@@ -193,47 +209,16 @@ const item = (
 const session = (
   id: string,
   agentId: string | null,
-  workItemId: string | null,
-  changes: Partial<SessionState> = {},
+  changes: Partial<SessionRecord> = {},
 ): SessionState => ({
-  id,
-  projectId: 'p1',
-  taskId: 't1',
-  workItemId,
-  agentId,
-  agent: 'claude-code',
-  agentSessionId: null,
-  clearedAt: null,
-  mode: null,
-  model: null,
-  effort: null,
-  autoCompact: null,
+  ...record(id, agentId, changes),
   status: 'idle',
   queued: [],
-  ...stamped,
-  ...changes,
 });
 
-/** A session as it is saved. */
-const record = (
-  agentId: string | null,
-  workItemId: string | null,
-  taskId: string | null = 't1',
-): SessionRecord => ({
-  id: 's1',
-  projectId: 'p1',
-  taskId,
-  workItemId,
-  agentId,
-  agent: 'claude-code',
-  agentSessionId: null,
-  clearedAt: null,
-  mode: null,
-  model: null,
-  effort: null,
-  autoCompact: null,
-  ...stamped,
-});
+/** One of the project's chats, as it is saved. */
+const chat = (changes: Partial<SessionRecord> = {}) =>
+  record('chat', null, {taskId: null, story: false, ...changes});
 
 /** At `second` past 09:00 on 2 December 2026, UTC. */
 const at = (second: number) => new Date(Date.UTC(2026, 11, 2, 9, 0, second));
@@ -256,32 +241,30 @@ const event = (
 });
 
 /**
- * Mocks that answer the way the real ones do: TUK-12 has `items` on
- * `board`, and `sessions` with `events`. Making a session saves it. Sending
- * to a session starts a turn that never ends. The board tells its watcher
- * the work items as they are, at once and whenever the test says they
- * changed.
+ * Mocks that answer the way the real ones do: TUK-12 has `items`, its
+ * project's board is `board`, and it has `sessions` with `events`. Making a
+ * session saves it. Sending to a session starts a turn that never ends.
  */
 function setup({
   items = [item(1), item(2), item(3)],
   sessions: initialSessions = [],
   events = [],
+  testCases = [],
   taskChanges = {},
+  hasBoard = true,
 }: {
   items?: WorkItemRecord[];
   sessions?: SessionState[];
   events?: SessionEventRecord[];
+  testCases?: TestCaseRecord[];
   taskChanges?: Partial<TaskState>;
+  hasBoard?: boolean;
 } = {}) {
-  let saved = [...items];
   let sessions = [...initialSessions];
   const projectService = {
     getProject: vi
       .fn<ProjectService['getProject']>()
       .mockImplementation(id => Promise.resolve(id === 'p1' ? project : null)),
-    describeProject: vi
-      .fn<ProjectService['describeProject']>()
-      .mockResolvedValue('# Project: tukod'),
     describeProjectParts: vi
       .fn<ProjectService['describeProjectParts']>()
       .mockImplementation(id =>
@@ -304,28 +287,23 @@ function setup({
       ),
   };
   const workItemRepository = {
-    getWorkItem: vi
-      .fn<WorkItemRepository['getWorkItem']>()
-      .mockImplementation(id =>
-        Promise.resolve(saved.find(i => i.id === id) ?? null),
-      ),
     getWorkItemByNumber: vi
       .fn<WorkItemRepository['getWorkItemByNumber']>()
       .mockImplementation((taskId, number) =>
         Promise.resolve(
-          saved.find(i => i.taskId === taskId && i.number === number) ?? null,
+          items.find(i => i.taskId === taskId && i.number === number) ?? null,
         ),
       ),
   };
   const sessionService = {
     findAgentSession: vi
       .fn<SessionService['findAgentSession']>()
-      .mockImplementation((agentId, workItemId) =>
+      .mockImplementation((agentId, taskId) =>
         Promise.resolve(
           sessions.find(
             s =>
               s.agentId === agentId &&
-              s.workItemId === workItemId &&
+              s.taskId === taskId &&
               s.clearedAt === null,
           ) ?? null,
         ),
@@ -339,24 +317,32 @@ function setup({
         );
         return Promise.resolve();
       }),
-    log: vi.fn<SessionService['log']>().mockResolvedValue({
-      id: 'e1',
-      sessionId: 's1',
-      seq: 1,
-      type: 'session_cleared',
-      data: null,
-      workItemId: null,
-      createdAt: new Date(),
-    }),
+    storyOf: vi
+      .fn<SessionService['storyOf']>()
+      .mockImplementation(of =>
+        Promise.resolve(session(`story-${of.id}`, null, {taskId: of.id})),
+      ),
+    log: vi
+      .fn<SessionService['log']>()
+      .mockImplementation((sessionId, type, data, workItemId) =>
+        Promise.resolve({
+          id: 'e1',
+          sessionId,
+          seq: 1,
+          type,
+          data,
+          workItemId: workItemId ?? null,
+          createdAt: new Date(0),
+        }),
+      ),
     createTaskSession: vi
       .fn<SessionService['createTaskSession']>()
       .mockImplementation(made => {
-        const created = session(
-          `made-${sessions.length + 1}`,
-          made.agentId,
-          made.workItemId,
-          {projectId: made.projectId, taskId: made.taskId},
-        );
+        const created = session(`made-${sessions.length + 1}`, made.agentId, {
+          projectId: made.projectId,
+          taskId: made.taskId,
+          agent: made.agent ?? 'claude-code',
+        });
         sessions.push(created);
         return Promise.resolve(created);
       }),
@@ -364,51 +350,16 @@ function setup({
     send: vi
       .fn<SessionService['send']>()
       .mockImplementation(() => new Promise(() => {})),
-    listWorkItemSessions: vi
-      .fn<SessionService['listWorkItemSessions']>()
-      .mockImplementation(id =>
-        Promise.resolve(sessions.filter(s => s.workItemId === id)),
-      ),
     listTaskSessions: vi
       .fn<SessionService['listTaskSessions']>()
       .mockImplementation(taskId =>
         Promise.resolve(sessions.filter(s => s.taskId === taskId)),
-      ),
-    // The session's whole log, in order.
-    listEvents: vi
-      .fn<SessionService['listEvents']>()
-      .mockImplementation(id =>
-        Promise.resolve(
-          events.filter(e => e.sessionId === id).sort((a, b) => a.seq - b.seq),
-        ),
       ),
     listWorkItemEvents: vi
       .fn<SessionService['listWorkItemEvents']>()
       .mockImplementation(id =>
         Promise.resolve(events.filter(e => e.workItemId === id)),
       ),
-  };
-  const watchers = new Set<(items: BoardWorkItem[]) => void>();
-  const boardItems = (): BoardWorkItem[] =>
-    saved.map(i => ({
-      ...i,
-      sessions: sessions.filter(s => s.workItemId === i.id && s.agentId),
-      failure: null,
-      tests: {passed: 0, total: 0},
-      held: i.heldSend,
-    }));
-  const boardService = {
-    watchBoard: vi
-      .fn<BoardService['watchBoard']>()
-      .mockImplementation((_, watcher) => {
-        watchers.add(watcher);
-        queueMicrotask(() => {
-          if (watchers.has(watcher)) watcher(boardItems());
-        });
-        return () => {
-          watchers.delete(watcher);
-        };
-      }),
   };
   const textServices = {
     questionService: {
@@ -427,48 +378,48 @@ function setup({
     workItemService: {
       listWorkItems: vi
         .fn<WorkItemService['listWorkItems']>()
-        .mockImplementation(() => Promise.resolve(saved)),
+        .mockImplementation(taskId =>
+          Promise.resolve(items.filter(i => i.taskId === taskId)),
+        ),
     },
     workflowService: {
       getWorkflow: vi
         .fn<WorkflowService['getWorkflow']>()
         .mockImplementation(id =>
-          id === 'board'
+          id === 'flow'
             ? Promise.resolve(board)
-            : id === 'saved'
-              ? Promise.resolve(savedFlow)
-              : Promise.reject(new WorkflowNotFoundError(id)),
+            : Promise.reject(new WorkflowNotFoundError(id)),
         ),
-      getBoard: vi
-        .fn<WorkflowService['getBoard']>()
-        .mockImplementation(taskId =>
-          Promise.resolve(taskId === 't1' ? board : null),
+      boardOf: vi
+        .fn<WorkflowService['boardOf']>()
+        .mockImplementation(id =>
+          Promise.resolve(id === 'p1' && hasBoard ? board : null),
         ),
-      listBoardColumns: vi
-        .fn<WorkflowService['listBoardColumns']>()
-        .mockImplementation(taskId =>
-          Promise.resolve(taskId === 't1' ? columns : []),
+      columnsOf: vi
+        .fn<WorkflowService['columnsOf']>()
+        .mockImplementation(id =>
+          Promise.resolve(id === 'p1' && hasBoard ? columns : []),
         ),
     },
     testCaseService: {
       listTestCases: vi
         .fn<TestCaseService['listTestCases']>()
-        .mockResolvedValue([]),
+        .mockImplementation((_taskId, number) =>
+          Promise.resolve(testCases.filter(t => t.workItemId === `w${number}`)),
+        ),
     },
     tagService: {
       listTags: vi.fn<TagService['listTags']>().mockResolvedValue([]),
     },
   };
   // AgentSessionService only uses these methods, so only those are mocked.
-  // The worktree service and the graph runner are only handed to its tools.
+  // The board service is only handed to its tools.
   const service = new AgentSessionService({
     projectService: projectService as unknown as ProjectService,
     taskService: taskService as unknown as TaskService,
     workItemRepository: workItemRepository as unknown as WorkItemRepository,
     sessionService: sessionService as unknown as SessionService,
-    worktreeService: {} as WorktreeService,
-    boardService: boardService as unknown as BoardService,
-    graphRunner: {} as GraphRunner,
+    boardService: {} as BoardService,
     questionService: textServices.questionService as unknown as QuestionService,
     milestoneService:
       textServices.milestoneService as unknown as MilestoneService,
@@ -478,435 +429,560 @@ function setup({
     testCaseService: textServices.testCaseService as unknown as TestCaseService,
     tagService: textServices.tagService as unknown as TagService,
   });
-  return {
-    service,
-    projectService,
-    sessionService,
-    watchers,
-    /** Changes the work items and their sessions, and tells the board's watchers. */
-    change: (
-      next: {items?: WorkItemRecord[]; sessions?: SessionState[]} = {},
-    ) => {
-      saved = next.items ?? saved;
-      sessions = next.sessions ?? sessions;
-      for (const watcher of watchers) watcher(boardItems());
-    },
-  };
+  return {service, projectService, sessionService};
 }
 
-afterEach(() => {
-  vi.useRealTimers();
-});
-
 describe('sessionFor', () => {
-  it("reuses the named agent's session for the work item, or makes it", async () => {
-    const own = session('s-build', 'build', 'w1');
+  it("reuses the named agent's session for the task, or makes it on the agent's own coding agent", async () => {
+    const own = session('s-build', 'build');
     const {service, sessionService} = setup({sessions: [own]});
 
-    expect(await service.sessionFor(task, build, item(1))).toEqual(own);
-    const made = await service.sessionFor(task, build, item(2));
+    expect(await service.sessionFor(task, build)).toEqual(own);
+    const made = await service.sessionFor(task, reviewer);
 
     expect(sessionService.findAgentSession.mock.calls).toEqual([
-      ['build', 'w1'],
-      ['build', 'w2'],
+      ['build', 't1'],
+      ['reviewer', 't1'],
     ]);
-    expect(sessionService.createTaskSession.mock.calls).toEqual([
-      [
-        {
-          projectId: 'p1',
-          taskId: 't1',
-          agentId: 'build',
-          workItemId: 'w2',
-          agent: 'claude-code',
-        },
-      ],
-    ]);
-    expect(made).toMatchObject({agentId: 'build', workItemId: 'w2'});
-  });
-
-  it('keeps one session for the whole task for an agent that works for the whole task, on its own coding agent', async () => {
-    const {service, sessionService} = setup();
-    const onGemini = {...reviewer, agent: 'antigravity'};
-
-    const first = await service.sessionFor(task, onGemini, item(1));
-    const again = await service.sessionFor(task, onGemini, item(2));
-    const none = await service.sessionFor(task, onGemini, null);
-
     expect(sessionService.createTaskSession.mock.calls).toEqual([
       [
         {
           projectId: 'p1',
           taskId: 't1',
           agentId: 'reviewer',
-          workItemId: null,
           agent: 'antigravity',
         },
       ],
     ]);
-    expect(again).toEqual(first);
-    expect(none).toEqual(first);
-    expect(first.workItemId).toBeNull();
+    expect(made).toMatchObject({agentId: 'reviewer', agent: 'antigravity'});
+    // From then on it is the one it keeps.
+    expect(await service.sessionFor(task, reviewer)).toEqual(made);
+    expect(sessionService.createTaskSession).toHaveBeenCalledOnce();
   });
 
-  it('refuses an agent that keeps a session per work item when there is no work item', async () => {
-    const {service, sessionService} = setup();
+  it('keeps one for each task', async () => {
+    const {service} = setup({sessions: [session('s-build', 'build')]});
 
-    await expect(service.sessionFor(task, build, null)).rejects.toStrictEqual(
-      new NoWorkItemSessionError(0),
-    );
-    expect(sessionService.createTaskSession).not.toHaveBeenCalled();
+    expect(
+      await service.sessionFor({id: 't2', projectId: 'p1'}, build),
+    ).toMatchObject({id: 'made-2', taskId: 't2', agentId: 'build'});
   });
 });
 
 describe('send', () => {
-  it("sends to the named agent's session for the work item, tagged with it, without waiting for its turn", async () => {
-    const own = session('s-build', 'build', 'w1');
+  it("sends to the named agent's session with the options given, without waiting for its turn", async () => {
+    const own = session('s-build', 'build');
     const {service, sessionService} = setup({sessions: [own]});
+    const options = {
+      source: {from: 'Workflow', nodeId: 'do-items'},
+      workItemId: 'w1',
+      cause: {event: 'do_work_items', byPerson: false},
+      images: [{mimeType: 'image/png', data: 'iVBORw0KGgo='}],
+    };
 
-    expect(
-      await service.send(task, build, item(1), 'Do it.', {
-        from: 'Workflow',
-        nodeId: 'do-it',
-      }),
-    ).toEqual(own);
+    const sent = await service.send(task, build, 'Do it.', options);
+
+    expect(sent.session).toEqual(own);
     expect(sessionService.send.mock.calls).toEqual([
-      [
-        's-build',
-        'Do it.',
-        {source: {from: 'Workflow', nodeId: 'do-it'}, workItemId: 'w1'},
-      ],
+      ['s-build', 'Do it.', options],
     ]);
   });
 
-  it('sends the pictures with the text', async () => {
-    const own = session('s-build', 'build', 'w1');
-    const {service, sessionService} = setup({sessions: [own]});
-    const shot = {mimeType: 'image/png', data: 'iVBORw0KGgo='};
-    const source = {from: 'Workflow', nodeId: 'do-it'};
-
-    await service.send(task, build, item(1), 'Like this.', source, [shot]);
-
-    expect(sessionService.send.mock.calls).toEqual([
-      ['s-build', 'Like this.', {source, workItemId: 'w1', images: [shot]}],
-    ]);
-  });
-
-  it('says which work item it is about to an agent of the whole task', async () => {
-    const shared = session('s-review', 'reviewer', null);
-    const {service, sessionService} = setup({sessions: [shared]});
-    const source = {from: 'Workflow', nodeId: 'review'};
-
-    await service.send(task, reviewer, item(3), 'Review it.', source);
-    await service.send(task, reviewer, null, 'Sum up.', source);
-
-    expect(sessionService.send.mock.calls).toEqual([
-      [
-        's-review',
-        'About W3, "Item 3":\n\nReview it.',
-        {source, workItemId: 'w3'},
-      ],
-      ['s-review', 'Sum up.', {source, workItemId: null}],
-    ]);
-  });
-
-  it("isn't broken by a send that fails", async () => {
+  it('makes the session first when the agent has none yet', async () => {
     const {service, sessionService} = setup();
-    sessionService.send.mockRejectedValueOnce(new Error('No agent.'));
 
-    await expect(
-      service.send(task, build, item(1), 'Do it.', {from: 'Workflow'}),
-    ).resolves.toMatchObject({agentId: 'build', workItemId: 'w1'});
+    const {session: made} = await service.send(task, build, 'Do it.', {});
+
+    expect(made).toMatchObject({id: 'made-1', agentId: 'build'});
+    expect(sessionService.send).toHaveBeenCalledWith('made-1', 'Do it.', {});
+  });
+
+  it('says how the turn ends once it does', async () => {
+    const {service, sessionService} = setup();
+    sessionService.send.mockResolvedValueOnce('cancelled');
+
+    const {turn} = await service.send(task, build, 'Do it.', {});
+
+    expect(await turn).toBe('cancelled');
+  });
+
+  it("doesn't leave a turn that fails unhandled when nobody waits for it", async () => {
+    const {service, sessionService} = setup();
+    // A plain function: a mock would handle the failure itself.
+    Object.assign(sessionService, {
+      send: () => Promise.reject(new Error('No agent.')),
+    });
+    const unhandled = vi.fn<(reason: unknown) => void>();
+    process.on('unhandledRejection', unhandled);
+
+    const {turn} = await service.send(task, build, 'Do it.', {});
+    await new Promise(resolve => setTimeout(resolve, 10));
+    process.off('unhandledRejection', unhandled);
+
+    expect(unhandled).not.toHaveBeenCalled();
+    await expect(turn).rejects.toStrictEqual(new Error('No agent.'));
   });
 });
 
 describe('clearSession', () => {
-  it("clears a named agent's session for the work item, and says so in the work item's story", async () => {
-    const story = session('story-w1', null, 'w1');
+  it("clears the named agent's session for the task, and says so in the task's story", async () => {
     const {service, sessionService} = setup({
       sessions: [
-        session('s-build-1', 'build', 'w1'),
-        session('s-build-2', 'build', 'w2'),
-        story,
+        session('s-build', 'build'),
+        session('s-review', 'reviewer'),
+        session('s-other', 'build', {taskId: 't2'}),
       ],
     });
 
-    await service.clearSession(build, item(1));
+    await service.clearSession(task, build);
 
-    expect(sessionService.clearSession.mock.calls).toEqual([['s-build-1']]);
+    expect(sessionService.clearSession.mock.calls).toEqual([['s-build']]);
     expect(sessionService.log.mock.calls).toEqual([
-      ['story-w1', 'session_cleared', {agent: 'Build'}, 'w1'],
+      ['story-t1', 'session_cleared', {agent: 'Build'}],
     ]);
-    // The next Send to it starts a new one.
-    expect(await service.sessionFor(task, build, item(1))).toMatchObject({
+    // The next message to it starts a new one.
+    expect(await service.sessionFor(task, build)).toMatchObject({
       id: 'made-4',
       agentId: 'build',
-      workItemId: 'w1',
     });
   });
 
-  it('clears the one session of an agent of the whole task, saying so on the work item it was cleared for', async () => {
+  it('does nothing for an agent with no session yet', async () => {
     const {service, sessionService} = setup({
-      sessions: [
-        session('s-review', 'reviewer', null),
-        session('story-w2', null, 'w2'),
-      ],
+      sessions: [session('s-review', 'reviewer')],
     });
 
-    await service.clearSession(reviewer, item(2));
-
-    expect(sessionService.clearSession.mock.calls).toEqual([['s-review']]);
-    expect(sessionService.log.mock.calls).toEqual([
-      ['story-w2', 'session_cleared', {agent: 'Reviewer'}, 'w2'],
-    ]);
-  });
-
-  it('does nothing for an agent with no session yet, or one of an item with no work item', async () => {
-    const {service, sessionService} = setup();
-
-    await service.clearSession(build, item(1));
-    await service.clearSession(build, null);
+    await service.clearSession(task, build);
 
     expect(sessionService.clearSession).not.toHaveBeenCalled();
     expect(sessionService.log).not.toHaveBeenCalled();
   });
 });
 
-describe('storyOf', () => {
-  it("reuses the work item's story, the one session of it no agent works in, or makes it", async () => {
-    const story = session('story-w1', null, 'w1');
-    const {service, sessionService} = setup({
-      sessions: [session('s-build', 'build', 'w1'), story],
+describe('scope', () => {
+  it("is the session's task and its named agent, as they are now", async () => {
+    const {service} = setup({taskChanges: {title: 'Renamed'}});
+
+    expect(await service.scope(record('s1', 'reviewer'))).toEqual({
+      task: {...task, title: 'Renamed'},
+      agent: reviewer,
     });
-
-    expect(await service.storyOf(item(1))).toEqual(story);
-    const made = await service.storyOf(item(2));
-
-    expect(sessionService.createTaskSession.mock.calls).toEqual([
-      [{projectId: 'p1', taskId: 't1', agentId: null, workItemId: 'w2'}],
-    ]);
-    expect(made).toMatchObject({agentId: null, workItemId: 'w2'});
   });
 
-  it("doesn't take a named agent's session for the story", async () => {
-    const {service, sessionService} = setup({
-      sessions: [session('s-build', 'build', 'w1')],
-    });
+  it("refuses a project's chat, a task's story, a task that is gone, and an agent the board doesn't have", async () => {
+    const {service} = setup();
+    const noBoard = setup({hasBoard: false});
 
-    await service.storyOf(item(1));
-
-    expect(sessionService.createTaskSession).toHaveBeenCalledWith({
-      projectId: 'p1',
-      taskId: 't1',
-      agentId: null,
-      workItemId: 'w1',
-    });
+    await expect(service.scope(chat())).rejects.toStrictEqual(
+      new NotAnAgentSessionError('chat'),
+    );
+    await expect(service.scope(record('story', null))).rejects.toStrictEqual(
+      new NotAnAgentSessionError('story'),
+    );
+    await expect(
+      service.scope(record('s1', 'build', {taskId: 't9'})),
+    ).rejects.toStrictEqual(new TaskNotFoundError('t9'));
+    await expect(service.scope(record('s1', 'ghost'))).rejects.toStrictEqual(
+      new AgentNotFoundError('ghost'),
+    );
+    await expect(
+      noBoard.service.scope(record('s1', 'build')),
+    ).rejects.toStrictEqual(new AgentNotFoundError('build'));
   });
 });
 
-describe('sessionOptions', () => {
-  const instructions = (forItem: boolean) =>
-    agentInstructions({
-      agentName: forItem ? 'Build' : 'Reviewer',
-      project,
-      task: {key: 'TUK-12', title: 'Sessions', combinedFolder: '/wt/TUK-12'},
-      item: forItem ? {number: 1, folder: '/wt/TUK-12/W1'} : null,
-    });
-
-  it("starts an agent of a work item in the work item's folder, reaching the combined folder and the project's, told tukod's part and then its role only, in its mode", async () => {
-    const {service} = setup();
-
-    const options = await service.sessionOptions(record('build', 'w1'));
-
-    expect(options.cwd).toBe('/wt/TUK-12/W1');
-    expect(options.additionalDirectories).toEqual([
-      '/wt/TUK-12',
-      '/work/tukod',
-      '/work/docs',
-    ]);
-    // Its mode, model and effort are the session scope's to set.
-    expect('mode' in options).toBe(false);
-    expect(options.canUseTool).toBeUndefined();
-    expect(options.systemPrompt?.mode).toBe('append');
-    // The project, the task and the work item come only from what its
-    // Sends say.
-    expect(options.systemPrompt?.text).toBe(
-      `${instructions(true)}\n\n## Your role as Build\nYou build work items.`,
-    );
-    expect(options.tools?.map(t => t.name)).toContain('send_to_combined');
+/** What tukod tells the named agent first, about TUK-12. */
+const toldFirst = (agentName: string) =>
+  agentInstructions({
+    agentName,
+    project,
+    task: {key: 'TUK-12', title: 'Sessions', folder: '/wt/TUK-12'},
   });
 
-  it("starts an agent of the whole task in the combined folder, with the agent's own defaults and no role when it has none", async () => {
+describe('sessionOptions', () => {
+  it("starts in the task's folder, reaching the project's, told tukod's part and then its role only", async () => {
     const {service} = setup();
 
-    const options = await service.sessionOptions(record('reviewer', null));
+    const options = await service.sessionOptions(record('s1', 'build'));
 
     expect(options.cwd).toBe('/wt/TUK-12');
     expect(options.additionalDirectories).toEqual([
       '/work/tukod',
       '/work/docs',
     ]);
+    // Its mode, model and effort are the session scope's to set, and what it
+    // asks is the person's to answer.
     expect('mode' in options).toBe(false);
     expect(options.canUseTool).toBeUndefined();
-    expect(options.systemPrompt?.text).toBe(instructions(false));
-    expect(options.tools?.map(t => t.name)).not.toContain('send_to_combined');
+    // The project, the task and the work item come only with what it is sent.
+    expect(options.systemPrompt).toEqual({
+      mode: 'append',
+      text: `${toldFirst('Build')}\n\n## Your role as Build\nYou build work items.`,
+    });
   });
 
-  it('refuses once the combined folder or the work item folder is gone', async () => {
-    const noCombined = setup({taskChanges: {worktreePath: null}});
-    const noFolder = setup({items: [item(1, {worktreePath: null})]});
-
-    await expect(
-      noCombined.service.sessionOptions(record('build', 'w1')),
-    ).rejects.toStrictEqual(new NoWorktreeError('TUK-12'));
-    await expect(
-      noFolder.service.sessionOptions(record('build', 'w1')),
-    ).rejects.toStrictEqual(new NoWorktreeError('W1 of TUK-12'));
-  });
-
-  it("refuses a project's chat, a work item's story, and an agent the board doesn't have", async () => {
+  it("is told only tukod's part when it has no role", async () => {
     const {service} = setup();
 
+    const options = await service.sessionOptions(record('s1', 'reviewer'));
+
+    expect(options.systemPrompt?.text).toBe(toldFirst('Reviewer'));
+  });
+
+  it('gives it the tools to work on its task', async () => {
+    const {service} = setup();
+
+    const {tools} = await service.sessionOptions(record('s1', 'build'));
+
+    expect(tools?.map(t => t.name)).toEqual([
+      'get_task',
+      'get_work_item',
+      'finish_work_item',
+      'set_test_result',
+      'ask_question',
+      'request_changes',
+      'move_task',
+      'get_work_item_events',
+    ]);
+  });
+
+  it("refuses once the task's folder is gone, and a session that is no named agent's", async () => {
+    const {service} = setup({taskChanges: {worktreePath: null}});
+
     await expect(
-      service.sessionOptions(record(null, null, null)),
-    ).rejects.toStrictEqual(new NotAnAgentSessionError('s1'));
-    await expect(
-      service.sessionOptions(record(null, 'w1')),
-    ).rejects.toStrictEqual(new NotAnAgentSessionError('s1'));
-    await expect(
-      service.sessionOptions(record('ghost', 'w1')),
-    ).rejects.toStrictEqual(new AgentNotFoundError('ghost'));
+      service.sessionOptions(record('s1', 'build')),
+    ).rejects.toStrictEqual(new NoWorktreeError('TUK-12'));
+    await expect(service.sessionOptions(chat())).rejects.toStrictEqual(
+      new NotAnAgentSessionError('chat'),
+    );
   });
 });
 
 describe('previewSend', () => {
-  it("shows a Send as a work item gets it: tukod's part and its agent's, as its session starts with them, and the message with the work item's blanks filled", async () => {
-    const {service} = setup();
+  it("shows a Do work items as its next unfinished work item gets it: tukod's part and its agent's as its session starts with them, and the message with its blanks filled", async () => {
+    const {service} = setup({items: [item(1, {status: 'done'}), item(2)]});
 
-    const preview = await service.previewSend('board', 'do-it', 1);
-    const started = await service.sessionOptions(record('build', 'w1'));
+    const preview = await service.previewSend('flow', 'do-items', 't1');
+    const started = await service.sessionOptions(record('s1', 'build'));
 
-    expect(preview.tukod).toBe(
-      agentInstructions({
-        agentName: 'Build',
-        project,
-        task: {key: 'TUK-12', title: 'Sessions', combinedFolder: '/wt/TUK-12'},
-        item: {number: 1, folder: '/wt/TUK-12/W1'},
-      }),
-    );
+    expect(preview).toEqual({
+      tukod: toldFirst('Build'),
+      agent: '## Your role as Build\nYou build work items.',
+      // What only its event says stays a blank.
+      message: 'Do W2, "Item 2", for TUK-12. {comment}',
+    });
     expect(`${preview.tukod}\n\n${preview.agent}`).toBe(
       started.systemPrompt?.text,
     );
-    expect(preview.agent).toBe('## Your role as Build\nYou build work items.');
-    // What only its event says stays a blank.
-    expect(preview.message).toBe('Do W1, "Item 1", for TUK-12. {comment}');
+  });
+
+  it('shows the one being done now, the last once all are done, and leaves its blanks with none', async () => {
+    const message = async (items: WorkItemRecord[]) => {
+      const {service} = setup({items});
+      return (await service.previewSend('flow', 'do-items', 't1')).message;
+    };
+
+    expect(
+      await message([
+        item(1, {status: 'done'}),
+        item(2, {status: 'active'}),
+        item(3),
+      ]),
+    ).toBe('Do W2, "Item 2", for TUK-12. {comment}');
+    expect(
+      await message([item(1, {status: 'done'}), item(2, {status: 'done'})]),
+    ).toBe('Do W2, "Item 2", for TUK-12. {comment}');
+    expect(await message([])).toBe(
+      'Do W{item.number}, "{item.title}", for TUK-12. {comment}',
+    );
   });
 
   it("fills a message's project, rules, task and item blocks with their text as it is now", async () => {
     const {service} = setup();
-    const blocks = await service.contextBlocks(task, item(2));
+    const blocks = await service.contextBlocks('t1', item(1));
 
-    const preview = await service.previewSend('board', 'with-context', 2);
+    const preview = await service.previewSend('flow', 'do-with-context', 't1');
 
-    expect(blocks).toEqual({
-      project: '# Project: tukod',
-      rules: '# Rules of tukod\n- Never call Xero',
-      task: await service.contextBlocks(task, null).then(b => b.task),
-      item: await service.describeWorkItem('t1', 2),
-    });
-    expect(blocks.task.startsWith('# Task TUK-12: Sessions\n')).toBe(true);
-    expect(blocks.item.startsWith('# W2 of TUK-12\nTitle: Item 2\n')).toBe(
-      true,
-    );
     expect(preview.message).toBe(
-      [blocks.project, blocks.rules, blocks.task, blocks.item, 'Do W2.'].join(
+      [blocks.project, blocks.rules, blocks.task, blocks.item, 'Do W1.'].join(
         '\n\n',
       ),
     );
-    expect((await service.contextBlocks(task, null)).item).toBe('');
   });
 
-  it('says which work item a message to an agent of the whole task is about, as it gets it', async () => {
-    const {service} = setup();
+  it("shows a Send to the agent it picks, or to the agent of the task's column", async () => {
+    const inReview = setup({taskChanges: {columnId: 'review'}});
+    const inProgress = setup();
+    const inTodo = setup({taskChanges: {columnId: 'todo'}});
 
-    const preview = await service.previewSend('board', 'review-it', 2);
-
-    expect(preview.message).toBe('About W2, "Item 2":\n\nReview it.');
-    expect(preview.agent).toBe('');
+    expect(
+      await inProgress.service.previewSend('flow', 'review-it', 't1'),
+    ).toEqual({
+      tukod: toldFirst('Reviewer'),
+      agent: '',
+      message: 'Review TUK-12 on tukod.',
+    });
+    const comment = 'They said on TUK-12: {comment}';
+    expect(
+      await inProgress.service.previewSend('flow', 'pass-comment', 't1'),
+    ).toEqual({
+      tukod: toldFirst('Build'),
+      agent: '## Your role as Build\nYou build work items.',
+      message: comment,
+    });
+    expect(
+      await inReview.service.previewSend('flow', 'pass-comment', 't1'),
+    ).toEqual({tukod: toldFirst('Reviewer'), agent: '', message: comment});
+    // A column with no agent: nobody would get it.
+    expect(
+      await inTodo.service.previewSend('flow', 'pass-comment', 't1'),
+    ).toEqual({tukod: null, agent: '', message: comment});
   });
 
-  it('shows only the role and the message as written, without a work item to say them of', async () => {
+  it("shows only the agent's role and the message as written without a task", async () => {
     const {service} = setup();
 
-    expect(await service.previewSend('saved', 'do-it', 1)).toEqual({
+    expect(await service.previewSend('flow', 'do-items')).toEqual({
       tukod: null,
       agent: '## Your role as Build\nYou build work items.',
       message: 'Do W{item.number}, "{item.title}", for {task.key}. {comment}',
     });
-    expect(await service.previewSend('board', 'review-it')).toEqual({
+    expect(await service.previewSend('flow', 'pass-comment')).toEqual({
       tukod: null,
       agent: '',
-      message: 'Review it.',
+      message: 'They said on {task.key}: {comment}',
     });
   });
 
-  it('refuses a node that is no Send, a work item the task lacks, and a workflow that does not exist', async () => {
+  it('shows nothing for a Send with no text yet to an agent that is gone', async () => {
     const {service} = setup();
 
-    await expect(service.previewSend('board', 'end', 1)).rejects.toStrictEqual(
-      new NodeNotFoundError('end'),
-    );
+    expect(await service.previewSend('flow', 'nobody', 't1')).toEqual({
+      tukod: null,
+      agent: '',
+      message: '',
+    });
+  });
+
+  it('refuses a node that sends nothing or is gone, a task that is gone, and a workflow that does not exist', async () => {
+    const {service} = setup();
+
     await expect(
-      service.previewSend('board', 'do-it', 9),
-    ).rejects.toStrictEqual(new WorkItemNotFoundError(9));
-    await expect(service.previewSend('nope', 'do-it')).rejects.toStrictEqual(
+      service.previewSend('flow', 'commented', 't1'),
+    ).rejects.toStrictEqual(new NodeNotFoundError('commented'));
+    await expect(
+      service.previewSend('flow', 'gone', 't1'),
+    ).rejects.toStrictEqual(new NodeNotFoundError('gone'));
+    await expect(
+      service.previewSend('flow', 'do-items', 't9'),
+    ).rejects.toStrictEqual(new TaskNotFoundError('t9'));
+    await expect(service.previewSend('nope', 'do-items')).rejects.toStrictEqual(
       new WorkflowNotFoundError('nope'),
     );
   });
 });
 
+describe('contextBlocks', () => {
+  it('are the project, its rules, the task and the work item, each as it is now', async () => {
+    const {service, projectService} = setup();
+
+    const blocks = await service.contextBlocks('t1', item(2));
+
+    expect(blocks).toEqual({
+      project: '# Project: tukod',
+      rules: '# Rules of tukod\n- Never call Xero',
+      task: expect.stringMatching(/^# Task TUK-12: Sessions\n/) as string,
+      item: await service.describeWorkItem('t1', 2),
+    });
+    expect(blocks.task).toContain('W3: Item 3');
+    expect(projectService.describeProjectParts).toHaveBeenCalledWith('p1');
+  });
+
+  it('have no item block without a work item', async () => {
+    const {service} = setup();
+
+    expect((await service.contextBlocks('t1', null)).item).toBe('');
+  });
+
+  it('refuse a task that is gone', async () => {
+    const {service} = setup();
+
+    await expect(service.contextBlocks('t9', null)).rejects.toStrictEqual(
+      new TaskNotFoundError('t9'),
+    );
+  });
+});
+
+describe('describeWorkItem', () => {
+  it('says how far it is, what was asked to change, its outcome and its test cases', async () => {
+    const {service} = setup({
+      items: [
+        item(2, {
+          title: 'Table',
+          description: 'One row per session.',
+          status: 'active',
+          request: 'Name it sessions',
+          outcome: 'Made the table.',
+        }),
+      ],
+      testCases: [
+        {
+          id: 'w2-t1',
+          workItemId: 'w2',
+          number: 1,
+          text: 'Saves a session',
+          expected: 'It is read back',
+          status: 'failed',
+          note: 'No id',
+          ...stamped,
+        },
+      ],
+    });
+
+    expect(await service.describeWorkItem('t1', 2)).toBe(
+      [
+        '# W2 of TUK-12',
+        'Title: Table',
+        'Description: One row per session.',
+        'Status: being done now',
+        'The person asked to change: Name it sessions',
+        'Outcome so far: Made the table.',
+        '',
+        '## Test cases',
+        '- T1: Saves a session Expected: It is read back [failed: No id]',
+      ].join('\n'),
+    );
+  });
+
+  it('says what it has none of, and nothing of changes when none were asked for', async () => {
+    const {service} = setup();
+
+    expect(await service.describeWorkItem('t1', 1)).toBe(
+      [
+        '# W1 of TUK-12',
+        'Title: Item 1',
+        'Description: None.',
+        'Status: to do',
+        'Outcome so far: None yet.',
+        '',
+        '## Test cases',
+        'None yet.',
+      ].join('\n'),
+    );
+  });
+
+  it('refuses a work item the task lacks, and a task that is gone', async () => {
+    const {service} = setup();
+
+    await expect(service.describeWorkItem('t1', 9)).rejects.toStrictEqual(
+      new WorkItemNotFoundError(9),
+    );
+    await expect(service.describeWorkItem('t9', 1)).rejects.toStrictEqual(
+      new TaskNotFoundError('t9'),
+    );
+  });
+});
+
 describe('getWorkItemEvents', () => {
-  it("tells a work item's story in order across its sessions, naming each by its named agent, and the story as tukod", async () => {
+  it("tells a work item's story in order across its sessions, naming each by its named agent, and anything else as tukod", async () => {
     const {service} = setup({
       sessions: [
-        session('story-w2', null, 'w2'),
-        session('s-build', 'build', 'w2'),
-        session('s-review', 'reviewer', null),
+        session('story', null),
+        session('s-build', 'build'),
+        session('s-review', 'reviewer'),
+        // Its agent is no longer in the workflow.
+        session('s-old', 'ghost'),
       ],
       events: [
-        event('story-w2', 1, 1, 'moved', {
-          from: 'To do',
-          to: 'In progress',
-          by: 'workflow',
-        }),
-        event('story-w2', 2, 1, 'workflow_ran', {
-          event: 'start',
-          nodes: ['start', 'go'],
-        }),
+        event('story', 1, 1, 'item_started', {number: 2, agent: 'Build'}),
         event('s-build', 1, 2, 'prompt', {text: 'Do W2.'}),
         event('s-build', 2, 3, 'usage', {used: 10}),
         event('s-build', 3, 4, 'message', {text: 'Done.'}),
-        event('s-review', 1, 5, 'prompt', {text: 'Review W2.'}),
-        event('story-w2', 3, 6, 'turn_stuck', {
-          agent: 'Reviewer',
-          message: 'it refused',
-        }),
-        event('s-gone', 1, 7, 'message', {text: 'From long ago.'}),
-        event('story-w2', 4, 8, 'session_cleared', {agent: 'Build'}),
+        event('s-build', 4, 5, 'message', {text: 'Of W1.'}, 'w1'),
+        event('story', 2, 6, 'item_finished', {number: 2, title: 'Item 2'}),
+        event('s-review', 1, 7, 'finished', {outcome: 'Looks right.'}),
+        event('s-old', 1, 8, 'message', {text: 'From long ago.'}),
+        event('s-gone', 1, 9, 'message', {text: 'From nowhere.'}),
       ],
     });
 
     expect(await service.getWorkItemEvents('t1', 2)).toBe(
       [
         'Events 1–7 of 7 of W2:',
-        '1. 2026-12-02 09:00:01Z [tukod] moved from "To do" to "In progress", by workflow',
+        '1. 2026-12-02 09:00:01Z [tukod] Build started on it',
         '2. 2026-12-02 09:00:02Z [Build] told: Do W2.',
         '3. 2026-12-02 09:00:04Z [Build] said: Done.',
-        '4. 2026-12-02 09:00:05Z [Reviewer] told: Review W2.',
-        '5. 2026-12-02 09:00:06Z [tukod] got stuck: it refused',
-        '6. 2026-12-02 09:00:07Z [tukod] said: From long ago.',
-        "7. 2026-12-02 09:00:08Z [tukod] the workflow cleared Build's session: its next message starts a new conversation",
+        '4. 2026-12-02 09:00:06Z [tukod] done',
+        '5. 2026-12-02 09:00:07Z [Reviewer] finished: Looks right.',
+        '6. 2026-12-02 09:00:08Z [tukod] said: From long ago.',
+        '7. 2026-12-02 09:00:09Z [tukod] said: From nowhere.',
       ].join('\n'),
     );
+  });
+
+  it('says each kind of event in words, naming tools by their titles, and leaves out what tells nothing', async () => {
+    const said: Array<[type: string, data: unknown]> = [
+      ['thought', {text: 'Hm.'}],
+      ['tool_call', {toolCallId: 'c1', title: 'Read a.ts'}],
+      ['tool_update', {toolCallId: 'c1', status: 'in_progress'}],
+      ['tool_update', {toolCallId: 'c1', status: 'completed'}],
+      ['tool_call', {toolCallId: 'c2'}],
+      ['tool_update', {toolCallId: 'c2', title: 'Edit b.ts', status: 'failed'}],
+      ['permission_asked', {toolCallId: 'c3', toolCall: {title: 'Run it'}}],
+      ['permission', {toolCallId: 'c3', decision: 'allow'}],
+      [
+        'plan',
+        {
+          entries: [
+            {status: 'completed', content: 'Read'},
+            {status: 'pending', content: 'Write'},
+          ],
+        },
+      ],
+      ['question_asked', {number: 1, text: 'Which name?'}],
+      ['question_answered', {number: 1, answer: 'users'}],
+      ['test_marked', {number: 1, status: 'passed', note: null}],
+      ['test_marked', {number: 2, status: 'failed', note: 'No id'}],
+      ['stop', {stopReason: 'end_turn'}],
+      ['cancel', {}],
+      ['failed', {reason: 'error', message: 'It crashed.'}],
+      ['resume_failed', {message: 'No conversation found.'}],
+      ['usage', {used: 10}],
+      ['settings', {}],
+      ['mode', {}],
+      ['setting', {}],
+      ['other', {}],
+      ['workflow_ran', {nodes: []}],
+      ['something_new', {a: 1}],
+    ];
+    const {service} = setup({
+      sessions: [session('s-build', 'build')],
+      events: said.map(([type, data], n) =>
+        event('s-build', n + 1, 0, type, data),
+      ),
+    });
+
+    const [, ...lines] = (await service.getWorkItemEvents('t1', 2)).split('\n');
+
+    expect(lines.map(line => line.split('[Build] ')[1])).toEqual([
+      'thought: Hm.',
+      'tool: Read a.ts',
+      'tool completed: Read a.ts',
+      'tool: c2',
+      'tool failed: Edit b.ts',
+      'asked the person to allow: Run it',
+      'permission allow: Run it',
+      'plan: [completed] Read; [pending] Write',
+      'asked Q1: Which name?',
+      'Q1 answered: users',
+      'T1 marked passed',
+      'T2 marked failed: No id',
+      'turn ended: end_turn',
+      'turn stopped',
+      'turn failed: It crashed.',
+      "its earlier conversation couldn't be resumed: No conversation found.",
+      'something_new: {"a":1}',
+    ]);
   });
 
   it('gives the last 50 with no range, 50 from where it starts, up to where it ends, or the range asked for, both ends included', async () => {
@@ -914,7 +990,7 @@ describe('getWorkItemEvents', () => {
       event('s-build', n + 1, n, 'prompt', {text: `p${n + 1}`}),
     );
     const {service} = setup({
-      sessions: [session('s-build', 'build', 'w2')],
+      sessions: [session('s-build', 'build')],
       events: many,
     });
     const numbers = async (range: {from?: number; to?: number}) => {
@@ -989,299 +1065,6 @@ describe('getWorkItemEvents', () => {
   });
 });
 
-describe('sendToWorkItem', () => {
-  it('sends it to the named agent that worked on the other work item last, saying who it is from, tagged with that work item', async () => {
-    const {service, sessionService} = setup({
-      sessions: [
-        session('s-build', 'build', 'w2'),
-        session('s-fix', 'fixer', 'w2'),
-        session('story-w2', null, 'w2'),
-      ],
-    });
-
-    await service.sendToWorkItem('t1', 1, 2, ' Renamed the table. ');
-    await service.sendToWorkItem('t1', null, 2, 'Rebased.');
-
-    expect(sessionService.send.mock.calls).toEqual([
-      [
-        's-fix',
-        'A message from the agent working on W1:\n\nRenamed the table.',
-        {workItemId: 'w2'},
-      ],
-      [
-        's-fix',
-        'A message from an agent working on the task:\n\nRebased.',
-        {workItemId: 'w2'},
-      ],
-    ]);
-  });
-
-  it('refuses your own work item, one no agent worked on, and one the task lacks', async () => {
-    const {service, sessionService} = setup({
-      sessions: [session('story-w2', null, 'w2')],
-    });
-
-    await expect(service.sendToWorkItem('t1', 2, 2, 'x')).rejects.toStrictEqual(
-      new OwnWorkItemError(2),
-    );
-    await expect(service.sendToWorkItem('t1', 1, 2, 'x')).rejects.toStrictEqual(
-      new NoWorkItemSessionError(2),
-    );
-    await expect(service.sendToWorkItem('t1', 1, 9, 'x')).rejects.toStrictEqual(
-      new WorkItemNotFoundError(9),
-    );
-    expect(sessionService.send).not.toHaveBeenCalled();
-  });
-});
-
-describe('askWorkItem', () => {
-  const asked =
-    'A message from the agent working on W1, who waits for your answer:\n\nWhich table?\n\nWhat you say last this turn goes back to them as your answer.';
-
-  it('asks the named agent that worked on it last, saying it waits, and answers with what it said last in that turn', async () => {
-    const {service, sessionService} = setup({
-      sessions: [
-        session('s-build', 'build', 'w2'),
-        session('s-fix', 'fixer', 'w2'),
-      ],
-      events: [
-        event('s-fix', 1, 1, 'message', {text: 'Something before.'}),
-        event('s-fix', 2, 2, 'prompt', {text: asked}),
-        event('s-fix', 3, 3, 'message', {text: 'Looking.'}),
-        event('s-fix', 4, 4, 'message', {text: ' The facts table. '}),
-        event('s-build', 5, 5, 'message', {text: 'Not this one.'}),
-        // The workflow started its next turn already.
-        event('s-fix', 6, 6, 'prompt', {text: 'Hand it over.'}),
-        event('s-fix', 7, 7, 'message', {text: 'Handed over.'}),
-      ],
-    });
-    sessionService.send.mockResolvedValue('end_turn');
-
-    expect(await service.askWorkItem('t1', 1, 2, ' Which table? ')).toBe(
-      "W2's agent answered:\n\nThe facts table.",
-    );
-    expect(sessionService.send.mock.calls).toEqual([
-      ['s-fix', asked, {workItemId: 'w2'}],
-    ]);
-    expect(sessionService.listEvents).toHaveBeenCalledWith('s-fix');
-  });
-
-  it('says when the turn ended without an answer, failed, was stopped, or ended otherwise', async () => {
-    const quiet = setup({
-      sessions: [session('s-build', 'build', 'w2')],
-      events: [
-        event('s-build', 1, 1, 'message', {text: 'An old answer.'}),
-        event('s-build', 2, 2, 'prompt', {text: asked}),
-      ],
-    });
-    quiet.sessionService.send.mockResolvedValue('end_turn');
-    expect(await quiet.service.askWorkItem('t1', 1, 2, 'Which table?')).toBe(
-      "W2's agent ended its turn without an answer.",
-    );
-    // Its log has no turn for the question: nothing it said answers it.
-    const unlogged = setup({
-      sessions: [session('s-build', 'build', 'w2')],
-      events: [event('s-build', 1, 1, 'message', {text: 'An old answer.'})],
-    });
-    unlogged.sessionService.send.mockResolvedValue('end_turn');
-    expect(await unlogged.service.askWorkItem('t1', 1, 2, 'Which table?')).toBe(
-      "W2's agent ended its turn without an answer.",
-    );
-
-    const {service, sessionService} = setup({
-      sessions: [session('s-build', 'build', 'w2')],
-    });
-    sessionService.send.mockRejectedValueOnce(new Error('It crashed.'));
-    sessionService.send.mockResolvedValueOnce('cancelled');
-    sessionService.send.mockResolvedValueOnce('max_tokens');
-    sessionService.send.mockResolvedValueOnce('end_turn');
-    const ask = () => service.askWorkItem('t1', 1, 2, 'Which table?');
-
-    expect(await ask()).toBe("W2's agent's turn failed before it answered.");
-    expect(await ask()).toBe("W2's agent was stopped before it answered.");
-    expect(await ask()).toBe(
-      `W2's agent's turn ended with "max_tokens" before it answered.`,
-    );
-    expect(await ask()).toBe("W2's agent ended its turn without an answer.");
-  });
-
-  it('gives up after the time it waits', async () => {
-    vi.useFakeTimers();
-    const {service} = setup({sessions: [session('s-build', 'build', 'w2')]});
-    let said: string | null = null;
-
-    const asking = service
-      .askWorkItem('t1', 1, 2, 'Which table?', 10)
-      .then(text => {
-        said = text;
-      });
-    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
-    expect(said).toBeNull();
-    await vi.advanceTimersByTimeAsync(1);
-    await asking;
-
-    expect(said).toBe(
-      'No answer from W2 after 10 minutes. Its agent still gets your message; what it says will be in get_work_item_events.',
-    );
-  });
-
-  it('refuses one that waits on it already, even through others, until that wait ends', async () => {
-    const {service, sessionService, watchers} = setup({
-      sessions: [
-        session('s-1', 'build', 'w1'),
-        session('s-2', 'build', 'w2'),
-        session('s-3', 'build', 'w3'),
-      ],
-    });
-    let answer = () => {};
-    sessionService.send.mockImplementationOnce(
-      () =>
-        new Promise(resolve => {
-          answer = () => resolve('end_turn');
-        }),
-    );
-
-    // W1 waits on W2, and W2 on W3.
-    const one = service.askWorkItem('t1', 1, 2, 'Which table?');
-    await vi.waitFor(() =>
-      expect(sessionService.send).toHaveBeenCalledTimes(1),
-    );
-    void service.askWorkItem('t1', 2, 3, 'Which file?');
-    await vi.waitFor(() =>
-      expect(sessionService.send).toHaveBeenCalledTimes(2),
-    );
-
-    await expect(service.askWorkItem('t1', 3, 1, 'x')).rejects.toStrictEqual(
-      new WaitLoopError(1),
-    );
-    await expect(service.waitForWorkItem('t1', 2, 1)).rejects.toStrictEqual(
-      new WaitLoopError(1),
-    );
-    expect(sessionService.send).toHaveBeenCalledTimes(2);
-    expect(watchers.size).toBe(0);
-    // A task-wide agent waits on nobody's behalf, and nobody waits on it.
-    void service.askWorkItem('t1', null, 1, 'From the task.');
-    await vi.waitFor(() =>
-      expect(sessionService.send).toHaveBeenCalledTimes(3),
-    );
-
-    answer();
-    await one;
-    void service.askWorkItem('t1', 3, 1, 'Now?');
-    await vi.waitFor(() =>
-      expect(sessionService.send).toHaveBeenCalledTimes(4),
-    );
-  });
-
-  it('refuses your own work item, one no agent worked on, and one the task lacks', async () => {
-    const {service, sessionService} = setup({
-      sessions: [session('story-w2', null, 'w2')],
-    });
-
-    await expect(service.askWorkItem('t1', 2, 2, 'x')).rejects.toStrictEqual(
-      new OwnWorkItemError(2),
-    );
-    await expect(service.askWorkItem('t1', 1, 2, 'x')).rejects.toStrictEqual(
-      new NoWorkItemSessionError(2),
-    );
-    await expect(service.askWorkItem('t1', 1, 9, 'x')).rejects.toStrictEqual(
-      new WorkItemNotFoundError(9),
-    );
-    expect(sessionService.send).not.toHaveBeenCalled();
-  });
-});
-
-describe('waitForWorkItem', () => {
-  it('waits until its agents are idle, then stops watching', async () => {
-    const working = session('s-build', 'build', 'w2', {status: 'working'});
-    const {service, change, watchers} = setup({sessions: [working]});
-
-    let said: string | null = null;
-    const waiting = service.waitForWorkItem('t1', 1, 2).then(text => {
-      said = text;
-    });
-    await vi.waitFor(() => expect(watchers.size).toBe(1));
-    change({sessions: [{...working, status: 'idle', queued: ['Next']}]});
-    await Promise.resolve();
-    expect(said).toBeNull();
-    change({
-      items: [item(1), item(2, {columnId: 'review'}), item(3)],
-      sessions: [{...working, status: 'idle'}],
-    });
-    await waiting;
-
-    expect(said).toBe('W2\'s agents are idle now, in "Review".');
-    expect(watchers.size).toBe(0);
-  });
-
-  it('waits until it is in the column named, whatever its case', async () => {
-    const {service, change, watchers} = setup();
-
-    const waiting = service.waitForWorkItem('t1', 1, 2, ' review ');
-    await vi.waitFor(() => expect(watchers.size).toBe(1));
-    change({items: [item(1), item(2, {columnId: 'review'}), item(3)]});
-
-    expect(await waiting).toBe('W2 is in "Review" now.');
-  });
-
-  it('gives up after the time it waits, saying where the work item is', async () => {
-    vi.useFakeTimers();
-    const {service, watchers} = setup({
-      sessions: [session('s-build', 'build', 'w2', {status: 'working'})],
-    });
-
-    const idle = service.waitForWorkItem('t1', 1, 2, undefined, 10);
-    const inColumn = service.waitForWorkItem('t1', 1, 2, 'Done', 10);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(watchers.size).toBe(2);
-    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
-    expect(watchers.size).toBe(2);
-    await vi.advanceTimersByTimeAsync(1);
-
-    expect(await idle).toBe(
-      'W2\'s agents are still working after 10 minutes, in "In progress".',
-    );
-    expect(await inColumn).toBe(
-      'W2 is still in "In progress" after 10 minutes.',
-    );
-    expect(watchers.size).toBe(0);
-  });
-
-  it('says when the work item is removed while it waits', async () => {
-    const {service, change, watchers} = setup({
-      sessions: [session('s-build', 'build', 'w2', {status: 'working'})],
-    });
-
-    const waiting = service.waitForWorkItem('t1', 1, 2);
-    await vi.waitFor(() => expect(watchers.size).toBe(1));
-    change({items: [item(1), item(3)]});
-
-    expect(await waiting).toBe('W2 was removed.');
-  });
-
-  it('refuses your own work item, a column the board lacks, and a work item the task lacks', async () => {
-    const {service, watchers} = setup();
-
-    await expect(service.waitForWorkItem('t1', 1, 1)).rejects.toStrictEqual(
-      new OwnWorkItemError(1),
-    );
-    await expect(
-      service.waitForWorkItem('t1', 1, 2, 'Shipped'),
-    ).rejects.toStrictEqual(
-      new UnknownColumnError('Shipped', [
-        'To do',
-        'In progress',
-        'Review',
-        'Done',
-      ]),
-    );
-    await expect(service.waitForWorkItem('t1', 1, 9)).rejects.toStrictEqual(
-      new WorkItemNotFoundError(9),
-    );
-    expect(watchers.size).toBe(0);
-  });
-});
-
 describe('sessionScopes', () => {
   /** Like the real one with no defaults set: only what the session sets. */
   const codingAgents = () => ({
@@ -1308,15 +1091,11 @@ describe('sessionScopes', () => {
     expect(services).not.toHaveBeenCalled();
 
     expect(
-      await scopes.sessionOptions({
-        ...record(null, null, null),
-        mode: 'plan',
-        agent: 'antigravity',
-      }),
+      await scopes.sessionOptions(chat({mode: 'plan', agent: 'antigravity'})),
     ).toEqual({cwd: '/work/tukod', mode: 'plan'});
-    expect(projectService.sessionOptions).toHaveBeenCalledWith('p1', 's1');
-    expect(await scopes.sessionOptions(record('build', 'w1'))).toMatchObject({
-      cwd: '/wt/TUK-12/W1',
+    expect(projectService.sessionOptions).toHaveBeenCalledWith('p1', 'chat');
+    expect(await scopes.sessionOptions(record('s1', 'build'))).toMatchObject({
+      cwd: '/wt/TUK-12',
       mode: 'auto',
       model: 'opus',
       effort: 'high',

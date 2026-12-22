@@ -1,7 +1,10 @@
 export {
   Git,
-  type ApplyResult,
   type BinarySize,
+  type BlameOptions,
   type ChangedPath,
-  type WorktreeOptions,
+  type FileChange,
+  type HistoryCommit,
+  type LineRange,
+  type SnapshotOptions,
 } from './git';

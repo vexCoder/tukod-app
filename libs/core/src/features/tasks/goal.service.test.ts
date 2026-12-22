@@ -23,6 +23,10 @@ const task: TaskRecord = {
   worktreePath: '/wt/TUK-1',
   approvedAt: null,
   fromBranch: 'dev',
+  columnId: 'todo',
+  runningNodeId: null,
+  sendCounts: {},
+  heldSend: null,
   ...stamped,
 };
 

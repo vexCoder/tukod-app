@@ -1,5 +1,4 @@
 import type {
-  AgentScope,
   AutoCompact,
   ColumnCategory,
   ColumnChanges,
@@ -7,6 +6,8 @@ import type {
   ColumnRecord,
   ColumnRepository,
   NodePort,
+  ProjectRepository,
+  TaskRepository,
   WireRecord,
   WireRepository,
   WorkflowAgentChanges,
@@ -16,9 +17,8 @@ import type {
   WorkflowNodeRepository,
   WorkflowRecord,
   WorkflowRepository,
-  WorkItemRepository,
 } from '@tukod/infra-db';
-import {DEFAULT_WORKFLOW} from './default-workflow';
+import {READY_MADE_WORKFLOWS} from './default-workflow';
 import {isNodeType, NODE_TYPES, type NodeType} from './node-types';
 import {
   AgentNotFoundError,
@@ -28,11 +28,11 @@ import {
   BlankWorkflowNameError,
   ColumnInUseError,
   ColumnNotFoundError,
-  FixedNodeError,
   LastWorkflowError,
   NodeNotFoundError,
   UnknownNodeTypeError,
   WireNotFoundError,
+  WorkflowInUseError,
   WorkflowNotFoundError,
 } from './workflow.errors';
 
@@ -42,15 +42,16 @@ export interface WorkflowServiceDeps {
   workflowAgentRepository: WorkflowAgentRepository;
   workflowNodeRepository: WorkflowNodeRepository;
   wireRepository: WireRepository;
-  workItemRepository: WorkItemRepository;
+  projectRepository: ProjectRepository;
+  taskRepository: TaskRepository;
 }
 
-/** A workflow whole: its columns left to right, its named agents, and its graph. */
-/** A saved workflow, with how many tasks' boards were copied from it. */
+/** A workflow, with how many projects run on it. */
 export interface SavedWorkflow extends WorkflowRecord {
   usedBy: number;
 }
 
+/** A workflow whole: its columns left to right, its named agents, and its graph. */
 export interface Workflow {
   workflow: WorkflowRecord;
   columns: ColumnRecord[];
@@ -63,18 +64,19 @@ export interface ColumnInput {
   name: string;
   category?: ColumnCategory;
   color?: ColumnColor;
+  /** The named agent that gets the comments on tasks in it. `null` for none. */
+  agentId?: string | null;
 }
 
 export type ColumnEdit = Partial<ColumnInput>;
 
-/** A new named agent. What isn't given is Claude Code in auto, one per work item. */
+/** A new named agent. What isn't given is Claude Code in auto. */
 export interface AgentInput {
   name: string;
   agent?: string;
   mode?: string | null;
   model?: string | null;
   effort?: string | null;
-  scope?: AgentScope;
   instructions?: string;
   /**
    * When its coding agent compacts on its own: never, as tuned, or at a
@@ -131,11 +133,10 @@ export const COLUMN_COLORS = [
 ] as const satisfies readonly ColumnColor[];
 
 /**
- * Workflows: the saved ones a task can pick, and each task's own board. A
- * task's board is a copy of the workflow it picked, so changing either never
- * changes the other. A workflow is its columns, its named agents, and a
- * graph of nodes (events, conditions and actions) wired together, which
- * says what happens to each work item. Start and End are always in it.
+ * Workflows, which projects run on: a project's board is its workflow's
+ * columns, and all of its tasks go by the workflow as it is now. A workflow
+ * is its columns, its named agents, and a graph of nodes (events, conditions
+ * and actions) wired together, which says what happens to each task.
  */
 export class WorkflowService {
   private readonly workflowRepository: WorkflowRepository;
@@ -143,7 +144,8 @@ export class WorkflowService {
   private readonly agentRepository: WorkflowAgentRepository;
   private readonly nodeRepository: WorkflowNodeRepository;
   private readonly wireRepository: WireRepository;
-  private readonly workItemRepository: WorkItemRepository;
+  private readonly projectRepository: ProjectRepository;
+  private readonly taskRepository: TaskRepository;
 
   constructor({
     workflowRepository,
@@ -151,74 +153,72 @@ export class WorkflowService {
     workflowAgentRepository,
     workflowNodeRepository,
     wireRepository,
-    workItemRepository,
+    projectRepository,
+    taskRepository,
   }: WorkflowServiceDeps) {
     this.workflowRepository = workflowRepository;
     this.columnRepository = columnRepository;
     this.agentRepository = workflowAgentRepository;
     this.nodeRepository = workflowNodeRepository;
     this.wireRepository = wireRepository;
-    this.workItemRepository = workItemRepository;
+    this.projectRepository = projectRepository;
+    this.taskRepository = taskRepository;
   }
 
-  /** The saved workflows, oldest first, each with how many tasks use it. Boards aren't among them. */
+  /** The workflows, oldest first, each with how many projects run on it. */
   async listWorkflows(): Promise<SavedWorkflow[]> {
     const saved = await this.workflowRepository.listWorkflows();
     return Promise.all(
       saved.map(async workflow => ({
         ...workflow,
-        usedBy: await this.workflowRepository.countBoardsFrom(workflow.id),
+        usedBy: await this.workflowRepository.countProjectsOn(workflow.id),
       })),
     );
   }
 
-  /** A new saved workflow, a copy of this one, named as given or "<its name> copy". */
+  /** A new workflow, a copy of this one, named as given or "<its name> copy". */
   async duplicateWorkflow(id: string, name?: string): Promise<WorkflowRecord> {
     const source = await this.workflowRepository.getWorkflow(id);
     if (source === null) throw new WorkflowNotFoundError(id);
     return this.workflowRepository.copyWorkflow(id, {
       name: name === undefined ? `${source.name} copy` : workflowName(name),
-      taskId: null,
     });
   }
 
-  /** A saved workflow or a board, whole. */
+  /** A workflow, whole. */
   async getWorkflow(id: string): Promise<Workflow> {
     const workflow = await this.workflowRepository.getWorkflow(id);
     if (workflow === null) throw new WorkflowNotFoundError(id);
     return this.whole(workflow);
   }
 
-  /** The task's board, whole. `null` if it has none. */
-  async getBoard(taskId: string): Promise<Workflow | null> {
-    const board = await this.workflowRepository.getWorkflowByTask(taskId);
-    return board === null ? null : this.whole(board);
+  /** The workflow the project runs on, whole. `null` if it has none. */
+  async boardOf(projectId: string): Promise<Workflow | null> {
+    const id = await this.workflowIdOf(projectId);
+    const workflow =
+      id === null ? null : await this.workflowRepository.getWorkflow(id);
+    return workflow === null ? null : this.whole(workflow);
   }
 
-  /** The task's board's columns, left to right. None if it has no board. */
-  async listBoardColumns(taskId: string): Promise<ColumnRecord[]> {
-    const board = await this.workflowRepository.getWorkflowByTask(taskId);
-    if (board === null) return [];
-    return this.columnRepository.listColumnsByWorkflow(board.id);
+  /** The project's board's columns, left to right. None if it has no workflow. */
+  async columnsOf(projectId: string): Promise<ColumnRecord[]> {
+    const id = await this.workflowIdOf(projectId);
+    return id === null ? [] : this.columnRepository.listColumnsByWorkflow(id);
   }
 
-  /** A new saved workflow: nothing but its Start and End. */
+  /** A new workflow: To do and Done, and nothing that happens yet. */
   async createWorkflow(name: string): Promise<WorkflowRecord> {
     const workflow = await this.workflowRepository.createWorkflow({
       name: workflowName(name),
-      taskId: null,
     });
-    for (const [type, y] of [
-      ['start', 0],
-      ['end', 280],
+    for (const column of [
+      {name: 'To do', category: 'unstarted', color: 'gray'},
+      {name: 'Done', category: 'done', color: 'green'},
     ] as const) {
-      await this.nodeRepository.createNode({
+      await this.columnRepository.createColumn({
+        ...column,
         workflowId: workflow.id,
-        kind: 'event',
-        type,
-        config: {...NODE_TYPES[type].defaults},
-        x: 0,
-        y,
+        agentId: null,
       });
     }
     return workflow;
@@ -232,42 +232,28 @@ export class WorkflowService {
   }
 
   /**
-   * Deletes a saved workflow, whole. Boards made from it keep their copies.
-   * A board goes only with its task, and the last saved workflow stays.
+   * Deletes a workflow, whole. One a project runs on stays, and so does the
+   * last one.
    */
   async removeWorkflow(id: string): Promise<void> {
-    await this.saved(id);
+    await this.exists(id);
     if ((await this.workflowRepository.listWorkflows()).length === 1) {
       throw new LastWorkflowError(id);
     }
+    const usedBy = await this.workflowRepository.countProjectsOn(id);
+    if (usedBy > 0) throw new WorkflowInUseError(id, usedBy);
     await this.workflowRepository.deleteWorkflow(id);
   }
 
-  /**
-   * The saved workflow a new task would get: the one given, or the first one
-   * saved. `null` when none is given and none is saved.
-   */
-  async workflowForNewTask(
-    workflowId?: string,
-  ): Promise<WorkflowRecord | null> {
-    if (workflowId !== undefined) return this.saved(workflowId);
+  /** The workflow a new project runs on: the first one. `null` if there is none. */
+  async workflowForNewProject(): Promise<WorkflowRecord | null> {
     const [first] = await this.workflowRepository.listWorkflows();
     return first ?? null;
   }
 
-  /** Gives the task its own copy of the saved workflow, as its board. */
-  async makeBoard(taskId: string, workflowId: string): Promise<Workflow> {
-    const workflow = await this.saved(workflowId);
-    const board = await this.workflowRepository.copyWorkflow(workflow.id, {
-      name: workflow.name,
-      taskId,
-    });
-    return this.whole(board);
-  }
-
-  /** Saves the Default workflow, if no workflow is saved yet. */
-  seedDefaultWorkflow(): Promise<WorkflowRecord | null> {
-    return this.workflowRepository.seedWorkflow('Default', DEFAULT_WORKFLOW);
+  /** Saves the ready-made workflows, if there is no workflow yet. */
+  async seedWorkflows(): Promise<void> {
+    await this.workflowRepository.seedWorkflows(READY_MADE_WORKFLOWS);
   }
 
   /** Adds a column at the right end: a started gray one unless told. */
@@ -277,9 +263,11 @@ export class WorkflowService {
   ): Promise<ColumnRecord> {
     const name = textName(input.name, () => new BlankColumnNameError());
     await this.exists(workflowId);
+    if (input.agentId) await this.agentIn(workflowId, input.agentId);
     return this.columnRepository.createColumn({
       category: input.category ?? 'started',
       color: input.color ?? 'gray',
+      agentId: input.agentId ?? null,
       workflowId,
       name,
     });
@@ -287,9 +275,15 @@ export class WorkflowService {
 
   /** Changes what is given. A name can't be made blank. */
   async updateColumn(columnId: string, edit: ColumnEdit): Promise<void> {
+    if (edit.agentId) {
+      const column = await this.columnRepository.getColumn(columnId);
+      if (column === null) throw new ColumnNotFoundError(columnId);
+      await this.agentIn(column.workflowId, edit.agentId);
+    }
     const changes: ColumnChanges = {
       ...(edit.category !== undefined && {category: edit.category}),
       ...(edit.color !== undefined && {color: edit.color}),
+      ...(edit.agentId !== undefined && {agentId: edit.agentId}),
       ...(edit.name !== undefined && {
         name: textName(edit.name, () => new BlankColumnNameError()),
       }),
@@ -306,21 +300,13 @@ export class WorkflowService {
     }
   }
 
-  /** Deletes a column. One with work items in it stays. */
+  /** Deletes a column. One with tasks in it stays. */
   async removeColumn(columnId: string): Promise<void> {
-    const column = await this.columnRepository.getColumn(columnId);
-    if (column === null) throw new ColumnNotFoundError(columnId);
-    const workflow = await this.workflowRepository.getWorkflow(
-      column.workflowId,
-    );
-    if (workflow?.taskId) {
-      const items = await this.workItemRepository.listWorkItemsByTask(
-        workflow.taskId,
-      );
-      if (items.some(item => item.columnId === columnId)) {
-        throw new ColumnInUseError(columnId);
-      }
+    if ((await this.columnRepository.getColumn(columnId)) === null) {
+      throw new ColumnNotFoundError(columnId);
     }
+    const tasks = await this.taskRepository.listTasksByColumn(columnId);
+    if (tasks.length > 0) throw new ColumnInUseError(columnId);
     await this.columnRepository.deleteColumn(columnId);
   }
 
@@ -338,7 +324,6 @@ export class WorkflowService {
       mode: blankToNull(input.mode, 'auto'),
       model: blankToNull(input.model, null),
       effort: blankToNull(input.effort, null),
-      scope: input.scope ?? 'item',
       instructions: input.instructions?.trim() ?? '',
       autoCompact: input.autoCompact ?? null,
     });
@@ -358,7 +343,6 @@ export class WorkflowService {
       ...(edit.effort !== undefined && {
         effort: blankToNull(edit.effort, null),
       }),
-      ...(edit.scope !== undefined && {scope: edit.scope}),
       ...(edit.instructions !== undefined && {
         instructions: edit.instructions.trim(),
       }),
@@ -375,8 +359,7 @@ export class WorkflowService {
 
   /**
    * Adds a node of a type the workflow can have, set to the type's defaults
-   * and then what's given. Start and End can't be added: they are always
-   * there.
+   * and then what's given.
    */
   async addNode(
     workflowId: string,
@@ -384,7 +367,6 @@ export class WorkflowService {
   ): Promise<WorkflowNodeRecord> {
     if (!isNodeType(input.type)) throw new UnknownNodeTypeError(input.type);
     const info = NODE_TYPES[input.type];
-    if (info.fixed) throw new FixedNodeError(info.label);
     await this.exists(workflowId);
     return this.nodeRepository.createNode({
       workflowId,
@@ -409,14 +391,11 @@ export class WorkflowService {
     });
   }
 
-  /** Removes a node with its wires. Start and End stay. */
+  /** Removes a node with its wires. */
   async removeNode(nodeId: string): Promise<void> {
-    const node = await this.nodeRepository.getNode(nodeId);
-    if (node === null) throw new NodeNotFoundError(nodeId);
-    if (isNodeType(node.type) && NODE_TYPES[node.type].fixed) {
-      throw new FixedNodeError(NODE_TYPES[node.type].label);
+    if (!(await this.nodeRepository.deleteNode(nodeId))) {
+      throw new NodeNotFoundError(nodeId);
     }
-    await this.nodeRepository.deleteNode(nodeId);
   }
 
   /**
@@ -464,13 +443,15 @@ export class WorkflowService {
     return problemsOf(await this.getWorkflow(workflowId));
   }
 
-  /** The saved workflow with this id. A board isn't one. */
-  private async saved(id: string): Promise<WorkflowRecord> {
-    const workflow = await this.workflowRepository.getWorkflow(id);
-    if (workflow === null || workflow.taskId !== null) {
-      throw new WorkflowNotFoundError(id);
-    }
-    return workflow;
+  private async workflowIdOf(projectId: string): Promise<string | null> {
+    const project = await this.projectRepository.getProject(projectId);
+    return project?.workflowId ?? null;
+  }
+
+  /** Throws unless the named agent is this workflow's. */
+  private async agentIn(workflowId: string, agentId: string): Promise<void> {
+    const agent = await this.agentRepository.getAgent(agentId);
+    if (agent?.workflowId !== workflowId) throw new AgentNotFoundError(agentId);
   }
 
   private async exists(id: string): Promise<void> {
@@ -524,32 +505,34 @@ export function problemsOf({
   if (!columns.some(c => c.category === 'unstarted')) {
     add({
       level: 'error',
-      message: 'No column for new work items.',
-      fix: 'Mark a column "Not started": new work items land in the first one.',
+      message: 'No column for new tasks.',
+      fix: 'Mark a column "Not started": new tasks land in the first one.',
     });
   }
   if (!columns.some(c => c.category === 'done')) {
     add({
       level: 'error',
       message: 'No done column.',
-      fix: 'Mark a column "Done", so work items and the task can finish.',
+      fix: 'Mark a column "Done", so tasks can finish.',
     });
   }
 
-  const before = nodes.filter(n => n.type === 'before_item_moved');
+  const before = nodes.filter(n => n.type === 'before_task_moved');
   const inBefore = new Set(before.flatMap(n => [...reachedFrom(n)]));
   const reachable = new Set(
     nodes
-      .filter(n => n.kind === 'event' && n.type !== 'before_item_moved')
+      .filter(n => n.kind === 'event' && n.type !== 'before_task_moved')
       .flatMap(n => [...reachedFrom(n)]),
   );
-  const sendReached = [...reachable].some(id => byId.get(id)?.type === 'send');
-  if (!sendReached) {
+  const works = [...reachable].some(id => {
+    const type = byId.get(id)?.type;
+    return type === 'do_work_items' || type === 'send';
+  });
+  if (!works) {
     add({
       level: 'error',
-      message:
-        'No agent is ever sent anything, so nothing happens to work items.',
-      fix: 'Wire an event, like On item moved, through to a Send.',
+      message: 'No agent is ever told anything, so nothing happens to tasks.',
+      fix: 'Wire an event, like On task moved, through to Do work items.',
     });
   }
 
@@ -597,14 +580,17 @@ export function problemsOf({
       if (config.target === 'number' && typeof config.number !== 'number') {
         add({
           level: 'error',
-          message: 'Move has no work item number.',
-          fix: 'Give the number of the work item it moves.',
+          message: 'Move has no task number.',
+          fix: 'Give the number of the task it moves.',
           nodeId: node.id,
         });
       }
     }
     if (
-      (type === 'send' || type === 'agent_is' || type === 'clear_session') &&
+      (type === 'do_work_items' ||
+        type === 'agent_is' ||
+        type === 'clear_session' ||
+        (type === 'send' && config.to !== 'column')) &&
       missingAgent()
     ) {
       add({
@@ -614,10 +600,10 @@ export function problemsOf({
         nodeId: node.id,
       });
     }
-    if (type === 'send' && blank('text')) {
+    if ((type === 'send' || type === 'do_work_items') && blank('text')) {
       add({
         level: 'error',
-        message: 'Send has nothing to send.',
+        message: `${label} has nothing to say to its agent.`,
         fix: 'Write the message.',
         nodeId: node.id,
       });
@@ -646,27 +632,32 @@ export function problemsOf({
         nodeId: node.id,
       });
     }
-    if (type === 'start' && config.columnId !== null && missingColumn()) {
-      add({
-        level: 'error',
-        message: 'Start watches a column the workflow no longer has.',
-        fix: 'Pick its column.',
-        nodeId: node.id,
-      });
-    }
     if (inBefore.has(node.id) && node.kind === 'action' && type !== 'refuse') {
       add({
         level: 'error',
-        message: `${label} comes after Before item moved, which can only check and refuse.`,
-        fix: 'Move it after On item moved instead.',
+        message: `${label} comes after Before task moved, which can only check and refuse.`,
+        fix: 'Move it after On task moved instead.',
         nodeId: node.id,
       });
     }
     if (type === 'refuse' && !inBefore.has(node.id)) {
       add({
         level: 'error',
-        message: 'Refuse only works after Before item moved.',
-        fix: 'Wire it after Before item moved.',
+        message: 'Refuse only works after Before task moved.',
+        fix: 'Wire it after Before task moved.',
+        nodeId: node.id,
+      });
+    }
+    if (
+      type === 'send' &&
+      config.to === 'column' &&
+      columns.some(c => c.agentId === null)
+    ) {
+      const without = columns.filter(c => c.agentId === null);
+      add({
+        level: 'warning',
+        message: `Send goes to the column's agent, and ${without.map(c => `"${c.name}"`).join(', ')} ${without.length === 1 ? 'has' : 'have'} none.`,
+        fix: 'Pick an agent for each column, or comments there are read by no one.',
         nodeId: node.id,
       });
     }

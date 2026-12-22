@@ -27,7 +27,6 @@ export {
   TaskNotFoundError,
 } from './task.errors';
 export {
-  type ApproveResult,
   type NewTaskInput,
   TASK_TYPES,
   type TaskEdit,
@@ -55,6 +54,7 @@ export {
 } from './test-case.service';
 export {
   BlankWorkItemTitleError,
+  WorkItemActiveError,
   WorkItemNotFoundError,
 } from './work-item.errors';
 export {
@@ -64,11 +64,9 @@ export {
   type WorkItemServiceDeps,
 } from './work-item.service';
 export {
-  BIG_FILE_BYTES,
-  combinedLock,
-  type FolderDiff,
   type Leftovers,
-  type SendResult,
+  type TaskDiff,
   WorktreeService,
   type WorktreeServiceDeps,
 } from './worktree.service';
+export type {OwnedFile, OwnedLines} from './line-owners';

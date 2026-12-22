@@ -587,6 +587,8 @@ export interface HeldSend {
   text: string;
   /** Pictures it sends with the text, in base64. */
   images?: Array<{mimeType: string; data: string}>;
+  /** The workflow's event that led to it, like `comment_added`. */
+  event?: string;
   /** When it was held. */
   at: string;
 }

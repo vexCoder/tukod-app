@@ -1,179 +1,235 @@
 import type {PromptImage} from '@tukod/infra-agent';
 import type {
-  HeldSend,
+  ColumnRecord,
+  FactRepository,
+  ProjectRepository,
+  QuestionRepository,
+  SessionEventRecord,
   TaskRepository,
   TestCaseRepository,
+  WorkflowAgentRecord,
   WorkItemRecord,
   WorkItemRepository,
 } from '@tukod/infra-db';
+import type {CodingAgentService} from '../agents/coding-agent.service';
+import {ProjectNotFoundError} from '../projects/project.errors';
 import type {SessionService, SessionState} from '../sessions/session.service';
 import {TaskNotFoundError} from '../tasks/task.errors';
+import type {TaskService, TaskState} from '../tasks/task.service';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
-import type {WorkflowService} from '../workflows/workflow.service';
-import type {AgentSessionService} from './agent-session.service';
+import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import type {BoardEvents} from './board-events';
 import {
   BlankCommentError,
-  NoMoveThereError,
+  BlankRequestError,
   NotAnAgentSessionError,
+  ProjectBusyError,
+  TaskClosedError,
+  UnknownColumnError,
   WhichWorkItemError,
 } from './board.errors';
-import type {GraphRunner, MoveOutcome, Mover} from './graph-runner';
+import {closedReason, type GraphRunner, type MoveOutcome} from './graph-runner';
 
 export interface BoardServiceDeps {
+  projectRepository: ProjectRepository;
   taskRepository: TaskRepository;
   workItemRepository: WorkItemRepository;
   testCaseRepository: TestCaseRepository;
+  questionRepository: QuestionRepository;
+  factRepository: FactRepository;
+  taskService: TaskService;
   workflowService: WorkflowService;
   sessionService: SessionService;
-  agentSessionService: AgentSessionService;
+  codingAgentService: Pick<CodingAgentService, 'settingsFor'>;
   graphRunner: GraphRunner;
   boardEvents: BoardEvents;
 }
 
-export interface StartResult {
-  number: number;
-  /** It left the column it was in. */
-  started: boolean;
-  /** Why it didn't start. */
-  reason: string | null;
-}
-
-/**
- * What last went wrong with a work item: a move refused, an agent stuck, or
- * a loop the workflow stopped. A move after it clears it.
- */
-export interface WorkItemFailure {
-  message: string;
-  /** When it went wrong. */
-  at: Date;
-}
-
-/** How many of a work item's test cases are marked passed, of how many. */
+/** How many of a task's test cases are marked passed, of how many. */
 export interface TestCount {
   passed: number;
   total: number;
 }
 
 /**
- * A work item on its board: the sessions of the named agents working on it,
- * oldest first; what last went wrong, if anything; its test cases' count;
- * and what a stopped loop holds back, if one did.
+ * What about a task waits on the person: a question to answer, an agent
+ * asking permission, a move that was refused, work that stopped, or folders
+ * that would lose something if it were approved.
  */
-export type BoardWorkItem = WorkItemRecord & {
-  sessions: SessionState[];
-  failure: WorkItemFailure | null;
+export interface Attention {
+  kind: 'question' | 'permission' | 'refused' | 'stopped' | 'would_lose';
+  message: string;
+  /** Since when. */
+  at: Date;
+}
+
+/** A work item as its task's card counts it. */
+export type BoardWorkItem = Pick<WorkItemRecord, 'number' | 'title' | 'status'>;
+
+/** A task on the project's board, with everything its card says. */
+export type BoardTask = TaskState & {
+  /** In the order they are done. */
+  workItems: BoardWorkItem[];
   tests: TestCount;
-  held: HeldSend | null;
+  /** Its named agents' sessions, oldest first. */
+  sessions: SessionState[];
+  /** What waits on the person. `null` for nothing. */
+  attention: Attention | null;
+  /** Something stopped that can go on: `keepGoing` or `stopHere`. */
+  stopped: boolean;
 };
 
-/** The events a work item's failure is read from, latest first; a move clears it. */
-const FAILURE_EVENTS = new Set([
+/** What the person, or an agent for them, wants changed. */
+export interface ChangeRequest {
+  /** Changes to work items, by number: each is to do again. */
+  items?: Array<{number: number; text: string}>;
+  /** A change to the task as a whole: a new work item. */
+  text?: string;
+}
+
+/** Whether an agent's move was taken, and what to tell it. */
+export interface AgentMoveResult {
+  taken: boolean;
+  message: string;
+}
+
+/** What went wrong last is read from these, unless something came after. */
+const STORY_STATES = [
   'move_refused',
+  'work_refused',
   'turn_stuck',
+  'work_stopped',
   'loop_stopped',
+  'would_lose',
+  // These mean it went on since.
   'moved',
-  'prompt',
-]);
+  'item_started',
+  'kept_going',
+  'stopped_here',
+  'approved',
+] as const;
+
+/** How long the title of a work item made from a comment can get. */
+const TITLE_LENGTH = 80;
 
 /**
- * A task's board: its work items, where they are, and what the person and
- * the agents do with them. The workflow decides what happens; the person
- * can always drag a work item anywhere its Before item moved chains allow.
+ * A project's board: its tasks, where they are, and what the person and the
+ * agents do with them. The workflow decides what happens; the person can
+ * always drag a task anywhere its Before task moved chains allow.
  */
 export class BoardService {
+  private readonly projectRepository: ProjectRepository;
   private readonly taskRepository: TaskRepository;
   private readonly workItemRepository: WorkItemRepository;
   private readonly testCaseRepository: TestCaseRepository;
+  private readonly questionRepository: QuestionRepository;
+  private readonly factRepository: FactRepository;
+  private readonly taskService: TaskService;
   private readonly workflowService: WorkflowService;
   private readonly sessionService: SessionService;
-  private readonly agentSessionService: AgentSessionService;
+  private readonly codingAgentService: Pick<CodingAgentService, 'settingsFor'>;
   private readonly graphRunner: GraphRunner;
   private readonly boardEvents: BoardEvents;
 
   constructor({
+    projectRepository,
     taskRepository,
     workItemRepository,
     testCaseRepository,
+    questionRepository,
+    factRepository,
+    taskService,
     workflowService,
     sessionService,
-    agentSessionService,
+    codingAgentService,
     graphRunner,
     boardEvents,
   }: BoardServiceDeps) {
+    this.projectRepository = projectRepository;
     this.taskRepository = taskRepository;
     this.workItemRepository = workItemRepository;
     this.testCaseRepository = testCaseRepository;
+    this.questionRepository = questionRepository;
+    this.factRepository = factRepository;
+    this.taskService = taskService;
     this.workflowService = workflowService;
     this.sessionService = sessionService;
-    this.agentSessionService = agentSessionService;
+    this.codingAgentService = codingAgentService;
     this.graphRunner = graphRunner;
     this.boardEvents = boardEvents;
   }
 
-  /**
-   * The task's work items by number, each with its named agents' sessions,
-   * what last went wrong, its test cases' count and what a stopped loop
-   * holds back.
-   */
-  async listWorkItems(taskId: string): Promise<BoardWorkItem[]> {
-    if ((await this.taskRepository.getTask(taskId)) === null) {
-      throw new TaskNotFoundError(taskId);
-    }
-    const items = await this.workItemRepository.listWorkItemsByTask(taskId);
-    return Promise.all(
-      items.map(async item => {
-        const sessions = (
-          await this.sessionService.listWorkItemSessions(item.id)
-        ).filter(s => s.agentId !== null && s.clearedAt === null);
-        const cases = await this.testCaseRepository.listTestCasesByWorkItem(
-          item.id,
-        );
-        return {
-          ...item,
-          sessions,
-          failure: await this.failureOf(item),
-          tests: {
-            passed: cases.filter(c => c.status === 'passed').length,
-            total: cases.length,
-          },
-          held: item.heldSend,
-        };
-      }),
-    );
+  /** The project's tasks by number, each with everything its card says. */
+  async listTasks(projectId: string): Promise<BoardTask[]> {
+    const tasks = await this.taskService.listTasks(projectId);
+    return Promise.all(tasks.map(task => this.cardOf(task)));
+  }
+
+  /** One task, with everything its card says. */
+  async getTask(taskId: string): Promise<BoardTask> {
+    return this.cardOf(await this.task(taskId));
   }
 
   /**
-   * Calls `watcher` with the task's work items now, and again each time one
-   * changes: it is added, edited, moved or removed, its test cases change,
-   * or one of its agents starts or stops. Changes close together are read
-   * once.
+   * Calls `watcher` with the project's tasks now, and again each time one
+   * changes: it is made, edited, moved or removed, one of its work items,
+   * test cases or questions changes, or one of its agents starts or stops.
+   * Changes close together are read once.
    */
   watchBoard(
-    taskId: string,
-    watcher: (items: BoardWorkItem[]) => void,
+    projectId: string,
+    watcher: (tasks: BoardTask[]) => void,
   ): () => void {
     let watching = true;
-    let queued = false;
-    let reading: Promise<void> = Promise.resolve();
-    const reread = () => {
-      if (queued) return;
-      queued = true;
-      reading = reading
-        .then(async () => {
-          queued = false;
-          if (!watching) return;
-          const items = await this.listWorkItems(taskId);
-          if (watching) watcher(items);
-        })
-        // A task deleted while it is watched has nothing more to tell.
-        .catch(() => {});
+    let reading: Promise<void> | null = null;
+    const cards = new Map<string, BoardTask>();
+    const changed = new Set<string>();
+    let all = true;
+    const read = async () => {
+      while (watching && (all || changed.size > 0)) {
+        if (all) {
+          all = false;
+          changed.clear();
+          const tasks = await this.listTasks(projectId);
+          cards.clear();
+          for (const task of tasks) cards.set(task.id, task);
+        } else {
+          const ids = [...changed];
+          changed.clear();
+          for (const id of ids) {
+            const task = await this.taskService.getTask(id);
+            if (task?.projectId === projectId) {
+              cards.set(id, await this.cardOf(task));
+            } else {
+              cards.delete(id);
+            }
+          }
+        }
+        if (watching) {
+          watcher([...cards.values()].sort((a, b) => a.number - b.number));
+        }
+      }
     };
-    const stopBoard = this.boardEvents.watch(taskId, reread);
+    const reread = () => {
+      // A project deleted while it is watched has nothing more to tell.
+      reading ??= Promise.resolve()
+        .then(read)
+        .catch(() => {})
+        .finally(() => {
+          reading = null;
+          if (watching && changed.size > 0) reread();
+        });
+    };
+    const stopBoard = this.boardEvents.watch(taskId => {
+      changed.add(taskId);
+      reread();
+    });
     const stopStatus = this.sessionService.onStatus(sessionId => {
       this.sessionService.getSession(sessionId).then(
-        session => {
-          if (session.taskId === taskId) reread();
+        ({taskId}) => {
+          if (taskId === null) return;
+          changed.add(taskId);
+          reread();
         },
         () => {},
       );
@@ -187,166 +243,376 @@ export class BoardService {
   }
 
   /**
-   * Moves a work item to a column, by its name or id, for the person. The
-   * workflow's Before item moved chains may refuse it.
+   * Moves a task to a column, by its name or id, for the person. Moving it
+   * to a done column approves it. The workflow may refuse it.
    */
-  async moveWorkItem(
-    taskId: string,
-    number: number,
+  async moveTask(taskId: string, to: string): Promise<MoveOutcome> {
+    const task = await this.task(taskId);
+    const column = await this.column(task.projectId, to);
+    await this.graphRunner.personActed(taskId);
+    return this.graphRunner.moveTask(taskId, column.id, 'person');
+  }
+
+  /**
+   * Why each of the board's columns would refuse the task if the person
+   * moved it there, by column id: `null` where it wouldn't.
+   */
+  async moveChecks(taskId: string): Promise<Record<string, string | null>> {
+    return this.graphRunner.refusals(await this.task(taskId), 'person');
+  }
+
+  /**
+   * An agent working on a task asks to move it. In a mode that asks before
+   * it acts, the person must have told it to, or a rule of the project must
+   * say so; to a done column, always. It moves once the agent's turn ends.
+   */
+  async moveForAgent(
+    sessionId: string,
     to: string,
-    by: Mover = 'person',
-  ): Promise<MoveOutcome> {
-    const item = await this.item(taskId, number);
-    const columns = await this.workflowService.listBoardColumns(taskId);
-    const wanted = to.trim().toLowerCase();
-    const column = columns.find(
-      c => c.id === to || c.name.toLowerCase() === wanted,
-    );
-    if (!column) {
-      throw new NoMoveThereError(
-        number,
-        to.trim(),
-        columns.map(c => c.name),
+    {
+      toldByPerson = false,
+      rule,
+    }: {toldByPerson?: boolean; rule?: string | undefined} = {},
+  ): Promise<AgentMoveResult> {
+    const session = await this.sessionService.getSession(sessionId);
+    if (session.taskId === null || session.agentId === null) {
+      throw new NotAnAgentSessionError(sessionId);
+    }
+    const task = await this.task(session.taskId);
+    const column = await this.column(task.projectId, to);
+    const no = (message: string) => ({taken: false, message});
+    if (column.id === task.columnId) {
+      return no(`${task.key} is in "${column.name}" already.`);
+    }
+    const cause = this.sessionService.currentCause(sessionId);
+    if (toldByPerson && !cause?.byPerson) {
+      return no(
+        'Nothing the person said to you this turn told you to. Ask them with ask_question, end your turn, and move it once they say yes.',
       );
     }
-    if (by === 'person') await this.graphRunner.personActed(item.id);
-    return this.graphRunner.moveItem(item, column.id, by);
-  }
-
-  /**
-   * Why each of the board's columns would refuse the work item if the
-   * person moved it there, by column id: `null` where it wouldn't.
-   */
-  async moveChecks(
-    taskId: string,
-    number: number,
-  ): Promise<Record<string, string | null>> {
-    const item = await this.item(taskId, number);
-    return this.graphRunner.refusals(item, 'person');
-  }
-
-  /**
-   * The person presses Start for these work items: each one's Start chains
-   * run, one after another, and their agents then work at the same time.
-   */
-  async startWorkItems(
-    taskId: string,
-    numbers: number[],
-  ): Promise<StartResult[]> {
-    const items = [];
-    for (const number of new Set(numbers)) {
-      items.push(await this.item(taskId, number));
+    if (rule !== undefined) {
+      const fact = await this.factRepository.getFactByKey(
+        task.projectId,
+        rule.trim(),
+      );
+      if (!fact?.key.startsWith('rule.')) {
+        return no(`The project has no rule "${rule}".`);
+      }
     }
-    const results: StartResult[] = [];
-    for (const item of items) {
-      await this.graphRunner.personActed(item.id);
-      await this.graphRunner.fire(taskId, 'start', {item});
-      const now = await this.workItemRepository.getWorkItem(item.id);
-      const started = now !== null && now.columnId !== item.columnId;
-      results.push({
-        number: item.number,
-        started,
-        reason: started ? null : 'Nothing in the workflow moved it.',
+    if (!toldByPerson && rule === undefined) {
+      if (column.category === 'done') {
+        return no(
+          `Moving it to "${column.name}" approves it, which is the person's to do. Ask them with ask_question, and move it once they say yes.`,
+        );
+      }
+      const board = await this.workflowService.boardOf(task.projectId);
+      const agent = board?.agents.find(a => a.id === session.agentId);
+      const {mode} = await this.codingAgentService.settingsFor(session.agent, {
+        mode: agent?.mode ?? null,
+        model: null,
+        effort: null,
+        autoCompact: null,
       });
+      if (!actsAlone(mode)) {
+        return no(
+          `Ask the person first: ask_question whether to move ${task.key} to "${column.name}", end your turn, and move it with told_by_person once they say yes.`,
+        );
+      }
     }
-    return results;
+    const refusal = await this.graphRunner.checkMove(task, column.id, 'agent');
+    if (refusal !== null) return no(`It can't move there: ${refusal}`);
+    this.graphRunner.moveAfterTurn(sessionId, {
+      taskId: task.id,
+      toColumnId: column.id,
+    });
+    return {
+      taken: true,
+      message: `${task.key} moves to "${column.name}" once your turn ends.`,
+    };
   }
 
   /**
-   * The person comments on a work item: it's in its story, and the
-   * workflow's On comment added chains get it. Pictures on it go with it,
-   * and a comment may be pictures only.
+   * The person comments on a task: it's in its story, and goes to the agents
+   * they name with an @, or else to the ones the workflow says, by default
+   * the one its column has. Pictures on it go with it, and a comment may be
+   * pictures only. Once the task is approved or cancelled, no one reads it.
    */
-  async commentOnWorkItem(
+  async commentOnTask(
     taskId: string,
-    number: number,
     text: string,
     images: PromptImage[] = [],
   ): Promise<void> {
     const said = text.trim();
     if (said === '' && images.length === 0) throw new BlankCommentError();
-    const item = await this.item(taskId, number);
-    await this.graphRunner.personActed(item.id);
-    const story = await this.agentSessionService.storyOf(item);
-    await this.sessionService.log(story.id, 'comment', {
+    const task = await this.task(taskId);
+    const board = await this.workflowService.boardOf(task.projectId);
+    await this.graphRunner.personActed(taskId);
+    await this.log(task, 'comment', {
       text: said,
       ...(images.length > 0 && {images}),
     });
-    this.boardEvents.changed(taskId);
     await this.graphRunner.fire(taskId, 'comment_added', {
-      item,
+      mentions: mentionsIn(said, board?.agents ?? []).map(a => a.id),
       values: {comment: said},
       images,
     });
   }
 
+  /** The agents a comment that names none would go to now, by name. */
+  async commentReaders(taskId: string): Promise<string[]> {
+    const readers = await this.graphRunner.commentReaders(
+      await this.task(taskId),
+    );
+    return readers.map(agent => agent.name);
+  }
+
   /**
-   * A named agent says it's done with a work item, with a note of what it
-   * did. The note is the work item's outcome, for the ones after it. The
-   * agent's own work item unless it names one.
+   * Asks for changes to what was done: the work items named are to do again,
+   * and a change to the task as a whole is a new work item. From the person,
+   * the task then goes back to where its work items are done; an agent only
+   * leaves them to do.
+   */
+  async requestChanges(
+    taskId: string,
+    {items = [], text = ''}: ChangeRequest,
+    by: 'person' | 'agent' = 'person',
+  ): Promise<MoveOutcome> {
+    const task = await this.task(taskId);
+    const closed = closedReason(task);
+    if (closed !== null) throw new TaskClosedError(task.key, closed);
+    const whole = text.trim();
+    const asked: Array<{item: WorkItemRecord; text: string}> = [];
+    for (const {number, text: change} of items) {
+      if (change.trim() === '') throw new BlankRequestError();
+      asked.push({item: await this.item(taskId, number), text: change.trim()});
+    }
+    if (asked.length === 0 && whole === '') throw new BlankRequestError();
+    for (const {item, text: change} of asked) {
+      // Read again: the same work item may be asked to change twice.
+      const now = await this.workItemRepository.getWorkItem(item.id);
+      await this.workItemRepository.updateWorkItem(item.id, {
+        request: now?.request ? `${now.request}\n\n${change}` : change,
+        // One being done now is done again once its agent is through.
+        ...(now?.status === 'done' && {status: 'todo'}),
+      });
+    }
+    if (whole !== '') {
+      await this.workItemRepository.createWorkItem({
+        taskId,
+        title: titleFrom(whole),
+        description: whole,
+        milestoneId: null,
+        goalIds: [],
+        tagIds: [],
+      });
+    }
+    await this.log(task, 'changes_requested', {
+      by,
+      items: asked.map(({item, text: change}) => ({
+        number: item.number,
+        text: change,
+      })),
+      ...(whole !== '' && {text: whole}),
+    });
+    if (by === 'agent') {
+      return {moved: false, columnId: task.columnId, refusal: null};
+    }
+    await this.graphRunner.personActed(taskId);
+    return this.graphRunner.startWork(taskId);
+  }
+
+  /**
+   * A named agent leaves a note of what it did on a work item. The note is
+   * the work item's outcome, for the ones after it. The one its turn is
+   * about, unless it names one.
    */
   async finishWorkItem(
     sessionId: string,
     note: string,
     number?: number,
   ): Promise<WorkItemRecord> {
-    const session = await this.sessionService.getSession(sessionId);
-    if (session.taskId === null) throw new NotAnAgentSessionError(sessionId);
-    // An agent of the whole task finishes the work item its turn is about.
-    const ownId =
-      session.workItemId ?? this.sessionService.currentItem(sessionId);
+    const {taskId} = await this.sessionService.getSession(sessionId);
+    if (taskId === null) throw new NotAnAgentSessionError(sessionId);
+    const ownId = this.sessionService.currentItem(sessionId);
     const item =
-      number === undefined
-        ? ownId === null
+      number !== undefined
+        ? await this.item(taskId, number)
+        : ownId === null
           ? null
-          : await this.workItemRepository.getWorkItem(ownId)
-        : await this.item(session.taskId, number);
+          : await this.workItemRepository.getWorkItem(ownId);
     if (item === null) throw new WhichWorkItemError();
     const outcome = note.trim();
     await this.workItemRepository.updateWorkItem(item.id, {outcome});
     await this.sessionService.log(sessionId, 'finished', {outcome}, item.id);
-    this.boardEvents.changed(item.taskId);
+    this.boardEvents.changed(taskId);
     return item;
   }
 
-  /** Sends what a stopped loop held back for the work item, and lets it go on. */
-  async keepGoing(taskId: string, number: number): Promise<void> {
-    const item = await this.item(taskId, number);
-    await this.graphRunner.keepGoing(item.id);
+  /** Goes on with what stopped. Resolves with why it can't, or `null`. */
+  async keepGoing(taskId: string): Promise<string | null> {
+    await this.task(taskId);
+    return this.graphRunner.keepGoing(taskId);
   }
 
-  /** Drops what a stopped loop held back for the work item. */
-  async stopHere(taskId: string, number: number): Promise<void> {
-    const item = await this.item(taskId, number);
-    await this.graphRunner.stopHere(item.id);
+  /** Lets go of what stopped: the task stays where it is. */
+  async stopHere(taskId: string): Promise<void> {
+    await this.task(taskId);
+    await this.graphRunner.stopHere(taskId);
   }
 
-  /** What last went wrong with the work item, unless something moved it on since. */
-  private async failureOf(
-    item: WorkItemRecord,
-  ): Promise<WorkItemFailure | null> {
-    if (item.heldSend !== null) {
+  /**
+   * Approves a task in a done column though something would be lost with its
+   * folder. Resolves with whether it did.
+   */
+  async approveAnyway(taskId: string): Promise<boolean> {
+    await this.task(taskId);
+    return this.graphRunner.approveAnyway(taskId);
+  }
+
+  /**
+   * Runs the project on another workflow. Its tasks go to the column of the
+   * same name and kind there, or else to the first of the same kind. Refused
+   * while its agents work.
+   */
+  async useWorkflow(projectId: string, workflowId: string): Promise<void> {
+    const project = await this.projectRepository.getProject(projectId);
+    if (project === null) throw new ProjectNotFoundError(projectId);
+    if (project.workflowId === workflowId) return;
+    const {columns} = await this.workflowService.getWorkflow(workflowId);
+    const before = await this.workflowService.columnsOf(projectId);
+    const tasks = await this.taskService.listTasks(projectId);
+    const busy: string[] = [];
+    for (const task of tasks) {
+      const sessions = await this.agentSessions(task.id);
+      const items = await this.workItemRepository.listWorkItemsByTask(task.id);
+      if (
+        sessions.some(s => s.status !== 'idle' || s.queued.length > 0) ||
+        items.some(item => item.status === 'active')
+      ) {
+        busy.push(task.key);
+      }
+    }
+    if (busy.length > 0) throw new ProjectBusyError(busy);
+    await this.projectRepository.updateProject(projectId, {workflowId});
+    for (const task of tasks) {
+      const was = before.find(c => c.id === task.columnId);
+      await this.taskRepository.updateTask(task.id, {
+        columnId: sameColumn(was, columns)?.id ?? null,
+        runningNodeId: null,
+        heldSend: null,
+        sendCounts: {},
+      });
+      this.boardEvents.changed(task.id);
+    }
+  }
+
+  private async cardOf(task: TaskState): Promise<BoardTask> {
+    const items = await this.workItemRepository.listWorkItemsByTask(task.id);
+    const cases = (
+      await Promise.all(
+        items.map(item =>
+          this.testCaseRepository.listTestCasesByWorkItem(item.id),
+        ),
+      )
+    ).flat();
+    const sessions = await this.agentSessions(task.id);
+    const open = closedReason(task) === null;
+    return {
+      ...task,
+      workItems: items.map(({number, title, status}) => ({
+        number,
+        title,
+        status,
+      })),
+      tests: {
+        passed: cases.filter(c => c.status === 'passed').length,
+        total: cases.length,
+      },
+      sessions,
+      attention: open ? await this.attentionOf(task, sessions) : null,
+      stopped:
+        open &&
+        (task.heldSend !== null ||
+          (task.runningNodeId !== null &&
+            !items.some(item => item.status === 'active'))),
+    };
+  }
+
+  private async attentionOf(
+    task: TaskState,
+    sessions: SessionState[],
+  ): Promise<Attention | null> {
+    const questions = (
+      await this.questionRepository.listQuestionsByTask(task.id)
+    ).filter(q => q.answeredAt === null);
+    const [question] = questions;
+    // One the person or a chat put in the plan waits too: it can't start
+    // without its answer.
+    if (question) {
       return {
-        message: 'The workflow stopped a loop. Keep going?',
-        at: new Date(item.heldSend.at),
+        kind: 'question',
+        message:
+          questions.length === 1
+            ? question.text
+            : `${questions.length} questions wait for your answer.`,
+        at: question.createdAt,
       };
     }
-    const events = await this.sessionService.listWorkItemEvents(item.id);
-    const last = events.findLast(e => FAILURE_EVENTS.has(e.type));
-    if (!last || last.type === 'moved' || last.type === 'prompt') return null;
-    const {message, to} = (last.data ?? {}) as {
-      message?: unknown;
-      to?: unknown;
-    };
-    const said =
-      typeof message === 'string' ? message : 'The workflow stopped a loop.';
-    return {
-      message:
-        last.type === 'move_refused' && typeof to === 'string'
-          ? `Move to ${to} refused: ${said}`
-          : said,
-      at: last.createdAt,
-    };
+    const asking = sessions.find(s => s.status === 'waiting');
+    if (asking) {
+      const asked = await this.sessionService.latestEvent(asking.id, [
+        'permission_asked',
+      ]);
+      return {
+        kind: 'permission',
+        message: 'An agent asks for permission.',
+        at: asked?.createdAt ?? asking.updatedAt,
+      };
+    }
+    if (sessions.some(s => s.status !== 'idle' || s.queued.length > 0)) {
+      return null;
+    }
+    const story = await this.sessionService.storyOf(task);
+    const last = await this.sessionService.latestEvent(story.id, STORY_STATES);
+    return last === null ? null : attentionFrom(last);
+  }
+
+  /** The task's named agents' sessions, but those that were cleared. */
+  private async agentSessions(taskId: string): Promise<SessionState[]> {
+    const sessions = await this.sessionService.listTaskSessions(taskId);
+    return sessions.filter(s => s.agentId !== null && s.clearedAt === null);
+  }
+
+  private async log(
+    task: TaskState,
+    type: string,
+    data: Record<string, unknown>,
+  ): Promise<void> {
+    const story = await this.sessionService.storyOf(task);
+    await this.sessionService.log(story.id, type, data);
+    this.boardEvents.changed(task.id);
+  }
+
+  /** The board's column by its name or id. */
+  private async column(projectId: string, to: string): Promise<ColumnRecord> {
+    const columns = await this.workflowService.columnsOf(projectId);
+    const wanted = to.trim().toLowerCase();
+    const column =
+      columns.find(c => c.id === to) ??
+      columns.find(c => c.name.toLowerCase() === wanted);
+    if (!column) {
+      throw new UnknownColumnError(
+        to.trim(),
+        columns.map(c => c.name),
+      );
+    }
+    return column;
+  }
+
+  private async task(id: string): Promise<TaskState> {
+    const task = await this.taskService.getTask(id);
+    if (task === null) throw new TaskNotFoundError(id);
+    return task;
   }
 
   private async item(taskId: string, number: number): Promise<WorkItemRecord> {
@@ -357,4 +623,95 @@ export class BoardService {
     if (item === null) throw new WorkItemNotFoundError(number);
     return item;
   }
+}
+
+/** What a task's latest state in its story says waits on the person. */
+function attentionFrom({
+  type,
+  data,
+  createdAt: at,
+}: SessionEventRecord): Attention | null {
+  const {message, to, rounds, agent} = (data ?? {}) as Record<string, unknown>;
+  const said = typeof message === 'string' ? message : '';
+  switch (type) {
+    case 'move_refused':
+      return {
+        kind: 'refused',
+        message: `Not moved to ${String(to)}. ${said}`,
+        at,
+      };
+    case 'work_refused':
+      return {kind: 'refused', message: `Not started. ${said}`, at};
+    case 'turn_stuck':
+    case 'work_stopped':
+      return {kind: 'stopped', message: said, at};
+    case 'loop_stopped':
+      return {
+        kind: 'stopped',
+        message: `The workflow went to ${String(agent)} ${String(rounds)} times on its own. Keep going?`,
+        at,
+      };
+    case 'would_lose':
+      return {kind: 'would_lose', message: said, at};
+    default:
+      return null;
+  }
+}
+
+/**
+ * Whether an agent in this mode acts without asking first. Modes are the
+ * coding agents' own; one that only edits files by itself still asks.
+ */
+export function actsAlone(mode: string | undefined): boolean {
+  return (
+    mode !== undefined &&
+    /auto|bypass|yolo|dont.?ask/i.test(mode) &&
+    !/edit/i.test(mode)
+  );
+}
+
+/** The agents a comment names, like `@Reviewer`, each once. */
+export function mentionsIn<T extends Pick<WorkflowAgentRecord, 'name'>>(
+  text: string,
+  agents: readonly T[],
+): T[] {
+  let rest = text.toLowerCase();
+  // Longest first, so `@Build lead` isn't taken for Build.
+  return [...agents]
+    .sort((a, b) => b.name.length - a.name.length)
+    .filter(({name}) => {
+      const mention = new RegExp(
+        `(^|[^\\p{L}\\p{N}])@${escaped(name.toLowerCase())}(?![\\p{L}\\p{N}])`,
+        'gu',
+      );
+      if (!mention.test(rest)) return false;
+      rest = rest.replace(mention, '$1');
+      return true;
+    });
+}
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Where a task goes on another board: the same name and kind, else the first of the same kind. */
+function sameColumn(
+  was: ColumnRecord | undefined,
+  columns: Workflow['columns'],
+): ColumnRecord | undefined {
+  const name = was?.name.trim().toLowerCase();
+  const category = was?.category ?? 'unstarted';
+  return (
+    columns.find(
+      c => c.name.trim().toLowerCase() === name && c.category === category,
+    ) ??
+    columns.find(c => c.category === category) ??
+    columns[0]
+  );
+}
+
+/** A work item's title from what was asked: its first line, cut at a word. */
+function titleFrom(text: string): string {
+  const line = text.split('\n')[0]?.trim() ?? text;
+  if (line.length <= TITLE_LENGTH) return line;
+  const cut = line.slice(0, TITLE_LENGTH);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 40)).trimEnd()}…`;
 }

@@ -10,7 +10,7 @@ import {SAMPLE_CONTEXT} from '@tukod/infra-agent/testing';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {ProjectNotFoundError} from '../projects/project.errors';
 import type {AgentHost} from './agent-host';
-import {LiveSession, type StatusUpdate} from './live-session';
+import {LiveSession, type StatusUpdate, type TurnCause} from './live-session';
 import {
   ChatStartedError,
   NotAChatError,
@@ -28,6 +28,7 @@ const project: ProjectRecord = {
   path: 'W:\\work\\tukod',
   folders: [],
   baseBranch: 'dev',
+  workflowId: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),
 };
@@ -37,18 +38,18 @@ const session = (
   id = 's1',
   {
     taskId = null,
-    workItemId = null,
+    story = false,
     agentId = null,
   }: {
     taskId?: string | null;
-    workItemId?: string | null;
+    story?: boolean;
     agentId?: string | null;
   } = {},
 ): SessionRecord => ({
   id,
   projectId: 'p1',
   taskId,
-  workItemId,
+  story,
   agentId,
   agent: 'fake',
   agentSessionId: null,
@@ -61,18 +62,19 @@ const session = (
   updatedAt: new Date(0),
 });
 
-/** A session of task t1's named agent `agentId`, for `workItemId` or the task. */
-const taskSession = (
-  id: string,
-  workItemId: string | null,
-  agentId: string | null = 'build',
-) => session(id, {taskId: 't1', workItemId, agentId});
+/** A session of task t1's named agent `agentId`. */
+const taskSession = (id: string, agentId = 'build') =>
+  session(id, {taskId: 't1', agentId});
+
+/** Task t1's story. */
+const story = (id: string) => session(id, {taskId: 't1', story: true});
 
 /** A live session as SessionService sees it: what it is doing, and its calls. */
 function liveMock(status: StatusUpdate = {status: 'idle', queued: []}) {
   return {
     status,
     currentItem: null as string | null,
+    currentCause: null as TurnCause | null,
     send: vi.fn<LiveSession['send']>().mockResolvedValue('end_turn'),
     stop: vi.fn<LiveSession['stop']>().mockResolvedValue(),
     answerPermission: vi.fn<LiveSession['answerPermission']>(),
@@ -127,7 +129,7 @@ function setup(stored: SessionRecord[] = [session()]) {
           id: `s-new-${sessions.length + 1}`,
           ...record,
           taskId: record.taskId ?? null,
-          workItemId: record.workItemId ?? null,
+          story: record.story ?? false,
           agentId: record.agentId ?? null,
           agentSessionId: null,
           clearedAt: null,
@@ -159,21 +161,15 @@ function setup(stored: SessionRecord[] = [session()]) {
       .mockImplementation(taskId =>
         Promise.resolve(sessions.filter(s => s.taskId === taskId)),
       ),
-    listSessionsByWorkItem: vi
-      .fn<SessionRepository['listSessionsByWorkItem']>()
-      .mockImplementation(workItemId =>
-        Promise.resolve(sessions.filter(s => s.workItemId === workItemId)),
-      ),
-    // Like the real one: the agent's session for the work item, or for the
-    // whole task with null.
+    // Like the real one: the agent's session for the task, but one cleared.
     findAgentSession: vi
       .fn<SessionRepository['findAgentSession']>()
-      .mockImplementation((agentId, workItemId) =>
+      .mockImplementation((agentId, taskId) =>
         Promise.resolve(
           sessions.find(
             s =>
               s.agentId === agentId &&
-              s.workItemId === workItemId &&
+              s.taskId === taskId &&
               s.clearedAt === null,
           ) ?? null,
         ),
@@ -212,6 +208,17 @@ function setup(stored: SessionRecord[] = [session()]) {
             .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()),
         ),
       ),
+    // Like the real one: from the task's sessions, in the order they happened.
+    listEventsByTask: vi
+      .fn<SessionEventRepository['listEventsByTask']>()
+      .mockImplementation(taskId => {
+        const own = sessions.filter(s => s.taskId === taskId).map(s => s.id);
+        return Promise.resolve(
+          events
+            .filter(e => own.includes(e.sessionId))
+            .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()),
+        );
+      }),
     // Like the real one: the last by its place in the log, of those types.
     getLatestEvent: vi
       .fn<SessionEventRepository['getLatestEvent']>()
@@ -310,15 +317,14 @@ describe('getProjectSession', () => {
     });
     expect(sessionRepository.createSession).toHaveBeenCalledWith({
       projectId: 'p1',
-      workItemId: null,
       agent: 'fake',
     });
   });
 
   it("isn't one of the project's tasks' sessions", async () => {
     const {service, sessionRepository} = setup([
-      taskSession('s8', null),
-      taskSession('s9', 'w1'),
+      taskSession('s8'),
+      story('s9'),
     ]);
 
     expect(await service.getProjectSession('p1')).toMatchObject({
@@ -342,8 +348,8 @@ describe("the project's chats", () => {
   it("lists them oldest first, with what each is doing, leaving out tasks' sessions", async () => {
     const {service, lives} = setup([
       session('s1'),
-      taskSession('s2', 'w1'),
-      taskSession('s4', null),
+      taskSession('s2'),
+      story('s4'),
       session('s3'),
     ]);
     lives.set('s3', liveMock({status: 'working', queued: []}));
@@ -364,7 +370,6 @@ describe("the project's chats", () => {
     expect(made).toMatchObject({
       id: 's-new-2',
       taskId: null,
-      workItemId: null,
       agentId: null,
       status: 'idle',
     });
@@ -374,7 +379,6 @@ describe("the project's chats", () => {
     ]);
     expect(sessionRepository.createSession).toHaveBeenCalledWith({
       projectId: 'p1',
-      workItemId: null,
       agent: 'fake',
     });
   });
@@ -387,7 +391,6 @@ describe("the project's chats", () => {
     ).toMatchObject({id: 's-new-2', agent: 'antigravity'});
     expect(sessionRepository.createSession).toHaveBeenCalledWith({
       projectId: 'p1',
-      workItemId: null,
       agent: 'antigravity',
     });
   });
@@ -400,7 +403,6 @@ describe("the project's chats", () => {
     expect(made).toMatchObject({id: 's-new-2', projectId: null, title: null});
     expect(sessionRepository.createSession).toHaveBeenCalledWith({
       projectId: null,
-      workItemId: null,
       agent: 'fake',
     });
     expect((await service.listProjectSessions(null)).map(s => s.id)).toEqual([
@@ -464,7 +466,7 @@ describe('updateChat', () => {
   });
 
   it("refuses a task's session, or one that does not exist", async () => {
-    const {service, sessionRepository} = setup([taskSession('s2', null)]);
+    const {service, sessionRepository} = setup([taskSession('s2')]);
 
     await expect(
       service.updateChat('s2', {mode: 'plan'}),
@@ -477,83 +479,70 @@ describe('updateChat', () => {
 });
 
 describe("tasks' sessions", () => {
-  it("makes a named agent's session, or a work item's story, with the agent the host runs", async () => {
+  it("makes a named agent's session, on its coding agent, or the one the host runs", async () => {
     const {service, sessionRepository} = setup([]);
 
     const build = await service.createTaskSession({
       projectId: 'p1',
       taskId: 't1',
       agentId: 'build',
-      workItemId: 'w1',
     });
-    const story = await service.createTaskSession({
+    const review = await service.createTaskSession({
       projectId: 'p1',
       taskId: 't1',
-      agentId: null,
-      workItemId: 'w1',
+      agentId: 'review',
+      agent: 'antigravity',
     });
 
     expect(build).toEqual({
-      ...taskSession('s-new-1', 'w1'),
+      ...taskSession('s-new-1'),
       createdAt: now,
       updatedAt: now,
       status: 'idle',
       queued: [],
     });
-    expect(story).toMatchObject({id: 's-new-2', agentId: null});
+    expect(review).toMatchObject({id: 's-new-2', agent: 'antigravity'});
     expect(sessionRepository.createSession.mock.calls).toEqual([
+      [{projectId: 'p1', taskId: 't1', agentId: 'build', agent: 'fake'}],
       [
         {
           projectId: 'p1',
           taskId: 't1',
-          agentId: 'build',
-          workItemId: 'w1',
-          agent: 'fake',
-        },
-      ],
-      [
-        {
-          projectId: 'p1',
-          taskId: 't1',
-          agentId: null,
-          workItemId: 'w1',
-          agent: 'fake',
+          agentId: 'review',
+          agent: 'antigravity',
         },
       ],
     ]);
   });
 
-  it("finds a named agent's session for a work item, or for the whole task, with what it is doing", async () => {
+  it("finds a named agent's session for a task, with what it is doing", async () => {
     const {service, lives, sessionRepository} = setup([
-      taskSession('s1', 'w1'),
-      taskSession('s2', 'w2'),
-      taskSession('s3', null),
-      taskSession('s4', 'w1', 'review'),
+      session('s0', {taskId: 't2', agentId: 'build'}),
+      taskSession('s1'),
+      taskSession('s2', 'review'),
     ]);
-    lives.set('s2', liveMock({status: 'working', queued: []}));
+    lives.set('s1', liveMock({status: 'working', queued: []}));
 
-    expect(await service.findAgentSession('build', 'w2')).toEqual({
-      ...taskSession('s2', 'w2'),
+    expect(await service.findAgentSession('build', 't1')).toEqual({
+      ...taskSession('s1'),
       status: 'working',
       queued: [],
     });
-    expect((await service.findAgentSession('build', null))?.id).toBe('s3');
-    expect((await service.findAgentSession('review', 'w1'))?.id).toBe('s4');
-    expect(await service.findAgentSession('review', 'w2')).toBeNull();
+    expect((await service.findAgentSession('review', 't1'))?.id).toBe('s2');
+    expect(await service.findAgentSession('review', 't2')).toBeNull();
     expect(sessionRepository.findAgentSession.mock.calls).toEqual([
-      ['build', 'w2'],
-      ['build', null],
-      ['review', 'w1'],
-      ['review', 'w2'],
+      ['build', 't1'],
+      ['review', 't1'],
+      ['review', 't2'],
     ]);
   });
 
   it("lists a task's sessions, oldest first, with what each is doing", async () => {
     const {service, lives} = setup([
       session('chat'),
-      taskSession('s1', 'w1'),
-      taskSession('s2', null),
-      session('other', {taskId: 't2', workItemId: 'w9', agentId: 'build'}),
+      story('s1'),
+      taskSession('s2'),
+      session('other', {taskId: 't2', agentId: 'build'}),
     ]);
     lives.set('s2', liveMock({status: 'waiting', queued: ['two']}));
 
@@ -562,23 +551,6 @@ describe("tasks' sessions", () => {
     ).toEqual([
       ['s1', 'idle'],
       ['s2', 'waiting'],
-    ]);
-  });
-
-  it("lists a work item's sessions, oldest first, with what each is doing", async () => {
-    const {service, lives} = setup([
-      session('s1'),
-      taskSession('s2', 'w1'),
-      taskSession('s3', 'w1', null),
-      taskSession('s4', 'w2'),
-    ]);
-    lives.set('s3', liveMock({status: 'working', queued: []}));
-
-    expect(
-      (await service.listWorkItemSessions('w1')).map(s => [s.id, s.status]),
-    ).toEqual([
-      ['s2', 'idle'],
-      ['s3', 'working'],
     ]);
   });
 
@@ -609,14 +581,111 @@ describe("tasks' sessions", () => {
     );
   });
 
-  it('says which work item the turn running now is for, and none when nothing runs', () => {
+  it('gives everything logged for a task, from all its sessions, in the order it happened', async () => {
+    const {service, events, sessionEventRepository} = setup([
+      story('s1'),
+      taskSession('s2'),
+      session('s3', {taskId: 't2', agentId: 'build'}),
+    ]);
+    const at = (id: string, sessionId: string, minute: number) =>
+      ({
+        id,
+        sessionId,
+        seq: 1,
+        createdAt: new Date(Date.UTC(2026, 10, 28, 10, minute)),
+        type: 'message',
+        data: {},
+        workItemId: null,
+      }) satisfies SessionEventRecord;
+    events.push(at('e1', 's2', 5), at('e2', 's1', 1), at('e3', 's3', 2));
+
+    expect((await service.listTaskEvents('t1')).map(e => e.id)).toEqual([
+      'e2',
+      'e1',
+    ]);
+    expect(sessionEventRepository.listEventsByTask).toHaveBeenCalledWith('t1');
+  });
+
+  it('says which work item the turn running now does and what set it off, and neither when nothing runs', () => {
     const {service, lives} = setup();
     const live = liveMock({status: 'working', queued: []});
     live.currentItem = 'w2';
+    live.currentCause = {event: 'comment_added', byPerson: true};
     lives.set('s1', live);
 
     expect(service.currentItem('s1')).toBe('w2');
+    expect(service.currentCause('s1')).toEqual({
+      event: 'comment_added',
+      byPerson: true,
+    });
     expect(service.currentItem('s2')).toBeNull();
+    expect(service.currentCause('s2')).toBeNull();
+  });
+});
+
+describe("a task's story", () => {
+  const task = {id: 't1', projectId: 'p1'};
+
+  it('is the one its task has, with what it is doing', async () => {
+    const {service, sessionRepository} = setup([
+      taskSession('s1'),
+      session('s2', {taskId: 't2', story: true}),
+      story('s3'),
+    ]);
+
+    expect(await service.storyOf(task)).toEqual({
+      ...story('s3'),
+      status: 'idle',
+      queued: [],
+    });
+    expect(sessionRepository.listSessionsByTask).toHaveBeenCalledWith('t1');
+    expect(sessionRepository.createSession).not.toHaveBeenCalled();
+  });
+
+  it("is made the first time it's asked for, whatever sessions its agents have, and found after that", async () => {
+    const {service, sessionRepository} = setup([taskSession('s1')]);
+
+    const made = await service.storyOf(task);
+
+    expect(made).toMatchObject({
+      id: 's-new-2',
+      taskId: 't1',
+      story: true,
+      agentId: null,
+      status: 'idle',
+    });
+    expect((await service.storyOf(task)).id).toBe('s-new-2');
+    expect(sessionRepository.createSession.mock.calls).toEqual([
+      [{projectId: 'p1', taskId: 't1', story: true, agent: 'fake'}],
+    ]);
+  });
+
+  it('is made once when two ask for it at the same time, and one for each task', async () => {
+    const {service, sessionRepository} = setup([]);
+
+    const [one, same, other] = await Promise.all([
+      service.storyOf(task),
+      service.storyOf(task),
+      service.storyOf({id: 't2', projectId: 'p1'}),
+    ]);
+
+    expect(same.id).toBe(one.id);
+    expect(other.id).not.toBe(one.id);
+    expect(
+      sessionRepository.createSession.mock.calls.map(([made]) => made.taskId),
+    ).toEqual(['t1', 't2']);
+  });
+
+  it('can be asked for again after making it failed', async () => {
+    const {service, sessionRepository} = setup([]);
+    sessionRepository.createSession.mockRejectedValueOnce(
+      new Error('The disk is full.'),
+    );
+
+    await expect(service.storyOf(task)).rejects.toStrictEqual(
+      new Error('The disk is full.'),
+    );
+    expect(await service.storyOf(task)).toMatchObject({story: true});
   });
 });
 
@@ -635,7 +704,7 @@ describe('turn hooks', () => {
 
   it('tells each turn-start listener the session and the work item the turn is for, and the turn waits for them', async () => {
     vi.useRealTimers();
-    const {service, agentHost} = setup([taskSession('s1', 'w1')]);
+    const {service, agentHost} = setup([taskSession('s1')]);
     void service.send('s1', 'hello');
     const live = liveFor(agentHost, 's1');
     const heard: Array<[SessionRecord, string | null]> = [];
@@ -648,9 +717,7 @@ describe('turn hooks', () => {
     });
 
     const turn = live.send('Do W2.', {workItemId: 'w2'}).catch(() => {});
-    await vi.waitFor(() =>
-      expect(heard).toEqual([[taskSession('s1', 'w1'), 'w2']]),
-    );
+    await vi.waitFor(() => expect(heard).toEqual([[taskSession('s1'), 'w2']]));
     await new Promise(resolve => setTimeout(resolve, 10));
     expect(agentHost.run).not.toHaveBeenCalled();
     ready();
@@ -659,9 +726,9 @@ describe('turn hooks', () => {
     expect(agentHost.run).toHaveBeenCalledOnce();
   });
 
-  it('gives the work item the session is tied to when the turn names none, and hears nothing once stopped', async () => {
+  it('tells of no work item when the turn names none, and nothing once stopped', async () => {
     vi.useRealTimers();
-    const {service, agentHost} = setup([taskSession('s1', 'w1')]);
+    const {service, agentHost} = setup([taskSession('s1')]);
     void service.send('s1', 'hello');
     const live = liveFor(agentHost, 's1');
     const heard: Array<string | null> = [];
@@ -674,12 +741,12 @@ describe('turn hooks', () => {
     stop();
     await live.send('Again').catch(() => {});
 
-    expect(heard).toEqual(['w1']);
+    expect(heard).toEqual([null]);
   });
 
   it('starts the turn even when a turn-start listener fails, and tells the others', async () => {
     vi.useRealTimers();
-    const {service, agentHost} = setup([taskSession('s1', null)]);
+    const {service, agentHost} = setup([taskSession('s1')]);
     void service.send('s1', 'hello');
     const live = liveFor(agentHost, 's1');
     const heard: Array<string | null> = [];
@@ -695,21 +762,22 @@ describe('turn hooks', () => {
     expect(agentHost.run).toHaveBeenCalledOnce();
   });
 
-  it('tells each turn-end listener the session, its work item and how the turn ended, until it is stopped', async () => {
+  it('tells each turn-end listener the session, its work item, how the turn ended and what set it off, until it is stopped', async () => {
     vi.useRealTimers();
-    const {service, agentHost} = setup([taskSession('s1', 'w1')]);
+    const {service, agentHost} = setup([taskSession('s1')]);
     void service.send('s1', 'hello');
     const live = liveFor(agentHost, 's1');
+    const cause = {event: 'do_work_items', byPerson: false};
     const ends: unknown[] = [];
     const stop = service.onTurnEnd((record, workItemId, end) =>
       ends.push([record, workItemId, end]),
     );
 
-    await live.send('Hi', {workItemId: 'w3'}).catch(() => {});
+    await live.send('Hi', {workItemId: 'w3', cause}).catch(() => {});
     await vi.waitFor(() =>
       expect(ends).toEqual([
         [
-          taskSession('s1', 'w1'),
+          taskSession('s1'),
           'w3',
           {
             stopReason: null,
@@ -717,6 +785,7 @@ describe('turn hooks', () => {
               reason: 'error',
               message: 'No agent runs in these tests.',
             },
+            cause,
           },
         ],
       ]),
@@ -730,9 +799,7 @@ describe('turn hooks', () => {
 
   it('resolves once every turn that ended has reached the turn-end listeners', async () => {
     vi.useRealTimers();
-    const {service, agentHost, sessionRepository} = setup([
-      taskSession('s1', 'w1'),
-    ]);
+    const {service, agentHost, sessionRepository} = setup([taskSession('s1')]);
     void service.send('s1', 'hello');
     const live = liveFor(agentHost, 's1');
     await live.afterTurn();
@@ -743,7 +810,7 @@ describe('turn hooks', () => {
     sessionRepository.getSession.mockImplementation(
       () =>
         new Promise(resolve =>
-          setTimeout(() => resolve(taskSession('s1', 'w1')), 30),
+          setTimeout(() => resolve(taskSession('s1')), 30),
         ),
     );
 
@@ -836,12 +903,11 @@ describe('chats', () => {
 
   it("refuses a task's session, or one that doesn't exist, deleting nothing", async () => {
     const {service, sessionRepository} = setup([
-      taskSession('build', 'w1'),
-      taskSession('whole', null),
-      taskSession('story', 'w1', null),
+      taskSession('build'),
+      story('story'),
     ]);
 
-    for (const id of ['build', 'whole', 'story']) {
+    for (const id of ['build', 'story']) {
       await expect(service.removeProjectSession(id)).rejects.toStrictEqual(
         new NotAChatError(id),
       );
@@ -1072,7 +1138,7 @@ describe('onStatus', () => {
 describe('clearSession', () => {
   it("stops its turn, forgets its conversation, and marks it cleared, so it is no longer its agent's", async () => {
     const {service, lives, agentHost, sessionRepository} = setup([
-      taskSession('s1', 'w1'),
+      taskSession('s1'),
     ]);
     const live = liveMock({status: 'working', queued: []});
     lives.set('s1', live);
@@ -1087,7 +1153,7 @@ describe('clearSession', () => {
     expect(sessionRepository.updateSession.mock.calls).toEqual([
       ['s1', {clearedAt: now}],
     ]);
-    expect(await service.findAgentSession('build', 'w1')).toBeNull();
+    expect(await service.findAgentSession('build', 't1')).toBeNull();
   });
 
   it('refuses a session that does not exist', async () => {

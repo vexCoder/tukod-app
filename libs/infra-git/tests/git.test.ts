@@ -194,30 +194,7 @@ describe('worktrees', () => {
   });
 });
 
-describe('item worktrees', () => {
-  it('leaves big files out of a worktree, keeping the rest and the repo whole', async () => {
-    const folder = repoWithUser('app');
-    mkdirSync(join(folder, 'media'));
-    mkdirSync(join(folder, 'src'));
-    writeFileSync(join(folder, 'media', 'clip [1].bin'), Buffer.alloc(5000));
-    writeFileSync(join(folder, 'src', 'a.ts'), 'one');
-    commit(folder, 'Add files');
-    const path = join(dir, 'worktrees', 'APP', 'APP-1', 'W1');
-
-    const big = await git.filesOver(folder, 'HEAD', 1000);
-    await git.addWorktree(folder, path, 'HEAD', {leaveOut: big});
-
-    expect(big).toEqual(['media/clip [1].bin']);
-    expect(existsSync(join(path, 'media', 'clip [1].bin'))).toBe(false);
-    expect(readFileSync(join(path, 'src', 'a.ts'), 'utf8')).toBe('one');
-    expect(await git.changedPaths(path)).toEqual([]);
-    // The folder it came from keeps everything, and no sparse checkout.
-    expect(existsSync(join(folder, 'media', 'clip [1].bin'))).toBe(true);
-    expect(() => out(folder, 'config', '--get', 'core.sparseCheckout')).toThrow(
-      /Command failed/,
-    );
-  });
-
+describe('env files', () => {
   it("lists the repo's ignored .env files, not ones inside ignored folders", async () => {
     const folder = repoWithUser('app');
     writeFileSync(
@@ -268,18 +245,21 @@ describe('snapshots', () => {
     expect(await git.branchesContaining(folder, snap)).toEqual([]);
   });
 
-  it('keeps the files a sparse checkout leaves out as they are', async () => {
+  it('goes on top of the commit it is given, saying what it is told', async () => {
     const folder = repoWithUser('app');
-    writeFileSync(join(folder, 'big.bin'), Buffer.alloc(5000));
+    const first = await git.snapshot(folder, 'refs/tukod/x');
     writeFileSync(join(folder, 'a.txt'), 'one');
-    commit(folder, 'Add files');
-    const path = join(dir, 'W1');
-    await git.addWorktree(folder, path, 'HEAD', {leaveOut: ['big.bin']});
-    writeFileSync(join(path, 'a.txt'), 'two');
 
-    const snap = await git.snapshot(path, 'refs/tukod/APP-1/W1/snap/1');
+    const second = await git.snapshot(folder, 'refs/tukod/x', {
+      parent: first,
+      message: 'work item W1',
+    });
 
-    expect(await git.changedBetween(folder, 'HEAD', snap)).toEqual(['a.txt']);
+    expect(out(folder, 'rev-parse', `${second}^`)).toBe(first);
+    expect(out(folder, 'log', '-1', '--format=%B', second)).toBe(
+      'work item W1',
+    );
+    expect(out(folder, 'rev-parse', 'HEAD')).not.toBe(first);
   });
 
   it('lists and deletes refs under a prefix, leaving the rest', async () => {
@@ -338,68 +318,6 @@ describe('patches', () => {
     expect(await git.binarySizes(folder, snap, snap)).toEqual([]);
   });
 
-  it("applies an item's change to another folder, and takes it back out", async () => {
-    const folder = repoWithUser('app');
-    writeFileSync(join(folder, 'a.txt'), 'one\n');
-    commit(folder, 'Add a');
-    const base = await git.head(folder);
-    const item = join(dir, 'W1');
-    const combined = join(dir, 'combined');
-    await git.addWorktree(folder, item, base);
-    await git.addWorktree(folder, combined, base);
-    writeFileSync(join(item, 'a.txt'), 'two\n');
-    writeFileSync(join(item, 'b.bin'), Buffer.from([0, 1, 2, 255]));
-    const sent = await git.snapshot(item, 'refs/tukod/W1/sent');
-
-    const patch = await git.patch(folder, base, sent);
-    const applied = await git.apply(combined, patch);
-
-    expect(applied).toEqual({ok: true, conflicts: [], message: null});
-    expect(readFileSync(join(combined, 'a.txt'), 'utf8')).toBe('two\n');
-    expect([...readFileSync(join(combined, 'b.bin'))]).toEqual([0, 1, 2, 255]);
-    // The index is as it was: nothing is staged.
-    expect(out(combined, 'diff', '--cached', '--name-only')).toBe('');
-
-    const back = await git.apply(combined, patch, {reverse: true});
-    expect(back.ok).toBe(true);
-    expect(readFileSync(join(combined, 'a.txt'), 'utf8')).toBe('one\n');
-    expect(existsSync(join(combined, 'b.bin'))).toBe(false);
-  });
-
-  it('merges a change three ways when the folder moved on, and says where it conflicts', async () => {
-    const folder = repoWithUser('app');
-    writeFileSync(join(folder, 'a.txt'), 'one\ntwo\nthree\nfour\nfive\nsix\n');
-    writeFileSync(join(folder, 'c.txt'), 'same\n');
-    commit(folder, 'Add files');
-    const base = await git.head(folder);
-    const item = join(dir, 'W1');
-    const combined = join(dir, 'combined');
-    await git.addWorktree(folder, item, base);
-    await git.addWorktree(folder, combined, base);
-    writeFileSync(join(item, 'a.txt'), 'ONE\ntwo\nthree\nfour\nfive\nsix\n');
-    writeFileSync(join(item, 'c.txt'), 'mine\n');
-    const sent = await git.snapshot(item, 'refs/tukod/W1/sent');
-    // Another item changed the end of a.txt and all of c.txt meanwhile.
-    writeFileSync(
-      join(combined, 'a.txt'),
-      'one\ntwo\nthree\nfour\nfive\nSIX\n',
-    );
-    writeFileSync(join(combined, 'c.txt'), 'theirs\n');
-
-    const result = await git.apply(
-      combined,
-      await git.patch(folder, base, sent),
-    );
-
-    expect(result.ok).toBe(false);
-    expect(result.conflicts).toEqual(['c.txt']);
-    expect(readFileSync(join(combined, 'a.txt'), 'utf8')).toBe(
-      'ONE\ntwo\nthree\nfour\nfive\nSIX\n',
-    );
-    expect(readFileSync(join(combined, 'c.txt'), 'utf8')).toContain('<<<<<<<');
-    expect(out(combined, 'diff', '--cached', '--name-only')).toBe('');
-  });
-
   it('lists what differs from HEAD in a folder: changed, new and deleted', async () => {
     const folder = repoWithUser('app');
     writeFileSync(join(folder, 'a.txt'), 'one');
@@ -419,5 +337,219 @@ describe('patches', () => {
       {path: 'gone.txt', status: ' D'},
       {path: 'src/new file.ts', status: '??'},
     ]);
+  });
+});
+
+describe('who changed what', () => {
+  /** A repo whose files change commit by commit, and the commits by name. */
+  const story = async (
+    steps: Array<[name: string, change: (folder: string) => void]>,
+  ) => {
+    const folder = repoWithUser('app');
+    const at: Record<string, string> = {};
+    for (const [name, change] of steps) {
+      change(folder);
+      run(folder, 'add', '--all');
+      run(folder, 'commit', '--quiet', '--allow-empty', '-m', name);
+      at[name] = await git.head(folder);
+    }
+    const nameOf = (id: string) =>
+      Object.keys(at).find(name => at[name] === id) ?? id;
+    return {folder, at, nameOf};
+  };
+  const write =
+    (file: string, ...text: string[]) =>
+    (folder: string) =>
+      writeFileSync(join(folder, file), `${text.join('\n')}\n`);
+
+  it('says which lines of each file were added and deleted, a moved file as one', async () => {
+    const body = Array.from({length: 10}, (_, n) => `line number ${n + 1}`);
+    const {folder, at} = await story([
+      [
+        'start',
+        folder => {
+          write('old name.ts', ...body)(folder);
+          write('b.ts', 'one', 'two', 'three')(folder);
+          write('gone.ts', 'x', 'y')(folder);
+        },
+      ],
+      [
+        'end',
+        folder => {
+          rmSync(join(folder, 'old name.ts'));
+          write('new name.ts', ...body.slice(0, 9), 'changed')(folder);
+          write('b.ts', 'zero', 'one', 'three', '@@ -1 +1 @@')(folder);
+          rmSync(join(folder, 'gone.ts'));
+          writeFileSync(join(folder, 'empty.ts'), '');
+          writeFileSync(join(folder, 'logo.bin'), Buffer.alloc(9, 0));
+        },
+      ],
+    ]);
+
+    const changes = await git.fileChanges(
+      folder,
+      at.start as string,
+      at.end as string,
+    );
+
+    expect(changes).toEqual([
+      {
+        path: 'b.ts',
+        previousPath: null,
+        added: [
+          {from: 1, to: 1},
+          {from: 4, to: 4},
+        ],
+        deleted: [{from: 2, to: 2}],
+      },
+      {path: 'empty.ts', previousPath: null, added: [], deleted: []},
+      {
+        path: 'gone.ts',
+        previousPath: null,
+        added: [],
+        deleted: [{from: 1, to: 2}],
+      },
+      {path: 'logo.bin', previousPath: null, added: [], deleted: []},
+      {
+        path: 'new name.ts',
+        previousPath: 'old name.ts',
+        added: [{from: 10, to: 10}],
+        deleted: [{from: 10, to: 10}],
+      },
+    ]);
+  });
+
+  it('lists the commits between two, oldest first, with the files each changed', async () => {
+    const {folder, at} = await story([
+      ['start', write('a.ts', 'one', 'two', 'three')],
+      ['first', write('b.ts', 'x')],
+      [
+        'second',
+        folder => {
+          rmSync(join(folder, 'a.ts'));
+          write('moved.ts', 'one', 'two', 'three')(folder);
+        },
+      ],
+      ['nothing', () => {}],
+    ]);
+
+    expect(
+      await git.history(folder, at.start as string, at.nothing as string),
+    ).toEqual([
+      {
+        commit: at.first,
+        message: 'first',
+        files: [{path: 'b.ts', previousPath: null}],
+      },
+      {
+        commit: at.second,
+        message: 'second',
+        files: [{path: 'moved.ts', previousPath: 'a.ts'}],
+      },
+      {commit: at.nothing, message: 'nothing', files: []},
+    ]);
+  });
+
+  it('says who last changed each line, not counting spacing and moves unless asked', async () => {
+    const {folder, at, nameOf} = await story([
+      ['start', write('a.ts', 'const first = 1;', 'const second = 2;')],
+      [
+        'first',
+        write(
+          'a.ts',
+          'const first = 1;',
+          'const second = 2;',
+          'const third = 3;',
+        ),
+      ],
+      [
+        'second',
+        write(
+          'a.ts',
+          'wrap(() => {',
+          '  const first = 1;',
+          '  const second = 2;',
+          '  const third = 3;',
+          '});',
+        ),
+      ],
+    ]);
+    const lines = {
+      from: at.start as string,
+      to: at.second as string,
+      path: 'a.ts',
+    };
+
+    expect((await git.blame(folder, lines)).map(nameOf)).toEqual([
+      'second',
+      'start',
+      'start',
+      'first',
+      'second',
+    ]);
+    expect(
+      (await git.blame(folder, {...lines, exact: true})).map(nameOf),
+    ).toEqual(['second', 'second', 'second', 'second', 'second']);
+  });
+
+  it('looks through commits to ignore, to who else changed the line', async () => {
+    const {folder, at, nameOf} = await story([
+      ['start', write('a.ts', 'name', 'timeout: 5,', 'end')],
+      ['first', write('a.ts', 'name', 'timeout: 10,', 'end')],
+      ['second', write('a.ts', 'name', 'timeout: 20,', 'end', 'more')],
+    ]);
+    const lines = {
+      from: at.start as string,
+      to: at.second as string,
+      path: 'a.ts',
+    };
+
+    expect((await git.blame(folder, lines)).map(nameOf)).toEqual([
+      'start',
+      'second',
+      'start',
+      'second',
+    ]);
+    expect(
+      (await git.blame(folder, lines, [at.second as string])).map(nameOf),
+    ).toEqual(['start', 'first', 'start', 'second']);
+  });
+
+  it('says which commit last had each line, through a moved file and to a deleted one', async () => {
+    const {folder, at, nameOf} = await story([
+      [
+        'start',
+        folder => {
+          write('a.ts', 'keep me', 'drop me', 'change me', 'stay')(folder);
+          write('gone.ts', 'all of it')(folder);
+        },
+      ],
+      [
+        'first',
+        folder => {
+          rmSync(join(folder, 'a.ts'));
+          write('b.ts', 'keep me', 'drop me', 'changed', 'stay')(folder);
+        },
+      ],
+      [
+        'second',
+        folder => {
+          write('b.ts', '  keep me', 'changed', 'stay')(folder);
+          rmSync(join(folder, 'gone.ts'));
+        },
+      ],
+    ]);
+    const range = {from: at.start as string, to: at.second as string};
+    const seen = async (path: string, exact = false) =>
+      (await git.lastSeen(folder, {...range, path, exact})).map(nameOf);
+
+    expect(await seen('a.ts')).toEqual(['second', 'first', 'start', 'second']);
+    expect(await seen('a.ts', true)).toEqual([
+      'first',
+      'first',
+      'start',
+      'second',
+    ]);
+    expect(await seen('gone.ts')).toEqual(['first']);
   });
 });

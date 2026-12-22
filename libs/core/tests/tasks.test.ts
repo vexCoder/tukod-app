@@ -30,7 +30,7 @@ let projectId: string;
 let repo: TestRepo;
 const others: TestRepo[] = [];
 
-/** Another project, on a repo of its own. */
+/** Another project, on a repo of its own, with no workflow. */
 async function otherProject() {
   const theirs = makeRepo('tukod-other-');
   others.push(theirs);
@@ -66,13 +66,6 @@ const worktrees = () =>
     .filter(line => line.startsWith('worktree '))
     .map(line => basename(line.slice('worktree '.length)));
 
-/** What the session's agent was told, in order. */
-async function prompts(sessionId: string) {
-  return (await db.sessionEvents.listEventsBySession(sessionId))
-    .filter(e => e.type === 'prompt')
-    .map(e => (e.data as {text: string}).text);
-}
-
 /** Waits until no agent is on a turn or has one queued, for a while. */
 async function quiet() {
   let calm = 0;
@@ -93,11 +86,13 @@ beforeEach(async () => {
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
   agent = new FakeAgent();
   services = servicesFor(db, {agent, worktreeRoot: repo.worktreeRoot});
+  await services.workflowService.seedWorkflows();
   ({id: projectId} = await db.projects.createProject({
     name: 'tukod',
     key: 'TUK',
     path: repo.repo,
     baseBranch: 'dev',
+    workflowId: (await services.workflowService.workflowForNewProject())?.id,
   }));
 });
 
@@ -116,83 +111,55 @@ afterEach(async () => {
 const statusOf = async (taskId: string) =>
   (await services.taskService.getTask(taskId))?.status;
 
-/**
- * A saved workflow of To do, Doing and Done, with the named agents given
- * and nothing in its graph but Start and End, and what `more` adds.
- */
-async function workflowWith(
-  name: string,
-  agents: Array<{name: string; scope?: 'item' | 'task'}>,
-  more: (parts: {
-    nodes: Record<string, string>;
-    agents: Record<string, string>;
-    columns: Record<string, string>;
-    workflowId: string;
-  }) => Promise<void> = async () => {},
-) {
-  const {workflowService} = services;
-  const saved = await workflowService.createWorkflow(name);
-  const columns = {
-    todo: (
-      await workflowService.addColumn(saved.id, {
-        name: 'To do',
-        category: 'unstarted',
-      })
-    ).id,
-    doing: (await workflowService.addColumn(saved.id, {name: 'Doing'})).id,
-    done: (
-      await workflowService.addColumn(saved.id, {
-        name: 'Done',
-        category: 'done',
-      })
-    ).id,
-  };
-  const named: Record<string, string> = {};
-  for (const a of agents) {
-    named[a.name] = (await workflowService.addAgent(saved.id, a)).id;
-  }
-  const {nodes} = await workflowService.getWorkflow(saved.id);
-  await more({
-    nodes: {
-      start: nodes.find(n => n.type === 'start')?.id as string,
-      end: nodes.find(n => n.type === 'end')?.id as string,
-    },
-    agents: named,
-    columns,
-    workflowId: saved.id,
-  });
-  return saved;
+/** Puts the project on a workflow of To do, Doing and Done, where nothing happens on its own. */
+async function quietBoard() {
+  const {workflowService, boardService} = services;
+  const {id} = await workflowService.createWorkflow('Quiet');
+  const doing = await workflowService.addColumn(id, {name: 'Doing'});
+  await workflowService.moveColumn(doing.id, 2);
+  await boardService.useWorkflow(projectId, id);
+}
+
+/** The name of the column the task is in. `null` for none. */
+async function columnOf(taskId: string) {
+  const task = await services.taskService.getTask(taskId);
+  const columns = await services.workflowService.columnsOf(projectId);
+  return columns.find(c => c.id === task?.columnId)?.name ?? null;
+}
+
+/** Does the work item as its agent would: starts, changes the folder, stops. */
+async function doItem(taskId: string, number: number, work: () => void) {
+  const item = await services.workItemService.getWorkItem(taskId, number);
+  await services.worktreeService.itemStarted(item);
+  work();
+  await services.worktreeService.itemStopped(item);
 }
 
 describe('a task', () => {
-  it('is planned with questions, milestones, goals and work items, and its status follows the columns its work items are in', async () => {
+  it('is planned with questions, milestones, goals and work items, and its status follows the column it is in', async () => {
     const {
       taskService,
       questionService,
       milestoneService,
       goalService,
       workItemService,
-      workflowService,
       boardService,
     } = services;
-    const simple = await workflowWith('Simple', []);
+    await quietBoard();
     const task = await taskService.createTask(projectId, {
       type: 'feat',
       title: ' Sessions ',
       goal: ' Talk to the agent ',
       scope: 'No UI',
     });
-    const board = await workflowService.getBoard(task.id);
-    const column = (name: string) =>
-      board?.columns.find(c => c.name === name)?.id;
     await questionService.askQuestion(task.id, {
       text: 'Which tables?',
       options: [{label: 'facts'}, {label: 'tags'}, {label: 'tasks'}],
       multiple: true,
     });
-    await milestoneService.addMilestone(task.id, 'Backend');
-    await goalService.addGoal(task.id, 'Talk to the agent');
-    const schema = await workItemService.addWorkItem(task.id, {
+    const milestone = await milestoneService.addMilestone(task.id, 'Backend');
+    const goal = await goalService.addGoal(task.id, 'Talk to the agent');
+    await workItemService.addWorkItem(task.id, {
       title: 'Schema',
       milestone: 1,
       goals: [1],
@@ -209,28 +176,22 @@ describe('a task', () => {
       approvedAt: null,
       cancelledAt: null,
     });
-    expect(board?.workflow).toMatchObject({name: 'Simple', taskId: task.id});
-    expect(board?.columns.map(c => c.name)).toEqual(['To do', 'Doing', 'Done']);
-    expect(column('To do')).not.toBe(
-      (await workflowService.getWorkflow(simple.id)).columns[0]?.id,
-    );
-    expect(schema).toMatchObject({number: 1, columnId: column('To do')});
-    expect(await statusOf(task.id)).toBe('planning');
+    expect(await columnOf(task.id)).toBe('To do');
 
-    // An open question doesn't hold it back.
-    await boardService.moveWorkItem(task.id, 1, 'Doing');
+    await boardService.moveTask(task.id, 'Doing');
     expect(await statusOf(task.id)).toBe('in_progress');
-    await boardService.moveWorkItem(task.id, 1, 'Done');
-    expect(await statusOf(task.id)).toBe('in_progress');
-    await boardService.moveWorkItem(task.id, 2, 'done');
+    // It isn't approved while a question of it waits.
+    await boardService.moveTask(task.id, 'Done');
     expect(await statusOf(task.id)).toBe('done');
 
-    await questionService.answerQuestion(task.id, 1, {options: [2, 0]});
     await taskService.cancelTask(task.id);
     expect(await statusOf(task.id)).toBe('cancelled');
     await taskService.restoreTask(task.id);
-    expect(await statusOf(task.id)).toBe('done');
-    expect((await taskService.approveTask(task.id)).approved).toBe(true);
+    expect(await statusOf(task.id)).toBe('planning');
+    expect(await columnOf(task.id)).toBe('To do');
+
+    await questionService.answerQuestion(task.id, 1, {options: [2, 0]});
+    await boardService.moveTask(task.id, 'Done');
     expect(await statusOf(task.id)).toBe('approved');
 
     expect(
@@ -244,27 +205,27 @@ describe('a task', () => {
       (await workItemService.listWorkItems(task.id)).map(w => [
         w.number,
         w.title,
-        w.columnId,
+        w.status,
+        w.milestoneId,
+        w.goalIds,
       ]),
     ).toEqual([
-      [1, 'Schema', column('Done')],
-      [2, 'Service', column('Done')],
+      [1, 'Schema', 'todo', milestone.id, [goal.id]],
+      [2, 'Service', 'todo', null, []],
     ]);
   });
 
-  it('has no board, and its work items no column, while no workflow is saved', async () => {
-    const {taskService, workItemService, workflowService} = services;
-    const task = await taskService.createTask(projectId, {
+  it('is in no column, in planning, while its project has no workflow', async () => {
+    const {taskService, workflowService} = services;
+    const other = await otherProject();
+
+    const task = await taskService.createTask(other.id, {
       type: 'feat',
       title: 'Sessions',
     });
 
-    const item = await workItemService.addWorkItem(task.id, {title: 'Schema'});
-
-    expect(item.columnId).toBeNull();
-    expect(await workflowService.getBoard(task.id)).toBeNull();
-    expect(await workflowService.listWorkflows()).toEqual([]);
-    expect(await statusOf(task.id)).toBe('planning');
+    expect(await workflowService.boardOf(other.id)).toBeNull();
+    expect(task).toMatchObject({columnId: null, status: 'planning'});
   });
 
   it('numbers tasks per project, and finds one by its key', async () => {
@@ -368,59 +329,45 @@ describe('a task', () => {
     ).rejects.toStrictEqual(new ProjectNotFoundError('nope'));
   });
 
-  it("stops its agents' turns when it is cancelled, and comes back when it is restored", async () => {
+  it('stops its agent when it is cancelled, keeping its folder, and comes back in To do when it is restored', async () => {
     const {taskService, workItemService, boardService, sessionService} =
       services;
-    const slow = await workflowWith(
-      'Slow',
-      [{name: 'Build'}],
-      async ({nodes, agents, workflowId}) => {
-        const send = await services.workflowService.addNode(workflowId, {
-          type: 'send',
-          x: 0,
-          y: 0,
-          config: {agentId: agents.Build, text: 'wait'},
-        });
-        await services.workflowService.addWire(workflowId, {
-          fromNodeId: nodes.start as string,
-          fromPort: 'out',
-          toNodeId: send.id,
-        });
-      },
-    );
     const task = await taskService.createTask(projectId, {
       type: 'feat',
       title: 'Sessions',
-      workflowId: slow.id,
     });
-    const item = await workItemService.addWorkItem(task.id, {title: 'Schema'});
-    await boardService.startWorkItems(task.id, [1]);
-    let build = '';
-    await vi.waitFor(async () => {
-      const [session] = (
-        await sessionService.listWorkItemSessions(item.id)
-      ).filter(s => s.agentId !== null);
-      expect(session?.status).toBe('working');
-      build = session?.id as string;
-      // The agent has the prompt.
-      expect(await prompts(build)).toEqual(['wait']);
-    });
+    const folder = task.worktreePath as string;
+    await workItemService.addWorkItem(task.id, {title: 'Schema'});
+    const itemStatus = async () =>
+      (await workItemService.getWorkItem(task.id, 1)).status;
+    let working = false;
+    agent.work = (_text, {cwd}) => {
+      write(cwd, 'half.txt', 'half done\n');
+      working = true;
+      return new Promise(() => {});
+    };
+    await boardService.moveTask(task.id, 'In progress');
+    await vi.waitFor(() => expect(working).toBe(true), {timeout: 10_000});
+    expect(await itemStatus()).toBe('active');
 
     await taskService.cancelTask(task.id);
 
     expect(await statusOf(task.id)).toBe('cancelled');
-    await vi.waitFor(async () =>
-      expect(
-        (await db.sessionEvents.listEventsBySession(build)).map(e => e.type),
-      ).toEqual(['prompt', 'cancel', 'message', 'stop']),
-    );
-    expect((await sessionService.getSession(build)).status).toBe('idle');
+    expect(await itemStatus()).toBe('todo');
+    const sessions = await sessionService.listTaskSessions(task.id);
+    const build = sessions.filter(s => s.agentId !== null);
+    expect(build.map(s => s.status)).toEqual(['idle']);
+    const events = await sessionService.listEvents(build[0]?.id as string);
+    expect(events.map(e => e.type)).toContain('cancel');
+    expect(read(folder, 'half.txt')).toBe('half done\n');
+
     await taskService.restoreTask(task.id);
     expect(await statusOf(task.id)).toBe('planning');
+    expect(await columnOf(task.id)).toBe('To do');
   });
 });
 
-describe("a task's combined folder", () => {
+describe("a task's folder", () => {
   it("is made with the task: a copy of the repo at the tip of the branch it starts from, on no branch, with the project folder's git-ignored .env files copied in", async () => {
     const {taskService} = services;
     write(
@@ -446,7 +393,7 @@ describe("a task's combined folder", () => {
       title: 'Sessions',
     });
 
-    const path = join(repo.worktreeRoot, 'TUK', 'TUK-1', 'combined');
+    const path = join(repo.worktreeRoot, 'TUK', 'TUK-1');
     expect(task.worktreePath).toBe(path);
     expect((await taskService.getTask(task.id))?.worktreePath).toBe(path);
     expect(read(path, 'README.md')).toBe('# app\n');
@@ -461,7 +408,7 @@ describe("a task's combined folder", () => {
       git(repo.repo, 'rev-parse', 'dev'),
     );
     expect(git(path, 'status', '--porcelain')).toBe('');
-    expect(git(repo.repo, 'rev-parse', 'refs/tukod/TUK-1/combined/base')).toBe(
+    expect(git(repo.repo, 'rev-parse', 'refs/tukod/TUK-1/base')).toBe(
       git(repo.repo, 'rev-parse', 'dev'),
     );
     // The project's own folder stays where it was.
@@ -476,9 +423,7 @@ describe("a task's combined folder", () => {
     expect(read(other.worktreePath as string, 'later.txt')).toBe(
       'not on dev\n',
     );
-    expect(other.worktreePath).toBe(
-      join(repo.worktreeRoot, 'TUK', 'TUK-2', 'combined'),
-    );
+    expect(other.worktreePath).toBe(join(repo.worktreeRoot, 'TUK', 'TUK-2'));
   });
 
   it("can't be made from a branch that isn't there, so neither is the task", async () => {
@@ -515,7 +460,7 @@ describe("a task's combined folder", () => {
   it("isn't kept, nor its task, when git won't make it", async () => {
     const {taskService} = services;
     // Something is in the way, where the folder would go.
-    const path = join(repo.worktreeRoot, 'TUK', 'TUK-1', 'combined');
+    const path = join(repo.worktreeRoot, 'TUK', 'TUK-1');
     write(path, 'stray.txt', 'in the way');
 
     await expect(
@@ -526,188 +471,138 @@ describe("a task's combined folder", () => {
 });
 
 describe('approving a task', () => {
-  /**
-   * A task on a workflow whose End tells Closer, an agent for the whole
-   * task, to wrap it up; with W1 and W2.
-   */
-  async function wrappedUp() {
-    const wrap = await workflowWith(
-      'Wrap',
-      [{name: 'Closer', scope: 'task'}],
-      async ({nodes, agents, workflowId}) => {
-        const send = await services.workflowService.addNode(workflowId, {
-          type: 'send',
-          x: 0,
-          y: 0,
-          config: {agentId: agents.Closer, text: 'Wrap up {task.key}'},
-        });
-        await services.workflowService.addWire(workflowId, {
-          fromNodeId: nodes.end as string,
-          fromPort: 'out',
-          toNodeId: send.id,
-        });
-      },
-    );
+  /** A task with W1, on a board where nothing happens on its own. */
+  async function planned() {
+    await quietBoard();
     const task = await services.taskService.createTask(projectId, {
       type: 'feat',
       title: 'Sessions',
-      workflowId: wrap.id,
     });
-    const w1 = await services.workItemService.addWorkItem(task.id, {
-      title: 'Schema',
-    });
-    const w2 = await services.workItemService.addWorkItem(task.id, {
-      title: 'Service',
-    });
-    const closer = (await services.workflowService.getBoard(task.id))?.agents[0]
-      ?.id as string;
-    return {task, w1, w2, combined: task.worktreePath as string, closer};
+    await services.workItemService.addWorkItem(task.id, {title: 'Schema'});
+    return {task, folder: task.worktreePath as string};
   }
 
-  /** What the named agent's session for the whole task was told. */
-  async function toldOf(agentId: string): Promise<string[]> {
-    const session = await services.sessionService.findAgentSession(
-      agentId,
-      null,
-    );
-    return session === null ? [] : prompts(session.id);
-  }
+  /** What the task's card says waits on the person. */
+  const attentionOn = async (taskId: string) =>
+    (await services.boardService.getTask(taskId)).attention;
 
-  it("runs its End chains, waits for its agents, and then holds back while something would be lost, saying what: changes the project's folder doesn't have, commits no branch has, and changes a work item never sent", async () => {
-    const {taskService, worktreeService} = services;
+  it("holds back in Done while something would be lost, saying what: changes the project's folder doesn't have, and commits no branch has", async () => {
+    const {taskService, boardService, worktreeService} = services;
     write(repo.repo, 'notes.txt', 'notes\n');
     git(repo.repo, 'add', '--all');
     git(repo.repo, 'commit', '--quiet', '-m', 'notes');
-    const {task, w1, w2, combined, closer} = await wrappedUp();
-    // A branch made in the combined folder, and let go of.
-    git(combined, 'switch', '--quiet', '--create', 'feat/0001-sessions');
-    write(combined, 'feature.txt', 'on a branch\n');
-    git(combined, 'add', '--all');
-    git(combined, 'commit', '--quiet', '-m', 'feat: add the feature');
-    git(combined, 'switch', '--quiet', '--detach');
+    const {task, folder} = await planned();
+    // A branch made in the folder, and let go of.
+    git(folder, 'switch', '--quiet', '--create', 'feat/0001-sessions');
+    write(folder, 'feature.txt', 'on a branch\n');
+    git(folder, 'add', '--all');
+    git(folder, 'commit', '--quiet', '-m', 'feat: add the feature');
+    git(folder, 'switch', '--quiet', '--detach');
     // A commit on no branch.
-    write(combined, 'built.txt', 'on no branch\n');
-    git(combined, 'add', 'built.txt');
-    git(combined, 'commit', '--quiet', '-m', 'build');
+    write(folder, 'built.txt', 'on no branch\n');
+    git(folder, 'add', 'built.txt');
+    git(folder, 'commit', '--quiet', '-m', 'build');
     // Changes the project's folder doesn't have, and one it has.
-    write(combined, 'README.md', '# app\nmore\n');
-    rmSync(join(combined, 'notes.txt'));
-    write(combined, 'same.txt', 'in both\n');
+    await doItem(task.id, 1, () => write(folder, 'README.md', '# app\nmore\n'));
+    rmSync(join(folder, 'notes.txt'));
+    write(folder, 'same.txt', 'in both\n');
     write(repo.repo, 'same.txt', 'in both\n');
-    // W2 sent its change; W1 never did.
-    write(w2.worktreePath as string, 'w2.txt', 'sent\n');
-    await worktreeService.sendToCombined(w2.id);
-    write(w1.worktreePath as string, 'w1.txt', 'never sent\n');
 
-    const held = await taskService.approveTask(task.id);
+    await boardService.moveTask(task.id, 'Done');
 
-    expect(held.approved).toBe(false);
-    expect([...held.leftovers.uncommitted].sort()).toEqual([
+    expect(await statusOf(task.id)).toBe('done');
+    expect(await attentionOn(task.id)).toMatchObject({
+      kind: 'would_lose',
+      message:
+        'Its folder still has 2 changed files not handed over and 1 commit on no branch.',
+    });
+    const held = await worktreeService.leftovers(task.id);
+    expect([...held.uncommitted].sort()).toEqual([
       'README.md',
       'notes.txt (deleted)',
-      'w2.txt',
     ]);
-    expect(held.leftovers.commitsOnNoBranch).toBe(1);
-    expect(held.leftovers.unsent).toEqual([{number: 1, files: ['w1.txt']}]);
-    expect(await statusOf(task.id)).toBe('planning');
-    expect(existsSync(combined)).toBe(true);
-    // End ran, and its agent was done before anything was looked at, in the
-    // combined folder.
-    expect(await toldOf(closer)).toEqual(['Wrap up TUK-1']);
-    const session = await services.sessionService.findAgentSession(
-      closer,
-      null,
-    );
-    expect(
-      (await db.sessionEvents.listEventsBySession(session?.id as string)).map(
-        e => e.type,
-      ),
-    ).toEqual(['prompt', 'message', 'stop']);
-    expect(agent.started[0]?.options.cwd).toBe(combined);
+    expect(held.commitsOnNoBranch).toBe(1);
+    expect(existsSync(folder)).toBe(true);
 
-    const approved = await taskService.approveTask(task.id, {anyway: true});
+    expect(await boardService.approveAnyway(task.id)).toBe(true);
 
-    expect(approved).toEqual({
-      approved: true,
-      leftovers: {uncommitted: [], commitsOnNoBranch: 0, unsent: []},
-    });
     expect(await statusOf(task.id)).toBe('approved');
-    expect(existsSync(combined)).toBe(false);
-    expect(existsSync(w1.worktreePath as string)).toBe(false);
-    expect(existsSync(w2.worktreePath as string)).toBe(false);
+    expect(await attentionOn(task.id)).toBeNull();
+    expect(existsSync(folder)).toBe(false);
     expect(worktrees()).toEqual(['app']);
     expect((await taskService.getTask(task.id))?.worktreePath).toBeNull();
-    expect(
-      (await services.workItemService.listWorkItems(task.id)).map(
-        i => i.worktreePath,
-      ),
-    ).toEqual([null, null]);
-    // Its refs stay, so its diffs still show; its branches stay.
-    expect(refsUnder('refs/tukod/TUK-1/W1/')).toContain('base');
-    expect(refsUnder('refs/tukod/TUK-1/W2/')).toEqual(
-      expect.arrayContaining(['base', 'sent']),
-    );
-    expect(refsUnder('refs/tukod/TUK-1/combined/')).toContain('base');
-    const diff = await worktreeService.itemDiff(w1.id);
+    // Its snapshots stay, so its diff still shows; its branches stay.
+    expect(refsUnder('refs/tukod/TUK-1/').sort()).toEqual([
+      'base',
+      'now',
+      'steps',
+    ]);
+    const diff = await worktreeService.taskDiff(task.id);
     expect(diff.live).toBe(false);
-    expect(diff.patch).toContain('+never sent');
+    expect(diff.patch).toContain('+more');
+    expect(diff.files.find(({path}) => path === 'README.md')?.owners).toEqual([
+      1,
+    ]);
     expect(git(repo.repo, 'show', 'feat/0001-sessions:feature.txt')).toBe(
       'on a branch',
     );
-    // End ran once.
-    expect(await toldOf(closer)).toEqual(['Wrap up TUK-1']);
-    // Approving it again changes nothing.
-    expect(await taskService.approveTask(task.id)).toEqual(approved);
-  });
-
-  it('approves at once when nothing would be lost', async () => {
-    const {taskService} = services;
-    const {task, combined, closer} = await wrappedUp();
-
-    expect(await taskService.approveTask(task.id)).toEqual({
-      approved: true,
-      leftovers: {uncommitted: [], commitsOnNoBranch: 0, unsent: []},
-    });
-
-    expect(await toldOf(closer)).toEqual(['Wrap up TUK-1']);
-    expect(existsSync(combined)).toBe(false);
-    expect(worktrees()).toEqual(['app']);
+    // It's over: approving or cancelling it changes nothing.
+    expect(await boardService.approveAnyway(task.id)).toBe(false);
+    await taskService.cancelTask(task.id);
     expect(await statusOf(task.id)).toBe('approved');
   });
 
-  it('runs its End chains before its folders go even when it is approved anyway at once', async () => {
-    const {taskService} = services;
-    const {task, w1, combined, closer} = await wrappedUp();
-    write(w1.worktreePath as string, 'w1.txt', 'never sent\n');
+  it('is approved at once in Done when nothing would be lost', async () => {
+    const {task, folder} = await planned();
 
-    expect(
-      (await taskService.approveTask(task.id, {anyway: true})).approved,
-    ).toBe(true);
+    await services.boardService.moveTask(task.id, 'Done');
 
-    expect(existsSync(combined)).toBe(false);
-    expect(await toldOf(closer)).toEqual(['Wrap up TUK-1']);
+    expect(await statusOf(task.id)).toBe('approved');
+    expect(existsSync(folder)).toBe(false);
+    expect(worktrees()).toEqual(['app']);
+  });
+
+  it('is approved in Done once the last question it waited on is answered', async () => {
+    const {task} = await planned();
+    await services.questionService.askQuestion(task.id, {text: 'Ship it?'});
+    await services.boardService.moveTask(task.id, 'Done');
+    expect(await statusOf(task.id)).toBe('done');
+
+    await services.questionService.answerQuestion(task.id, 1, {text: 'Yes'});
+
+    await vi.waitFor(
+      async () => expect(await statusOf(task.id)).toBe('approved'),
+      {timeout: 5_000},
+    );
+  });
+
+  it("isn't approved anyway while it isn't in Done", async () => {
+    const {task, folder} = await planned();
+
+    expect(await services.boardService.approveAnyway(task.id)).toBe(false);
+
+    expect(await statusOf(task.id)).toBe('planning');
+    expect(existsSync(folder)).toBe(true);
   });
 });
 
 describe('removing a task', () => {
-  it('deletes its folders and its refs, changes and all, and keeps its branches', async () => {
-    const {taskService, workItemService, worktreeService} = services;
+  it('deletes its folder and its snapshots, changes and all, and keeps its branches', async () => {
+    const {taskService, workItemService} = services;
     const task = await taskService.createTask(projectId, {
       type: 'feat',
       title: 'Sessions',
     });
-    const combined = task.worktreePath as string;
-    const w1 = await workItemService.addWorkItem(task.id, {title: 'Schema'});
-    write(w1.worktreePath as string, 'w1.txt', 'sent\n');
-    await worktreeService.sendToCombined(w1.id);
-    git(combined, 'switch', '--quiet', '--create', 'feat/x');
-    git(combined, 'switch', '--quiet', '--detach');
-    write(combined, 'left.txt', 'never committed\n');
+    const folder = task.worktreePath as string;
+    await workItemService.addWorkItem(task.id, {title: 'Schema'});
+    await doItem(task.id, 1, () => write(folder, 'w1.txt', 'done\n'));
+    git(folder, 'switch', '--quiet', '--create', 'feat/x');
+    git(folder, 'switch', '--quiet', '--detach');
+    write(folder, 'left.txt', 'never committed\n');
 
     await taskService.removeTask(task.id);
 
-    expect(existsSync(combined)).toBe(false);
-    expect(existsSync(w1.worktreePath as string)).toBe(false);
+    expect(existsSync(folder)).toBe(false);
     expect(worktrees()).toEqual(['app']);
     expect(refsUnder('refs/tukod/')).toEqual([]);
     expect(git(repo.repo, 'branch', '--list', 'feat/x')).toContain('feat/x');
@@ -715,15 +610,39 @@ describe('removing a task', () => {
     expect(await workItemService.listWorkItems(task.id)).toEqual([]);
   });
 
-  it('works even when its folders were deleted by hand', async () => {
-    const {taskService, workItemService} = services;
+  it('stops the agent at work on it first', async () => {
+    const {taskService, workItemService, boardService} = services;
     const task = await taskService.createTask(projectId, {
       type: 'feat',
       title: 'Sessions',
     });
-    const w1 = await workItemService.addWorkItem(task.id, {title: 'Schema'});
+    await workItemService.addWorkItem(task.id, {title: 'Schema'});
+    let working = false;
+    agent.work = () => {
+      working = true;
+      return new Promise(() => {});
+    };
+    await boardService.moveTask(task.id, 'In progress');
+    await vi.waitFor(() => expect(working).toBe(true), {timeout: 10_000});
+
+    await taskService.removeTask(task.id);
+
+    expect(
+      services.agentHost
+        .liveSessions()
+        .filter(live => live.status.status !== 'idle'),
+    ).toEqual([]);
+    expect(await taskService.listTasks(projectId)).toEqual([]);
+    expect(existsSync(task.worktreePath as string)).toBe(false);
+  });
+
+  it('works even when its folder was deleted by hand', async () => {
+    const {taskService} = services;
+    const task = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Sessions',
+    });
     // Gone from under git.
-    rmSync(w1.worktreePath as string, {recursive: true, force: true});
     rmSync(task.worktreePath as string, {recursive: true, force: true});
 
     await taskService.removeTask(task.id);

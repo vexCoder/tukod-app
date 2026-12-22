@@ -1,5 +1,7 @@
+import {join} from 'node:path';
 import {
   openDatabase,
+  type ColumnRecord,
   type Database,
   type WorkflowNodeRecord,
 } from '@tukod/infra-db';
@@ -13,11 +15,11 @@ import {
   LastWorkflowError,
   ColumnInUseError,
   ColumnNotFoundError,
-  FixedNodeError,
   NodeNotFoundError,
   UnknownNodeTypeError,
   WireNotFoundError,
   type Workflow,
+  WorkflowInUseError,
   WorkflowNotFoundError,
 } from '../src/index';
 import {makeRepo, type TestRepo} from './repo';
@@ -60,13 +62,14 @@ function nodeText(workflow: Workflow, node: WorkflowNodeRecord | undefined) {
     workflow.agents.find(a => a.id === id)?.name ?? String(id);
   const c = node.config;
   switch (node.type) {
-    case 'start':
     case 'move':
       return `${node.type}(${column(c.columnId)})`;
     case 'column_is':
       return `column_is(${String(c.which)} ${column(c.columnId)})`;
+    case 'do_work_items':
+      return `do_work_items(${agent(c.agentId)})`;
     case 'send':
-      return `send(${agent(c.agentId)})`;
+      return `send(${c.to === 'column' ? "the column's agent" : agent(c.agentId)})`;
     case 'session_finished':
       return `session_finished(${c.agentId === null ? 'any' : agent(c.agentId)})`;
     default:
@@ -74,7 +77,7 @@ function nodeText(workflow: Workflow, node: WorkflowNodeRecord | undefined) {
   }
 }
 
-/** Each wire of the workflow in a few words, like `start(To do) out→ move(Doing)`. */
+/** Each wire of the workflow in a few words, like `task_moved out→ move(Doing)`. */
 function wiresOf(workflow: Workflow): string[] {
   const byId = (id: string) => workflow.nodes.find(n => n.id === id);
   return workflow.wires.map(
@@ -83,35 +86,68 @@ function wiresOf(workflow: Workflow): string[] {
   );
 }
 
-const taskOf = (title: string, workflowId?: string) =>
-  services.taskService.createTask(projectId, {type: 'feat', title, workflowId});
+const taskOf = (title: string) =>
+  services.taskService.createTask(projectId, {type: 'feat', title});
 
-describe('the Default workflow', () => {
-  it('is seeded once, while no workflow is saved', async () => {
+/** Puts the project on this workflow. */
+const runOn = (workflowId: string) =>
+  services.boardService.useWorkflow(projectId, workflowId);
+
+/** A ready-made workflow, seeded and whole. */
+async function readyMade(name: string): Promise<Workflow> {
+  const {workflowService} = services;
+  await workflowService.seedWorkflows();
+  const all = await workflowService.listWorkflows();
+  return workflowService.getWorkflow(all.find(w => w.name === name)?.id ?? '');
+}
+
+/** The workflow's columns, each with the agent that gets its comments. */
+const columnsIn = ({columns, agents}: Workflow) =>
+  columns.map(c => [
+    c.name,
+    c.category,
+    c.color,
+    agents.find(a => a.id === c.agentId)?.name ?? null,
+  ]);
+
+/** What the workflow tells its agents, in its nodes' order. */
+const textsIn = ({nodes}: Workflow) =>
+  nodes.flatMap(n =>
+    typeof n.config.text === 'string' ? [n.config.text] : [],
+  );
+
+describe('the ready-made workflows', () => {
+  it('are Default and Build and review, seeded once, while there is no workflow', async () => {
     const {workflowService} = services;
 
-    const seeded = await workflowService.seedDefaultWorkflow();
-    const again = await workflowService.seedDefaultWorkflow();
+    await workflowService.seedWorkflows();
+    await workflowService.seedWorkflows();
 
-    expect(seeded).toMatchObject({name: 'Default', taskId: null});
-    expect(again).toBeNull();
     expect((await workflowService.listWorkflows()).map(w => w.name)).toEqual([
       'Default',
+      'Build and review',
     ]);
   });
 
-  it('is To do, In progress and Done, with Build working on each work item; Start moves it into In progress, where Build does it, its finish moves it to Done, where Build hands it over, and a comment goes to Build', async () => {
+  it('are not seeded beside a workflow the person made', async () => {
     const {workflowService} = services;
-    const seeded = await workflowService.seedDefaultWorkflow();
+    await workflowService.createWorkflow('Mine');
 
-    const workflow = await workflowService.getWorkflow(seeded?.id as string);
+    await workflowService.seedWorkflows();
 
-    expect(
-      workflow.columns.map(c => [c.name, c.category, c.color, c.position]),
-    ).toEqual([
-      ['To do', 'unstarted', 'gray', 1],
-      ['In progress', 'started', 'amber', 2],
-      ['Done', 'done', 'green', 3],
+    expect((await workflowService.listWorkflows()).map(w => w.name)).toEqual([
+      'Mine',
+    ]);
+  });
+
+  it("Default has Build do the work items in In progress, moves the task to Review, hands it over in Done, and has the column's agent answer comments", async () => {
+    const workflow = await readyMade('Default');
+
+    expect(columnsIn(workflow)).toEqual([
+      ['To do', 'unstarted', 'gray', 'Build'],
+      ['In progress', 'started', 'amber', 'Build'],
+      ['Review', 'started', 'blue', 'Build'],
+      ['Done', 'done', 'green', 'Build'],
     ]);
     expect(workflow.agents).toMatchObject([
       {
@@ -120,110 +156,126 @@ describe('the Default workflow', () => {
         mode: 'auto',
         model: null,
         effort: null,
-        scope: 'item',
         autoCompact: null,
       },
     ]);
     expect(wiresOf(workflow)).toEqual([
-      'start(To do) out→ move(In progress)',
-      'item_moved out→ column_is(to In progress)',
-      'column_is(to In progress) true→ send(Build)',
-      'session_finished(any) out→ column_is(in In progress)',
-      'column_is(in In progress) true→ move(Done)',
-      'item_moved out→ column_is(to Done)',
+      'task_moved out→ column_is(to In progress)',
+      'column_is(to In progress) true→ do_work_items(Build)',
+      'do_work_items(Build) out→ move(Review)',
+      'task_moved out→ column_is(to Done)',
       'column_is(to Done) true→ send(Build)',
-      'comment_added out→ send(Build)',
+      "comment_added out→ send(the column's agent)",
     ]);
-    const sends = workflow.nodes
-      .filter(n => n.type === 'send')
-      .map(n => n.config.text as string);
-    expect(sends).toHaveLength(3);
-    expect(sends[0]).toMatch(
-      /^\{project\}\n\n\{rules\}\n\n\{task\}\n\n\{item\}\n\nDo W\{item\.number\}, "\{item\.title\}": /,
+    const [doItem, handOver, comment, ...others] = textsIn(workflow);
+    expect(doItem).toMatch(
+      /^\{project\}\n\n\{rules\}\n\n\{task\}\n\n\{item\}\n\nDo W\{item\.number\}, "\{item\.title\}"/,
     );
-    expect(sends[1]).toMatch(/^W\{item\.number\} is done\. Hand over/);
-    expect(sends[2]).toBe('The person commented on W{item.number}: {comment}');
-    // Start and End are there, and nothing in it asks the person.
+    // The project's rules say how to check the work and hand it over.
+    expect(doItem).toContain("the way the project's rules say");
+    expect(handOver).toContain("the way the project's rules say");
+    expect(comment).toContain('{comment}');
+    expect(others).toEqual([]);
     expect(
-      workflow.nodes.filter(n => n.kind === 'event').map(n => n.type),
-    ).toEqual([
-      'start',
-      'item_moved',
-      'session_finished',
-      'item_moved',
-      'comment_added',
-      'end',
+      await services.workflowService.problems(workflow.workflow.id),
+    ).toEqual([]);
+  });
+
+  it('Build and review has a Reviewer check the work before Review, sending the task back while a work item must change', async () => {
+    const workflow = await readyMade('Build and review');
+
+    expect(columnsIn(workflow)).toEqual([
+      ['To do', 'unstarted', 'gray', 'Build'],
+      ['In progress', 'started', 'amber', 'Build'],
+      ['Agent review', 'started', 'purple', 'Reviewer'],
+      ['Review', 'started', 'blue', 'Build'],
+      ['Done', 'done', 'green', 'Build'],
     ]);
-    expect(await workflowService.problems(workflow.workflow.id)).toEqual([]);
+    expect(workflow.agents.map(a => [a.name, a.agent, a.mode])).toEqual([
+      ['Build', 'claude-code', 'auto'],
+      ['Reviewer', 'claude-code', 'auto'],
+    ]);
+    expect(wiresOf(workflow)).toEqual([
+      'task_moved out→ column_is(to In progress)',
+      'column_is(to In progress) true→ do_work_items(Build)',
+      'do_work_items(Build) out→ move(Agent review)',
+      'task_moved out→ column_is(to Agent review)',
+      'column_is(to Agent review) true→ send(Reviewer)',
+      'session_finished(Reviewer) out→ column_is(in Agent review)',
+      'column_is(in Agent review) true→ work_items_done',
+      'work_items_done true→ move(Review)',
+      'work_items_done false→ move(In progress)',
+      'task_moved out→ column_is(to Done)',
+      'column_is(to Done) true→ send(Build)',
+      "comment_added out→ send(the column's agent)",
+    ]);
+    expect(
+      await services.workflowService.problems(workflow.workflow.id),
+    ).toEqual([]);
   });
 });
 
 describe('a new workflow', () => {
-  it('has only its Start and End, which are always there, once', async () => {
+  it('has only a To do and a Done column', async () => {
     const {workflowService} = services;
 
     const mine = await workflowService.createWorkflow(' Mine ');
 
-    expect(mine).toMatchObject({name: 'Mine', taskId: null});
-    const {columns, agents, nodes, wires} = await workflowService.getWorkflow(
-      mine.id,
-    );
-    expect([columns, agents, wires]).toEqual([[], [], []]);
-    expect(nodes.map(n => [n.kind, n.type, n.config])).toEqual([
-      ['event', 'start', {columnId: null}],
-      ['event', 'end', {}],
+    expect(mine.name).toBe('Mine');
+    const workflow = await workflowService.getWorkflow(mine.id);
+    expect(columnsIn(workflow)).toEqual([
+      ['To do', 'unstarted', 'gray', null],
+      ['Done', 'done', 'green', null],
     ]);
-    await expect(
-      workflowService.addNode(mine.id, {type: 'start', x: 0, y: 0}),
-    ).rejects.toStrictEqual(new FixedNodeError('Start'));
-    await expect(
-      workflowService.removeNode(nodes[1]?.id as string),
-    ).rejects.toStrictEqual(new FixedNodeError('End'));
+    const {agents, nodes, wires} = workflow;
+    expect([agents, nodes, wires]).toEqual([[], [], []]);
     await expect(workflowService.createWorkflow('  ')).rejects.toStrictEqual(
       new BlankWorkflowNameError(),
     );
   });
 
-  it('says what is wrong with it until it has a column for new work items, a done column, and a Send that something reaches', async () => {
+  it('says what is wrong with it until it has a column for new tasks, a done column, and an agent an event leads to', async () => {
     const {workflowService} = services;
     const mine = await workflowService.createWorkflow('Mine');
+    const [todo, done] = (await workflowService.getWorkflow(mine.id)).columns;
+    const [todoId, doneId] = [todo?.id as string, done?.id as string];
+    await workflowService.updateColumn(todoId, {category: 'started'});
+    await workflowService.updateColumn(doneId, {category: 'started'});
 
     expect(
       (await workflowService.problems(mine.id)).map(p => [p.level, p.message]),
     ).toEqual([
-      ['error', 'No column for new work items.'],
+      ['error', 'No column for new tasks.'],
       ['error', 'No done column.'],
-      [
-        'error',
-        'No agent is ever sent anything, so nothing happens to work items.',
-      ],
+      ['error', 'No agent is ever told anything, so nothing happens to tasks.'],
     ]);
 
-    const todo = await workflowService.addColumn(mine.id, {
-      name: 'To do',
-      category: 'unstarted',
-    });
-    await workflowService.addColumn(mine.id, {name: 'Done', category: 'done'});
+    await workflowService.updateColumn(todoId, {category: 'unstarted'});
+    await workflowService.updateColumn(doneId, {category: 'done'});
     const build = await workflowService.addAgent(mine.id, {name: 'Build'});
-    const {nodes} = await workflowService.getWorkflow(mine.id);
-    const start = nodes.find(n => n.type === 'start')?.id as string;
-    const send = await workflowService.addNode(mine.id, {
-      type: 'send',
+    const moved = await workflowService.addNode(mine.id, {
+      type: 'task_moved',
+      x: 0,
+      y: 0,
+    });
+    const work = await workflowService.addNode(mine.id, {
+      type: 'do_work_items',
       x: 1,
       y: 0,
       config: {agentId: build.id, text: 'Do W{item.number}'},
     });
     await workflowService.addWire(mine.id, {
-      fromNodeId: start,
+      fromNodeId: moved.id,
       fromPort: 'out',
-      toNodeId: send.id,
+      toNodeId: work.id,
     });
     expect(await workflowService.problems(mine.id)).toEqual([]);
 
-    // A Before item moved chain only checks and refuses; a Refuse only
-    // works there; an action wired after nothing never runs.
+    // A Before task moved chain only checks and refuses; a Refuse only
+    // works there; a comment in a column with no agent reaches no one; an
+    // action wired after nothing never runs.
     const before = await workflowService.addNode(mine.id, {
-      type: 'before_item_moved',
+      type: 'before_task_moved',
       x: 0,
       y: 1,
     });
@@ -244,15 +296,27 @@ describe('a new workflow', () => {
       y: 0,
     });
     await workflowService.addWire(mine.id, {
-      fromNodeId: send.id,
+      fromNodeId: work.id,
       fromPort: 'out',
       toNodeId: refuse.id,
+    });
+    await workflowService.updateColumn(todoId, {agentId: build.id});
+    const pass = await workflowService.addNode(mine.id, {
+      type: 'send',
+      x: 2,
+      y: 2,
+      config: {to: 'column', text: '{comment}'},
+    });
+    await workflowService.addWire(mine.id, {
+      fromNodeId: moved.id,
+      fromPort: 'out',
+      toNodeId: pass.id,
     });
     const loose = await workflowService.addNode(mine.id, {
       type: 'move',
       x: 3,
       y: 3,
-      config: {columnId: todo.id},
+      config: {columnId: todoId},
     });
 
     expect(
@@ -264,11 +328,16 @@ describe('a new workflow', () => {
     ).toEqual([
       [
         'error',
-        'Send comes after Before item moved, which can only check and refuse.',
+        'Send comes after Before task moved, which can only check and refuse.',
         sendAfter.id,
       ],
-      ['error', 'Refuse only works after Before item moved.', refuse.id],
+      ['error', 'Refuse only works after Before task moved.', refuse.id],
       ['warning', 'Refuse gives no reason.', refuse.id],
+      [
+        'warning',
+        'Send goes to the column\'s agent, and "Done" has none.',
+        pass.id,
+      ],
       [
         'warning',
         "Move isn't wired to anything before it, so it never runs.",
@@ -283,14 +352,16 @@ describe('editing a workflow', () => {
     const {workflowService} = services;
     const mine = await workflowService.createWorkflow('Mine');
 
-    const first = await workflowService.addColumn(mine.id, {name: ' Backlog '});
+    const first = await workflowService.addColumn(mine.id, {
+      name: ' Checking ',
+    });
     const second = await workflowService.addColumn(mine.id, {
-      name: 'Done',
+      name: 'Shipped',
       category: 'done',
-      color: 'green',
+      color: 'teal',
     });
     await workflowService.updateColumn(first.id, {
-      name: 'To do',
+      name: 'Backlog',
       category: 'unstarted',
       color: 'blue',
     });
@@ -303,10 +374,17 @@ describe('editing a workflow', () => {
         c.position,
       ]),
     ).toEqual([
-      ['To do', 'unstarted', 'blue', 1],
+      ['To do', 'unstarted', 'gray', 1],
       ['Done', 'done', 'green', 2],
+      ['Backlog', 'unstarted', 'blue', 3],
+      ['Shipped', 'done', 'teal', 4],
     ]);
-    expect(first).toMatchObject({category: 'started', color: 'gray'});
+    expect(first).toMatchObject({
+      name: 'Checking',
+      category: 'started',
+      color: 'gray',
+      agentId: null,
+    });
     await expect(
       workflowService.updateColumn(second.id, {name: ' '}),
     ).rejects.toStrictEqual(new BlankColumnNameError());
@@ -320,7 +398,7 @@ describe('editing a workflow', () => {
     await workflowService.removeColumn(second.id);
     expect(
       (await workflowService.getWorkflow(mine.id)).columns.map(c => c.name),
-    ).toEqual(['To do']);
+    ).toEqual(['To do', 'Done', 'Backlog']);
     await expect(workflowService.removeColumn(second.id)).rejects.toStrictEqual(
       new ColumnNotFoundError(second.id),
     );
@@ -329,25 +407,68 @@ describe('editing a workflow', () => {
     ).rejects.toStrictEqual(new ColumnNotFoundError('nope'));
   });
 
-  it("won't remove a board's column with work items in it", async () => {
-    const {workflowService, workItemService} = services;
-    await workflowService.seedDefaultWorkflow();
-    const task = await taskOf('Sessions');
-    await workItemService.addWorkItem(task.id, {title: 'Schema'});
-    const board = await workflowService.getBoard(task.id);
-    const [todo, , done] = board?.columns ?? [];
+  it('gives a column one of its own agents to get its comments, until the agent goes', async () => {
+    const {workflowService} = services;
+    const mine = await workflowService.createWorkflow('Mine');
+    const other = await workflowService.createWorkflow('Other');
+    const build = await workflowService.addAgent(mine.id, {name: 'Build'});
+    const review = await workflowService.addAgent(mine.id, {name: 'Reviewer'});
+    const theirs = await workflowService.addAgent(other.id, {name: 'Theirs'});
+
+    const checking = await workflowService.addColumn(mine.id, {
+      name: 'Checking',
+      agentId: review.id,
+    });
+    const [todo] = (await workflowService.getWorkflow(mine.id)).columns;
+    await workflowService.updateColumn(todo?.id as string, {
+      agentId: build.id,
+    });
+
+    const agentsOfColumns = async () =>
+      columnsIn(await workflowService.getWorkflow(mine.id)).map(
+        ([name, , , agent]) => [name, agent],
+      );
+    expect(await agentsOfColumns()).toEqual([
+      ['To do', 'Build'],
+      ['Done', null],
+      ['Checking', 'Reviewer'],
+    ]);
+    await expect(
+      workflowService.updateColumn(checking.id, {agentId: theirs.id}),
+    ).rejects.toStrictEqual(new AgentNotFoundError(theirs.id));
+    await expect(
+      workflowService.addColumn(mine.id, {name: 'x', agentId: theirs.id}),
+    ).rejects.toStrictEqual(new AgentNotFoundError(theirs.id));
+
+    await workflowService.updateColumn(todo?.id as string, {agentId: null});
+    await workflowService.removeAgent(review.id);
+
+    const {columns} = await workflowService.getWorkflow(mine.id);
+    expect(columns.map(c => [c.name, c.agentId])).toEqual([
+      ['To do', null],
+      ['Done', null],
+      ['Checking', null],
+    ]);
+  });
+
+  it("won't remove a column with tasks in it", async () => {
+    const {workflowService} = services;
+    const {workflow, columns} = await readyMade('Default');
+    await runOn(workflow.id);
+    await taskOf('Sessions');
+    const [todo, , review] = columns;
 
     await expect(
       workflowService.removeColumn(todo?.id as string),
     ).rejects.toStrictEqual(new ColumnInUseError(todo?.id as string));
-    await workflowService.removeColumn(done?.id as string);
+    await workflowService.removeColumn(review?.id as string);
 
     expect(
-      (await workflowService.listBoardColumns(task.id)).map(c => c.name),
-    ).toEqual(['To do', 'In progress']);
+      (await workflowService.columnsOf(projectId)).map(c => c.name),
+    ).toEqual(['To do', 'In progress', 'Done']);
   });
 
-  it('adds named agents, Claude Code in auto for each work item unless said, and changes and removes them', async () => {
+  it('adds named agents, Claude Code in auto unless said, and changes and removes them', async () => {
     const {workflowService} = services;
     const mine = await workflowService.createWorkflow('Mine');
 
@@ -361,7 +482,6 @@ describe('editing a workflow', () => {
       mode: ' ',
       model: 'o5',
       effort: 'high',
-      scope: 'task',
       autoCompact: 'off',
     });
 
@@ -371,7 +491,6 @@ describe('editing a workflow', () => {
       mode: 'auto',
       model: null,
       effort: null,
-      scope: 'item',
       instructions: 'Build it.',
       autoCompact: null,
       position: 1,
@@ -382,7 +501,6 @@ describe('editing a workflow', () => {
       mode: null,
       model: 'o5',
       effort: 'high',
-      scope: 'task',
       autoCompact: 'off',
       position: 2,
     });
@@ -390,7 +508,6 @@ describe('editing a workflow', () => {
     await workflowService.updateAgent(build.id, {
       mode: 'plan',
       model: 'opus',
-      scope: 'task',
       instructions: 'Only plan.',
     });
     await workflowService.updateAgent(review.id, {autoCompact: null});
@@ -399,13 +516,12 @@ describe('editing a workflow', () => {
         a.name,
         a.mode,
         a.model,
-        a.scope,
         a.instructions,
         a.autoCompact,
       ]),
     ).toEqual([
-      ['Build', 'plan', 'opus', 'task', 'Only plan.', null],
-      ['Review', null, 'o5', 'task', '', null],
+      ['Build', 'plan', 'opus', 'Only plan.', null],
+      ['Review', null, 'o5', '', null],
     ]);
     await expect(
       workflowService.addAgent(mine.id, {name: ' '}),
@@ -426,8 +542,11 @@ describe('editing a workflow', () => {
   it("adds nodes set to their type's defaults and what is given, changes their settings, and removes them with their wires", async () => {
     const {workflowService} = services;
     const mine = await workflowService.createWorkflow('Mine');
-    const {nodes} = await workflowService.getWorkflow(mine.id);
-    const start = nodes.find(n => n.type === 'start')?.id as string;
+    const event = await workflowService.addNode(mine.id, {
+      type: 'task_moved',
+      x: 0,
+      y: 20,
+    });
 
     const send = await workflowService.addNode(mine.id, {
       type: 'send',
@@ -448,7 +567,7 @@ describe('editing a workflow', () => {
     expect([send.kind, send.type, send.config, send.x, send.y]).toEqual([
       'action',
       'send',
-      {agentId: null, text: 'Hello'},
+      {to: 'agent', agentId: null, text: 'Hello'},
       10,
       20,
     ]);
@@ -468,7 +587,7 @@ describe('editing a workflow', () => {
     ).rejects.toStrictEqual(new WorkflowNotFoundError('nope'));
 
     await workflowService.addWire(mine.id, {
-      fromNodeId: start,
+      fromNodeId: event.id,
       fromPort: 'out',
       toNodeId: send.id,
     });
@@ -480,7 +599,7 @@ describe('editing a workflow', () => {
     await workflowService.removeNode(send.id);
 
     const after = await workflowService.getWorkflow(mine.id);
-    expect(after.nodes.map(n => n.type)).toEqual(['start', 'end', 'move']);
+    expect(after.nodes.map(n => n.type)).toEqual(['task_moved', 'move']);
     expect(after.wires).toEqual([]);
     await expect(workflowService.removeNode(send.id)).rejects.toStrictEqual(
       new NodeNotFoundError(send.id),
@@ -494,23 +613,22 @@ describe('editing a workflow', () => {
     const {workflowService} = services;
     const mine = await workflowService.createWorkflow('Mine');
     const other = await workflowService.createWorkflow('Other');
-    const {nodes} = await workflowService.getWorkflow(mine.id);
-    const start = nodes.find(n => n.type === 'start')?.id as string;
-    const end = nodes.find(n => n.type === 'end')?.id as string;
     const node = (type: string, id = mine.id) =>
       workflowService.addNode(id, {type, x: 0, y: 0});
+    const event = await node('task_moved');
+    const created = await node('task_created');
     const condition = await node('column_is');
     const send = await node('send');
     const refuse = await node('refuse');
     const theirs = await node('send', other.id);
 
     const wire = await workflowService.addWire(mine.id, {
-      fromNodeId: start,
+      fromNodeId: event.id,
       fromPort: 'out',
       toNodeId: condition.id,
     });
     const again = await workflowService.addWire(mine.id, {
-      fromNodeId: start,
+      fromNodeId: event.id,
       fromPort: 'out',
       toNodeId: condition.id,
     });
@@ -528,12 +646,12 @@ describe('editing a workflow', () => {
         w.toNodeId,
       ]),
     ).toEqual([
-      [start, 'out', condition.id],
+      [event.id, 'out', condition.id],
       [condition.id, 'false', send.id],
     ]);
     for (const [input, error] of [
       [
-        {fromNodeId: send.id, fromPort: 'out', toNodeId: end},
+        {fromNodeId: send.id, fromPort: 'out', toNodeId: created.id},
         new BadWireError('Nothing is wired into an event: it starts a chain.'),
       ],
       [
@@ -553,7 +671,7 @@ describe('editing a workflow', () => {
         new BadWireError('Column is has no way out called "out".'),
       ],
       [
-        {fromNodeId: start, fromPort: 'out', toNodeId: theirs.id},
+        {fromNodeId: event.id, fromPort: 'out', toNodeId: theirs.id},
         new NodeNotFoundError(theirs.id),
       ],
     ] as const) {
@@ -571,15 +689,9 @@ describe('editing a workflow', () => {
     );
   });
 
-  it('renames and removes a saved workflow, leaving the boards made from it', async () => {
-    const {workflowService, workItemService} = services;
+  it('renames and removes a workflow, but never one a project runs on, nor the last one', async () => {
+    const {workflowService} = services;
     const mine = await workflowService.createWorkflow('Mine');
-    await workflowService.addColumn(mine.id, {
-      name: 'To do',
-      category: 'unstarted',
-    });
-    const task = await taskOf('Sessions', mine.id);
-    await workItemService.addWorkItem(task.id, {title: 'Schema'});
 
     await workflowService.renameWorkflow(mine.id, ' Ours ');
     expect((await workflowService.listWorkflows()).map(w => w.name)).toEqual([
@@ -588,56 +700,53 @@ describe('editing a workflow', () => {
     await expect(
       workflowService.renameWorkflow(mine.id, ''),
     ).rejects.toStrictEqual(new BlankWorkflowNameError());
-
     await expect(workflowService.removeWorkflow(mine.id)).rejects.toStrictEqual(
       new LastWorkflowError(mine.id),
     );
-    const other = await workflowService.createWorkflow('Other');
-    await workflowService.removeWorkflow(mine.id);
 
+    const other = await workflowService.createWorkflow('Other');
+    await runOn(mine.id);
+    expect(
+      (await workflowService.listWorkflows()).map(w => [w.name, w.usedBy]),
+    ).toEqual([
+      ['Ours', 1],
+      ['Other', 0],
+    ]);
+    await expect(workflowService.removeWorkflow(mine.id)).rejects.toStrictEqual(
+      new WorkflowInUseError(mine.id, 1),
+    );
+
+    await runOn(other.id);
+    await workflowService.removeWorkflow(mine.id);
     expect((await workflowService.listWorkflows()).map(w => w.id)).toEqual([
       other.id,
     ]);
-    const board = await workflowService.getBoard(task.id);
-    expect(board?.workflow.name).toBe('Mine');
-    expect(board?.columns.map(c => c.name)).toEqual(['To do']);
     await expect(workflowService.removeWorkflow(mine.id)).rejects.toStrictEqual(
       new WorkflowNotFoundError(mine.id),
-    );
-    // A board isn't a saved workflow: it goes only with its task.
-    await expect(
-      workflowService.removeWorkflow(board?.workflow.id as string),
-    ).rejects.toStrictEqual(
-      new WorkflowNotFoundError(board?.workflow.id as string),
     );
   });
 });
 
-describe("a task's board", () => {
+describe('a copy of a workflow', () => {
   /**
-   * A saved workflow whose nodes name its columns and agents: To do, Doing
-   * and Done; Build, and Review, which auto-compacts.
+   * A workflow whose nodes name its columns and agents: To do, Done and
+   * Doing, whose comments Review gets; Build, and Review, which
+   * auto-compacts.
    */
   async function namingWorkflow() {
     const {workflowService} = services;
     const saved = await workflowService.createWorkflow('Reviewed');
-    const todo = await workflowService.addColumn(saved.id, {
-      name: 'To do',
-      category: 'unstarted',
-    });
-    const doing = await workflowService.addColumn(saved.id, {name: 'Doing'});
-    const done = await workflowService.addColumn(saved.id, {
-      name: 'Done',
-      category: 'done',
-    });
+    const [todo, done] = (await workflowService.getWorkflow(saved.id))
+      .columns as [ColumnRecord, ColumnRecord];
     const build = await workflowService.addAgent(saved.id, {name: 'Build'});
     const review = await workflowService.addAgent(saved.id, {
       name: 'Review',
       autoCompact: 300_000,
     });
-    const {nodes} = await workflowService.getWorkflow(saved.id);
-    const start = nodes.find(n => n.type === 'start') as WorkflowNodeRecord;
-    await workflowService.updateNode(start.id, {config: {columnId: todo.id}});
+    const doing = await workflowService.addColumn(saved.id, {
+      name: 'Doing',
+      agentId: review.id,
+    });
     const add = (type: string, config: Record<string, unknown>) =>
       workflowService.addNode(saved.id, {type, x: 0, y: 0, config});
     const finished = await add('session_finished', {agentId: build.id});
@@ -666,22 +775,26 @@ describe("a task's board", () => {
     return saved;
   }
 
-  it("is its own copy of the workflow it picked, its nodes naming the board's own columns and agents", async () => {
+  it("has columns, agents, nodes and wires of its own, naming each other as the original's do", async () => {
     const {workflowService} = services;
     const saved = await namingWorkflow();
     const original = await workflowService.getWorkflow(saved.id);
 
-    const task = await taskOf('Sessions', saved.id);
+    const {id} = await workflowService.duplicateWorkflow(saved.id);
 
-    const board = (await workflowService.getBoard(task.id)) as Workflow;
-    expect(board.workflow).toMatchObject({name: 'Reviewed', taskId: task.id});
-    expect(board.workflow.id).not.toBe(saved.id);
-    expect(board.columns.map(c => c.name)).toEqual(['To do', 'Doing', 'Done']);
-    expect(board.agents.map(a => a.name)).toEqual(['Build', 'Review']);
+    const copy = await workflowService.getWorkflow(id);
+    expect(copy.workflow.name).toBe('Reviewed copy');
+    expect(id).not.toBe(saved.id);
+    expect(columnsIn(copy)).toEqual([
+      ['To do', 'unstarted', 'gray', null],
+      ['Done', 'done', 'green', null],
+      ['Doing', 'started', 'gray', 'Review'],
+    ]);
+    expect(copy.agents.map(a => a.name)).toEqual(['Build', 'Review']);
     const ids = new Set([
-      ...board.columns.map(c => c.id),
-      ...board.agents.map(a => a.id),
-      ...board.nodes.map(n => n.id),
+      ...copy.columns.map(c => c.id),
+      ...copy.agents.map(a => a.id),
+      ...copy.nodes.map(n => n.id),
     ]);
     for (const id of [
       ...original.columns.map(c => c.id),
@@ -690,88 +803,101 @@ describe("a task's board", () => {
     ]) {
       expect(ids.has(id)).toBe(false);
     }
-    // Each node names the board's column or agent of the same name, and
-    // the wires join the board's own nodes the same way.
-    expect(board.nodes.map(n => nodeText(board, n))).toEqual(
-      original.nodes.map(n => nodeText(original, n)),
-    );
-    const names = (w: Workflow, config: Record<string, unknown>) => ({
-      ...config,
-      ...(typeof config.columnId === 'string' && {
-        columnId: w.columns.find(c => c.id === config.columnId)?.name,
-      }),
-      ...(typeof config.agentId === 'string' && {
-        agentId: w.agents.find(a => a.id === config.agentId)?.name,
-      }),
+    // Each node names the copy's column or agent of the same name, and the
+    // wires join the copy's own nodes the same way.
+    const names = (w: Workflow) => {
+      const column = (id: unknown) =>
+        w.columns.find(c => c.id === id)?.name ?? null;
+      const agent = (id: unknown) =>
+        w.agents.find(a => a.id === id)?.name ?? null;
+      return w.nodes.map(({type, config}) => ({
+        type,
+        ...config,
+        columnId: column(config.columnId),
+        fromColumnId: column(config.fromColumnId),
+        agentId: agent(config.agentId),
+      }));
+    };
+    expect(names(copy)).toEqual(names(original));
+    expect(names(copy).at(-1)).toMatchObject({
+      type: 'move',
+      columnId: 'Doing',
+      fromColumnId: 'To do',
     });
-    expect(
-      board.nodes.map(n => names(board, {...n.config, fromColumnId: null})),
-    ).toEqual(
-      original.nodes.map(n =>
-        names(original, {...n.config, fromColumnId: null}),
-      ),
-    );
-    expect(
-      board.nodes
-        .filter(n => typeof n.config.columnId === 'string')
-        .every(n => board.columns.some(c => c.id === n.config.columnId)),
-    ).toBe(true);
-    expect(
-      board.nodes
-        .filter(n => typeof n.config.agentId === 'string')
-        .every(n => board.agents.some(a => a.id === n.config.agentId)),
-    ).toBe(true);
-    expect(wiresOf(board)).toEqual(wiresOf(original));
-    expect(
-      board.wires.every(
-        w =>
-          board.nodes.some(n => n.id === w.fromNodeId) &&
-          board.nodes.some(n => n.id === w.toNodeId),
-      ),
-    ).toBe(true);
-    expect(board.agents.map(a => a.autoCompact)).toEqual([null, 300_000]);
+    expect(wiresOf(copy)).toEqual([
+      'session_finished(Build) out→ column_is(in Doing)',
+      'column_is(in Doing) true→ column_has_room',
+      'column_has_room true→ agent_is',
+      'agent_is false→ send(Review)',
+      'send(Review) out→ move(Doing)',
+    ]);
+    expect(copy.agents.map(a => a.autoCompact)).toEqual([null, 300_000]);
 
     // Changing either leaves the other as it was.
     await workflowService.addColumn(saved.id, {name: 'Later'});
-    await workflowService.updateColumn(board.columns[1]?.id as string, {
+    await workflowService.updateColumn(copy.columns[2]?.id as string, {
       name: 'Building',
     });
     expect(
       (await workflowService.getWorkflow(saved.id)).columns.map(c => c.name),
-    ).toEqual(['To do', 'Doing', 'Done', 'Later']);
+    ).toEqual(['To do', 'Done', 'Doing', 'Later']);
     expect(
-      (await workflowService.listBoardColumns(task.id)).map(c => c.name),
-    ).toEqual(['To do', 'Building', 'Done']);
+      (await workflowService.getWorkflow(id)).columns.map(c => c.name),
+    ).toEqual(['To do', 'Done', 'Building']);
+  });
+});
+
+describe("a project's workflow", () => {
+  it('is the first one for a new project', async () => {
+    const {workflowService, projectService} = services;
+    const {workflow, columns} = await readyMade('Default');
+
+    const made = await projectService.createProject({
+      folder: join(repo.dir, 'new'),
+    });
+
+    expect(made.workflowId).toBe(workflow.id);
+    expect(await workflowService.columnsOf(made.id)).toEqual(columns);
   });
 
-  it('names its own column in a Move that takes the next work item from a column', async () => {
+  it('is used live: its board and its tasks go by the workflow as it is now', async () => {
     const {workflowService} = services;
-    const saved = await namingWorkflow();
+    expect(await workflowService.boardOf(projectId)).toBeNull();
+    const {workflow, columns} = await readyMade('Default');
+    await runOn(workflow.id);
+    const task = await taskOf('Sessions');
+    expect(task.columnId).toBe(columns[0]?.id);
 
-    const task = await taskOf('Sessions', saved.id);
+    await workflowService.updateColumn(columns[0]?.id as string, {
+      name: 'Ideas',
+    });
+    const added = await workflowService.addColumn(workflow.id, {
+      name: 'Shipped',
+      category: 'done',
+    });
 
-    const board = (await workflowService.getBoard(task.id)) as Workflow;
-    const move = board.nodes.find(n => n.type === 'move');
-    expect(move?.config.fromColumnId).toBe(
-      board.columns.find(c => c.name === 'To do')?.id,
+    expect(await workflowService.boardOf(projectId)).toEqual(
+      await workflowService.getWorkflow(workflow.id),
+    );
+    expect(
+      (await workflowService.columnsOf(projectId)).map(c => c.name),
+    ).toEqual(['Ideas', 'In progress', 'Review', 'Done', 'Shipped']);
+    const {moved} = await services.boardService.moveTask(task.id, 'Shipped');
+    expect(moved).toBe(true);
+    expect((await services.taskService.getTask(task.id))?.columnId).toBe(
+      added.id,
     );
   });
 
-  it('goes with its task', async () => {
+  it('stays when one of its tasks goes', async () => {
     const {workflowService, taskService} = services;
-    await workflowService.seedDefaultWorkflow();
+    const {workflow} = await readyMade('Default');
+    await runOn(workflow.id);
+    const before = await workflowService.boardOf(projectId);
     const task = await taskOf('Sessions');
-    const board = await workflowService.getBoard(task.id);
+
     await taskService.removeTask(task.id);
 
-    expect(await workflowService.getBoard(task.id)).toBeNull();
-    await expect(
-      workflowService.getWorkflow(board?.workflow.id as string),
-    ).rejects.toStrictEqual(
-      new WorkflowNotFoundError(board?.workflow.id as string),
-    );
-    expect((await workflowService.listWorkflows()).map(w => w.name)).toEqual([
-      'Default',
-    ]);
+    expect(await workflowService.boardOf(projectId)).toEqual(before);
   });
 });

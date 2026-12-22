@@ -37,16 +37,12 @@ const options: SessionOptions = {
 /** Options with no rule of their own: the person decides. */
 const {canUseTool: _, ...askThePerson} = options;
 
-const session = (
-  agentSessionId: string | null = null,
-  id = 's1',
-  workItemId: string | null = null,
-): SessionRecord => ({
-  id,
+const session = (agentSessionId: string | null = null): SessionRecord => ({
+  id: 's1',
   projectId: 'p1',
-  taskId: workItemId === null ? null : 't1',
-  workItemId,
-  agentId: workItemId === null ? null : 'build',
+  taskId: null,
+  story: false,
+  agentId: null,
   agent: 'fake',
   clearedAt: null,
   mode: null,
@@ -57,6 +53,16 @@ const session = (
   createdAt: new Date(0),
   updatedAt: new Date(0),
 });
+
+/** The session of a task's named agent. */
+const ofBuild = (): SessionRecord => ({
+  ...session(),
+  taskId: 't1',
+  agentId: 'build',
+});
+
+/** What set off a prompt the person sent. */
+const byPerson = {event: null, byPerson: true};
 
 /**
  * Behaves like AgentHost: one run of the program at a time, and a new one
@@ -194,6 +200,7 @@ function setup(
     live,
     run,
     sessionRepository,
+    sessionEventRepository,
     sessionScopes,
     events,
     agent,
@@ -569,9 +576,9 @@ describe('stop', () => {
     await live.stop();
     up(agent);
 
-    // A turn that went on would wait for good.
+    // A turn that went on would wait for good. It had said nothing yet.
     expect(await turn).toBe('cancelled');
-    expect(log()).toEqual(['prompt', 'cancel', 'message', 'stop']);
+    expect(log()).toEqual(['prompt', 'cancel', 'stop']);
     expect(live.status).toEqual({status: 'idle', queued: []});
   });
 
@@ -955,12 +962,47 @@ describe('afterTurn', () => {
     expect(await turn).toBe('failed');
   });
 
-  it('resolves at once when no turn is running', async () => {
-    const {live} = setup();
+  it('resolves only once all the turn logged is saved', async () => {
+    const {live, agent, log, sessionEventRepository} = setup();
+    const turn = live.send('wait');
+    await vi.waitFor(() => expect(log()).toEqual(['prompt']));
+    // A slow database: each event is saved well after it happened.
+    const save = sessionEventRepository.createEvent.getMockImplementation()!;
+    sessionEventRepository.createEvent.mockImplementation(async event => {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return save(event);
+    });
 
+    agent.sessions[0]?.finish();
     await live.afterTurn();
 
-    expect(live.status.status).toBe('idle');
+    expect(log()).toEqual(['prompt', 'message', 'stop']);
+    expect(await turn).toBe('end_turn');
+  });
+
+  it('waits for what is still being saved when no turn is running, and for nothing else', async () => {
+    const {live, log, sessionEventRepository} = setup();
+    await live.afterTurn();
+    let saved!: () => void;
+    const save = sessionEventRepository.createEvent.getMockImplementation()!;
+    sessionEventRepository.createEvent.mockImplementationOnce(async event => {
+      await new Promise<void>(resolve => {
+        saved = resolve;
+      });
+      return save(event);
+    });
+    void live.log('moved', {});
+    let over = false;
+
+    const waiting = live.afterTurn().then(() => {
+      over = true;
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(over).toBe(false);
+    saved();
+    await waiting;
+
+    expect(log()).toEqual(['moved']);
   });
 });
 
@@ -996,13 +1038,13 @@ describe('close', () => {
   });
 });
 
-describe('the work item a turn is for', () => {
+describe('the work item a turn does', () => {
   /** Each saved event's type, and the work item it is tagged with. */
   const tagged = (events: SessionEventRecord[]) =>
     events.map(e => [e.type, e.workItemId]);
 
-  it('tags everything its turn logs with the work item it is sent for, else the one the session is tied to', async () => {
-    const {live, events} = setup([session(null, 's1', 'w1')]);
+  it('tags everything its turn logs with the work item it is sent for, and nothing without one', async () => {
+    const {live, events} = setup([ofBuild()]);
 
     await live.send('Do W2.', {workItemId: 'w2'});
     await live.send('Carry on.');
@@ -1011,51 +1053,39 @@ describe('the work item a turn is for', () => {
       ['prompt', 'w2'],
       ['message', 'w2'],
       ['stop', 'w2'],
-      ['prompt', 'w1'],
-      ['message', 'w1'],
-      ['stop', 'w1'],
-    ]);
-  });
-
-  it('tags nothing in a session tied to no work item, unless its turn is sent for one', async () => {
-    const {live, events} = setup();
-
-    await live.send('Hello');
-    await live.send('Do W3.', {workItemId: 'w3'});
-
-    expect(tagged(events)).toEqual([
       ['prompt', null],
       ['message', null],
       ['stop', null],
-      ['prompt', 'w3'],
-      ['message', 'w3'],
-      ['stop', 'w3'],
     ]);
   });
 
-  it("tags tukod's own events with the work item given, else the running turn's, else the one the session is tied to", async () => {
-    const {live, agent, events, log} = setup([session(null, 's1', 'w1')]);
+  it("tags tukod's own events with the work item given, else the running turn's, else none", async () => {
+    const {live, agent, events, log} = setup([ofBuild()]);
 
     await live.log('moved', {}, 'w5');
     await live.log('note', {});
     const turn = live.send('wait', {workItemId: 'w2'});
     await vi.waitFor(() => expect(log()).toContain('prompt'));
     await live.log('during', {});
+    await live.log('finished', {}, 'w3');
     agent.sessions[0]?.finish();
     await turn;
+    await live.log('after', {});
 
     expect(tagged(events)).toEqual([
       ['moved', 'w5'],
-      ['note', 'w1'],
+      ['note', null],
       ['prompt', 'w2'],
       ['during', 'w2'],
+      ['finished', 'w3'],
       ['message', 'w2'],
       ['stop', 'w2'],
+      ['after', null],
     ]);
   });
 
-  it('says which work item the turn running now is for, and none between turns', async () => {
-    const {live, agent} = setup([session(null, 's1', 'w1')]);
+  it('says which work item the turn running now does, and none between turns', async () => {
+    const {live, agent} = setup([ofBuild()]);
     expect(live.currentItem).toBeNull();
 
     const turn = live.send('wait', {workItemId: 'w2'});
@@ -1068,9 +1098,65 @@ describe('the work item a turn is for', () => {
   });
 });
 
+describe('what set a turn off', () => {
+  const byComment = {event: 'comment_added', byPerson: true};
+
+  it('says what set off the turn running now, not one still queued, and nothing between turns', async () => {
+    const {live, agent, log} = setup([ofBuild()]);
+    expect(live.currentCause).toBeNull();
+
+    const first = live.send('wait', {
+      cause: {event: 'do_work_items', byPerson: false},
+    });
+    const second = live.send('wait', {cause: byComment});
+    await vi.waitFor(() => expect(log()).toEqual(['prompt']));
+    expect(live.currentCause).toEqual({
+      event: 'do_work_items',
+      byPerson: false,
+    });
+    agent.sessions[0]?.finish();
+    await first;
+    await vi.waitFor(() =>
+      expect(log().filter(type => type === 'prompt')).toHaveLength(2),
+    );
+    expect(live.currentCause).toEqual(byComment);
+    agent.sessions[0]?.finish();
+    await second;
+
+    expect(live.currentCause).toBeNull();
+  });
+
+  it('takes the person for it when none is given, or the workflow when the prompt has a source', async () => {
+    const {live, turnHooks} = setup();
+
+    await live.send('Hello');
+    await live.send('Build it.', {source: {from: 'Workflow'}});
+
+    expect(turnHooks.after.mock.calls.map(([, , end]) => end.cause)).toEqual([
+      {event: null, byPerson: true},
+      {event: null, byPerson: false},
+    ]);
+  });
+
+  it('logs it with the prompt when it was given, after its source, and leaves the others as they are', async () => {
+    const {live, events} = setup();
+    const source = {from: 'Workflow', nodeId: 'n1'};
+
+    await live.send('Fix it.', {source, cause: byComment});
+    await live.send('Answered.', {cause: {event: null, byPerson: true}});
+    await live.send('Thanks');
+
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'Fix it.', source, cause: byComment},
+      {text: 'Answered.', cause: {event: null, byPerson: true}},
+      {text: 'Thanks'},
+    ]);
+  });
+});
+
 describe('turn hooks', () => {
   it('waits for the hook before the prompt goes to the agent, telling it the session and the work item', async () => {
-    const {live, turnHooks, log} = setup([session(null, 's1', 'w1')]);
+    const {live, turnHooks, log} = setup([ofBuild()]);
     let ready!: () => void;
     turnHooks.before.mockReturnValue(
       new Promise(resolve => {
@@ -1099,11 +1185,12 @@ describe('turn hooks', () => {
     expect(log()).toEqual(['prompt', 'message', 'stop']);
   });
 
-  it('tells the hook after each turn, with its work item, how it ended: its stop reason, or why it failed', async () => {
-    const {live, turnHooks, log} = setup([session(null, 's1', 'w1')]);
+  it('tells the hook after each turn, with its work item, how it ended and what set it off', async () => {
+    const {live, turnHooks, log} = setup([ofBuild()]);
 
     await live.send('hello');
-    await live.send('fail', {workItemId: 'w2'}).catch(() => {});
+    const cause = {event: 'do_work_items', byPerson: false};
+    await live.send('fail', {workItemId: 'w2', cause}).catch(() => {});
     const turn = live.send('wait');
     await vi.waitFor(() =>
       expect(log().filter(type => type === 'prompt')).toHaveLength(3),
@@ -1112,16 +1199,17 @@ describe('turn hooks', () => {
     await turn;
 
     expect(turnHooks.after.mock.calls).toEqual([
-      ['s1', 'w1', {stopReason: 'end_turn', failure: null}],
+      ['s1', null, {stopReason: 'end_turn', failure: null, cause: byPerson}],
       [
         's1',
         'w2',
         {
           stopReason: null,
           failure: {reason: 'error', message: 'The agent hit an error.'},
+          cause,
         },
       ],
-      ['s1', 'w1', {stopReason: 'cancelled', failure: null}],
+      ['s1', null, {stopReason: 'cancelled', failure: null, cause: byPerson}],
     ]);
   });
 
@@ -1139,7 +1227,7 @@ describe('turn hooks', () => {
     };
     expect(events.find(e => e.type === 'failed')?.data).toEqual(failure);
     expect(turnHooks.after.mock.calls).toEqual([
-      ['s1', null, {stopReason: null, failure}],
+      ['s1', null, {stopReason: null, failure, cause: byPerson}],
     ]);
   });
 
@@ -1153,7 +1241,7 @@ describe('turn hooks', () => {
     await turn.catch(() => {});
 
     expect(turnHooks.after.mock.calls).toEqual([
-      ['s1', null, {stopReason: null, failure: null}],
+      ['s1', null, {stopReason: null, failure: null, cause: byPerson}],
     ]);
   });
 

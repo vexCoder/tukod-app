@@ -12,10 +12,8 @@ import {z} from 'zod';
 import type {BoardService} from '../boards/board.service';
 import {TagNotFoundError} from '../projects/tag.errors';
 import type {TagService} from '../projects/tag.service';
-import {WorkflowNotFoundError} from '../workflows/workflow.errors';
 import type {WorkflowService} from '../workflows/workflow.service';
 import type {GoalService} from './goal.service';
-import {MilestoneNotFoundError} from './milestone.errors';
 import type {MilestoneService} from './milestone.service';
 import {answerText, type QuestionService} from './question.service';
 import type {TestCaseService} from './test-case.service';
@@ -58,7 +56,7 @@ export async function describeTask(
     goals: await services.goalService.listGoals(task.id),
     workItems,
     testCases: testCases.flat(),
-    columns: await services.workflowService.listBoardColumns(task.id),
+    columns: await services.workflowService.columnsOf(task.projectId),
     tags: await services.tagService.listTags(task.projectId),
   });
 }
@@ -89,7 +87,6 @@ export function taskTools(
     goalService,
     workItemService,
     testCaseService,
-    boardService,
   } = services;
 
   /** The task with this key, if it is this project's. */
@@ -149,35 +146,21 @@ export function taskTools(
     defineTool({
       name: 'create_task',
       description:
-        'Starts a task: a dev plan for one piece of work on the project. Its goal says what is true once it is done; its scope what it covers, and what it leaves out. Its board is a copy of a saved workflow: the first one saved, unless another is named.',
+        'Starts a task: a dev plan for one piece of work on the project. Its goal says what is true once it is done; its scope what it covers, and what it leaves out. It starts in the first column of the board, and nothing is done on it until it is moved on.',
       input: z.object({
         title: z.string(),
         type: taskType,
         goal: z.string().optional(),
         scope: z.string().optional(),
-        workflow: z
-          .string()
-          .optional()
-          .describe("The saved workflow's name its board is copied from."),
         from: z
           .string()
           .optional()
           .describe(
-            "The branch its worktree starts from, as the project's rules say. Without one, the project's usual branch.",
+            "The branch its folder starts from, as the project's rules say. Without one, the project's usual branch.",
           ),
       }),
-      run: async ({workflow, ...input}) => {
-        let workflowId: string | undefined;
-        if (workflow !== undefined) {
-          const saved = await services.workflowService.listWorkflows();
-          const found = saved.find(w => w.name === workflow.trim());
-          if (!found) throw new WorkflowNotFoundError(workflow);
-          workflowId = found.id;
-        }
-        const task = await taskService.createTask(projectId, {
-          ...input,
-          workflowId,
-        });
+      run: async input => {
+        const task = await taskService.createTask(projectId, input);
         return `Created ${task.key}.`;
       },
     }),
@@ -195,43 +178,6 @@ export function taskTools(
       run: async ({task, ...edit}) => {
         const found = await ownTask(task);
         await taskService.updateTask(found.id, edit);
-      },
-    }),
-    defineTool({
-      name: 'approve_task',
-      description:
-        "Approves a task for the person, once its work is handed over. Its workflow's End chains run first. If anything would be lost (changes in its combined folder the project's folder doesn't have, commits no branch has, or changes a work item never sent), it isn't approved, and says what; ask the person, then approve again with anyway if they say so. Approved, its folders are deleted; its branches stay.",
-      input: z.object({
-        task: taskKey,
-        anyway: z
-          .boolean()
-          .optional()
-          .describe('Approve it even if something would be lost.'),
-      }),
-      run: async ({task, anyway}) => {
-        const found = await ownTask(task);
-        const result = await taskService.approveTask(found.id, {anyway});
-        if (result.approved) {
-          return `Approved ${found.key}: its folders are deleted, its branches stay.`;
-        }
-        const {uncommitted, commitsOnNoBranch, unsent} = result.leftovers;
-        return [
-          `${found.key} isn't approved yet: this would be lost.`,
-          ...(uncommitted.length > 0
-            ? [
-                `- Changes in the combined folder the project's folder doesn't have: ${uncommitted.join(', ')}`,
-              ]
-            : []),
-          ...(commitsOnNoBranch > 0
-            ? [
-                `- ${commitsOnNoBranch} commit${commitsOnNoBranch === 1 ? '' : 's'} in the combined folder no branch has`,
-              ]
-            : []),
-          ...unsent.map(
-            u => `- W${u.number} never sent: ${u.files.join(', ')}`,
-          ),
-          'Ask the person. If they say to approve it anyway, call approve_task again with anyway.',
-        ].join('\n');
       },
     }),
     defineTool({
@@ -273,7 +219,11 @@ export function taskTools(
       input: z.object({task: taskKey, number}),
       run: async ({task, number: n}) => {
         const found = await ownTask(task);
-        await questionService.removeQuestion(found.id, n);
+        await questionService.removeQuestion(
+          found.id,
+          n,
+          sessionId ?? undefined,
+        );
       },
     }),
     defineTool({
@@ -343,7 +293,7 @@ export function taskTools(
     defineTool({
       name: 'add_work_item',
       description:
-        "Adds a work item after the task's last one: one step of its work, done in order. It starts in the board's first column.",
+        "Adds a work item after the task's last one: one step of its work. They are done one at a time, in order, each on top of the ones before.",
       input: z.object({
         task: taskKey,
         title: z.string(),
@@ -388,46 +338,9 @@ export function taskTools(
       },
     }),
     defineTool({
-      name: 'start_work_items',
-      description:
-        "Starts work items that haven't started yet, by number or by milestone, all in one go: each one moves along its board to where its agent starts on it, and the agents work at the same time. Ones already started are left as they are.",
-      input: z.object({
-        task: taskKey,
-        items: z
-          .array(number)
-          .optional()
-          .describe('The work items, by number.'),
-        milestone: number
-          .optional()
-          .describe('The milestone, by number: all of its work items.'),
-      }),
-      run: async ({task, items = [], milestone}) => {
-        const found = await ownTask(task);
-        const numbers = [...items];
-        if (milestone !== undefined) {
-          const milestones = await milestoneService.listMilestones(found.id);
-          const picked = milestones.find(m => m.number === milestone);
-          if (!picked) throw new MilestoneNotFoundError(milestone);
-          const all = await workItemService.listWorkItems(found.id);
-          numbers.push(
-            ...all.filter(i => i.milestoneId === picked.id).map(i => i.number),
-          );
-        }
-        if (numbers.length === 0) return 'No work items were named.';
-        const results = await boardService.startWorkItems(found.id, numbers);
-        return results
-          .map(r =>
-            r.started
-              ? `- W${r.number}: started.${r.reason ? ` Then: ${r.reason}` : ''}`
-              : `- W${r.number}: not started. ${r.reason ?? ''}`.trimEnd(),
-          )
-          .join('\n');
-      },
-    }),
-    defineTool({
       name: 'add_test_case',
       description:
-        'Adds a test case to a work item: what to test, and what should happen. Its agent marks it passed or failed once the check has run.',
+        'Adds a test case to a work item: what to test, and what should happen. Its agent marks it passed or failed once it has checked it.',
       input: z.object({
         task: taskKey,
         item: number.describe('The work item, by number.'),
@@ -508,14 +421,14 @@ export function taskText({
     return n === undefined ? '' : ` (asked by W${n})`;
   };
   const tagName = new Map(tags.map(t => [t.id, t.name]));
-  const columnName = new Map(columns.map(c => [c.id, c.name]));
+  const column = columns.find(c => c.id === task.columnId);
   const none = (lines: string[]) => (lines.length > 0 ? lines : ['None yet.']);
 
   return [
     `# Task ${task.key}: ${task.title}`,
     `Type: ${task.type}`,
-    `Status: ${task.status}`,
-    `Combined folder: ${task.worktreePath ?? 'none: its folders were removed when it was approved.'}`,
+    `Status: ${task.status}${column ? `, in the column "${column.name}"` : ''}`,
+    `Folder: ${task.worktreePath ?? 'none: it was removed when the task was approved.'}`,
     `Goal: ${task.goal || 'Not set.'}`,
     `Scope: ${task.scope || 'Not set.'}`,
     '',
@@ -557,13 +470,11 @@ export function taskText({
           ...item.goalIds.flatMap(goal),
           ...item.tagIds.flatMap(id => tagName.get(id) ?? []),
         ];
-        const column =
-          item.columnId === null
-            ? 'no column'
-            : (columnName.get(item.columnId) ?? 'unknown column');
         return [
-          `- W${item.number}: ${item.title} (${column})${marks.length > 0 ? ` [${marks.join(', ')}]` : ''}`,
+          `- W${item.number}: ${item.title} (${STATUS_TEXT[item.status]})${marks.length > 0 ? ` [${marks.join(', ')}]` : ''}`,
           ...(item.description ? [`  ${item.description}`] : []),
+          ...(item.request ? [`  To change: ${item.request}`] : []),
+          ...(item.outcome ? [`  Outcome: ${item.outcome}`] : []),
           ...testCases
             .filter(t => t.workItemId === item.id)
             .map(t => `  ${testCaseText(t)}`),
@@ -572,6 +483,13 @@ export function taskText({
     ),
   ].join('\n');
 }
+
+/** How far a work item is, in words. */
+export const STATUS_TEXT: Record<WorkItemRecord['status'], string> = {
+  todo: 'to do',
+  active: 'being done now',
+  done: 'done',
+};
 
 /** A test case on one line: what it tests, what should happen, and its mark. */
 export function testCaseText(testCase: TestCaseRecord): string {

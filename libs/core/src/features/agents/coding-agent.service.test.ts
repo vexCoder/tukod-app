@@ -275,16 +275,19 @@ describe('signing in', () => {
       return stop;
     });
     const session = {agent: 'antigravity'} as SessionRecord;
+    const cause = {event: null, byPerson: true};
 
     const stopWatching = service.watchLogins({onTurnEnd});
     heard!(session, null, {
       stopReason: null,
       failure: {reason: 'error', message: 'Boom.'},
+      cause,
     });
-    heard!(session, null, {stopReason: 'end_turn', failure: null});
+    heard!(session, null, {stopReason: 'end_turn', failure: null, cause});
     heard!(session, null, {
       stopReason: null,
       failure: {reason: 'login_required', message: 'Authentication required'},
+      cause,
     });
     stopWatching();
 

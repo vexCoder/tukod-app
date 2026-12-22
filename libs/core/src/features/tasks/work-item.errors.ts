@@ -17,3 +17,14 @@ export class BlankWorkItemTitleError extends Error {
     super('A work item needs a title.');
   }
 }
+
+/** An agent is doing the work item now, so it can't go. */
+export class WorkItemActiveError extends Error {
+  override readonly name = 'WorkItemActiveError';
+
+  constructor(readonly number: number) {
+    super(
+      `W${number} is being done now. Move the task out of its column first, which stops it.`,
+    );
+  }
+}

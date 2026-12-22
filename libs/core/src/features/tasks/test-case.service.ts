@@ -39,10 +39,10 @@ export interface TestResult {
 
 /**
  * A work item's test cases, numbered T1, T2, … Each is untested until an
- * agent marks it, after the check has run. The marks are for reading: the
- * check's exit code is what lets a work item move on. A mark is logged in
- * the work item's own session, with its story. Whoever watches the board
- * hears of each change, for its test counts.
+ * agent marks it, from what it saw when it checked. The marks are for
+ * reading: tukod runs no tests of a project itself. A mark is logged in the
+ * task's story. Whoever watches the board hears of each change, for its test
+ * counts.
  */
 export class TestCaseService {
   private readonly taskRepository: TaskRepository;
@@ -108,8 +108,8 @@ export class TestCaseService {
   }
 
   /**
-   * Saves its result, replacing the one before, and logs it in the work
-   * item's own session, made if it has none. A blank note is none.
+   * Saves its result, replacing the one before, and logs it in the task's
+   * story. A blank note is none.
    */
   async setTestResult(
     taskId: string,
@@ -123,11 +123,15 @@ export class TestCaseService {
       status,
       note: said,
     });
-    await this.sessionService.log(await this.story(item), 'test_marked', {
-      number,
-      status,
-      note: said,
-    });
+    const task = await this.taskRepository.getTask(item.taskId);
+    if (task === null) throw new TaskNotFoundError(item.taskId);
+    const story = await this.sessionService.storyOf(task);
+    await this.sessionService.log(
+      story.id,
+      'test_marked',
+      {number, status, note: said},
+      item.id,
+    );
     this.boardEvents.changed(item.taskId);
   }
 
@@ -162,22 +166,6 @@ export class TestCaseService {
     );
     if (testCase === null) throw new TestCaseNotFoundError(number);
     return {item, testCase};
-  }
-
-  /** The work item's story, where what happens to it is logged. Made if it has none. */
-  private async story(item: WorkItemRecord): Promise<string> {
-    const sessions = await this.sessionService.listWorkItemSessions(item.id);
-    const own = sessions.find(s => s.agentId === null);
-    if (own) return own.id;
-    const task = await this.taskRepository.getTask(item.taskId);
-    if (task === null) throw new TaskNotFoundError(item.taskId);
-    const made = await this.sessionService.createTaskSession({
-      projectId: task.projectId,
-      taskId: task.id,
-      agentId: null,
-      workItemId: item.id,
-    });
-    return made.id;
   }
 }
 

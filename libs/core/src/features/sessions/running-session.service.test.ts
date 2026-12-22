@@ -21,7 +21,10 @@ import type {StatusListener} from './session.service';
 const tukod = {id: 'p1', key: 'TUK', name: 'tukod'} as ProjectRecord;
 const linkhq = {id: 'p2', key: 'LHQ', name: 'linkhq'} as ProjectRecord;
 const task = {id: 't1', projectId: 'p1', number: 12} as TaskRecord;
-const build = {id: 'a-build', name: 'Build'} as WorkflowAgentRecord;
+const agents = [
+  {id: 'a-build', name: 'Build'},
+  {id: 'a-review', name: 'Reviewer'},
+] as WorkflowAgentRecord[];
 const items = [
   {id: 'w2', taskId: 't1', number: 2},
   {id: 'w3', taskId: 't1', number: 3},
@@ -36,7 +39,6 @@ const session = (
     id,
     projectId,
     taskId: null,
-    workItemId: null,
     agentId: null,
     ...more,
   }) as SessionRecord;
@@ -44,16 +46,18 @@ const session = (
 /**
  * Mocks that answer the way the real ones do: the repositories find what is
  * saved, and the session service tells its status listeners each change.
- * `chat` is linkhq's chat; `w2` is TUK-12's Build agent on W2; `column` is
- * Build's agent for the whole task, its turn now on W3.
+ * `chat` is linkhq's chat; `build` is TUK-12's Build agent, its turn now on
+ * the work item `on` names, W2 until told otherwise; `review` is its Reviewer,
+ * on none; `home` is a chat with no project.
  */
 function setup() {
   const sessions = [
     session('chat', 'p2'),
-    session('w2', 'p1', {taskId: 't1', workItemId: 'w2', agentId: 'a-build'}),
-    session('column', 'p1', {taskId: 't1', agentId: 'a-build'}),
+    session('build', 'p1', {taskId: 't1', agentId: 'a-build'}),
+    session('review', 'p1', {taskId: 't1', agentId: 'a-review'}),
     session('home', null),
   ];
+  const on = new Map([['build', 'w2']]);
   const listeners = new Set<StatusListener>();
   // While held, reading a session waits until it is let go.
   let held: Promise<void> | null = null;
@@ -64,9 +68,7 @@ function setup() {
         listeners.delete(listener);
       };
     }),
-    currentItem: vi.fn<(id: string) => string | null>(id =>
-      id === 'column' ? 'w3' : null,
-    ),
+    currentItem: vi.fn<(id: string) => string | null>(id => on.get(id) ?? null),
   };
   const find =
     <T extends {id: string}>(rows: T[]) =>
@@ -90,7 +92,7 @@ function setup() {
       getWorkItem: vi.fn<WorkItemRepository['getWorkItem']>(find(items)),
     } as unknown as WorkItemRepository,
     workflowAgentRepository: {
-      getAgent: vi.fn<WorkflowAgentRepository['getAgent']>(find([build])),
+      getAgent: vi.fn<WorkflowAgentRepository['getAgent']>(find(agents)),
     } as unknown as WorkflowAgentRepository,
   });
   const status = (id: string, now: SessionStatus) => {
@@ -109,7 +111,7 @@ function setup() {
     });
     return letGo;
   };
-  return {service, status, remove, listeners, hold};
+  return {service, status, remove, listeners, hold, on};
 }
 
 const chat = {
@@ -120,8 +122,8 @@ const chat = {
   agent: null,
   workItem: null,
 };
-const onW2 = {
-  sessionId: 'w2',
+const building = {
+  sessionId: 'build',
   status: 'working',
   project: {id: 'p1', key: 'TUK', name: 'tukod'},
   task: {id: 't1', key: 'TUK-12'},
@@ -135,13 +137,33 @@ describe('listRunning', () => {
     service.listen();
 
     status('chat', 'working');
-    status('w2', 'working');
-    status('column', 'waiting');
+    status('build', 'working');
+    status('review', 'waiting');
 
     expect(await service.listRunning()).toEqual([
-      {...onW2, sessionId: 'column', status: 'waiting', workItem: 3},
-      onW2,
+      {
+        ...building,
+        sessionId: 'review',
+        status: 'waiting',
+        agent: 'Reviewer',
+        workItem: null,
+      },
+      building,
       chat,
+    ]);
+  });
+
+  it('names the work item an agent does now, as it goes from one to the next', async () => {
+    const {service, status, on} = setup();
+    service.listen();
+    status('build', 'working');
+
+    on.set('build', 'w3');
+    expect(await service.listRunning()).toEqual([{...building, workItem: 3}]);
+    // Answering a comment is about none.
+    on.delete('build');
+    expect(await service.listRunning()).toEqual([
+      {...building, workItem: null},
     ]);
   });
 
@@ -160,10 +182,10 @@ describe('listRunning', () => {
     const {service, status} = setup();
     service.listen();
     status('chat', 'working');
-    status('w2', 'working');
+    status('build', 'working');
 
     status('chat', 'waiting');
-    status('w2', 'idle');
+    status('build', 'idle');
 
     expect(await service.listRunning()).toEqual([{...chat, status: 'waiting'}]);
   });
@@ -172,14 +194,14 @@ describe('listRunning', () => {
     const {service, status} = setup();
     service.listen();
     status('chat', 'working');
-    status('w2', 'working');
+    status('build', 'working');
     status('chat', 'idle');
 
     status('chat', 'working');
 
     expect((await service.listRunning()).map(s => s.sessionId)).toEqual([
       'chat',
-      'w2',
+      'build',
     ]);
   });
 
@@ -187,13 +209,13 @@ describe('listRunning', () => {
     const {service, status, remove, listeners} = setup();
     const stop = service.listen();
     status('chat', 'working');
-    status('w2', 'working');
+    status('build', 'working');
     remove('chat');
 
     stop();
-    status('column', 'working');
+    status('review', 'working');
 
-    expect(await service.listRunning()).toEqual([onW2]);
+    expect(await service.listRunning()).toEqual([building]);
     expect(listeners.size).toBe(0);
   });
 });
@@ -209,13 +231,16 @@ describe('watchRunning', () => {
       heard.push(list.map(s => `${s.sessionId} ${s.status}`)),
     );
     await vi.waitFor(() => expect(heard).toEqual([['chat working']]));
-    status('w2', 'working');
+    status('build', 'working');
     await vi.waitFor(() => expect(heard).toHaveLength(2));
     stop();
     status('chat', 'idle');
     await new Promise(resolve => setTimeout(resolve, 10));
 
-    expect(heard).toEqual([['chat working'], ['w2 working', 'chat working']]);
+    expect(heard).toEqual([
+      ['chat working'],
+      ['build working', 'chat working'],
+    ]);
   });
 
   it('tells nothing once stopped, even what it was reading as it stopped', async () => {
