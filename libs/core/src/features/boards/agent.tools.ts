@@ -146,7 +146,7 @@ export function agentTools(
         await boardService.requestChanges(
           taskId,
           n === undefined ? {text} : {items: [{number: n, text}]},
-          'agent',
+          sessionId,
         );
         return n === undefined
           ? 'Added as a new work item.'

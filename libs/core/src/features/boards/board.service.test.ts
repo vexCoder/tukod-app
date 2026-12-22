@@ -1451,13 +1451,14 @@ describe('requestChanges', () => {
     const {service, graphRunner, itemNow, logged} = setup({
       tasks: [task(1, {columnId: 'review'})],
       items: [item(1, {status: 'done'})],
+      sessions: [session('s-review', 'reviewer')],
     });
 
     expect(
       await service.requestChanges(
         't1',
         {items: [{number: 1, text: 'No test'}]},
-        'agent',
+        's-review',
       ),
     ).toEqual({moved: false, columnId: 'review', refusal: null});
 
@@ -1465,7 +1466,11 @@ describe('requestChanges', () => {
     expect(logged.map(([, type, data]) => [type, data])).toEqual([
       [
         'changes_requested',
-        {by: 'agent', items: [{number: 1, text: 'No test'}]},
+        {
+          by: 'agent',
+          agent: 'Reviewer',
+          items: [{number: 1, text: 'No test'}],
+        },
       ],
     ]);
     expect(graphRunner.personActed).not.toHaveBeenCalled();
@@ -1516,7 +1521,7 @@ describe('requestChanges', () => {
       new TaskClosedError('TUK-1', "It's approved, and its folder is gone."),
     );
     await expect(
-      service.requestChanges('t2', {text: 'More'}, 'agent'),
+      service.requestChanges('t2', {text: 'More'}, 's-build'),
     ).rejects.toStrictEqual(
       new TaskClosedError('TUK-2', "It's cancelled. Restore it first."),
     );

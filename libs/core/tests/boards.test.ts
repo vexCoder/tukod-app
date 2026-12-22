@@ -525,6 +525,13 @@ describe('the ready-made Build and review', () => {
       'Agent review',
     ]);
     expect((await prompts(id))[2]).toContain('No test');
+    expect(await story(id, 'changes_requested')).toEqual([
+      {
+        by: 'agent',
+        agent: 'Reviewer',
+        items: [{number: 1, text: 'No test'}],
+      },
+    ]);
     expect(agent.started).toHaveLength(2);
   });
 

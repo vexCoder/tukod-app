@@ -370,12 +370,13 @@ export class BoardService {
    * Asks for changes to what was done: the work items named are to do again,
    * and a change to the task as a whole is a new work item. From the person,
    * the task then goes back to where its work items are done; an agent only
-   * leaves them to do.
+   * leaves them to do. `askedBy` is the session of the agent that asks;
+   * without it, the person does.
    */
   async requestChanges(
     taskId: string,
     {items = [], text = ''}: ChangeRequest,
-    by: 'person' | 'agent' = 'person',
+    askedBy?: string,
   ): Promise<MoveOutcome> {
     const task = await this.task(taskId);
     const closed = closedReason(task);
@@ -407,14 +408,16 @@ export class BoardService {
       });
     }
     await this.log(task, 'changes_requested', {
-      by,
+      ...(askedBy === undefined
+        ? {by: 'person'}
+        : {by: 'agent', agent: await this.agentOf(task, askedBy)}),
       items: asked.map(({item, text: change}) => ({
         number: item.number,
         text: change,
       })),
       ...(whole !== '' && {text: whole}),
     });
-    if (by === 'agent') {
+    if (askedBy !== undefined) {
       return {moved: false, columnId: task.columnId, refusal: null};
     }
     await this.graphRunner.personActed(taskId);
@@ -583,6 +586,13 @@ export class BoardService {
       return null;
     }
     return attentionFrom(last);
+  }
+
+  /** The name of the workflow's agent a session of the task is. */
+  private async agentOf(task: TaskState, sessionId: string): Promise<string> {
+    const {agentId} = await this.sessionService.getSession(sessionId);
+    const board = await this.workflowService.boardOf(task.projectId);
+    return board?.agents.find(a => a.id === agentId)?.name ?? 'An agent';
   }
 
   /** The task's named agents' sessions, but those that were cleared. */
