@@ -15,6 +15,7 @@ export {
   type GoalItemProps,
   MilestoneItem,
   type MilestoneItemProps,
+  type PlanItemStatus,
   PlanWorkItem,
   type PlanWorkItemProps,
 } from './PlanItems';

@@ -361,8 +361,8 @@ describe('DiffFile', () => {
     await render(
       file({
         owners: [
-          {label: 'W1', onPick: pickW1},
-          {label: 'W3', onPick: pickW3},
+          {label: 'W1', color: 'blue', onPick: pickW1},
+          {label: 'W3', color: 'pink', onPick: pickW3},
         ],
       }),
     );
@@ -370,6 +370,58 @@ describe('DiffFile', () => {
     await block().getByRole('button', {name: 'W3'}).click();
     expect(pickW3).toHaveBeenCalledOnce();
     expect(pickW1).not.toHaveBeenCalled();
+  });
+
+  describe('tinted by work item', () => {
+    /** The removed line is W1's, the first added one W3's, the second both's. */
+    const OWNED: DiffFileData = {
+      ...CLIENT,
+      hunks: CLIENT.hunks.map(hunk => ({
+        ...hunk,
+        lines: hunk.lines.map(line => {
+          if (line.kind === 'remove') return {...line, owners: [1]};
+          if (line.newNumber === 85) return {...line, owners: [3]};
+          if (line.newNumber === 86) return {...line, owners: [1, 3]};
+          return line;
+        }),
+      })),
+    };
+    const colorOf = (number: number) => (number === 1 ? 'blue' : 'pink');
+    const line = (text: string) =>
+      page.getByText(text, {exact: true}).element().closest('[data-kind]')!;
+    const removed = () => line("grant_type: 'refresh',");
+    const added = () => line("grant_type: 'refresh_token',");
+    const both = () => line('refresh_token: token.refresh,');
+    const barOf = (element: Element) =>
+      styleOf(element.querySelector('[data-tint]')!).backgroundImage;
+    const BLUE_RGB = 'rgb(76, 141, 246)';
+    const PINK_RGB = 'rgb(217, 87, 155)';
+
+    it('gives a changed line the colour of the work item that changed it, deleted ones too, and both colours when two did', async () => {
+      await render(file({file: OWNED, tint: {colorOf}}));
+
+      expect(barOf(removed())).toContain(BLUE_RGB);
+      expect(barOf(removed())).not.toContain(PINK_RGB);
+      expect(barOf(added())).toContain(PINK_RGB);
+      expect(barOf(added())).not.toContain(BLUE_RGB);
+      expect(barOf(both())).toContain(BLUE_RGB);
+      expect(barOf(both())).toContain(PINK_RGB);
+      expect(both().getAttribute('title')).toBe('W1, W3');
+      expect(
+        line('async refresh(token: Token) {').querySelector('[data-tint]'),
+      ).toBeNull();
+    });
+
+    it('keeps only the picked work item’s lines coloured, the other changes faded', async () => {
+      await render(file({file: OWNED, tint: {colorOf, only: 1}}));
+
+      expect(barOf(removed())).toContain(BLUE_RGB);
+      expect(barOf(both())).toContain(BLUE_RGB);
+      expect(added().querySelector('[data-tint]')).toBeNull();
+      expect(styleOf(added()).opacity).toBe('0.4');
+      expect(styleOf(removed()).opacity).toBe('1');
+      expect(styleOf(line('async refresh(token: Token) {')).opacity).toBe('1');
+    });
   });
 
   it('offers a note on a line while it is hovered, as an accent square at its start', async () => {

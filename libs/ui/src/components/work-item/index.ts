@@ -11,7 +11,7 @@ export {
   Properties,
   Property,
 } from './WorkItemParts';
-export {LoopStop, type LoopStopProps} from './LoopStop';
+export {StopBox, type StopBoxProps} from './StopBox';
 export {
   TestCaseRow,
   type TestCaseRowProps,

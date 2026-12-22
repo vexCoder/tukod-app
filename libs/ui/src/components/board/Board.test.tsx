@@ -65,7 +65,7 @@ function Kept({
       cardLabel={card => TITLES[card]}
       renderCard={card => (
         <KanbanCard
-          number={Number(card.slice(1))}
+          id={card.toUpperCase()}
           title={TITLES[card] ?? card}
           onOpen={() => onOpen?.(card)}
         />
@@ -391,7 +391,7 @@ describe('Board’s cards coming and going', () => {
           cardLabel={card => TITLES[card] ?? 'Store tokens'}
           renderCard={card => (
             <KanbanCard
-              number={Number(card.slice(1))}
+              id={card.toUpperCase()}
               title={TITLES[card] ?? 'Store tokens'}
             />
           )}

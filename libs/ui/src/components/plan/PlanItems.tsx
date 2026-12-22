@@ -1,12 +1,19 @@
 import {Button} from '@ui-sdk/react/button';
-import {Milestone as MilestoneIcon, Pencil, Target, X} from 'lucide-react';
+import {
+  Circle,
+  CircleCheck,
+  LoaderCircle,
+  type LucideIcon,
+  Milestone as MilestoneIcon,
+  Pencil,
+  Target,
+  X,
+} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {useEntering} from '../lists/SlideList';
-import {type ColumnColor, ColumnMark} from '../marks/ColumnMark';
 import {Count} from '../marks/Count';
-import {type ChatStatus} from '../marks/Status';
 
 type Render = ComponentProps<typeof Button>['render'];
 
@@ -170,23 +177,32 @@ export function MilestoneItem(props: MilestoneItemProps) {
   );
 }
 
-// Whole class names, so Tailwind finds them. The dot breathes while its agent works.
-const DOT: Record<Exclude<ChatStatus, 'idle'>, string> = {
-  working: 'bg-working animate-breathe',
-  waiting: 'bg-needs-you',
+/** Where a work item is: not started, being done now, or done. */
+export type PlanItemStatus = 'todo' | 'active' | 'done';
+
+const STATES: Record<PlanItemStatus, {icon: LucideIcon; label: string}> = {
+  todo: {icon: Circle, label: 'To do'},
+  active: {icon: LoaderCircle, label: 'Being done'},
+  done: {icon: CircleCheck, label: 'Done'},
+};
+
+const STATE_LOOK: Record<PlanItemStatus, string> = {
+  todo: 'text-faint',
+  active: 'animate-spin-slow text-working',
+  done: 'text-done',
 };
 
 export interface PlanWorkItemProps {
   number: number;
   title: string;
-  /** What its agent is doing, if it has one: a dot and its word. */
-  session?: ChatStatus;
+  /** Not started, being done now, or done. */
+  status: PlanItemStatus;
+  /** Its agent waits on you. */
+  waiting?: boolean;
+  /** You asked for changes to it, which aren't done yet. */
+  changes?: boolean;
   /** How many of its test cases passed, of how many, shown as `1/2`. */
   tests?: {passed: number; total: number};
-  /** The column it is in: its colour mark and name. */
-  column: {name: string; color: ColumnColor};
-  /** Its column counts as done: its title goes muted. */
-  done?: boolean;
   onEdit?: () => unknown;
   onRemove?: () => unknown;
   onOpen?: () => unknown;
@@ -196,17 +212,17 @@ export interface PlanWorkItemProps {
 }
 
 /**
- * A work item under its milestone: its number and title, what its agent is
- * doing, its tests and its column. Editing and removing it show while it is
- * hovered.
+ * A work item under its milestone, as a checklist's line: where it is, its
+ * number and title, what waits on you, and its tests. Editing and removing
+ * it show while it is hovered.
  */
 export function PlanWorkItem({
   number,
   title,
-  session,
+  status,
+  waiting = false,
+  changes = false,
   tests,
-  column,
-  done,
   onEdit,
   onRemove,
   onOpen,
@@ -221,27 +237,29 @@ export function PlanWorkItem({
         className,
       )}
     >
+      <Icon
+        key={status}
+        icon={STATES[status].icon}
+        label={STATES[status].label}
+        className={cn(
+          'shrink-0 transition-opacity duration-180 starting:opacity-0',
+          STATE_LOOK[status],
+        )}
+      />
       <span className="font-mono text-small text-faint">{name}</span>
       <Button
         onClick={onOpen}
         render={render}
         className={cn(
           'min-w-0 flex-1 cursor-default truncate text-left text-body outline-none after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:outline-accent-ink',
-          done ? 'text-muted' : 'text-fg',
+          status === 'done' ? 'text-muted' : 'text-fg',
         )}
       >
         {title}
       </Button>
-      {session && session !== 'idle' && (
-        <span
-          data-session={session}
-          className="flex shrink-0 items-center gap-6 text-caption text-muted"
-        >
-          <span
-            aria-hidden
-            className={cn('size-6 rounded-full', DOT[session])}
-          />
-          {session}
+      {(waiting || changes) && (
+        <span className="shrink-0 text-caption text-needs-you">
+          {waiting ? 'Needs you' : 'Changes asked for'}
         </span>
       )}
       {tests && (
@@ -252,9 +270,6 @@ export function PlanWorkItem({
           {tests.passed}/{tests.total}
         </span>
       )}
-      <ColumnMark color={column.color} className="w-96 shrink-0">
-        <span className="truncate">{column.name}</span>
-      </ColumnMark>
       <RowActions name={name} onEdit={onEdit} onRemove={onRemove} />
     </div>
   );

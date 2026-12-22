@@ -22,14 +22,10 @@ function lowestOpacity(find: () => Element, ms = 400): Promise<number> {
 
 const AMBER = '#e4b64b';
 const ORANGE = '#e5734f';
-const INDIGO = '#6b76db';
+const GREEN = '#4cb782';
 const FG = '#e6e6e8';
 const MUTED = '#8a8b91';
 const FAINT = '#5a5b61';
-
-const REVIEW = {name: 'Review', color: 'indigo'} as const;
-const TODO = {name: 'Todo', color: 'gray'} as const;
-const DONE = {name: 'Done', color: 'green'} as const;
 
 /** Whether the element's wrapper shows: it is there at all times, but faded out. */
 const shown = (element: Element) =>
@@ -72,17 +68,18 @@ describe('GoalItem and MilestoneItem', () => {
         <PlanWorkItem
           number={1}
           title="Auth settings screen"
-          session="working"
-          column={REVIEW}
+          status="active"
           onOpen={onOpen}
         />
-        <PlanWorkItem number={4} title="Callback route" column={TODO} />
+        <PlanWorkItem number={4} title="Callback route" status="todo" />
       </MilestoneItem>,
     );
     const milestone = page.getByRole('region', {name: 'M1 Sign-in works'});
 
     await expect.element(milestone.getByText('1 of 2 done')).toBeVisible();
-    await expect.element(milestone.getByText('working')).toBeVisible();
+    await expect
+      .element(milestone.getByRole('img', {name: 'Being done'}))
+      .toBeVisible();
     await milestone.getByRole('button', {name: 'Auth settings screen'}).click();
 
     expect(onOpen).toHaveBeenCalledOnce();
@@ -120,54 +117,38 @@ describe('MilestoneItem’s progress', () => {
 });
 
 describe('PlanWorkItem', () => {
-  it('shows its column as its colour mark and name', async () => {
-    await render(
-      <PlanWorkItem number={1} title="Auth settings screen" column={REVIEW} />,
-    );
-
-    const name = page.getByText('Review', {exact: true}).element();
-    expect(styleOf(name).color).toBe(rgb(MUTED));
-    const mark = document.querySelector('[data-color="indigo"]')!;
-    expect(styleOf(mark).backgroundColor).toBe(rgb(INDIGO));
-    expect(mark.getBoundingClientRect().width).toBe(8);
-    expect(mark.getBoundingClientRect().right).toBeLessThan(
-      name.getBoundingClientRect().left,
-    );
-  });
-
-  it('shows what its agent is doing as a dot and its word, the dot breathing while it works', async () => {
+  it('shows where it is, turning amber while it is being done and green once done', async () => {
     await render(
       <div>
-        <PlanWorkItem
-          number={1}
-          title="Auth settings screen"
-          session="working"
-          column={REVIEW}
-        />
-        <PlanWorkItem
-          number={2}
-          title="Users table"
-          session="waiting"
-          column={TODO}
-        />
-        <PlanWorkItem
-          number={3}
-          title="Callback route"
-          session="idle"
-          column={TODO}
-        />
+        <PlanWorkItem number={1} title="Settings screen" status="done" />
+        <PlanWorkItem number={2} title="Users table" status="active" />
+        <PlanWorkItem number={3} title="Callback route" status="todo" />
       </div>,
     );
 
-    const working = document.querySelector('[data-session="working"] > span')!;
-    expect(styleOf(working).backgroundColor).toBe(rgb(AMBER));
-    expect(styleOf(working).animationName).toBe('breathe');
-    const waiting = document.querySelector('[data-session="waiting"] > span')!;
-    expect(styleOf(waiting).backgroundColor).toBe(rgb(ORANGE));
-    expect(styleOf(waiting).animationName).toBe('none');
-    await expect.element(page.getByText('working')).toBeVisible();
-    await expect.element(page.getByText('waiting')).toBeVisible();
-    expect(document.querySelector('[data-session="idle"]')).toBeNull();
+    const mark = (name: string) =>
+      page.getByRole('img', {name, exact: true}).element();
+    expect(styleOf(mark('Done')).color).toBe(rgb(GREEN));
+    expect(styleOf(mark('Being done')).color).toBe(rgb(AMBER));
+    expect(styleOf(mark('Being done')).animationName).toBe('spin');
+    expect(styleOf(mark('To do')).color).toBe(rgb(FAINT));
+    expect(styleOf(mark('To do')).animationName).toBe('none');
+  });
+
+  it('says in orange when it needs you, or you asked for changes to it', async () => {
+    await render(
+      <div>
+        <PlanWorkItem number={1} title="Settings screen" status="todo" />
+        <PlanWorkItem number={2} title="Users table" status="active" waiting />
+        <PlanWorkItem number={3} title="Callback" status="todo" changes />
+      </div>,
+    );
+
+    const needs = page.getByText('Needs you');
+    await expect.element(needs).toBeVisible();
+    expect(styleOf(needs.element()).color).toBe(rgb(ORANGE));
+    await expect.element(page.getByText('Changes asked for')).toBeVisible();
+    expect(needs.elements()).toHaveLength(1);
   });
 
   it('shows how many of its tests passed, as 1/2', async () => {
@@ -176,7 +157,7 @@ describe('PlanWorkItem', () => {
         number={2}
         title="Users table"
         tests={{passed: 1, total: 2}}
-        column={TODO}
+        status="todo"
       />,
     );
 
@@ -187,11 +168,11 @@ describe('PlanWorkItem', () => {
     expect(styleOf(tests.element()).color).toBe(rgb(FAINT));
   });
 
-  it('mutes its title once its column counts as done', async () => {
+  it('mutes its title once it is done', async () => {
     await render(
       <div>
-        <PlanWorkItem number={0} title="Spike" column={DONE} done />
-        <PlanWorkItem number={1} title="Users table" column={TODO} />
+        <PlanWorkItem number={0} title="Spike" status="done" />
+        <PlanWorkItem number={1} title="Users table" status="todo" />
       </div>,
     );
 
@@ -210,7 +191,7 @@ describe('PlanWorkItem', () => {
       <PlanWorkItem
         number={3}
         title="Store tokens"
-        column={TODO}
+        status="todo"
         onEdit={onEdit}
         onRemove={onRemove}
       />,
@@ -235,7 +216,7 @@ describe('PlanWorkItem', () => {
 
   it('has no actions when it can’t be changed from its row', async () => {
     await render(
-      <PlanWorkItem number={3} title="Store tokens" column={TODO} />,
+      <PlanWorkItem number={3} title="Store tokens" status="todo" />,
     );
 
     expect(
@@ -251,7 +232,7 @@ describe('MilestoneItem, no milestone', () => {
   it('holds the work items in none, named No milestone, with no number, count or actions', async () => {
     await render(
       <MilestoneItem number={null}>
-        <PlanWorkItem number={0} title="Spike" column={DONE} done />
+        <PlanWorkItem number={0} title="Spike" status="done" />
       </MilestoneItem>,
     );
     const none = page.getByRole('region', {name: 'No milestone'});

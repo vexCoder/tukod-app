@@ -20,11 +20,4 @@ export {
 } from './BoardToast';
 export {ColumnHead, type ColumnHeadProps} from './ColumnHead';
 export {type CardState, KanbanCard, type KanbanCardProps} from './KanbanCard';
-export {
-  AddCard,
-  type AddCardProps,
-  NewCard,
-  type NewCardChoice,
-  type NewCardProps,
-  type NewCardValue,
-} from './NewCard';
+export {AddCard, type AddCardProps} from './AddCard';

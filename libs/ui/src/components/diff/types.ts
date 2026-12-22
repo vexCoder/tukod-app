@@ -14,6 +14,8 @@ export interface DiffLineData {
   newNumber: number | null;
   /** The file ends with it, with no newline after it. */
   noNewline?: boolean;
+  /** The work items that changed it, by number: it's tinted with their colours. */
+  owners?: readonly number[];
 }
 
 export interface DiffHunkData {

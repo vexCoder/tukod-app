@@ -1,63 +1,60 @@
-import {CircleDashed, GitCompare, LoaderCircle} from 'lucide-react';
+import {Button} from '@ui-sdk/react/button';
+import {GitCompare, LoaderCircle} from 'lucide-react';
 import {type KeyboardEvent, type ReactNode, useRef} from 'react';
+import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {type ColumnColor, ColumnMark} from '../marks/ColumnMark';
 import {PlusMinus} from './DiffMarks';
 
-/** A row of the list: the whole task, a work item by number, or what no work item made. */
-export type ChangesListPick = 'whole' | 'loose' | number;
+/** A row of the list: all the task's changes, or a work item's, by number. */
+export type ChangesListPick = 'whole' | number;
 
 export interface ChangesListItem {
   number: number;
   title: string;
-  /** Its agent is working on it now. */
+  /** What its changes are tinted with. */
+  color: ColumnColor;
+  /** It is being done now. */
   working: boolean;
-  /** The board column it is in. */
-  column: {name: string; color: ColumnColor} | null;
-  added: number;
-  removed: number;
-  /** It has changed nothing yet: a dash instead of its counts. */
-  empty: boolean;
+  /** The files with changes of its own; none shows a dash. */
+  files: readonly string[];
 }
 
 export interface ChangesListProps {
-  /** The whole task's lines added and removed. */
+  /** All the task's lines added and removed. */
   whole: {added: number; removed: number};
-  /** The work items, in plan order. */
+  /** The work items, in the order they are done. */
   items: readonly ChangesListItem[];
-  /** How many files no work item made; its row shows only when there are some. */
-  loose: number;
   picked: ChangesListPick | null;
   onPick: (pick: ChangesListPick) => void;
+  /** A work item's file was pressed: picks the work item, at that file. */
+  onPickFile: (number: number, path: string) => void;
 }
 
-const keyOf = (pick: ChangesListPick) => String(pick);
+/** A path's last name, and the folders before it. */
+function split(path: string): {folder: string; name: string} {
+  const at = path.lastIndexOf('/') + 1;
+  return {folder: path.slice(0, at), name: path.slice(at)};
+}
+
+const ROW =
+  'group flex w-full shrink-0 cursor-default items-center gap-10 pr-12 pl-16 text-left outline-none transition-colors duration-120 hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent-ink aria-[current=true]:bg-hover';
 
 /**
- * A task's Changes, down the left: Whole task, its work items in plan
- * order, and what no work item made when there is some. One is picked;
- * ↑ and ↓ move through them, the pick following at once.
+ * A task's Changes, down the left: All changes, then its work items, each
+ * with its colour and the files it changed under it. One is picked; ↑ and ↓
+ * move through them, the pick following at once.
  */
 export function ChangesList({
   whole,
   items,
-  loose,
   picked,
   onPick,
+  onPickFile,
 }: ChangesListProps) {
-  const rows = useRef(new Map<string, HTMLDivElement>());
-  const order: ChangesListPick[] = [
-    'whole',
-    ...items.map(i => i.number),
-    ...(loose > 0 ? (['loose'] as const) : []),
-  ];
-  // The picked row takes the focus in turn, or the first while none is.
-  const tabStop = picked !== null && order.includes(picked) ? picked : 'whole';
+  const rows = useRef(new Map<ChangesListPick, HTMLElement>());
+  const order: ChangesListPick[] = ['whole', ...items.map(i => i.number)];
 
-  const pick = (to: ChangesListPick) => {
-    onPick(to);
-    rows.current.get(keyOf(to))?.focus();
-  };
   const keys = (event: KeyboardEvent) => {
     const at = order.indexOf(picked ?? 'whole');
     const step =
@@ -69,46 +66,38 @@ export function ChangesList({
     if (event.key === 'End') to = order.at(-1);
     if (to === undefined) return;
     event.preventDefault();
-    pick(to);
+    onPick(to);
+    rows.current.get(to)?.focus();
   };
   const row = (value: ChangesListPick, label: string, children: ReactNode) => (
-    <div
-      key={keyOf(value)}
+    <Button
       ref={element => {
-        if (element) rows.current.set(keyOf(value), element);
-        else rows.current.delete(keyOf(value));
+        if (element) rows.current.set(value, element);
+        else rows.current.delete(value);
       }}
-      role="option"
       aria-label={label}
-      aria-selected={picked === value}
-      tabIndex={tabStop === value ? 0 : -1}
-      onClick={() => pick(value)}
-      className="group flex h-36 shrink-0 cursor-default items-center gap-10 pr-12 pl-16 outline-none transition-colors duration-120 hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent-ink aria-selected:bg-hover"
+      aria-current={picked === value ? 'true' : undefined}
+      onClick={() => onPick(value)}
+      className={cn(ROW, 'h-36')}
     >
       {children}
-    </div>
+    </Button>
   );
 
   return (
-    <div
-      role="listbox"
-      aria-label="Changes"
-      aria-orientation="vertical"
-      onKeyDown={keys}
-      className="flex flex-col"
-    >
+    <nav aria-label="Changes" onKeyDown={keys} className="flex flex-col">
       {row(
         'whole',
-        'Whole task',
+        'All changes',
         <>
           <span className="flex h-16 w-22 shrink-0 items-center justify-center">
             <Icon
               icon={GitCompare}
-              className="text-muted group-aria-selected:text-fg"
+              className="text-muted group-aria-[current=true]:text-fg"
             />
           </span>
-          <span className="flex-1 truncate text-body font-semibold text-fg-soft group-aria-selected:text-fg">
-            Whole task
+          <span className="flex-1 truncate text-body font-semibold text-fg-soft group-aria-[current=true]:text-fg">
+            All changes
           </span>
           <PlusMinus
             added={whole.added}
@@ -118,64 +107,58 @@ export function ChangesList({
         </>,
       )}
       <div aria-hidden className="mb-6 h-1 shrink-0 bg-line" />
-      {items.map(item =>
-        row(
-          item.number,
-          `W${item.number} ${item.title}`,
-          <>
-            <span className="w-22 shrink-0 font-mono text-small text-faint">
-              W{item.number}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-body text-fg-soft group-aria-selected:text-fg">
-              {item.title}
-            </span>
-            {item.working && (
-              <Icon
-                icon={LoaderCircle}
-                size={12}
-                label="working"
-                className="animate-spin-slow text-working transition-opacity duration-180 starting:opacity-0"
-              />
-            )}
-            {item.column && (
-              <span title={item.column.name} className="flex">
-                <ColumnMark color={item.column.color} decorative />
-              </span>
-            )}
-            {item.empty ? (
-              <span className="w-84 shrink-0 text-right font-mono text-caption text-faint">
-                —
-              </span>
-            ) : (
-              <PlusMinus
-                added={item.added}
-                removed={item.removed}
-                className="w-84 justify-end"
-              />
-            )}
-          </>,
-        ),
-      )}
-      {loose > 0 && (
-        <>
-          <div aria-hidden className="mt-6 mb-6 h-1 shrink-0 bg-line" />
+      {items.map(item => (
+        <div
+          key={item.number}
+          role="group"
+          aria-label={`W${item.number}`}
+          className="flex flex-col pb-4"
+        >
           {row(
-            'loose',
-            'Not from a work item',
+            item.number,
+            `W${item.number} ${item.title}`,
             <>
-              <span className="flex h-16 w-22 shrink-0 items-center justify-center">
-                <Icon icon={CircleDashed} className="text-faint" />
+              <span className="flex w-22 shrink-0 justify-center">
+                <ColumnMark color={item.color} decorative />
               </span>
-              <span className="min-w-0 flex-1 truncate text-body text-muted group-aria-selected:text-fg">
-                Not from a work item
+              <span className="shrink-0 font-mono text-small text-faint">
+                W{item.number}
               </span>
-              <span className="shrink-0 text-small text-faint">
-                {loose} {loose === 1 ? 'file' : 'files'}
+              <span className="min-w-0 flex-1 truncate text-body text-fg-soft group-aria-[current=true]:text-fg">
+                {item.title}
               </span>
+              {item.working && (
+                <Icon
+                  icon={LoaderCircle}
+                  size={12}
+                  label="working"
+                  className="animate-spin-slow text-working transition-opacity duration-180 starting:opacity-0"
+                />
+              )}
+              {item.files.length === 0 && (
+                <span className="shrink-0 font-mono text-caption text-faint">
+                  —
+                </span>
+              )}
             </>,
           )}
-        </>
-      )}
-    </div>
+          {item.files.map(path => {
+            const {folder, name} = split(path);
+            return (
+              <Button
+                key={path}
+                aria-label={`${path} in W${item.number}`}
+                title={path}
+                onClick={() => onPickFile(item.number, path)}
+                className={cn(ROW, 'h-24 gap-6 pl-48 font-mono text-small')}
+              >
+                <span className="shrink-0 text-muted">{name}</span>
+                <span className="min-w-0 truncate text-faint">{folder}</span>
+              </Button>
+            );
+          })}
+        </div>
+      ))}
+    </nav>
   );
 }

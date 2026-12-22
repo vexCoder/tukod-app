@@ -15,7 +15,12 @@ export {
   ChangesList,
   type ChangesListProps,
 } from './ChangesList';
-export {DiffFile, type DiffFileOwner, type DiffFileProps} from './DiffFile';
+export {
+  DiffFile,
+  type DiffFileOwner,
+  type DiffFileProps,
+  type DiffTint,
+} from './DiffFile';
 export {
   DiffTotals,
   type DiffTotalsProps,

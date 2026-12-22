@@ -1,12 +1,11 @@
 import {Button} from '@ui-sdk/react/button';
-import {FileDiff, FlaskConical, Gauge} from 'lucide-react';
+import {FlaskConical, ListChecks} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 import {BorderGlow} from '../../bits/BorderGlow';
 import {cn} from '../../utils/cn';
 import {useTheme} from '../../utils/theme';
 import {Icon} from '../base/Icon';
 import {Count} from '../marks/Count';
-import {nearFull, shareOf} from '../context/context';
 
 /** idle: nothing runs. working: its agent works, the glow runs round. failed: it hit an error, the glow is still and red. */
 export type CardState = 'idle' | 'working' | 'failed';
@@ -36,29 +35,30 @@ const GLOW = {
 } as const;
 
 export interface KanbanCardProps {
-  /** Its work item's number, like 3 for W3. */
-  number: number;
+  /** Its task's key, like `TUK-12`. */
+  id: string;
   title: string;
   /** The first line of what it is. */
   description?: string;
+  /** Its work items: how many are done, of how many. */
+  items?: {done: number; total: number};
   /** Its test cases: how many passed, of how many. */
   tests?: {passed: number; total: number};
-  /** Its diff so far. */
-  diff?: {added: number; removed: number};
-  /** How full its agent's context is. It shows only from 85%, as a warning. */
-  context?: {used: number; size: number} | null;
   /** The one line that matters most: what failed, what needs you, or what it is doing. */
   event?: ReactNode;
   /** Ways on under its event line, like Keep going and Stop here. */
   actions?: ReactNode;
-  tags?: readonly string[];
+  /** What kind of change it is, like `feat`. */
+  type?: string;
+  /** Nothing more happens to it, as once it's approved or cancelled: faint. */
+  faint?: boolean;
   state?: CardState;
   /**
    * A move of it was just refused: a red edge, and a small shake as it lands
    * back. Give the card a new `key` for each refusal to shake it again.
    */
   refused?: boolean;
-  /** Opens the work item. */
+  /** Opens the task. */
   onOpen?: () => unknown;
   /** Opens it as another element, like a router's link. */
   render?: ComponentProps<typeof Button>['render'];
@@ -66,19 +66,20 @@ export interface KanbanCardProps {
 }
 
 /**
- * A work item on the board: its title with its number top right as a hint,
- * its tests and diff, a line of description, its one event line, and every tag.
+ * A task on the board: its title with its key top right as a hint, how many
+ * of its work items and tests are done, what kind of change it is, a line of
+ * description, and its one event line.
  */
 export function KanbanCard({
-  number,
+  id,
   title,
   description,
+  items,
   tests,
-  diff,
+  type,
   event,
   actions,
-  tags = [],
-  context = null,
+  faint = false,
   state = 'idle',
   refused = false,
   onOpen,
@@ -86,25 +87,36 @@ export function KanbanCard({
   className,
 }: KanbanCardProps) {
   const theme = useTheme();
-  // How full its context is, only once near full.
-  const share = context ? shareOf(context.used, context.size) : 0;
-  const full = context && nearFull(share) ? share : null;
   const body = (
     <div className="flex flex-col gap-8 px-14 py-12">
       <div className="flex items-start gap-8">
         <Button
           onClick={onOpen}
           render={render}
-          className="line-clamp-2 min-w-0 flex-1 cursor-default text-left text-heading font-semibold wrap-anywhere text-fg outline-none after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:outline-accent-ink"
+          className={cn(
+            faint ? 'text-muted' : 'text-fg',
+            'line-clamp-2 min-w-0 flex-1 cursor-default text-left text-heading font-semibold wrap-anywhere outline-none after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:outline-accent-ink',
+          )}
         >
           {title}
         </Button>
-        <span className="shrink-0 font-mono text-small text-faint">
-          W{number}
-        </span>
+        <span className="shrink-0 font-mono text-small text-faint">{id}</span>
       </div>
-      {(tests || diff || full) && (
+      {(items || tests || type) && (
         <div className="flex items-center gap-12 text-small text-faint">
+          {items && (
+            <span
+              className="flex items-center gap-4"
+              aria-label={`${items.done} of ${items.total} work items done`}
+            >
+              <Icon
+                icon={ListChecks}
+                size={12}
+                className={items.done === items.total ? 'text-done' : undefined}
+              />
+              <Count value={items.done} />/{items.total}
+            </span>
+          )}
           {tests && (
             <span
               className="flex items-center gap-4"
@@ -114,30 +126,7 @@ export function KanbanCard({
               {tests.passed}/{tests.total}
             </span>
           )}
-          {diff && (
-            <span
-              className="flex items-center gap-4 font-mono"
-              aria-label={`${diff.added} lines added, ${diff.removed} removed`}
-            >
-              <Icon icon={FileDiff} size={12} />
-              <span className="text-done">
-                +<Count value={diff.added} />
-              </span>
-              <span className="text-failed">
-                −<Count value={diff.removed} />
-              </span>
-            </span>
-          )}
-          {full && (
-            <span
-              // It fades in once as the session passes 85%, then stays still.
-              className="flex items-center gap-4 text-small text-needs-you transition-opacity duration-180 starting:opacity-0"
-              aria-label={`Context ${full}% used`}
-            >
-              <Icon icon={Gauge} size={12} />
-              <Count value={full} />%
-            </span>
-          )}
+          {type && <span className="font-mono">{type}</span>}
         </div>
       )}
       {description && (
@@ -150,24 +139,12 @@ export function KanbanCard({
           {actions}
         </div>
       )}
-      {tags.length > 0 && (
-        <ul aria-label="Tags" className="flex flex-wrap gap-6">
-          {tags.map(tag => (
-            <li
-              key={tag}
-              className="max-w-full truncate bg-chip px-8 py-4 text-small text-muted"
-            >
-              {tag}
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
   if (state === 'idle' || refused) {
     return (
       <article
-        aria-label={`W${number} ${title}`}
+        aria-label={`${id} ${title}`}
         data-state={state}
         data-refused={refused ? '' : undefined}
         className={cn(
@@ -184,7 +161,7 @@ export function KanbanCard({
   }
   return (
     <article
-      aria-label={`W${number} ${title}`}
+      aria-label={`${id} ${title}`}
       data-state={state}
       className={cn('relative', className)}
     >

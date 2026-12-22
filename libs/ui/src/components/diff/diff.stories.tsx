@@ -133,34 +133,28 @@ export const Page: Story = {
               {
                 number: 1,
                 title: 'Google OAuth client',
+                color: 'blue',
                 working: false,
-                column: {name: 'Done', color: 'green'},
-                added: 1247,
-                removed: 418,
-                empty: false,
+                files: ['src/google-client.ts', 'package.json'],
               },
               {
                 number: 3,
                 title: 'Callback route',
+                color: 'pink',
                 working: true,
-                column: {name: 'In progress', color: 'amber'},
-                added: 62,
-                removed: 4,
-                empty: false,
+                files: ['src/google-client.ts'],
               },
               {
                 number: 5,
                 title: 'Add sign-out to the menu',
+                color: 'purple',
                 working: false,
-                column: {name: 'To do', color: 'gray'},
-                added: 0,
-                removed: 0,
-                empty: true,
+                files: [],
               },
             ]}
-            loose={2}
             picked={picked}
             onPick={setPicked}
+            onPickFile={setPicked}
           />
         }
       >
@@ -168,12 +162,12 @@ export const Page: Story = {
           kind="item"
           number={3}
           title="Callback route"
-          column={{name: 'In progress', color: 'amber'}}
+          color="pink"
           files={1}
           added={2}
           removed={1}
           live
-          line="Build is working on W3. These are its changes so far."
+          line="W3 is being done. These are its changes so far."
           notes={1}
           onSend={() => {}}
         />

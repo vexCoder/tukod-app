@@ -18,6 +18,7 @@ import {cn} from '../../utils/cn';
 import {EASE_OUT} from '../../utils/motion';
 import {TextAction} from '../actions/TextAction';
 import {Icon} from '../base/Icon';
+import {type ColumnColor, ColumnMark} from '../marks/ColumnMark';
 import {PlusMinus} from './DiffMarks';
 import {NoteEditor, SavedNote} from './DiffNote';
 import {
@@ -55,10 +56,45 @@ const SIGN_LOOK = {
   context: 'text-faint',
 } as const;
 
-/** A work item the file's changes come from, as Whole task names them. */
+// Each colour as CSS can mix it.
+const HUE: Record<ColumnColor, string> = {
+  gray: 'var(--color-hue-gray)',
+  red: 'var(--color-hue-red)',
+  orange: 'var(--color-hue-orange)',
+  amber: 'var(--color-hue-amber)',
+  green: 'var(--color-hue-green)',
+  teal: 'var(--color-hue-teal)',
+  blue: 'var(--color-hue-blue)',
+  indigo: 'var(--color-hue-indigo)',
+  purple: 'var(--color-hue-purple)',
+  pink: 'var(--color-hue-pink)',
+};
+
+/** How much of its work items' colour a changed line takes. */
+const TINT = '18%';
+
+/** The colours side by side in equal parts, left to right, as a CSS image. */
+function stripes(colors: readonly string[]): string {
+  const part = 100 / colors.length;
+  const stops = colors.map(
+    (color, at) => `${color} ${at * part}% ${(at + 1) * part}%`,
+  );
+  return `linear-gradient(to right, ${stops.join(', ')})`;
+}
+
+/** How a file's lines show whose they are. */
+export interface DiffTint {
+  /** A work item's colour, by its number. */
+  colorOf: (number: number) => ColumnColor;
+  /** Only this work item's lines keep their colour; other changes fade. */
+  only?: number | null;
+}
+
+/** A work item the file's changes come from, as All changes names them. */
 export interface DiffFileOwner {
   /** Like `W1`. */
   label: string;
+  color: ColumnColor;
   /** Picks it. */
   onPick: () => void;
 }
@@ -73,6 +109,8 @@ export interface DiffFileProps {
   onUnfold?: () => void;
   /** The work items its changes come from, at its header's end. */
   owners?: readonly DiffFileOwner[];
+  /** Tints each line with the colours of the work items that changed it. */
+  tint?: DiffTint;
   /** Review notes on its lines, drafts until sent. */
   notes?: readonly DiffNoteData[];
   /** Without it, its lines take no notes. `code` is the line's text. */
@@ -101,6 +139,7 @@ export function DiffFile({
   folded = null,
   onUnfold,
   owners = [],
+  tint,
   notes = [],
   onAddNote,
   onEditNote,
@@ -177,8 +216,9 @@ export function DiffFile({
             <Button
               key={owner.label}
               onClick={owner.onPick}
-              className="cursor-default font-mono text-small text-faint outline-none transition-colors duration-120 hover:text-fg-soft focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink"
+              className="flex cursor-default items-center gap-6 font-mono text-small text-faint outline-none transition-colors duration-120 hover:text-fg-soft focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink"
             >
+              <ColumnMark color={owner.color} decorative />
               {owner.label}
             </Button>
           ))}
@@ -196,7 +236,7 @@ export function DiffFile({
                   : 'An empty file'}
               </p>
             ) : (
-              <Hunks file={file} {...notesProps} />
+              <Hunks file={file} tint={tint} {...notesProps} />
             )}
             {!folded && orphans.length > 0 && (
               <div className="flex flex-col gap-6 pt-6 pr-16 pb-10 pl-52">
@@ -254,7 +294,11 @@ function useFlashes(hunks: readonly DiffHunkData[]): readonly number[] {
 /** How long a changed hunk takes to fade back, in seconds. */
 const FLASH_FADE = 2;
 
-function Hunks({file, ...notes}: {file: DiffFileData} & NotesProps) {
+function Hunks({
+  file,
+  tint,
+  ...notes
+}: {file: DiffFileData; tint?: DiffTint} & NotesProps) {
   const flashes = useFlashes(file.hunks);
   return file.hunks.map((hunk, at) => (
     <div key={at} data-hunk className="relative">
@@ -277,7 +321,7 @@ function Hunks({file, ...notes}: {file: DiffFileData} & NotesProps) {
         {width =>
           hunk.lines.map((line, place) => (
             <Fragment key={place}>
-              <Line line={line} {...notes} />
+              <Line line={line} tint={tint} {...notes} />
               {line.noNewline && (
                 <p
                   data-no-newline
@@ -319,23 +363,56 @@ function Scroller({children}: {children: (width: number) => ReactNode}) {
   );
 }
 
+/** How a line shows whose it is: its work items' colours, or faded, or neither. */
+function lookOf(line: DiffLineData, tint: DiffTint | undefined) {
+  const owners = line.owners ?? [];
+  if (!tint || line.kind === 'context') return null;
+  const {only = null} = tint;
+  if (only !== null && !owners.includes(only)) return {faded: true} as const;
+  if (owners.length === 0) return null;
+  const hues = owners.map(owner => HUE[tint.colorOf(owner)]);
+  return {
+    faded: false,
+    label: owners.map(owner => `W${owner}`).join(', '),
+    bar: stripes(hues),
+    fill: stripes(
+      hues.map(hue => `color-mix(in srgb, ${hue} ${TINT}, transparent)`),
+    ),
+  } as const;
+}
+
 function Line({
   line,
+  tint,
   notes: _notes,
   writing: _writing,
   setWriting,
   onAddNote,
-}: {line: DiffLineData} & NotesProps) {
+}: {line: DiffLineData; tint?: DiffTint} & NotesProps) {
   const at = anchorOf(line);
+  const look = lookOf(line, tint);
   const number = line.kind === 'remove' ? line.oldNumber : line.newNumber;
   return (
     <div
       data-kind={line.kind}
+      data-owners={line.owners?.join(' ') || undefined}
+      data-faded={look?.faded ? '' : undefined}
+      title={look?.label}
+      style={look?.fill ? {backgroundImage: look.fill} : undefined}
       className={cn(
-        'group/line relative flex gap-10 px-16 py-1 font-mono text-small whitespace-pre transition-colors duration-120 hover:bg-hover',
-        LINE_LOOK[line.kind],
+        'group/line relative flex gap-10 px-16 py-1 font-mono text-small whitespace-pre transition-[background-color,opacity] duration-120 hover:bg-hover',
+        look === null && LINE_LOOK[line.kind],
+        look?.faded && 'opacity-40',
       )}
     >
+      {look?.bar && (
+        <span
+          aria-hidden
+          data-tint
+          style={{backgroundImage: look.bar}}
+          className="absolute inset-y-0 left-0 w-6"
+        />
+      )}
       {onAddNote && at && (
         <Button
           aria-label={`Add a review note on line ${at.line}`}

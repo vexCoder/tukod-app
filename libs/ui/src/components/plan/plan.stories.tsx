@@ -109,24 +109,23 @@ export const GoalsAndMilestones: Story = {
         <PlanWorkItem
           number={1}
           title="Auth settings screen"
-          session="working"
-          column={{name: 'Review', color: 'indigo'}}
+          status="done"
           onEdit={() => {}}
           onRemove={() => {}}
         />
         <PlanWorkItem
           number={2}
           title="Users table"
-          session="waiting"
+          status="active"
+          waiting
           tests={{passed: 1, total: 2}}
-          column={{name: 'In progress', color: 'amber'}}
           onEdit={() => {}}
           onRemove={() => {}}
         />
         <PlanWorkItem
           number={4}
           title="Callback route and state check"
-          column={{name: 'Todo', color: 'gray'}}
+          status="todo"
           onEdit={() => {}}
           onRemove={() => {}}
         />
@@ -135,8 +134,7 @@ export const GoalsAndMilestones: Story = {
         <PlanWorkItem
           number={0}
           title="Spike: pick an OAuth library"
-          column={{name: 'Done', color: 'green'}}
-          done
+          status="done"
         />
       </MilestoneItem>
     </div>
