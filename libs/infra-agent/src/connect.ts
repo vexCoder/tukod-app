@@ -322,6 +322,10 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
     },
 
     async close() {
+      // An agent listens for changes to its tools for as long as it runs. Only
+      // closing the server surely ends that: a cancelled request can be missed
+      // once its memory was cleared, and disposing waits for it.
+      await Promise.all(toolServers.map(({server}) => server.close()));
       await Promise.all(
         toolServers.map(({registration}) => registration.dispose()),
       );

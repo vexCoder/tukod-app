@@ -1,3 +1,5 @@
+import {setFlagsFromString} from 'node:v8';
+import {runInNewContext} from 'node:vm';
 import {
   agent as fakeAgentApp,
   McpOverAcpCaller,
@@ -44,6 +46,7 @@ interface Seen {
  * and its arguments as JSON, like `ping {"message":"hello"}`. The agent asks
  * permission for `mcp__tukod__<tool>`, calls it over MCP-over-ACP, and answers
  * with the MCP outcome as its message. `as <session>` claims another session.
+ * `listen` has it hear when its tools change from then on, as Claude Code does.
  */
 function toolAgent(seen: Seen): AgentApp {
   const caller = new McpOverAcpCaller();
@@ -56,6 +59,7 @@ function toolAgent(seen: Seen): AgentApp {
     }
   };
   return fakeAgentApp({name: 'fake-agent'})
+    .onNotification('mcp/message', caller.handleNotification)
     .onRequest('initialize', ({params}) => ({
       protocolVersion: params.protocolVersion,
       agentCapabilities: {mcpCapabilities: {acp: true}},
@@ -75,6 +79,20 @@ function toolAgent(seen: Seen): AgentApp {
       const {sessionId} = params;
       const text =
         params.prompt[0]?.type === 'text' ? params.prompt[0].text : '';
+      if (text === 'listen') {
+        await new Promise<void>(listening => {
+          caller
+            .request(
+              client,
+              serverOf.get(sessionId) ?? 'none',
+              'subscriptions/listen',
+              {notifications: {toolsListChanged: true}},
+              {onNotification: () => listening()},
+            )
+            .catch(() => {});
+        });
+        return {stopReason: 'end_turn'};
+      }
       const [, tool = '', args = '{}', claimed] =
         /^(\S+) (\{.*\})(?: as (\S+))?$/.exec(text) ?? [];
 
@@ -131,6 +149,16 @@ async function connect(seen: Seen): Promise<Agent> {
   return agent;
 }
 
+/** Clears the memory nothing uses, as happens in an app that runs a while. */
+async function clearMemory(): Promise<void> {
+  setFlagsFromString('--expose_gc');
+  const gc = runInNewContext('gc') as () => void;
+  for (let i = 0; i < 3; i += 1) {
+    gc();
+    await new Promise(r => setTimeout(r, 20));
+  }
+}
+
 afterEach(async () => {
   await agent?.close();
   agent = null;
@@ -177,6 +205,27 @@ describe('tools', () => {
 
     expect(ran).toEqual(['hello']);
     expect(toolResult(events)).toEqual({text: 'pong: hello', isError: false});
+  });
+
+  it('closes while the agent still listens for changes to its tools, however long it has', async () => {
+    const connected = await connect({resumed: [], permissions: []});
+    // The one close under test.
+    agent = null;
+    const session = await connected.newSession({
+      cwd: '/work',
+      tools: [ping([])],
+    });
+    await session.send('listen');
+    await clearMemory();
+
+    const closed = connected.close().then(() => 'closed');
+
+    expect(
+      await Promise.race([
+        closed,
+        new Promise(r => setTimeout(() => r('still closing'), 1000)),
+      ]),
+    ).toBe('closed');
   });
 
   it("allows the session's own tools without asking", async () => {
