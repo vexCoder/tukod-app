@@ -15,7 +15,7 @@ const APPROVED = '#6b76db';
 const banner = () => page.getByRole('region', {name: 'Approved'});
 
 describe('ApprovedBanner', () => {
-  it('says when it was approved, that its folders are gone and its branches stay, with nothing to press', async () => {
+  it('says when it was approved, that its folder is gone and its branches stay, with nothing to press', async () => {
     await render(<ApprovedBanner ago="2 hours" />);
 
     await expect

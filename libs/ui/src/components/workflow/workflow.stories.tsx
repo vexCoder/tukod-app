@@ -199,7 +199,7 @@ export const SendInspector: Story = {
             parts={[
               {
                 label: 'tukod · always',
-                text: 'Your folders, the combined folder, your tools.',
+                text: 'Its folder, your tools.',
               },
               {label: 'This message', text: 'Do this item: Users table.'},
             ]}
