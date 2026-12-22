@@ -11,23 +11,26 @@ import {
   AlreadyAGitRepoError,
   BadWireError,
   BlankAgentNameError,
-  type BoardWorkItem,
+  type BoardTask,
   BlankCommentError,
+  BlankRequestError,
   BlankTaskTitleError,
   BlankWorkflowNameError,
   ChatStartedError,
   ColumnInUseError,
   ColumnNotFoundError,
-  FixedNodeError,
   NoBaseBranchError,
   NodeNotFoundError,
-  NoMoveThereError,
+  ProjectBusyError,
+  TaskClosedError,
+  UnknownColumnError,
+  WorkflowInUseError,
   TestCaseNotFoundError,
   UnknownNodeTypeError,
   WireNotFoundError,
+  LastWorkflowError,
   WorkflowNotFoundError,
   WorkItemNotFoundError,
-  LastWorkflowError,
   WorktreeRootInProjectError,
   WorktreeRootNotWritableError,
   TaskNotFoundError,
@@ -78,12 +81,9 @@ const logger: Logger = {
   error: (line, error) => logs.push({level: 'error', line, error}),
 };
 
-/** Nothing left behind when a task is approved with nothing to lose. */
-const noLeftovers = {uncommitted: [], commitsOnNoBranch: 0, unsent: []};
-
 /**
  * The app's own wiring, as it starts: on a database in memory, with the
- * Default workflow saved and the workflows listening. Tasks' folders go in
+ * ready-made workflows saved and the workflows listening. Tasks' folders go in
  * the test's folder, and sessions run the fake agent.
  */
 function app(): Promise<AwilixContainer<Cradle>> {
@@ -186,22 +186,23 @@ async function taskIn(folder: string) {
   return {projectId, task};
 }
 
-/** A saved workflow with these columns, through the API. */
+/**
+ * A workflow with these columns after its To do and Done, through the API,
+ * and ways to add to it.
+ */
 async function workflowWith(
   name: string,
-  columns: Array<[string, 'unstarted' | 'started' | 'done']>,
+  columns: Array<[string, 'unstarted' | 'started' | 'done']> = [],
 ) {
   const flow = await api.workflows.createWorkflow({name});
-  const made = [];
   for (const [column, category] of columns) {
-    made.push(
-      await api.workflows.columns.addColumn({
-        workflowId: flow.id,
-        name: column,
-        category,
-      }),
-    );
+    await api.workflows.columns.addColumn({
+      workflowId: flow.id,
+      name: column,
+      category,
+    });
   }
+  const whole = await api.workflows.getWorkflow({id: flow.id});
   /** Adds a node to it, with these settings over its type's defaults. */
   const node = (type: string, config?: Record<string, unknown>) =>
     api.workflows.nodes.addNode({
@@ -223,19 +224,39 @@ async function workflowWith(
       fromPort: port,
       toNodeId: to.id,
     });
-  return {flow, columns: made, node, wire};
+  const columnId = (column: string) =>
+    whole.columns.find(c => c.name === column)?.id ?? '';
+  return {flow, columnId, node, wire};
 }
 
-/** What the work item's activity says, as type and who it's from, for these types. */
-async function activity(taskId: string, number: number, types: string[]) {
-  return (await api.tasks.workItems.listEvents({taskId, number}))
+/** The task's card on its project's board, with its column's name. */
+async function card(
+  projectId: string,
+  taskId: string,
+): Promise<BoardTask & {column: string | undefined}> {
+  const tasks = await api.tasks.board.listTasks({projectId});
+  const board = await api.tasks.board.getBoard({projectId});
+  const task = tasks.find(t => t.id === taskId) as BoardTask;
+  return {
+    ...task,
+    column: board?.columns.find(c => c.id === task.columnId)?.name,
+  };
+}
+
+/** Waits until it holds: agents' turns and real git take their time. */
+const until = <T>(check: () => Promise<T>) =>
+  vi.waitFor(check, {timeout: 15_000});
+
+/** What the task's activity says, as type and who it's from, for these types. */
+async function activity(taskId: string, types: string[]) {
+  return (await api.tasks.listEvents({id: taskId}))
     .filter(e => types.includes(e.type))
     .map(e => ({type: e.type, author: e.author, data: e.data}));
 }
 
 /** The texts its named agents were sent, with who got them. */
-async function prompts(taskId: string, number: number) {
-  return (await activity(taskId, number, ['prompt'])).map(e => [
+async function prompts(taskId: string) {
+  return (await activity(taskId, ['prompt'])).map(e => [
     e.author,
     (e.data as {text: string}).text,
   ]);
@@ -287,6 +308,8 @@ describe('projects', () => {
       path: folder,
       folders: [],
       baseBranch: 'dev',
+      // The first ready-made one, until it picks another.
+      workflowId: (await api.workflows.listWorkflows())[0]?.id,
       createdAt: now,
       updatedAt: now,
     });
@@ -578,27 +601,23 @@ describe('project details', () => {
 });
 
 describe('tasks', () => {
-  it('plans a task on the workflow it picks, and the person drags its work items along its board', async () => {
+  it("plans a task on its project's board, and the person moves it along to done", async () => {
     const {id: projectId} = await api.projects.addProject({
       folder: repo('linkhq'),
       baseBranch: 'dev',
     });
-    const {flow} = await workflowWith('Simple', [
-      ['Todo', 'unstarted'],
+    const {flow, columnId} = await workflowWith('Simple', [
       ['Doing', 'started'],
-      ['Done', 'done'],
     ]);
+    await api.tasks.board.useWorkflow({projectId, workflowId: flow.id});
     const task = await api.tasks.createTask({
       type: 'feat',
       projectId,
       title: ' Sessions ',
       goal: 'Talk to the agent',
-      workflowId: flow.id,
     });
     const taskId = task.id;
-    const board = await api.tasks.board.getBoard({taskId});
-    const columnOf = (name: string) =>
-      board?.columns.find(c => c.name === name)?.id;
+    const board = await api.tasks.board.getBoard({projectId});
 
     await api.tasks.questions.askQuestion({
       taskId,
@@ -649,34 +668,29 @@ describe('tasks', () => {
       number: 1,
       answer: {text: 'Reuse it, with a view'},
     });
-    // Its workflow has nothing wired to Start, so Start moves nothing.
-    expect(
-      await api.tasks.board.startWorkItems({taskId, numbers: [1]}),
-    ).toEqual([
-      {number: 1, started: false, reason: 'Nothing in the workflow moved it.'},
-    ]);
     // A column by its name, as an agent would, or by its id, as a drag does.
-    expect(
-      await api.tasks.board.moveWorkItem({taskId, number: 1, to: ' doing '}),
-    ).toEqual({moved: true, columnId: columnOf('Doing'), refusal: null});
-    expect(
-      await api.tasks.board.moveWorkItem({
-        taskId,
-        number: 1,
-        to: columnOf('Done') as string,
-      }),
-    ).toEqual({moved: true, columnId: columnOf('Done'), refusal: null});
-    expect(await api.tasks.approveTask({id: taskId})).toEqual({
-      approved: true,
-      leftovers: noLeftovers,
+    expect(await api.tasks.board.moveTask({taskId, to: ' doing '})).toEqual({
+      moved: true,
+      columnId: columnId('Doing'),
+      refusal: null,
     });
+    expect((await api.tasks.getTask({id: taskId}))?.status).toBe('in_progress');
+    expect(
+      await api.tasks.board.moveTask({taskId, to: columnId('Done')}),
+    ).toEqual({moved: true, columnId: columnId('Done'), refusal: null});
 
-    expect(board?.workflow).toMatchObject({name: 'Simple', taskId});
-    expect(board?.columns.map(c => c.name)).toEqual(['Todo', 'Doing', 'Done']);
-    expect(task).toMatchObject({title: 'Sessions', status: 'planning'});
-    expect(item).toMatchObject({number: 1, columnId: columnOf('Todo')});
+    expect(board?.workflow).toMatchObject({id: flow.id, name: 'Simple'});
+    expect(board?.columns.map(c => c.name)).toEqual(['To do', 'Done', 'Doing']);
+    expect(task).toMatchObject({
+      title: 'Sessions',
+      status: 'planning',
+      columnId: columnId('To do'),
+    });
+    expect(item).toMatchObject({number: 1, status: 'todo', request: null});
+    // Nothing would be lost and no agent hands it over, so it is approved.
     expect(await api.tasks.getTask({id: taskId})).toMatchObject({
       status: 'approved',
+      worktreePath: null,
     });
     expect(await api.tasks.listTasks({projectId})).toEqual([
       await api.tasks.getTask({id: taskId}),
@@ -691,17 +705,20 @@ describe('tasks', () => {
     expect(
       (await api.tasks.workItems.listWorkItems({taskId})).map(w => [
         w.number,
-        w.columnId,
+        w.status,
         w.tagIds,
       ]),
-    ).toEqual([[1, columnOf('Done'), [dbTag.id]]]);
+    ).toEqual([[1, 'todo', [dbTag.id]]]);
     expect(
-      (await activity(taskId, 1, ['moved'])).map(e => [e.author, e.data]),
+      (await activity(taskId, ['moved', 'approved'])).map(e => [
+        e.author,
+        e.data,
+      ]),
     ).toEqual([
       [
         'tukod',
         {
-          from: 'Todo',
+          from: 'To do',
           to: 'Doing',
           colors: {from: 'gray', to: 'gray'},
           by: 'person',
@@ -712,10 +729,11 @@ describe('tasks', () => {
         {
           from: 'Doing',
           to: 'Done',
-          colors: {from: 'gray', to: 'gray'},
+          colors: {from: 'gray', to: 'green'},
           by: 'person',
         },
       ],
+      ['tukod', {}],
     ]);
     expect(
       (await api.tasks.milestones.listMilestones({taskId})).map(m => m.title),
@@ -759,40 +777,43 @@ describe('tasks', () => {
     ).toEqual([[2, 'Deleting', 'It is gone', 'untested']]);
   });
 
-  it("gives a task a combined folder and each work item its own, where the workflow's named agent works on it", async () => {
+  it("gives a task a folder of its own, where the workflow's named agent does its work items, then hands it over once the person approves", async () => {
     const folder = repo('linkhq');
-    const {task} = await taskIn(folder);
+    const {projectId, task} = await taskIn(folder);
     const taskId = task.id;
-    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
-
-    const combined = join(dir, 'worktrees', 'LIN', 'LIN-1', 'combined');
-    const own = join(dir, 'worktrees', 'LIN', 'LIN-1', 'W1');
-    expect(task.worktreePath).toBe(combined);
-    expect(existsSync(combined)).toBe(true);
+    const own = join(dir, 'worktrees', 'LIN', 'LIN-1');
+    expect(task.worktreePath).toBe(own);
     expect(existsSync(own)).toBe(true);
 
-    // The Default workflow: Start moves it to In progress, where Build is
-    // told to do it. Once Build's turn ends it moves to Done, where Build is
-    // told to hand it over.
+    // With nothing to do it stays, and says why.
+    const refused = await api.tasks.board.moveTask({
+      taskId,
+      to: 'In progress',
+    });
+    expect(refused).toEqual({
+      moved: false,
+      columnId: task.columnId,
+      refusal: 'It has no work items yet. Add one first.',
+    });
+
+    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
+    await api.tasks.workItems.addWorkItem({taskId, title: 'Service'});
     expect(
-      await api.tasks.board.startWorkItems({taskId, numbers: [1]}),
-    ).toEqual([{number: 1, started: true, reason: null}]);
-    await vi.waitFor(
-      async () =>
-        expect(
-          (await activity(taskId, 1, ['workflow_ran'])).filter(
-            e => (e.data as {event: string}).event === 'session_finished',
-          ),
-        ).toHaveLength(2),
-      {timeout: 15_000},
+      (await api.tasks.board.moveTask({taskId, to: 'In progress'})).moved,
+    ).toBe(true);
+    await until(async () =>
+      expect((await card(projectId, taskId)).column).toBe('Review'),
     );
 
-    const board = await api.tasks.board.getBoard({taskId});
-    const [item] = await api.tasks.board.listWorkItems({taskId});
-    expect(item?.columnId).toBe(
-      board?.columns.find(c => c.name === 'Done')?.id,
-    );
-    expect(item?.sessions.map(s => s.agentId)).toEqual([board?.agents[0]?.id]);
+    const board = await api.tasks.board.getBoard({projectId});
+    const reviewed = await card(projectId, taskId);
+    expect(reviewed.workItems).toEqual([
+      {number: 1, title: 'Schema', status: 'done'},
+      {number: 2, title: 'Service', status: 'done'},
+    ]);
+    expect(reviewed.sessions.map(s => s.agentId)).toEqual([
+      board?.agents[0]?.id,
+    ]);
     expect(
       agent.started.map(s => [
         s.how,
@@ -800,25 +821,28 @@ describe('tasks', () => {
         s.options.additionalDirectories,
         s.options.mode,
       ]),
-    ).toEqual([['new', own, [combined, folder], 'auto']]);
+    ).toEqual([['new', own, [folder], 'auto']]);
     expect(agent.started[0]?.options.systemPrompt?.text).toContain(own);
     expect(agent.started[0]?.options.tools?.map(t => t.name)).toEqual([
-      'send_to_combined',
-      'update_from_combined',
-      'update_from_work_item',
-      'run_in_combined',
       'get_task',
       'get_work_item',
       'finish_work_item',
       'set_test_result',
       'ask_question',
+      'request_changes',
+      'move_task',
       'get_work_item_events',
-      'wait_for_work_item',
-      'send_to_work_item',
-      'request_start',
     ]);
-    const told = await prompts(taskId, 1);
-    expect(told.map(([who]) => who)).toEqual(['Build', 'Build']);
+
+    expect((await api.tasks.board.moveTask({taskId, to: 'Done'})).moved).toBe(
+      true,
+    );
+    await until(async () =>
+      expect((await api.tasks.getTask({id: taskId}))?.status).toBe('approved'),
+    );
+
+    const told = await prompts(taskId);
+    expect(told.map(([who]) => who)).toEqual(['Build', 'Build', 'Build']);
     // The first carries the project, its rules, the task and W1, then what
     // to do; the hand-over only what it says.
     const first = told[0]?.[1] ?? '';
@@ -826,35 +850,29 @@ describe('tasks', () => {
     expect(first).toContain('\n\n# Rules of linkhq\n');
     expect(first).toContain('\n\n# Task LIN-1: Sessions\n');
     expect(first).toContain('\n\n# W1 of LIN-1\n');
+    expect(first).toContain('\n\nDo W1, "Schema", and nothing else:');
+    expect(told[1]?.[1]).toContain('\n\nDo W2, "Service", and nothing else:');
+    expect(told[2]?.[1]).toContain('The person approved LIN-1.');
+    expect(told[2]?.[1]).toContain('a new branch named feat/sessions');
     expect(
-      first.endsWith(
-        '\n\nDo W1, "Schema": make the change in your folder, send it to the combined folder, run the tests there and fix what fails until they pass, and mark each of its test cases with set_test_result. End your turn once it is done.',
-      ),
-    ).toBe(true);
-    expect(told[1]?.[1]).toBe(
-      "W1 is done. Hand over its changes the way the project's rules say. If they don't say how, leave them in the combined folder: the person takes them from there.",
-    );
-    expect(
-      (await activity(taskId, 1, ['moved'])).map(e => [
+      (await activity(taskId, ['moved', 'approved'])).map(e => [
         e.author,
-        (e.data as {to: string; by: string}).to,
-        (e.data as {to: string; by: string}).by,
+        e.type,
+        (e.data as {to?: string}).to,
+        (e.data as {by?: string}).by,
       ]),
     ).toEqual([
-      ['tukod', 'In progress', 'workflow'],
-      ['tukod', 'Done', 'workflow'],
+      ['tukod', 'moved', 'In progress', 'person'],
+      ['tukod', 'moved', 'Review', 'workflow'],
+      ['tukod', 'moved', 'Done', 'person'],
+      ['tukod', 'approved', undefined, undefined],
     ]);
-
-    await api.tasks.removeTask({id: taskId});
-    expect(existsSync(combined)).toBe(false);
     expect(existsSync(own)).toBe(false);
   }, 30_000);
 
-  it('says where the task and its work items started, and the sizes of the binary files they change', async () => {
+  it('says where the task started, and the sizes of the binary files it changes', async () => {
     const folder = repo('linkhq');
     const {task} = await taskIn(folder);
-    const taskId = task.id;
-    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
     writeFileSync(
       join(task.worktreePath as string, 'logo.png'),
       Buffer.alloc(64, 0),
@@ -863,163 +881,203 @@ describe('tasks', () => {
       encoding: 'utf8',
     }).trim();
 
-    const taskDiff = await api.tasks.taskDiff({id: taskId});
-    const itemDiff = await api.tasks.workItems.itemDiff({taskId, number: 1});
+    const diff = await api.tasks.taskDiff({id: task.id});
 
     expect(task.fromBranch).toBe('dev');
-    expect(taskDiff.base).toEqual({branch: 'dev', commit: dev});
-    expect(taskDiff.binaries).toEqual([
+    expect(diff.base).toEqual({branch: 'dev', commit: dev});
+    expect(diff.binaries).toEqual([
       {path: 'logo.png', before: null, after: 64},
     ]);
-    expect(itemDiff.base).toMatchObject({branch: null});
-    expect(itemDiff.binaries).toEqual([]);
   });
 
-  it("shows a work item's own changes and the task's, and says what approving would leave behind", async () => {
-    const {task} = await taskIn(repo('linkhq'));
+  it("shows a task's changes with the work item each part is from, and asks before its folder goes with changes in it", async () => {
+    const {projectId, task} = await taskIn(repo('linkhq'));
     const taskId = task.id;
+    const own = task.worktreePath as string;
     await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
-    const combined = task.worktreePath as string;
-    const own = join(dir, 'worktrees', 'LIN', 'LIN-1', 'W1');
-    writeFileSync(join(own, 'schema.sql'), 'create table facts;\n');
-    writeFileSync(join(combined, 'notes.md'), 'Ask about views\n');
+    await api.tasks.workItems.addWorkItem({taskId, title: 'Views'});
+    // W1 writes two lines, and W2 changes the second and adds a file.
+    agent.work = text => {
+      if (text.includes('Do W1')) {
+        writeFileSync(join(own, 'schema.sql'), 'retries = 3\ntimeout = 10\n');
+      } else if (text.includes('Do W2')) {
+        writeFileSync(join(own, 'schema.sql'), 'retries = 3\ntimeout = 20\n');
+        writeFileSync(join(own, 'views.sql'), 'view\n');
+      }
+    };
+    await api.tasks.board.moveTask({taskId, to: 'In progress'});
+    await until(async () =>
+      expect((await card(projectId, taskId)).column).toBe('Review'),
+    );
 
-    const itemDiff = await api.tasks.workItems.itemDiff({taskId, number: 1});
-    const taskDiff = await api.tasks.taskDiff({id: taskId});
-    expect(itemDiff.live).toBe(true);
-    expect(itemDiff.patch).toContain('+++ b/schema.sql');
-    expect(itemDiff.patch).toContain('+create table facts;');
-    expect(itemDiff.patch).not.toContain('notes.md');
-    expect(taskDiff.live).toBe(true);
-    expect(taskDiff.patch).toContain('+++ b/notes.md');
-    expect(taskDiff.patch).not.toContain('schema.sql');
-
-    expect(await api.tasks.approveTask({id: taskId})).toEqual({
-      approved: false,
-      leftovers: {
-        uncommitted: ['notes.md'],
-        commitsOnNoBranch: 0,
-        unsent: [{number: 1, files: ['schema.sql']}],
+    const diff = await api.tasks.taskDiff({id: taskId});
+    expect(diff.live).toBe(true);
+    // Only what is there now: not the line W1 wrote and W2 replaced.
+    expect(diff.patch).toContain('+retries = 3\n+timeout = 20\n');
+    expect(diff.patch).not.toContain('timeout = 10');
+    expect(diff.files).toEqual([
+      {
+        path: 'schema.sql',
+        owners: [1, 2],
+        added: [
+          {from: 1, to: 1, owners: [1]},
+          {from: 2, to: 2, owners: [1, 2]},
+        ],
+        deleted: [],
       },
-    });
-    expect((await api.tasks.getTask({id: taskId}))?.status).not.toBe(
-      'approved',
-    );
-    expect(existsSync(own)).toBe(true);
-    // Changed again since: what the folders were last is what's kept.
-    writeFileSync(
-      join(own, 'schema.sql'),
-      'create table facts;\ncreate view facts_now;\n',
-    );
-    writeFileSync(join(combined, 'notes.md'), 'Ask about views\nAnd tags\n');
+      {
+        path: 'views.sql',
+        owners: [2],
+        added: [{from: 1, to: 1, owners: [2]}],
+        deleted: [],
+      },
+    ]);
 
-    expect(await api.tasks.approveTask({id: taskId, anyway: true})).toEqual({
-      approved: true,
-      leftovers: noLeftovers,
-    });
+    // Its agent hands nothing over, so approving would lose both files.
+    await api.tasks.board.moveTask({taskId, to: 'Done'});
+    await until(async () =>
+      expect((await card(projectId, taskId)).attention).toMatchObject({
+        kind: 'would_lose',
+        message: 'Its folder still has 2 changed files not handed over.',
+      }),
+    );
+    expect((await api.tasks.getTask({id: taskId}))?.status).toBe('done');
+    expect(existsSync(own)).toBe(true);
+
+    expect(await api.tasks.board.approveAnyway({taskId})).toBe(true);
     expect((await api.tasks.getTask({id: taskId}))?.status).toBe('approved');
     expect(existsSync(own)).toBe(false);
-    expect(existsSync(combined)).toBe(false);
-    // Their last snapshots stay, so what the task changed can still be read.
-    const itemAfter = await api.tasks.workItems.itemDiff({taskId, number: 1});
-    const taskAfter = await api.tasks.taskDiff({id: taskId});
-    expect(itemAfter.live).toBe(false);
-    expect(itemAfter.patch).toContain('+create table facts;');
-    expect(itemAfter.patch).toContain('+create view facts_now;');
-    expect(taskAfter.live).toBe(false);
-    expect(taskAfter.patch).toContain('+Ask about views');
-    expect(taskAfter.patch).toContain('+And tags');
-  });
+    // Its snapshots stay, so what it changed can still be read.
+    const after = await api.tasks.taskDiff({id: taskId});
+    expect(after.live).toBe(false);
+    expect(after.patch).toBe(diff.patch);
+    expect(after.files).toEqual(diff.files);
+  }, 30_000);
+
+  it('does a work item again when a change to it is asked for, and a change to the whole task as a new one', async () => {
+    const {projectId, task} = await taskIn(repo('linkhq'));
+    const taskId = task.id;
+    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
+    await api.tasks.board.moveTask({taskId, to: 'In progress'});
+    await until(async () =>
+      expect((await card(projectId, taskId)).column).toBe('Review'),
+    );
+
+    const board = await api.tasks.board.getBoard({projectId});
+    expect(
+      await api.tasks.board.requestChanges({
+        taskId,
+        items: [{number: 1, text: 'Use plural names'}],
+        text: 'Add a readme',
+      }),
+    ).toEqual({
+      moved: true,
+      columnId: board?.columns.find(c => c.name === 'In progress')?.id,
+      refusal: null,
+    });
+    await until(async () =>
+      expect((await card(projectId, taskId)).column).toBe('Review'),
+    );
+
+    expect((await card(projectId, taskId)).workItems).toEqual([
+      {number: 1, title: 'Schema', status: 'done'},
+      {number: 2, title: 'Add a readme', status: 'done'},
+    ]);
+    const told = (await prompts(taskId)).map(([, text]) => text ?? '');
+    expect(told).toHaveLength(3);
+    expect(told[1]).toContain('Do W1');
+    expect(told[1]).toContain('Use plural names');
+    expect(told[2]).toContain('Do W2');
+    expect(
+      await refusal(api.tasks.board.requestChanges({taskId, text: ' '})),
+    ).toStrictEqual({code: 'BAD_REQUEST', cause: new BlankRequestError()});
+    await api.tasks.cancelTask({id: taskId});
+    expect(
+      await refusal(api.tasks.board.requestChanges({taskId, text: 'More'})),
+    ).toStrictEqual({
+      code: 'CONFLICT',
+      cause: new TaskClosedError('LIN-1', "It's cancelled. Restore it first."),
+    });
+  }, 30_000);
 
   it('refuses a drag its workflow refuses, saying why, and says so while the card is dragged', async () => {
-    const {id: projectId} = await api.projects.addProject({
-      folder: repo('linkhq'),
-      baseBranch: 'dev',
-    });
-    const {flow, columns, node, wire} = await workflowWith('Checked', [
-      ['Todo', 'unstarted'],
-      ['Done', 'done'],
-    ]);
-    const before = await node('before_item_moved');
+    const {projectId, task} = await taskIn(repo('linkhq'));
+    const taskId = task.id;
+    const {flow, columnId, node, wire} = await workflowWith('Checked');
+    const before = await node('before_task_moved');
     const intoDone = await node('column_is', {
-      columnId: columns[1]?.id,
+      columnId: columnId('Done'),
       which: 'to',
     });
     const refuse = await node('refuse', {reason: 'Its tests come first.'});
     await wire(before, 'out', intoDone);
     await wire(intoDone, 'true', refuse);
-    const task = await api.tasks.createTask({
-      type: 'feat',
-      projectId,
-      title: 'Checks',
-      workflowId: flow.id,
-    });
-    const taskId = task.id;
-    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
-    const board = await api.tasks.board.getBoard({taskId});
-    const [todo, done] = board?.columns ?? [];
+    await api.tasks.board.useWorkflow({projectId, workflowId: flow.id});
+    const todo = columnId('To do');
+    const done = columnId('Done');
 
-    expect(await api.tasks.board.moveChecks({taskId, number: 1})).toEqual({
-      [todo?.id as string]: null,
-      [done?.id as string]: 'Its tests come first.',
+    expect(await api.tasks.board.moveChecks({taskId})).toEqual({
+      [todo]: null,
+      [done]: 'Its tests come first.',
     });
-    expect(
-      await api.tasks.board.moveWorkItem({
-        taskId,
-        number: 1,
-        to: done?.id as string,
-      }),
-    ).toEqual({
+    expect(await api.tasks.board.moveTask({taskId, to: done})).toEqual({
       moved: false,
-      columnId: todo?.id,
+      columnId: todo,
       refusal: 'Its tests come first.',
     });
     expect(
-      (await activity(taskId, 1, ['move_refused'])).map(e => [
-        e.author,
-        e.data,
-      ]),
+      (await activity(taskId, ['move_refused'])).map(e => [e.author, e.data]),
     ).toEqual([
       [
         'tukod',
         {
-          from: 'Todo',
+          from: 'To do',
           to: 'Done',
           by: 'person',
           message: 'Its tests come first.',
         },
       ],
     ]);
-    expect(
-      await refusal(
-        api.tasks.board.moveWorkItem({taskId, number: 1, to: 'Shipped'}),
-      ),
-    ).toStrictEqual({
-      code: 'BAD_REQUEST',
-      cause: new NoMoveThereError(1, 'Shipped', ['Todo', 'Done']),
+    expect((await card(projectId, taskId)).attention).toMatchObject({
+      kind: 'refused',
+      message: 'Not moved to Done. Its tests come first.',
     });
     expect(
-      await refusal(
-        api.tasks.board.commentOnWorkItem({taskId, number: 1, text: ' '}),
-      ),
-    ).toStrictEqual({code: 'BAD_REQUEST', cause: new BlankCommentError()});
+      await refusal(api.tasks.board.moveTask({taskId, to: 'Shipped'})),
+    ).toStrictEqual({
+      code: 'BAD_REQUEST',
+      cause: new UnknownColumnError('Shipped', ['To do', 'Done']),
+    });
+  });
 
+  it("takes comments, with pictures, for the agent of the task's column, and says who that is", async () => {
+    const {projectId, task} = await taskIn(repo('linkhq'));
+    const taskId = task.id;
     const shot = {mimeType: 'image/png' as const, data: 'iVBORw0KGgo='};
-    await api.tasks.board.commentOnWorkItem({
+
+    expect(await api.tasks.board.commentReaders({taskId})).toEqual(['Build']);
+    await api.tasks.board.commentOnTask({
       taskId,
-      number: 1,
       text: 'Like this',
       images: [shot],
     });
-    expect((await activity(taskId, 1, ['comment'])).map(e => e.data)).toEqual([
+    await until(async () => expect(await prompts(taskId)).toHaveLength(1));
+
+    expect((await activity(taskId, ['comment'])).map(e => e.data)).toEqual([
       {text: 'Like this', images: [shot]},
     ]);
+    const [[who, told] = []] = await prompts(taskId);
+    expect(who).toBe('Build');
+    expect(told).toContain('The person commented on LIN-1: Like this');
+    expect((await card(projectId, taskId)).column).toBe('To do');
+    expect(
+      await refusal(api.tasks.board.commentOnTask({taskId, text: ' '})),
+    ).toStrictEqual({code: 'BAD_REQUEST', cause: new BlankCommentError()});
     expect(
       (
         await refusal(
-          api.tasks.board.commentOnWorkItem({
+          api.tasks.board.commentOnTask({
             taskId,
-            number: 1,
             text: '',
             // @ts-expect-error: not a picture
             images: [{mimeType: 'text/plain', data: 'aGk='}],
@@ -1030,97 +1088,111 @@ describe('tasks', () => {
   });
 
   it('holds back a Send that goes round more than five times, until the person says to keep going', async () => {
-    const {id: projectId} = await api.projects.addProject({
-      folder: repo('linkhq'),
-      baseBranch: 'dev',
-    });
+    const {projectId, task} = await taskIn(repo('linkhq'));
+    const taskId = task.id;
     const {flow, node, wire} = await workflowWith('Again', [
-      ['Todo', 'unstarted'],
-      ['Done', 'done'],
+      ['Doing', 'started'],
     ]);
     const looper = await api.workflows.agents.addAgent({
       workflowId: flow.id,
       name: 'Looper',
     });
-    const start = (await api.workflows.getWorkflow({id: flow.id})).nodes.find(
-      n => n.type === 'start',
-    );
     const go = await node('send', {agentId: looper.id, text: 'Go'});
-    const finished = await node('session_finished');
     const again = await node('send', {agentId: looper.id, text: 'Again'});
-    await wire(start as {id: string}, 'out', go);
-    await wire(finished, 'out', again);
-    const task = await api.tasks.createTask({
-      type: 'feat',
-      projectId,
-      title: 'Loops',
-      workflowId: flow.id,
-    });
-    const taskId = task.id;
-    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
-    const board = await api.tasks.board.getBoard({taskId});
-    const held = async () =>
-      (await api.tasks.board.listWorkItems({taskId}))[0]?.held ?? null;
-    const sent = async () => (await prompts(taskId, 1)).map(([, text]) => text);
+    await wire(await node('task_moved'), 'out', go);
+    await wire(await node('session_finished'), 'out', again);
+    await api.tasks.board.useWorkflow({projectId, workflowId: flow.id});
+    const stopped = async () => (await card(projectId, taskId)).stopped;
+    const sent = async () => (await prompts(taskId)).map(([, text]) => text);
 
-    await api.tasks.board.startWorkItems({taskId, numbers: [1]});
-    await vi.waitFor(async () => expect(await held()).not.toBeNull(), {
-      timeout: 15_000,
-    });
+    await api.tasks.board.moveTask({taskId, to: 'Doing'});
+    await until(async () => expect(await stopped()).toBe(true));
 
     expect(await sent()).toEqual(['Go', ...Array<string>(5).fill('Again')]);
-    const stopped = await held();
-    expect(stopped).toMatchObject({
-      nodeId: board?.nodes.find(n => n.config.text === 'Again')?.id,
-      agentId: board?.agents[0]?.id,
-      text: 'Again',
+    expect((await card(projectId, taskId)).attention).toMatchObject({
+      kind: 'stopped',
+      message: 'The workflow went to Looper 5 times on its own. Keep going?',
     });
-    expect((await api.tasks.board.listWorkItems({taskId}))[0]?.failure).toEqual(
-      {
-        message: 'The workflow stopped a loop. Keep going?',
-        at: new Date(stopped?.at as string),
-      },
-    );
 
     // It sends what it held back, and may go round five more times.
-    await api.tasks.board.keepGoing({taskId, number: 1});
-    await vi.waitFor(async () => expect(await sent()).toHaveLength(11), {
-      timeout: 15_000,
-    });
-    await vi.waitFor(async () => expect(await held()).not.toBeNull(), {
-      timeout: 15_000,
-    });
-    await api.tasks.board.stopHere({taskId, number: 1});
+    expect(await api.tasks.board.keepGoing({taskId})).toBeNull();
+    await until(async () => expect(await sent()).toHaveLength(11));
+    await until(async () => expect(await stopped()).toBe(true));
+    await api.tasks.board.stopHere({taskId});
 
-    expect(await held()).toBeNull();
+    expect(await card(projectId, taskId)).toMatchObject({
+      column: 'Doing',
+      stopped: false,
+      attention: null,
+    });
     expect(await sent()).toEqual(['Go', ...Array<string>(10).fill('Again')]);
   }, 30_000);
 
-  it("streams a task's work items, with their sessions, as they change", async () => {
-    const {task} = await taskIn(repo('linkhq'));
-    const heard: BoardWorkItem[][] = [];
-    const stream = await api.tasks.board.watchBoard({taskId: task.id});
+  it("streams a project's tasks, with their work items and sessions, as they change", async () => {
+    const {projectId, task} = await taskIn(repo('linkhq'));
+    const heard: BoardTask[][] = [];
+    const stream = await api.tasks.board.watchBoard({projectId});
     const reading = (async () => {
-      for await (const items of stream) {
-        heard.push(items);
+      for await (const tasks of stream) {
+        heard.push(tasks);
         // Stopping reading ends the subscription, as the UI does.
-        if (items.length === 2) break;
+        if (tasks[0]?.workItems.length === 2) break;
       }
     })();
 
-    await vi.waitFor(() => expect(heard).toEqual([[]]));
+    await vi.waitFor(() => expect(heard).toHaveLength(1));
     await api.tasks.workItems.addWorkItem({taskId: task.id, title: 'Schema'});
     await vi.waitFor(() => expect(heard).toHaveLength(2));
     await api.tasks.workItems.addWorkItem({taskId: task.id, title: 'Service'});
     await reading;
 
-    expect(heard.map(items => items.map(i => i.title))).toEqual([
-      [],
-      ['Schema'],
-      ['Schema', 'Service'],
+    expect(
+      heard.map(tasks =>
+        tasks.map(t => [t.key, t.workItems.map(i => i.title)]),
+      ),
+    ).toEqual([
+      [['LIN-1', []]],
+      [['LIN-1', ['Schema']]],
+      [['LIN-1', ['Schema', 'Service']]],
     ]);
-    expect(heard.at(-1)?.map(i => i.sessions)).toEqual([[], []]);
+    expect(heard.at(-1)?.map(t => t.sessions)).toEqual([[]]);
   });
+
+  it('puts a project on another workflow, its tasks in the columns of the same name, but not while its agents work', async () => {
+    const {projectId, task} = await taskIn(repo('linkhq'));
+    const taskId = task.id;
+    const review = (await api.workflows.listWorkflows()).find(
+      w => w.name === 'Build and review',
+    );
+    const workflowId = review?.id ?? '';
+    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
+    let finish = () => {};
+    agent.work = () =>
+      new Promise<void>(resolve => {
+        finish = resolve;
+      });
+    await api.tasks.board.moveTask({taskId, to: 'In progress'});
+    await until(async () => expect(await prompts(taskId)).toHaveLength(1));
+
+    expect(
+      await refusal(api.tasks.board.useWorkflow({projectId, workflowId})),
+    ).toStrictEqual({code: 'CONFLICT', cause: new ProjectBusyError(['LIN-1'])});
+
+    await until(async () => {
+      finish();
+      expect((await card(projectId, taskId)).column).toBe('Review');
+    });
+    await until(async () =>
+      expect(
+        (await card(projectId, taskId)).sessions.map(s => s.status),
+      ).toEqual(['idle']),
+    );
+    await api.tasks.board.useWorkflow({projectId, workflowId});
+
+    const board = await api.tasks.board.getBoard({projectId});
+    expect(board?.workflow.name).toBe('Build and review');
+    expect((await card(projectId, taskId)).column).toBe('Review');
+  }, 30_000);
 
   it('asks a question that takes several options, and takes them with own words', async () => {
     const {task} = await taskIn(repo('linkhq'));
@@ -1227,12 +1299,7 @@ describe('tasks', () => {
     expect(await talking).toBe('cancelled');
     expect(await api.projects.listProjects()).toEqual([]);
     expect(await api.tasks.getTask({id: task.id})).toBeNull();
-    expect(existsSync(join(dir, 'worktrees', 'LIN', 'LIN-1', 'combined'))).toBe(
-      false,
-    );
-    expect(existsSync(join(dir, 'worktrees', 'LIN', 'LIN-1', 'W1'))).toBe(
-      false,
-    );
+    expect(existsSync(join(dir, 'worktrees', 'LIN', 'LIN-1'))).toBe(false);
     expect(existsSync(folder)).toBe(true);
     expect(
       await refusal(api.projects.removeProject({id: projectId})),
@@ -1283,10 +1350,6 @@ describe('tasks', () => {
       code: 'NOT_FOUND',
       cause: new TaskNotFoundError('nope'),
     });
-    expect(await refusal(api.tasks.approveTask({id: 'nope'}))).toStrictEqual({
-      code: 'NOT_FOUND',
-      cause: new TaskNotFoundError('nope'),
-    });
     expect(await refusal(api.tasks.taskDiff({id: 'nope'}))).toStrictEqual({
       code: 'NOT_FOUND',
       cause: new TaskNotFoundError('nope'),
@@ -1312,17 +1375,27 @@ describe('tasks', () => {
       ).code,
     ).toBe('BAD_REQUEST');
     for (const call of [
-      api.tasks.workItems.itemDiff({taskId, number: 9}),
-      api.tasks.workItems.listEvents({taskId, number: 9}),
-      api.tasks.board.moveChecks({taskId, number: 9}),
-      api.tasks.board.keepGoing({taskId, number: 9}),
-      api.tasks.board.stopHere({taskId, number: 9}),
+      api.tasks.listEvents({id: 'nope'}),
+      api.tasks.board.moveTask({taskId: 'nope', to: 'Done'}),
+      api.tasks.board.moveChecks({taskId: 'nope'}),
+      api.tasks.board.commentReaders({taskId: 'nope'}),
+      api.tasks.board.keepGoing({taskId: 'nope'}),
+      api.tasks.board.stopHere({taskId: 'nope'}),
+      api.tasks.board.approveAnyway({taskId: 'nope'}),
     ]) {
       expect(await refusal(call)).toStrictEqual({
         code: 'NOT_FOUND',
-        cause: new WorkItemNotFoundError(9),
+        cause: new TaskNotFoundError('nope'),
       });
     }
+    expect(
+      await refusal(
+        api.tasks.board.requestChanges({
+          taskId,
+          items: [{number: 9, text: 'x'}],
+        }),
+      ),
+    ).toStrictEqual({code: 'NOT_FOUND', cause: new WorkItemNotFoundError(9)});
     await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
     expect(
       await refusal(
@@ -1331,40 +1404,20 @@ describe('tasks', () => {
     ).toStrictEqual({code: 'NOT_FOUND', cause: new TestCaseNotFoundError(1)});
     expect(
       await refusal(
-        api.tasks.createTask({
-          type: 'feat',
-          projectId,
-          title: 'x',
-          workflowId: 'nope',
-        }),
+        api.tasks.board.useWorkflow({projectId, workflowId: 'nope'}),
       ),
     ).toStrictEqual({
       code: 'NOT_FOUND',
       cause: new WorkflowNotFoundError('nope'),
     });
-    // The last workflow can't be removed through tukod.
-    const [saved] = await api.workflows.listWorkflows();
-    const id = saved?.id as string;
-    expect(await refusal(api.workflows.removeWorkflow({id}))).toStrictEqual({
-      code: 'BAD_REQUEST',
-      cause: new LastWorkflowError(id),
-    });
-    // With no workflow saved, a task has no board, and no column to move to.
-    await db.workflows.deleteWorkflow(id);
-    const bare = await api.tasks.createTask({
-      type: 'feat',
-      projectId,
-      title: 'Bare',
-    });
-    await api.tasks.workItems.addWorkItem({taskId: bare.id, title: 'Schema'});
-    expect(await api.tasks.board.getBoard({taskId: bare.id})).toBeNull();
+    // A project with no workflow has no board, and no column to move to.
+    await db.projects.updateProject(projectId, {workflowId: null});
+    expect(await api.tasks.board.getBoard({projectId})).toBeNull();
     expect(
-      await refusal(
-        api.tasks.board.moveWorkItem({taskId: bare.id, number: 1, to: 'Done'}),
-      ),
+      await refusal(api.tasks.board.moveTask({taskId, to: 'Done'})),
     ).toStrictEqual({
       code: 'BAD_REQUEST',
-      cause: new NoMoveThereError(1, 'Done', []),
+      cause: new UnknownColumnError('Done', []),
     });
   });
 });
@@ -1391,7 +1444,7 @@ describe('workflows', () => {
     })();
 
     await addColumn?.run(
-      addColumn.input.parse({workflow: 'Default', name: 'Review'}),
+      addColumn.input.parse({workflow: 'Default', name: 'Testing'}),
     );
     await reading;
 
@@ -1400,23 +1453,23 @@ describe('workflows', () => {
       (await api.workflows.getWorkflow({id: saved!.id})).columns.map(
         c => c.name,
       ),
-    ).toEqual(['To do', 'In progress', 'Done', 'Review']);
+    ).toEqual(['To do', 'In progress', 'Review', 'Done', 'Testing']);
   });
 
   it('keeps saved workflows, with their columns, named agents, nodes and wires', async () => {
-    const {flow, columns, node, wire} = await workflowWith(' Bug fix ', [
-      ['Triage', 'unstarted'],
-    ]);
+    const {flow, columnId, node, wire} = await workflowWith(' Bug fix ');
     const workflowId = flow.id;
-    expect(
-      (await api.workflows.getWorkflow({id: workflowId})).nodes.map(n => [
-        n.kind,
-        n.type,
-      ]),
-    ).toEqual([
-      ['event', 'start'],
-      ['event', 'end'],
-    ]);
+    // A new one has a To do and a Done column, and nothing that happens yet.
+    expect(await api.workflows.getWorkflow({id: workflowId})).toMatchObject({
+      workflow: {name: 'Bug fix'},
+      columns: [
+        {name: 'To do', category: 'unstarted', agentId: null},
+        {name: 'Done', category: 'done', agentId: null},
+      ],
+      agents: [],
+      nodes: [],
+      wires: [],
+    });
     const fix = await api.workflows.columns.addColumn({
       workflowId,
       name: 'Fix',
@@ -1432,11 +1485,10 @@ describe('workflows', () => {
       mode: null,
       model: 'gpt-5',
       effort: 'high',
-      scope: 'task',
       instructions: 'Review it.',
       autoCompact: 200_000,
     });
-    const moved = await node('item_moved');
+    const moved = await node('task_moved');
     const intoFix = await node('column_is', {columnId: fix.id});
     const send = await node('send');
     const first = await wire(moved, 'out', intoFix);
@@ -1444,7 +1496,11 @@ describe('workflows', () => {
     expect(await wire(moved, 'out', intoFix)).toEqual(first);
     await wire(intoFix, 'true', send);
 
-    await api.workflows.columns.updateColumn({id: fix.id, color: 'pink'});
+    await api.workflows.columns.updateColumn({
+      id: fix.id,
+      color: 'pink',
+      agentId: fixer.id,
+    });
     await api.workflows.agents.updateAgent({
       id: fixer.id,
       instructions: 'Fix the bug.',
@@ -1452,23 +1508,26 @@ describe('workflows', () => {
     await api.workflows.nodes.updateNode({
       id: send.id,
       x: 420,
-      config: {agentId: fixer.id, text: 'Fix W{item.number}.'},
+      config: {agentId: fixer.id, text: 'Fix {task.key}.'},
     });
     await api.workflows.renameWorkflow({id: workflowId, name: 'Bugs'});
 
     expect(await api.workflows.listWorkflows()).toMatchObject([
       {name: 'Default'},
-      {id: workflowId, name: 'Bugs', taskId: null},
+      {name: 'Build and review'},
+      {id: workflowId, name: 'Bugs', usedBy: 0},
     ]);
     const saved = await api.workflows.getWorkflow({id: workflowId});
     expect(saved.columns).toMatchObject([
+      {id: columnId('To do'), name: 'To do'},
+      {id: columnId('Done'), name: 'Done'},
       {
-        id: columns[0]?.id,
-        name: 'Triage',
-        category: 'unstarted',
-        color: 'gray',
+        id: fix.id,
+        name: 'Fix',
+        category: 'started',
+        color: 'pink',
+        agentId: fixer.id,
       },
-      {id: fix.id, name: 'Fix', category: 'started', color: 'pink'},
     ]);
     expect(saved.agents).toMatchObject([
       {
@@ -1477,7 +1536,6 @@ describe('workflows', () => {
         mode: 'auto',
         model: null,
         effort: null,
-        scope: 'item',
         instructions: 'Fix the bug.',
         autoCompact: null,
       },
@@ -1487,7 +1545,6 @@ describe('workflows', () => {
         mode: null,
         model: 'gpt-5',
         effort: 'high',
-        scope: 'task',
         instructions: 'Review it.',
         autoCompact: 200_000,
       },
@@ -1501,7 +1558,7 @@ describe('workflows', () => {
       kind: 'action',
       x: 420,
       y: 0,
-      config: {agentId: fixer.id, text: 'Fix W{item.number}.'},
+      config: {to: 'agent', agentId: fixer.id, text: 'Fix {task.key}.'},
     });
     expect(
       saved.wires.map(w => [w.fromNodeId, w.fromPort, w.toNodeId]),
@@ -1509,38 +1566,32 @@ describe('workflows', () => {
       [moved.id, 'out', intoFix.id],
       [intoFix.id, 'true', send.id],
     ]);
-    expect(await api.workflows.problems({id: workflowId})).toEqual([
-      {
-        level: 'error',
-        message: 'No done column.',
-        fix: 'Mark a column "Done", so work items and the task can finish.',
-      },
-    ]);
+    expect(await api.workflows.problems({id: workflowId})).toEqual([]);
 
     // A node goes with its wires.
     await api.workflows.nodes.removeNode({id: intoFix.id});
     await api.workflows.agents.removeAgent({id: fixer.id});
+    // Nor does a column keep an agent that is gone.
+    expect(
+      (await api.workflows.getWorkflow({id: workflowId})).columns.at(-1),
+    ).toMatchObject({id: fix.id, agentId: null});
     await api.workflows.columns.removeColumn({id: fix.id});
     const after = await api.workflows.getWorkflow({id: workflowId});
     expect(after).toMatchObject({
-      columns: [{name: 'Triage'}],
+      columns: [{name: 'To do'}, {name: 'Done'}],
       agents: [{id: reviewer.id}],
       wires: [],
     });
-    expect(after.nodes.map(n => n.type)).toEqual([
-      'start',
-      'end',
-      'item_moved',
-      'send',
-    ]);
+    expect(after.nodes.map(n => n.type)).toEqual(['task_moved', 'send']);
     await api.workflows.removeWorkflow({id: workflowId});
     expect((await api.workflows.listWorkflows()).map(w => w.name)).toEqual([
       'Default',
+      'Build and review',
     ]);
   });
 
-  it('duplicates a saved workflow, moves its columns, and says how many tasks use each', async () => {
-    const {task} = await taskIn(repo('linkhq'));
+  it('duplicates a saved workflow, moves its columns, says how many projects run on each, and keeps one they do', async () => {
+    await taskIn(repo('linkhq'));
     const [standard] = await api.workflows.listWorkflows();
     const id = standard?.id as string;
 
@@ -1548,29 +1599,26 @@ describe('workflows', () => {
     await api.workflows.duplicateWorkflow({id, name: ' Bugs '});
     const {columns} = await api.workflows.getWorkflow({id: copy.id});
     await api.workflows.columns.moveColumn({
-      id: columns[2]?.id as string,
+      id: columns[3]?.id as string,
       to: 1,
     });
 
-    expect(copy).toMatchObject({
-      name: 'Default copy',
-      taskId: null,
-      copiedFromId: id,
-    });
+    expect(copy.name).toBe('Default copy');
     expect(
       (await api.workflows.listWorkflows()).map(w => [w.name, w.usedBy]),
     ).toEqual([
       ['Default', 1],
+      ['Build and review', 0],
       ['Default copy', 0],
       ['Bugs', 0],
     ]);
     expect(
-      (await api.tasks.board.getBoard({taskId: task.id}))?.workflow
-        .copiedFromId,
-    ).toBe(id);
-    expect(
       (await api.workflows.getWorkflow({id: copy.id})).columns.map(c => c.name),
-    ).toEqual(['Done', 'To do', 'In progress']);
+    ).toEqual(['Done', 'To do', 'In progress', 'Review']);
+    expect(await refusal(api.workflows.removeWorkflow({id}))).toStrictEqual({
+      code: 'CONFLICT',
+      cause: new WorkflowInUseError(id, 1),
+    });
     expect(
       await refusal(api.workflows.columns.moveColumn({id: 'nope', to: 1})),
     ).toStrictEqual({
@@ -1585,71 +1633,77 @@ describe('workflows', () => {
     });
   });
 
-  it("previews what a board's Send tells its agent, as a work item gets it", async () => {
-    const {task} = await taskIn(repo('linkhq'));
+  it("previews what a board's node tells its agent, as a task gets it", async () => {
+    const {projectId, task} = await taskIn(repo('linkhq'));
     await api.tasks.workItems.addWorkItem({taskId: task.id, title: 'Schema'});
-    const board = await api.tasks.board.getBoard({taskId: task.id});
-    const doIt = board?.nodes.find(
-      n => n.type === 'send' && String(n.config.text).includes('\n\nDo W'),
-    );
+    const board = await api.tasks.board.getBoard({projectId});
+    const preview = (type: string, says: string) =>
+      api.workflows.previewSend({
+        workflowId: board?.workflow.id as string,
+        nodeId: board?.nodes.find(
+          n => n.type === type && String(n.config.text).includes(says),
+        )?.id as string,
+        taskId: task.id,
+      });
 
-    const preview = await api.workflows.previewSend({
-      workflowId: board?.workflow.id as string,
-      nodeId: doIt?.id as string,
-      number: 1,
-    });
-
-    expect(preview.message.startsWith('# Project: linkhq\n')).toBe(true);
-    expect(preview.message).toContain('\n\n# W1 of LIN-1\n');
-    expect(
-      preview.message.endsWith(
-        '\n\nDo W1, "Schema": make the change in your folder, send it to the combined folder, run the tests there and fix what fails until they pass, and mark each of its test cases with set_test_result. End your turn once it is done.',
-      ),
-    ).toBe(true);
-    expect(preview.tukod).toContain(
-      join(dir, 'worktrees', 'LIN', 'LIN-1', 'W1'),
-    );
+    const work = await preview('do_work_items', 'Do W');
+    expect(work.message.startsWith('# Project: linkhq\n')).toBe(true);
+    expect(work.message).toContain('\n\n# W1 of LIN-1\n');
+    expect(work.message).toContain('\n\nDo W1, "Schema", and nothing else:');
+    expect(work.tukod).toContain(join(dir, 'worktrees', 'LIN', 'LIN-1'));
     // Its part is its role only.
-    expect(preview.agent.startsWith('## Your role as Build\n')).toBe(true);
+    expect(work.agent.startsWith('## Your role as Build\n')).toBe(true);
+
+    // One to the column's agent goes to the one of the column it is in.
+    const comment = await preview('send', 'The person commented');
+    expect(comment.agent).toBe(work.agent);
+    expect(comment.message).toContain('The person commented on LIN-1: ');
   });
 
   it('lists every kind of node: events, conditions and actions, and their ways out', async () => {
     const types = await api.workflows.nodeTypes();
 
     expect(types.map(t => [t.kind, t.type, t.ports])).toEqual([
-      ['event', 'start', ['out']],
-      ['event', 'item_created', ['out']],
-      ['event', 'before_item_moved', ['out']],
-      ['event', 'item_moved', ['out']],
+      ['event', 'task_created', ['out']],
+      ['event', 'before_task_moved', ['out']],
+      ['event', 'task_moved', ['out']],
       ['event', 'session_finished', ['out']],
       ['event', 'session_stuck', ['out']],
       ['event', 'question_asked', ['out']],
       ['event', 'comment_added', ['out']],
-      ['event', 'start_requested', ['out']],
-      ['event', 'end', ['out']],
       ['condition', 'column_is', ['true', 'false']],
       ['condition', 'moved_by', ['true', 'false']],
       ['condition', 'agent_is', ['true', 'false']],
-      ['condition', 'item_is', ['true', 'false']],
+      ['condition', 'task_is', ['true', 'false']],
+      ['condition', 'work_items_done', ['true', 'false']],
       ['condition', 'test_cases_pass', ['true', 'false']],
       ['condition', 'has_tag', ['true', 'false']],
       ['condition', 'touches_files', ['true', 'false']],
       ['condition', 'column_has_room', ['true', 'false']],
+      ['action', 'do_work_items', ['out']],
       ['action', 'send', ['out']],
       ['action', 'move', ['out']],
       ['action', 'refuse', []],
       ['action', 'clear_session', ['out']],
     ]);
-    expect(types.filter(t => t.fixed).map(t => t.type)).toEqual([
-      'start',
-      'end',
-    ]);
+  });
+
+  it('keeps the last saved workflow', async () => {
+    const [first, second] = await api.workflows.listWorkflows();
+    await api.workflows.removeWorkflow({id: second?.id as string});
+
+    const id = first?.id as string;
+    expect(await refusal(api.workflows.removeWorkflow({id}))).toStrictEqual({
+      code: 'BAD_REQUEST',
+      cause: new LastWorkflowError(id),
+    });
+    expect((await api.workflows.listWorkflows()).map(w => w.id)).toEqual([id]);
   });
 
   it('refuses a setting of the wrong shape before the service sees it', async () => {
-    const {flow, node} = await workflowWith('Bugs', []);
+    const {flow, node} = await workflowWith('Bugs');
     const workflowId = flow.id;
-    const moved = await node('item_moved');
+    const moved = await node('task_moved');
     const send = await node('send');
 
     const codes = await Promise.all(
@@ -1667,7 +1721,7 @@ describe('workflows', () => {
         api.workflows.agents.addAgent({
           workflowId,
           name: 'Wide',
-          scope: 'project' as never,
+          autoCompact: 'sometimes' as never,
         }),
         api.workflows.wires.addWire({
           workflowId,
@@ -1686,22 +1740,19 @@ describe('workflows', () => {
 
     expect(codes).toEqual(Array.from({length: 5}, () => 'BAD_REQUEST'));
     const saved = await api.workflows.getWorkflow({id: workflowId});
-    expect(saved.columns).toEqual([]);
+    expect(saved.columns.map(c => c.name)).toEqual(['To do', 'Done']);
     expect(saved.agents).toEqual([]);
     expect(saved.wires).toEqual([]);
-    expect(saved.nodes).toHaveLength(4);
+    expect(saved.nodes).toHaveLength(2);
   });
 
   it('gives their refusals their own codes', async () => {
-    const {task} = await taskIn(repo('linkhq'));
-    await api.tasks.workItems.addWorkItem({taskId: task.id, title: 'Schema'});
-    const board = await api.tasks.board.getBoard({taskId: task.id});
+    const {projectId} = await taskIn(repo('linkhq'));
+    const board = await api.tasks.board.getBoard({projectId});
     const [todo] = board?.columns ?? [];
-    const {flow, node} = await workflowWith('Bugs', []);
+    const {flow, node} = await workflowWith('Bugs');
     const workflowId = flow.id;
-    const {nodes} = await api.workflows.getWorkflow({id: workflowId});
-    const start = nodes.find(n => n.type === 'start') as {id: string};
-    const moved = await node('item_moved');
+    const moved = await node('task_moved');
     const send = await node('send');
     const intoFix = await node('column_is');
 
@@ -1727,14 +1778,6 @@ describe('workflows', () => {
       [
         api.workflows.nodes.addNode({workflowId, type: 'deploy', x: 0, y: 0}),
         new UnknownNodeTypeError('deploy'),
-      ],
-      [
-        api.workflows.nodes.addNode({workflowId, type: 'start', x: 0, y: 0}),
-        new FixedNodeError('Start'),
-      ],
-      [
-        api.workflows.nodes.removeNode({id: start.id}),
-        new FixedNodeError('Start'),
       ],
       [
         api.workflows.nodes.updateNode({id: 'nope', x: 1}),
@@ -1765,7 +1808,7 @@ describe('workflows', () => {
           fromPort: 'true',
           toNodeId: intoFix.id,
         }),
-        new BadWireError('On item moved has no way out called "true".'),
+        new BadWireError('On task moved has no way out called "true".'),
       ],
       [
         api.workflows.wires.addWire({
@@ -1795,8 +1838,6 @@ describe('workflows', () => {
       'CONFLICT',
       'BAD_REQUEST',
       'NOT_FOUND',
-      'BAD_REQUEST',
-      'BAD_REQUEST',
       'BAD_REQUEST',
       'NOT_FOUND',
       'BAD_REQUEST',
@@ -1973,7 +2014,7 @@ describe('app settings', () => {
       defaultWorktreeRoot: own,
     });
     expect(task.worktreePath).toBe(
-      join(elsewhere, project.key, `${project.key}-1`, 'combined'),
+      join(elsewhere, project.key, `${project.key}-1`),
     );
     const inside = join(folder, 'worktrees');
     expect(
@@ -2206,7 +2247,7 @@ describe('sessions', () => {
 
     const second = await api.sessions.createProjectSession({projectId});
 
-    expect(second).toMatchObject({projectId, workItemId: null, status: 'idle'});
+    expect(second).toMatchObject({projectId, taskId: null, status: 'idle'});
     expect(
       (await api.sessions.listProjectSessions({projectId})).map(s => s.id),
     ).toEqual([session.id, second.id]);
@@ -2305,7 +2346,6 @@ describe('sessions', () => {
       'get_task',
       'create_task',
       'update_task',
-      'approve_task',
       'ask_question',
       'remove_question',
       'add_milestone',
@@ -2315,13 +2355,14 @@ describe('sessions', () => {
       'add_work_item',
       'update_work_item',
       'remove_work_item',
-      'start_work_items',
       'add_test_case',
       'update_test_case',
       'remove_test_case',
       'get_board',
-      'move_work_item',
-      'comment_on_work_item',
+      'move_task',
+      'approve_anyway',
+      'request_changes',
+      'comment_on_task',
       'list_workflows',
       'get_workflow',
       'list_node_types',

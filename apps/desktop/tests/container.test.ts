@@ -84,19 +84,20 @@ describe('the app container', () => {
     expect(await api.tasks.listTasks({projectId: project.id})).toMatchObject([
       {title: 'Sessions', status: 'planning'},
     ]);
-    // The Default workflow is saved, and the task's board is a copy of it.
+    // The ready-made workflows are saved, and the project runs on the first.
     expect((await api.workflows.listWorkflows()).map(w => w.name)).toEqual([
       'Default',
+      'Build and review',
     ]);
     expect(
-      (await api.tasks.board.getBoard({taskId: task.id}))?.columns.map(
+      (await api.tasks.board.getBoard({projectId: project.id}))?.columns.map(
         c => c.name,
       ),
-    ).toEqual(['To do', 'In progress', 'Done']);
+    ).toEqual(['To do', 'In progress', 'Review', 'Done']);
     expect(await api.dialogs.pickFolder()).toBe('W:\\work\\app');
   });
 
-  it("gives the board its work items' test counts, and tells its watchers when a test case changes", async () => {
+  it("gives the board its tasks' test counts, and tells its watchers when a test case changes", async () => {
     container = await createAppContainer({
       databasePath: join(dir, 'tukod.db'),
       appVersion: '0.1.0',
@@ -120,13 +121,14 @@ describe('the app container', () => {
       title: 'Sessions',
     });
     await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
+    const {id: projectId} = project;
     const heard: Array<Array<[number, number]>> = [];
-    const stream = await api.tasks.board.watchBoard({taskId});
+    const stream = await api.tasks.board.watchBoard({projectId});
     const reading = (async () => {
-      for await (const items of stream) {
-        heard.push(items.map(i => [i.tests.passed, i.tests.total]));
+      for await (const tasks of stream) {
+        heard.push(tasks.map(t => [t.tests.passed, t.tests.total]));
         // Stopping reading ends the subscription, as the UI does.
-        if (items[0]?.tests.total === 2) break;
+        if (tasks[0]?.tests.total === 2) break;
       }
     })();
 
@@ -136,8 +138,13 @@ describe('the app container', () => {
     await api.tasks.testCases.addTestCase({taskId, number: 1, text: 'Moving'});
     await reading;
 
-    expect(await api.tasks.board.listWorkItems({taskId})).toMatchObject([
-      {number: 1, tests: {passed: 0, total: 2}, failure: null, sessions: []},
+    expect(await api.tasks.board.listTasks({projectId})).toMatchObject([
+      {
+        key: 'LIN-1',
+        tests: {passed: 0, total: 2},
+        attention: null,
+        sessions: [],
+      },
     ]);
   });
 
@@ -185,7 +192,7 @@ describe('the app container', () => {
     container = null;
   });
 
-  it("starts the workflows listening, so a named agent's turn that ends moves its work item on", async () => {
+  it("starts the workflows listening, so a named agent's turns that end move its task on", async () => {
     container = await createAppContainer({
       databasePath: join(dir, 'tukod.db'),
       appVersion: '0.1.0',
@@ -210,23 +217,22 @@ describe('the app container', () => {
     });
     await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
 
-    await api.tasks.board.startWorkItems({taskId, numbers: [1]});
+    await api.tasks.board.moveTask({taskId, to: 'In progress'});
 
-    // Build's first turn ends in In progress, which moves it to Done; the
-    // hand-over turn after that ends there, which moves nothing.
-    const finishedRuns = async () =>
-      (await api.tasks.workItems.listEvents({taskId, number: 1})).filter(
-        e =>
-          e.type === 'workflow_ran' &&
-          (e.data as {event: string}).event === 'session_finished',
-      );
-    await vi.waitFor(async () => expect(await finishedRuns()).toHaveLength(2), {
-      timeout: 15_000,
-    });
-    const board = await api.tasks.board.getBoard({taskId});
-    const [item] = await api.tasks.board.listWorkItems({taskId});
-    expect(item?.columnId).toBe(
-      board?.columns.find(c => c.name === 'Done')?.id,
+    const board = await api.tasks.board.getBoard({projectId: project.id});
+    const review = board?.columns.find(c => c.name === 'Review')?.id;
+    await vi.waitFor(
+      async () =>
+        expect(
+          await api.tasks.board.listTasks({projectId: project.id}),
+        ).toMatchObject([
+          {
+            columnId: review,
+            workItems: [{number: 1, status: 'done'}],
+            sessions: [{status: 'idle'}],
+          },
+        ]),
+      {timeout: 15_000},
     );
   }, 30_000);
 
