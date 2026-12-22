@@ -18,7 +18,7 @@ export class DrizzleSessionRepository implements SessionRepository {
       id: randomUUID(),
       ...session,
       taskId: session.taskId ?? null,
-      workItemId: session.workItemId ?? null,
+      story: session.story ?? false,
       agentId: session.agentId ?? null,
       agentSessionId: null,
       clearedAt: null,
@@ -70,7 +70,7 @@ export class DrizzleSessionRepository implements SessionRepository {
 
   async findAgentSession(
     agentId: string,
-    workItemId: string | null,
+    taskId: string,
   ): Promise<SessionRecord | null> {
     const {sessions} = this.ctx.tables;
     const [row] = await this.ctx.db
@@ -79,24 +79,13 @@ export class DrizzleSessionRepository implements SessionRepository {
       .where(
         and(
           eq(sessions.agentId, agentId),
+          eq(sessions.taskId, taskId),
           isNull(sessions.clearedAt),
-          workItemId === null
-            ? isNull(sessions.workItemId)
-            : eq(sessions.workItemId, workItemId),
         ),
       )
       .orderBy(asc(sessions.createdAt), sql`rowid`)
       .limit(1);
     return row ?? null;
-  }
-
-  listSessionsByWorkItem(workItemId: string): Promise<SessionRecord[]> {
-    const {sessions} = this.ctx.tables;
-    return this.ctx.db
-      .select()
-      .from(sessions)
-      .where(eq(sessions.workItemId, workItemId))
-      .orderBy(asc(sessions.createdAt), sql`rowid`);
   }
 
   async updateSession(id: string, changes: SessionChanges): Promise<boolean> {

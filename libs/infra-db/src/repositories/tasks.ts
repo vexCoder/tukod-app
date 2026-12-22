@@ -23,6 +23,10 @@ export class DrizzleTaskRepository implements TaskRepository {
         worktreePath: null,
         approvedAt: null,
         fromBranch: task.fromBranch ?? null,
+        columnId: task.columnId ?? null,
+        runningNodeId: null,
+        sendCounts: {},
+        heldSend: null,
         createdAt: now,
         updatedAt: now,
       };
@@ -61,6 +65,15 @@ export class DrizzleTaskRepository implements TaskRepository {
       .from(tasks)
       .where(eq(tasks.projectId, projectId))
       .orderBy(asc(tasks.number));
+  }
+
+  listTasksByColumn(columnId: string): Promise<TaskRecord[]> {
+    const {tasks} = this.ctx.tables;
+    return this.ctx.db
+      .select()
+      .from(tasks)
+      .where(eq(tasks.columnId, columnId))
+      .orderBy(asc(tasks.createdAt), asc(tasks.number));
   }
 
   async updateTask(id: string, changes: TaskChanges): Promise<boolean> {

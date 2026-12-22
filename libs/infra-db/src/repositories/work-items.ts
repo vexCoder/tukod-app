@@ -29,10 +29,9 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
         id: randomUUID(),
         ...fields,
         number: (last?.number ?? 0) + 1,
+        status: 'todo',
+        request: null,
         outcome: null,
-        worktreePath: null,
-        sendCounts: {},
-        heldSend: null,
         createdAt: now,
         updatedAt: now,
       };

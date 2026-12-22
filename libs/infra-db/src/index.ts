@@ -13,7 +13,6 @@ export function openDatabase(config: DatabaseConfig): Promise<Database> {
 }
 
 export type {
-  AgentScope,
   AppSettingsChanges,
   AppSettingsRecord,
   AppSettingsRepository,
@@ -87,6 +86,7 @@ export type {
   WorkItemChanges,
   WorkItemRecord,
   WorkItemRepository,
+  WorkItemStatus,
   WorkflowAgentChanges,
   WorkflowAgentRecord,
   WorkflowAgentRepository,

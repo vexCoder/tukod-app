@@ -50,10 +50,11 @@ export function describeDatabaseContract(
       name,
       category: 'unstarted',
       color: 'gray',
+      agentId: null,
       ...changes,
     });
 
-    /** A named agent of a workflow: Claude Code in auto, one per work item. */
+    /** A named agent of a workflow: Claude Code in auto. */
     const agent = (
       workflowId: string,
       name: string,
@@ -65,7 +66,6 @@ export function describeDatabaseContract(
       mode: 'auto',
       model: null,
       effort: null,
-      scope: 'item',
       instructions: '',
       autoCompact: null,
       ...changes,
@@ -86,26 +86,25 @@ export function describeDatabaseContract(
       ...changes,
     });
 
-    /** A project with a task in it, on a board of Todo and Done. */
+    /** A project on a workflow of Todo and Done, with a task in Todo. */
     const newTask = async (title = 'Sessions') => {
-      const project = await newProject(`app-${title}`);
-      const task = await db.tasks.createTask({
-        projectId: project.id,
-        title,
-        goal: 'Talk to the agent',
-        scope: 'No UI',
-        type: 'feat',
-      });
-      const board = await db.workflows.createWorkflow({
-        name: 'Board',
-        taskId: task.id,
-      });
+      const board = await db.workflows.createWorkflow({name: 'Board'});
       const columns = [
         await db.columns.createColumn(column(board.id, 'Todo')),
         await db.columns.createColumn(
           column(board.id, 'Done', {category: 'done'}),
         ),
       ];
+      const project = await newProject(`app-${title}`);
+      await db.projects.updateProject(project.id, {workflowId: board.id});
+      const task = await db.tasks.createTask({
+        projectId: project.id,
+        title,
+        goal: 'Talk to the agent',
+        scope: 'No UI',
+        type: 'feat',
+        columnId: columns[0]?.id as string,
+      });
       return {project, columns, task, board};
     };
 
@@ -126,6 +125,7 @@ export function describeDatabaseContract(
           folders: [],
           baseBranch: 'dev',
           createdAt: t(0),
+          workflowId: null,
           updatedAt: t(0),
         };
         expect(project).toEqual(expected);
@@ -242,7 +242,7 @@ export function describeDatabaseContract(
       });
 
       it('takes everything of the project with it when deleted', async () => {
-        const {project, task} = await newTask();
+        const {project, task, board} = await newTask();
         const tag = await db.tags.createTag({
           projectId: project.id,
           name: 'db',
@@ -259,7 +259,8 @@ export function describeDatabaseContract(
 
         expect(await db.facts.listFactsByProject(project.id)).toEqual([]);
         expect(await db.tags.getTag(tag.id)).toBeNull();
-        expect(await db.workflows.getWorkflowByTask(task.id)).toBeNull();
+        // Its workflow isn't its own: other projects may be on it.
+        expect(await db.workflows.getWorkflow(board.id)).not.toBeNull();
         expect(await db.tasks.getTask(task.id)).toBeNull();
       });
     });
@@ -451,7 +452,7 @@ export function describeDatabaseContract(
       });
 
       it('takes a deleted tag off every fact and work item that has it', async () => {
-        const {project, columns, task} = await newTask();
+        const {project, task} = await newTask();
         const dbTag = await db.tags.createTag({
           projectId: project.id,
           name: 'db',
@@ -471,7 +472,6 @@ export function describeDatabaseContract(
           taskId: task.id,
           title: 'Schema',
           description: '',
-          columnId: columns[0]?.id as string,
           milestoneId: null,
           goalIds: [],
           tagIds: [uiTag.id, dbTag.id],
@@ -528,29 +528,18 @@ export function describeDatabaseContract(
     });
 
     describe('workflows', () => {
-      it('creates saved workflows and boards, and lists only the saved ones, oldest first', async () => {
-        const {task} = await newTask();
-        const first = await db.workflows.createWorkflow({
-          name: 'Default',
-          taskId: null,
-        });
+      it('creates workflows, and lists them oldest first', async () => {
+        const first = await db.workflows.createWorkflow({name: 'Default'});
         clockAt(1);
-        const second = await db.workflows.createWorkflow({
-          name: 'Bug fix',
-          taskId: null,
-        });
-        const board = await db.workflows.getWorkflowByTask(task.id);
+        const second = await db.workflows.createWorkflow({name: 'Bug fix'});
 
         expect(first).toEqual({
           id: first.id,
           name: 'Default',
-          taskId: null,
-          copiedFromId: null,
           createdAt: t(0),
           updatedAt: t(0),
         });
         expect(await db.workflows.listWorkflows()).toEqual([first, second]);
-        expect(board).toMatchObject({name: 'Board', taskId: task.id});
         expect(await db.workflows.getWorkflow(first.id)).toEqual(first);
         expect(await db.workflows.getWorkflow('nope')).toBeNull();
       });
@@ -558,7 +547,7 @@ export function describeDatabaseContract(
       it('lists saved workflows made in the same moment in the order they were made', async () => {
         const names = ['one', 'two', 'three', 'four', 'five', 'six'];
         for (const name of names) {
-          await db.workflows.createWorkflow({name, taskId: null});
+          await db.workflows.createWorkflow({name});
         }
 
         expect((await db.workflows.listWorkflows()).map(w => w.name)).toEqual(
@@ -567,10 +556,7 @@ export function describeDatabaseContract(
       });
 
       it('renames a workflow, and deletes it with its columns, agents, nodes and wires', async () => {
-        const workflow = await db.workflows.createWorkflow({
-          name: 'Default',
-          taskId: null,
-        });
+        const workflow = await db.workflows.createWorkflow({name: 'Default'});
         const todo = await db.columns.createColumn(column(workflow.id, 'Todo'));
         const build = await db.workflowAgents.createAgent(
           agent(workflow.id, 'Build'),
@@ -608,25 +594,38 @@ export function describeDatabaseContract(
         );
       });
 
-      it('refuses a second board for a task, and goes with its task', async () => {
-        const {task, board} = await newTask();
+      it("counts the projects on a workflow, and won't delete it while one is", async () => {
+        const {project, board} = await newTask();
+        const spare = await db.workflows.createWorkflow({name: 'Spare'});
 
+        expect((await db.projects.getProject(project.id))?.workflowId).toBe(
+          board.id,
+        );
+        expect(await db.workflows.countProjectsOn(board.id)).toBe(1);
+        expect(await db.workflows.countProjectsOn(spare.id)).toBe(0);
         await expect(
-          db.workflows.createWorkflow({name: 'Again', taskId: task.id}),
+          db.workflows.deleteWorkflow(board.id),
         ).rejects.toBeInstanceOf(Error);
-        await db.tasks.deleteTask(task.id);
-        expect(await db.workflows.getWorkflow(board.id)).toBeNull();
+        expect(await db.workflows.getWorkflow(board.id)).toEqual(board);
+      });
+
+      it("keeps the agent a column's comments go to, until that agent goes", async () => {
+        const workflow = await db.workflows.createWorkflow({name: 'Default'});
+        const build = await db.workflowAgents.createAgent(
+          agent(workflow.id, 'Build'),
+        );
+        const todo = await db.columns.createColumn(column(workflow.id, 'Todo'));
+
+        expect(todo.agentId).toBeNull();
+        await db.columns.updateColumn(todo.id, {agentId: build.id});
+        expect((await db.columns.getColumn(todo.id))?.agentId).toBe(build.id);
+        await db.workflowAgents.deleteAgent(build.id);
+        expect((await db.columns.getColumn(todo.id))?.agentId).toBeNull();
       });
 
       it('adds columns at the right end, and lists them left to right', async () => {
-        const workflow = await db.workflows.createWorkflow({
-          name: 'Default',
-          taskId: null,
-        });
-        const other = await db.workflows.createWorkflow({
-          name: 'Other',
-          taskId: null,
-        });
+        const workflow = await db.workflows.createWorkflow({name: 'Default'});
+        const other = await db.workflows.createWorkflow({name: 'Other'});
 
         const todo = await db.columns.createColumn(column(workflow.id, 'Todo'));
         await db.columns.createColumn(column(other.id, 'Elsewhere'));
@@ -644,6 +643,7 @@ export function describeDatabaseContract(
           position: 2,
           category: 'started',
           color: 'amber',
+          agentId: null,
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -656,10 +656,7 @@ export function describeDatabaseContract(
       });
 
       it('changes and deletes a column', async () => {
-        const workflow = await db.workflows.createWorkflow({
-          name: 'Default',
-          taskId: null,
-        });
+        const workflow = await db.workflows.createWorkflow({name: 'Default'});
         const todo = await db.columns.createColumn(column(workflow.id, 'Todo'));
         const done = await db.columns.createColumn(column(workflow.id, 'Done'));
         clockAt(3);
@@ -684,10 +681,7 @@ export function describeDatabaseContract(
       });
 
       it('moves a column to another place, the others closing up around it', async () => {
-        const workflow = await db.workflows.createWorkflow({
-          name: 'Default',
-          taskId: null,
-        });
+        const workflow = await db.workflows.createWorkflow({name: 'Default'});
         const made = [];
         for (const name of ['Todo', 'Doing', 'Review', 'Done']) {
           made.push(await db.columns.createColumn(column(workflow.id, name)));
@@ -721,30 +715,23 @@ export function describeDatabaseContract(
         expect(await db.columns.moveColumn('nope', 1)).toBe(false);
       });
 
-      it("won't delete a column while a work item is in it", async () => {
+      it("lists the tickets in a column, and won't delete it while one is", async () => {
         const {columns, task} = await newTask();
         const todo = columns[0]?.id as string;
-        await db.workItems.createWorkItem({
-          taskId: task.id,
-          title: 'Schema',
-          description: '',
-          columnId: todo,
-          milestoneId: null,
-          goalIds: [],
-          tagIds: [],
-        });
+        const done = columns[1]?.id as string;
 
+        expect(await db.tasks.listTasksByColumn(todo)).toEqual([task]);
+        expect(await db.tasks.listTasksByColumn(done)).toEqual([]);
         await expect(db.columns.deleteColumn(todo)).rejects.toBeInstanceOf(
           Error,
         );
         expect(await db.columns.getColumn(todo)).not.toBeNull();
+        await db.tasks.updateTask(task.id, {columnId: done});
+        expect(await db.columns.deleteColumn(todo)).toBe(true);
       });
 
       it('adds named agents at the end of the list, with their whole setup', async () => {
-        const workflow = await db.workflows.createWorkflow({
-          name: 'Default',
-          taskId: null,
-        });
+        const workflow = await db.workflows.createWorkflow({name: 'Default'});
 
         const build = await db.workflowAgents.createAgent(
           agent(workflow.id, 'Build'),
@@ -755,7 +742,6 @@ export function describeDatabaseContract(
             mode: 'plan',
             model: 'sonnet',
             effort: 'low',
-            scope: 'task',
             instructions: 'You review.',
             autoCompact: 'off',
           }),
@@ -770,7 +756,6 @@ export function describeDatabaseContract(
           mode: 'plan',
           model: 'sonnet',
           effort: 'low',
-          scope: 'task',
           instructions: 'You review.',
           autoCompact: 'off',
           createdAt: t(1),
@@ -783,10 +768,7 @@ export function describeDatabaseContract(
       });
 
       it('changes and deletes a named agent', async () => {
-        const workflow = await db.workflows.createWorkflow({
-          name: 'Default',
-          taskId: null,
-        });
+        const workflow = await db.workflows.createWorkflow({name: 'Default'});
         const build = await db.workflowAgents.createAgent(
           agent(workflow.id, 'Build'),
         );
@@ -816,10 +798,7 @@ export function describeDatabaseContract(
       });
 
       it('adds, lists, moves and deletes nodes, a node taking its wires with it', async () => {
-        const workflow = await db.workflows.createWorkflow({
-          name: 'Default',
-          taskId: null,
-        });
+        const workflow = await db.workflows.createWorkflow({name: 'Default'});
         const moved = await db.workflowNodes.createNode(
           node(workflow.id, 'item_moved'),
         );
@@ -873,10 +852,7 @@ export function describeDatabaseContract(
       });
 
       it('adds wires in order, at most one between the same way out and node', async () => {
-        const workflow = await db.workflows.createWorkflow({
-          name: 'Default',
-          taskId: null,
-        });
+        const workflow = await db.workflows.createWorkflow({name: 'Default'});
         const gate = await db.workflowNodes.createNode(
           node(workflow.id, 'column_is', {kind: 'condition'}),
         );
@@ -937,17 +913,17 @@ export function describeDatabaseContract(
       });
 
       it('copies a workflow whole, every part pointing at the copied ones', async () => {
-        const {task} = await newTask();
-        const saved = await db.workflows.createWorkflow({
-          name: 'Default',
-          taskId: null,
-        });
-        const todo = await db.columns.createColumn(column(saved.id, 'Todo'));
-        const doing = await db.columns.createColumn(
-          column(saved.id, 'Doing', {category: 'started', color: 'amber'}),
-        );
+        const saved = await db.workflows.createWorkflow({name: 'Default'});
         const build = await db.workflowAgents.createAgent(
           agent(saved.id, 'Build', {instructions: 'You build.'}),
+        );
+        const todo = await db.columns.createColumn(column(saved.id, 'Todo'));
+        const doing = await db.columns.createColumn(
+          column(saved.id, 'Doing', {
+            category: 'started',
+            color: 'amber',
+            agentId: build.id,
+          }),
         );
         const review = await db.workflowAgents.createAgent(
           agent(saved.id, 'Reviewer', {autoCompact: 'off'}),
@@ -990,41 +966,27 @@ export function describeDatabaseContract(
           fromPort: 'true',
           toNodeId: send.id,
         });
-        await db.tasks.deleteTask(task.id);
-        const {task: other} = await newTask('Other');
-        await db.workflows.deleteWorkflow(
-          (await db.workflows.getWorkflowByTask(other.id))?.id as string,
-        );
         clockAt(6);
 
-        const copy = await db.workflows.copyWorkflow(saved.id, {
-          name: 'Board',
-          taskId: other.id,
-        });
+        const copy = await db.workflows.copyWorkflow(saved.id, {name: 'Mine'});
 
         const columns = await db.columns.listColumnsByWorkflow(copy.id);
         const agents = await db.workflowAgents.listAgentsByWorkflow(copy.id);
         const nodes = await db.workflowNodes.listNodesByWorkflow(copy.id);
         const links = await db.wires.listWiresByWorkflow(copy.id);
-        expect(copy).toMatchObject({
-          name: 'Board',
-          taskId: other.id,
-          copiedFromId: saved.id,
-        });
-        expect(saved.copiedFromId).toBeNull();
+        expect(copy).toMatchObject({name: 'Mine'});
         expect(await db.workflows.getWorkflow(copy.id)).toEqual(copy);
-        // Tasks' boards copied from it count; a saved copy of it doesn't.
-        await db.workflows.copyWorkflow(saved.id, {
-          name: 'Mine',
-          taskId: null,
-        });
-        expect(await db.workflows.countBoardsFrom(saved.id)).toBe(1);
-        expect(await db.workflows.countBoardsFrom(copy.id)).toBe(0);
         expect(
-          columns.map(c => [c.name, c.position, c.category, c.color]),
+          columns.map(c => [
+            c.name,
+            c.position,
+            c.category,
+            c.color,
+            c.agentId,
+          ]),
         ).toEqual([
-          ['Todo', 1, 'unstarted', 'gray'],
-          ['Doing', 2, 'started', 'amber'],
+          ['Todo', 1, 'unstarted', 'gray', null],
+          ['Doing', 2, 'started', 'amber', agents[0]?.id],
         ]);
         expect(
           columns.every(c => c.createdAt.getTime() === t(6).getTime()),
@@ -1061,11 +1023,23 @@ export function describeDatabaseContract(
         );
       });
 
-      it('seeds a saved workflow only while there are none, even when asked at once', async () => {
+      it('seeds workflows only while there are none, even when asked at once', async () => {
         const shape: WorkflowShape = {
           columns: [
-            {ref: 'todo', name: 'Todo', category: 'unstarted', color: 'gray'},
-            {ref: 'done', name: 'Done', category: 'done', color: 'green'},
+            {
+              ref: 'todo',
+              name: 'Todo',
+              category: 'unstarted',
+              color: 'gray',
+              agentId: 'build',
+            },
+            {
+              ref: 'done',
+              name: 'Done',
+              category: 'done',
+              color: 'green',
+              agentId: null,
+            },
           ],
           agents: [
             {
@@ -1075,7 +1049,6 @@ export function describeDatabaseContract(
               mode: 'auto',
               model: null,
               effort: null,
-              scope: 'item',
               instructions: '',
               autoCompact: null,
             },
@@ -1101,25 +1074,28 @@ export function describeDatabaseContract(
           wires: [{from: 'start', port: 'out', to: 'send'}],
         };
 
-        const [one, two] = await Promise.all([
-          db.workflows.seedWorkflow('Default', shape),
-          db.workflows.seedWorkflow('Default', shape),
-        ]);
-        const later = await db.workflows.seedWorkflow('Default', shape);
+        const seeds = [
+          {name: 'Default', shape},
+          {name: 'Second', shape},
+        ];
 
-        const seeded = [one, two].filter(w => w !== null);
-        expect(seeded).toHaveLength(1);
-        expect(later).toBeNull();
-        expect((await db.workflows.listWorkflows()).map(w => w.name)).toEqual([
-          'Default',
+        const [one, two] = await Promise.all([
+          db.workflows.seedWorkflows(seeds),
+          db.workflows.seedWorkflows(seeds),
         ]);
+        const later = await db.workflows.seedWorkflows(seeds);
+
+        const seeded = [...one, ...two];
+        expect(seeded.map(w => w.name)).toEqual(['Default', 'Second']);
+        expect(later).toEqual([]);
+        expect(await db.workflows.listWorkflows()).toEqual(seeded);
         const id = seeded[0]?.id as string;
         const columns = await db.columns.listColumnsByWorkflow(id);
         const agents = await db.workflowAgents.listAgentsByWorkflow(id);
         const nodes = await db.workflowNodes.listNodesByWorkflow(id);
-        expect(columns.map(c => [c.name, c.category])).toEqual([
-          ['Todo', 'unstarted'],
-          ['Done', 'done'],
+        expect(columns.map(c => [c.name, c.category, c.agentId])).toEqual([
+          ['Todo', 'unstarted', agents[0]?.id],
+          ['Done', 'done', null],
         ]);
         expect(nodes.map(n => n.config)).toEqual([
           {columnId: columns[0]?.id},
@@ -1136,12 +1112,11 @@ export function describeDatabaseContract(
 
     describe('test cases', () => {
       const newItem = async () => {
-        const {columns, task} = await newTask();
+        const {task} = await newTask();
         return db.workItems.createWorkItem({
           taskId: task.id,
           title: 'Schema',
           description: '',
-          columnId: columns[0]?.id as string,
           milestoneId: null,
           goalIds: [],
           tagIds: [],
@@ -1239,6 +1214,10 @@ export function describeDatabaseContract(
           cancelledAt: null,
           worktreePath: null,
           approvedAt: null,
+          columnId: null,
+          runningNodeId: null,
+          sendCounts: {},
+          heldSend: null,
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -1322,6 +1301,38 @@ export function describeDatabaseContract(
         expect(await db.tasks.updateTask('nope', {title: 'x'})).toBe(false);
       });
 
+      it('moves on its board, and keeps where its workflow is with it', async () => {
+        const {columns, task} = await newTask();
+        const changes = {
+          columnId: columns[1]?.id as string,
+          runningNodeId: 'do',
+          sendCounts: {send: 2},
+          heldSend: {
+            nodeId: 'send',
+            agentId: 'build',
+            text: 'Fix it.',
+            at: 'now',
+          },
+        };
+        clockAt(6);
+
+        expect(task.columnId).toBe(columns[0]?.id);
+        await db.tasks.updateTask(task.id, changes);
+        expect(await db.tasks.getTask(task.id)).toEqual({
+          ...task,
+          ...changes,
+          updatedAt: t(6),
+        });
+        await db.tasks.updateTask(task.id, {
+          runningNodeId: null,
+          heldSend: null,
+        });
+        expect(await db.tasks.getTask(task.id)).toMatchObject({
+          runningNodeId: null,
+          heldSend: null,
+        });
+      });
+
       it('keeps its worktree until it is cleared', async () => {
         const {task} = await newTask();
 
@@ -1335,7 +1346,7 @@ export function describeDatabaseContract(
       });
 
       it('takes its questions, milestones, goals and work items with it when deleted', async () => {
-        const {columns, task} = await newTask();
+        const {task} = await newTask();
         const question = await db.questions.createQuestion({
           taskId: task.id,
           text: 'Which table?',
@@ -1356,7 +1367,6 @@ export function describeDatabaseContract(
           taskId: task.id,
           title: 'Schema',
           description: '',
-          columnId: columns[0]?.id as string,
           milestoneId: milestone.id,
           goalIds: [goal.id],
           tagIds: [],
@@ -1479,19 +1489,17 @@ export function describeDatabaseContract(
       });
 
       it("links a question to the work item and session that asked it, and lists a work item's by number", async () => {
-        const {project, columns, task} = await newTask();
+        const {project, task} = await newTask();
         const item = await db.workItems.createWorkItem({
           taskId: task.id,
           title: 'Schema',
           description: '',
-          columnId: columns[0]?.id as string,
           milestoneId: null,
           goalIds: [],
           tagIds: [],
         });
         const asking = await db.sessions.createSession({
           projectId: project.id,
-          workItemId: item.id,
           agent: 'claude-code',
         });
         const asked = (text: string) =>
@@ -1528,23 +1536,19 @@ export function describeDatabaseContract(
       });
 
       it('keeps a question, unlinked, when the session or work item that asked it goes', async () => {
-        const {project, columns, task} = await newTask();
+        const {project, task} = await newTask();
         const itemNamed = (title: string) =>
           db.workItems.createWorkItem({
             taskId: task.id,
             title,
             description: '',
-            columnId: columns[0]?.id as string,
             milestoneId: null,
             goalIds: [],
             tagIds: [],
           });
         const linked = await itemNamed('Schema');
-        // A session goes only with its work item or its project.
-        const other = await itemNamed('API');
         const asking = await db.sessions.createSession({
           projectId: project.id,
-          workItemId: other.id,
           agent: 'claude-code',
         });
         const question = await db.questions.createQuestion({
@@ -1556,7 +1560,7 @@ export function describeDatabaseContract(
           sessionId: asking.id,
         });
 
-        await db.workItems.deleteWorkItem(other.id);
+        await db.sessions.deleteSession(asking.id);
         expect(await db.questions.getQuestion(question.id)).toMatchObject({
           workItemId: linked.id,
           sessionId: null,
@@ -1619,7 +1623,7 @@ export function describeDatabaseContract(
       });
 
       it('leaves its work items in no milestone when deleted', async () => {
-        const {columns, task} = await newTask();
+        const {task} = await newTask();
         const milestone = await db.milestones.createMilestone({
           taskId: task.id,
           title: 'Backend',
@@ -1629,7 +1633,6 @@ export function describeDatabaseContract(
           taskId: task.id,
           title: 'Schema',
           description: '',
-          columnId: columns[0]?.id as string,
           milestoneId: milestone.id,
           goalIds: [],
           tagIds: [],
@@ -1685,7 +1688,7 @@ export function describeDatabaseContract(
       });
 
       it('takes a deleted goal off the work items that served it', async () => {
-        const {columns, task} = await newTask();
+        const {task} = await newTask();
         const goal = await db.goals.createGoal({
           taskId: task.id,
           text: 'x',
@@ -1695,7 +1698,6 @@ export function describeDatabaseContract(
           taskId: task.id,
           title: 'Schema',
           description: '',
-          columnId: columns[0]?.id as string,
           milestoneId: null,
           goalIds: [goal.id],
           tagIds: [],
@@ -1711,11 +1713,7 @@ export function describeDatabaseContract(
     describe('work items', () => {
       /** A task with a goal, a question, a milestone and two tags to link to. */
       const planned = async () => {
-        const {project, columns, task} = await newTask();
-        const [todo, done] = columns as [
-          (typeof columns)[number],
-          (typeof columns)[number],
-        ];
+        const {project, task} = await newTask();
         const goals = [
           await db.goals.createGoal({
             taskId: task.id,
@@ -1741,16 +1739,15 @@ export function describeDatabaseContract(
           taskId: task.id,
           title,
           description: `${title} it`,
-          columnId: todo.id,
           milestoneId: null,
           goalIds: [],
           tagIds: [],
         });
-        return {task, todo, done, goals, milestone, tags, item};
+        return {task, goals, milestone, tags, item};
       };
 
       it('numbers work items per task, with their links in the order given', async () => {
-        const {task, todo, goals, milestone, tags, item} = await planned();
+        const {task, goals, milestone, tags, item} = await planned();
 
         const first = await db.workItems.createWorkItem({
           ...item('Schema'),
@@ -1766,14 +1763,12 @@ export function describeDatabaseContract(
           number: 1,
           title: 'Schema',
           description: 'Schema it',
-          columnId: todo.id,
+          status: 'todo',
+          request: null,
           milestoneId: milestone.id,
           goalIds: [goals[1]?.id, goals[0]?.id],
           tagIds: [tags[1]?.id, tags[0]?.id],
           outcome: null,
-          worktreePath: null,
-          sendCounts: {},
-          heldSend: null,
           createdAt: t(0),
           updatedAt: t(0),
         };
@@ -1791,8 +1786,8 @@ export function describeDatabaseContract(
         expect(await db.workItems.getWorkItem('nope')).toBeNull();
       });
 
-      it('moves and changes a work item, replacing only the links given', async () => {
-        const {done, goals, tags, item} = await planned();
+      it('changes a work item, replacing only the links given', async () => {
+        const {goals, tags, item} = await planned();
         const created = await db.workItems.createWorkItem({
           ...item('Schema'),
           goalIds: [goals[0]?.id as string],
@@ -1802,16 +1797,9 @@ export function describeDatabaseContract(
 
         expect(
           await db.workItems.updateWorkItem(created.id, {
-            columnId: done.id,
+            status: 'done',
+            request: 'Name them in the plural.',
             outcome: 'Added the tables.',
-            worktreePath: '/wt/APP-1/W1',
-            sendCounts: {send: 2},
-            heldSend: {
-              nodeId: 'send',
-              agentId: 'build',
-              text: 'Fix it.',
-              at: 'now',
-            },
             goalIds: [goals[1]?.id as string, goals[0]?.id as string],
             tagIds: [],
           }),
@@ -1819,16 +1807,9 @@ export function describeDatabaseContract(
 
         expect(await db.workItems.getWorkItem(created.id)).toEqual({
           ...created,
-          columnId: done.id,
+          status: 'done',
+          request: 'Name them in the plural.',
           outcome: 'Added the tables.',
-          worktreePath: '/wt/APP-1/W1',
-          sendCounts: {send: 2},
-          heldSend: {
-            nodeId: 'send',
-            agentId: 'build',
-            text: 'Fix it.',
-            at: 'now',
-          },
           goalIds: [goals[1]?.id, goals[0]?.id],
           tagIds: [],
           updatedAt: t(6),
@@ -1877,24 +1858,6 @@ export function describeDatabaseContract(
         expect(
           (await db.workItems.listWorkItemsByTask(task.id)).map(w => w.number),
         ).toEqual([1, 2, 3, 4]);
-      });
-
-      it('keeps a work item in no column while the board has none', async () => {
-        const {done, item} = await planned();
-
-        const created = await db.workItems.createWorkItem({
-          ...item('Schema'),
-          columnId: null,
-        });
-        expect(created.columnId).toBeNull();
-        expect((await db.workItems.getWorkItem(created.id))?.columnId).toBe(
-          null,
-        );
-
-        await db.workItems.updateWorkItem(created.id, {columnId: done.id});
-        expect((await db.workItems.getWorkItem(created.id))?.columnId).toBe(
-          done.id,
-        );
       });
 
       it('deletes a work item, and keeps what it linked to', async () => {
@@ -1995,7 +1958,6 @@ export function describeDatabaseContract(
 
         const session = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
 
@@ -2003,7 +1965,7 @@ export function describeDatabaseContract(
           id: session.id,
           projectId: app.id,
           taskId: null,
-          workItemId: null,
+          story: false,
           agentId: null,
           agent: 'claude-code',
           agentSessionId: null,
@@ -2018,7 +1980,6 @@ export function describeDatabaseContract(
         clockAt(1);
         const second = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
         expect(await db.sessions.getSession(session.id)).toEqual(session);
@@ -2087,57 +2048,44 @@ export function describeDatabaseContract(
         });
       });
 
-      it("finds a named agent's session for a work item, or for the whole task", async () => {
+      it("finds a named agent's session for a task, apart from its other tasks'", async () => {
         const {project, columns, task, board} = await newTask();
         const build = await db.workflowAgents.createAgent(
           agent(board.id, 'Build'),
         );
-        const reviewer = await db.workflowAgents.createAgent(
-          agent(board.id, 'Reviewer', {scope: 'task'}),
-        );
-        const item = await db.workItems.createWorkItem({
-          taskId: task.id,
-          title: 'Schema',
-          description: '',
+        const second = await db.tasks.createTask({
+          projectId: project.id,
+          title: 'Second',
+          goal: '',
+          scope: '',
+          type: 'fix',
           columnId: columns[0]?.id as string,
-          milestoneId: null,
-          goalIds: [],
-          tagIds: [],
         });
+        const sessionOf = (taskId: string) =>
+          db.sessions.createSession({
+            projectId: project.id,
+            taskId,
+            agentId: build.id,
+            agent: 'claude-code',
+          });
 
-        expect(
-          await db.sessions.findAgentSession(build.id, item.id),
-        ).toBeNull();
-        const own = await db.sessions.createSession({
-          projectId: project.id,
+        expect(await db.sessions.findAgentSession(build.id, task.id)).toBe(
+          null,
+        );
+        const own = await sessionOf(task.id);
+        const others = await sessionOf(second.id);
+
+        expect(own).toMatchObject({
           taskId: task.id,
-          workItemId: item.id,
           agentId: build.id,
-          agent: 'claude-code',
+          story: false,
         });
-        clockAt(1);
-        const shared = await db.sessions.createSession({
-          projectId: project.id,
-          taskId: task.id,
-          agentId: reviewer.id,
-          agent: 'claude-code',
-        });
-
-        expect(own).toMatchObject({taskId: task.id, agentId: build.id});
-        expect(await db.sessions.findAgentSession(build.id, item.id)).toEqual(
+        expect(await db.sessions.findAgentSession(build.id, task.id)).toEqual(
           own,
         );
-        expect(await db.sessions.findAgentSession(build.id, null)).toBeNull();
-        expect(await db.sessions.findAgentSession(reviewer.id, null)).toEqual(
-          shared,
+        expect(await db.sessions.findAgentSession(build.id, second.id)).toEqual(
+          others,
         );
-        expect(await db.sessions.listSessionsByTask(task.id)).toEqual([
-          own,
-          shared,
-        ]);
-        expect(await db.sessions.listSessionsByWorkItem(item.id)).toEqual([
-          own,
-        ]);
         expect(await db.sessions.listSessionsByProject(project.id)).toEqual([]);
 
         // A cleared one is no longer the agent's: a new one is, and the
@@ -2146,22 +2094,16 @@ export function describeDatabaseContract(
         expect(await db.sessions.updateSession(own.id, {clearedAt: t(2)})).toBe(
           true,
         );
-        expect(
-          await db.sessions.findAgentSession(build.id, item.id),
-        ).toBeNull();
-        const fresh = await db.sessions.createSession({
-          projectId: project.id,
-          taskId: task.id,
-          workItemId: item.id,
-          agentId: build.id,
-          agent: 'claude-code',
-        });
+        expect(await db.sessions.findAgentSession(build.id, task.id)).toBe(
+          null,
+        );
+        const fresh = await sessionOf(task.id);
         expect(fresh.clearedAt).toBeNull();
-        expect(await db.sessions.findAgentSession(build.id, item.id)).toEqual(
+        expect(await db.sessions.findAgentSession(build.id, task.id)).toEqual(
           fresh,
         );
         expect(
-          (await db.sessions.listSessionsByWorkItem(item.id)).map(s => [
+          (await db.sessions.listSessionsByTask(task.id)).map(s => [
             s.id,
             s.clearedAt,
           ]),
@@ -2171,84 +2113,44 @@ export function describeDatabaseContract(
         ]);
         await db.workflowAgents.deleteAgent(build.id);
         expect((await db.sessions.getSession(own.id))?.agentId).toBeNull();
-        await db.tasks.deleteTask(task.id);
-        expect(await db.sessions.getSession(shared.id)).toBeNull();
+        await db.tasks.deleteTask(second.id);
+        expect(await db.sessions.getSession(others.id)).toBeNull();
       });
 
-      it("keeps a work item's sessions apart from the project's, oldest first", async () => {
-        const {project, columns, task} = await newTask();
-        const item = await db.workItems.createWorkItem({
-          taskId: task.id,
-          title: 'Schema',
-          description: '',
-          columnId: columns[0]?.id as string,
-          milestoneId: null,
-          goalIds: [],
-          tagIds: [],
-        });
-        const builder = await db.sessions.createSession({
+      it("keeps a task's sessions, its story among them, apart from the project's, in the order they were made", async () => {
+        const {project, task} = await newTask();
+        const story = await db.sessions.createSession({
           projectId: project.id,
           taskId: task.id,
-          workItemId: item.id,
+          story: true,
           agent: 'claude-code',
         });
-        clockAt(1);
-        const reviewer = await db.sessions.createSession({
-          projectId: project.id,
-          taskId: task.id,
-          workItemId: item.id,
-          agent: 'claude-code',
-        });
-        const own = await db.sessions.createSession({
-          projectId: project.id,
-          workItemId: null,
-          agent: 'claude-code',
-        });
-
-        expect(await db.sessions.listSessionsByWorkItem(item.id)).toEqual([
-          builder,
-          reviewer,
-        ]);
-        expect(await db.sessions.listSessionsByProject(project.id)).toEqual([
-          own,
-        ]);
-        await db.workItems.deleteWorkItem(item.id);
-        expect(await db.sessions.getSession(builder.id)).toBeNull();
-      });
-
-      it("lists a work item's sessions made in the same moment in the order they were made", async () => {
-        const {project, columns, task} = await newTask();
-        const item = await db.workItems.createWorkItem({
-          taskId: task.id,
-          title: 'Schema',
-          description: '',
-          columnId: columns[0]?.id as string,
-          milestoneId: null,
-          goalIds: [],
-          tagIds: [],
-        });
-        const made = [];
-        for (let n = 0; n < 6; n += 1) {
+        const made = [story];
+        for (let n = 0; n < 5; n += 1) {
           made.push(
             await db.sessions.createSession({
               projectId: project.id,
               taskId: task.id,
-              workItemId: item.id,
               agent: 'claude-code',
             }),
           );
         }
+        const chat = await db.sessions.createSession({
+          projectId: project.id,
+          agent: 'claude-code',
+        });
 
-        expect(
-          (await db.sessions.listSessionsByWorkItem(item.id)).map(s => s.id),
-        ).toEqual(made.map(s => s.id));
+        expect(story).toMatchObject({story: true, agentId: null});
+        expect(await db.sessions.listSessionsByTask(task.id)).toEqual(made);
+        expect(await db.sessions.listSessionsByProject(project.id)).toEqual([
+          chat,
+        ]);
       });
 
       it("keeps the agent's own id once it has one, and stamps when", async () => {
         const app = await newProject('app');
         const {id} = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
         clockAt(8);
@@ -2270,12 +2172,10 @@ export function describeDatabaseContract(
         const app = await newProject('app');
         const one = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
         const two = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
 
@@ -2314,14 +2214,13 @@ export function describeDatabaseContract(
         expect(reply.seq).toBe(2);
       });
 
-      it("lists a work item's events from every session that worked on it, in the order they happened", async () => {
-        const {project, columns, task} = await newTask();
+      it("lists a work item's events, and a task's, from every session, in the order they happened", async () => {
+        const {project, task} = await newTask();
         const make = (title: string) =>
           db.workItems.createWorkItem({
             taskId: task.id,
             title,
             description: '',
-            columnId: columns[0]?.id as string,
             milestoneId: null,
             goalIds: [],
             tagIds: [],
@@ -2331,7 +2230,6 @@ export function describeDatabaseContract(
         const build = await db.sessions.createSession({
           projectId: project.id,
           taskId: task.id,
-          workItemId: item.id,
           agent: 'claude-code',
         });
         const shared = await db.sessions.createSession({
@@ -2351,15 +2249,27 @@ export function describeDatabaseContract(
             data: {minute},
             workItemId,
           });
+        const chat = await db.sessions.createSession({
+          projectId: project.id,
+          agent: 'claude-code',
+        });
         const second = await add(shared.id, 4, item.id);
-        await add(shared.id, 5, other.id);
+        const others = await add(shared.id, 5, other.id);
         const first = await add(build.id, 2, item.id);
-        await add(shared.id, 6, null);
+        const none = await add(shared.id, 6, null);
         const third = await add(build.id, 7, item.id);
+        await add(chat.id, 3, null);
 
         expect(await db.sessionEvents.listEventsByWorkItem(item.id)).toEqual([
           first,
           second,
+          third,
+        ]);
+        expect(await db.sessionEvents.listEventsByTask(task.id)).toEqual([
+          first,
+          second,
+          others,
+          none,
           third,
         ]);
         await db.workItems.deleteWorkItem(other.id);
@@ -2374,7 +2284,6 @@ export function describeDatabaseContract(
         const app = await newProject('app');
         const {id} = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
 
@@ -2398,12 +2307,10 @@ export function describeDatabaseContract(
         const app = await newProject('app');
         const one = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
         const two = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
         for (const sessionId of [one.id, two.id, one.id, one.id, two.id]) {
@@ -2436,12 +2343,10 @@ export function describeDatabaseContract(
         const app = await newProject('app');
         const one = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
         const two = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
         const add = (sessionId: string, type: string, minute: number) =>
@@ -2482,7 +2387,6 @@ export function describeDatabaseContract(
         const app = await newProject('app');
         const one = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
         const add = (type: string, minute: number) =>
@@ -2512,12 +2416,10 @@ export function describeDatabaseContract(
         const app = await newProject('app');
         const one = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
         const two = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
         for (const sessionId of [one.id, two.id]) {
@@ -2544,7 +2446,6 @@ export function describeDatabaseContract(
         const app = await newProject('app');
         const {id} = await db.sessions.createSession({
           projectId: app.id,
-          workItemId: null,
           agent: 'claude-code',
         });
         await db.sessionEvents.createEvent({

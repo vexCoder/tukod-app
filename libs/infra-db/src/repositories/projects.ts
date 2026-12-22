@@ -18,6 +18,7 @@ export class DrizzleProjectRepository implements ProjectRepository {
       id: randomUUID(),
       ...project,
       folders: project.folders ?? [],
+      workflowId: project.workflowId ?? null,
       createdAt: now,
       updatedAt: now,
     };

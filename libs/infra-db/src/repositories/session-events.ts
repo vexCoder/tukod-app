@@ -1,5 +1,15 @@
 import {randomUUID} from 'node:crypto';
-import {and, asc, desc, eq, gt, inArray, max, sql} from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  max,
+  sql,
+} from 'drizzle-orm';
 import type {
   NewSessionEvent,
   SessionEventRecord,
@@ -54,6 +64,16 @@ export class DrizzleSessionEventRepository implements SessionEventRepository {
       .from(sessionEvents)
       .where(eq(sessionEvents.workItemId, workItemId))
       .orderBy(asc(sessionEvents.createdAt), sql`rowid`);
+  }
+
+  listEventsByTask(taskId: string): Promise<SessionEventRecord[]> {
+    const {sessionEvents, sessions} = this.ctx.tables;
+    return this.ctx.db
+      .select(getTableColumns(sessionEvents))
+      .from(sessionEvents)
+      .innerJoin(sessions, eq(sessions.id, sessionEvents.sessionId))
+      .where(eq(sessions.taskId, taskId))
+      .orderBy(asc(sessionEvents.createdAt), sql`${sessionEvents}.rowid`);
   }
 
   async getLatestEvent(

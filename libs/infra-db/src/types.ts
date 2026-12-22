@@ -26,6 +26,8 @@ export interface ProjectRecord extends Timestamps {
   folders: string[];
   /** The branch tickets start from, like `dev`. */
   baseBranch: string;
+  /** The workflow its board runs on. `null` while it has none. */
+  workflowId: string | null;
 }
 
 /** A new project. With no folders given, it has none. */
@@ -33,9 +35,11 @@ export type NewProject = Pick<
   ProjectRecord,
   'name' | 'key' | 'path' | 'baseBranch'
 > &
-  Partial<Pick<ProjectRecord, 'folders'>>;
+  Partial<Pick<ProjectRecord, 'folders' | 'workflowId'>>;
 
-export type ProjectChanges = Partial<Pick<ProjectRecord, 'name' | 'folders'>>;
+export type ProjectChanges = Partial<
+  Pick<ProjectRecord, 'name' | 'folders' | 'workflowId'>
+>;
 
 /** A count per project that only goes up: 1, 2, 3, … */
 export interface CounterRepository {
@@ -118,7 +122,7 @@ export interface TagRepository {
   deleteTag(id: string): Promise<boolean>;
 }
 
-/** What a column means for its work items: not started, started, or done. */
+/** What a column means for its tickets: not started, started, or done. */
 export type ColumnCategory = 'unstarted' | 'started' | 'done';
 
 /** A column's colour, by name, from a palette that works in light and dark. */
@@ -136,33 +140,31 @@ export type ColumnColor =
 
 /**
  * A workflow: its columns, its named agents, and the graph of nodes that
- * says what happens to a work item. A saved workflow is a template to start
- * boards from; a task's board is its own copy of one.
+ * says what happens to a ticket. A project's board runs on one, live: a
+ * change to it reaches every project on it.
  */
 export interface WorkflowRecord extends Timestamps {
   id: string;
   name: string;
-  /** The task whose board it is. `null` for a saved workflow. */
-  taskId: string | null;
-  /** The workflow it was copied from, if it was: a board's saved workflow. */
-  copiedFromId: string | null;
 }
 
-export type NewWorkflow = Pick<WorkflowRecord, 'name' | 'taskId'>;
+export type NewWorkflow = Pick<WorkflowRecord, 'name'>;
 
 export type WorkflowChanges = Pick<WorkflowRecord, 'name'>;
 
-/** A place a work item can be in: one column of a workflow. */
+/** A place a ticket can be in: one column of a workflow. */
 export interface ColumnRecord extends Timestamps {
   id: string;
   workflowId: string;
   name: string;
   /** Its place on the board, left to right: 1, 2, 3, … */
   position: number;
-  /** Not started (new work items land in the first such), started, or done. */
+  /** Not started (new tickets land in the first such), started, or done. */
   category: ColumnCategory;
-  /** How it shows: on the board, in the workflow editor, and on its work items. */
+  /** How it shows: on the board, in the workflow editor, and on its tickets. */
   color: ColumnColor;
+  /** The named agent a comment on a ticket in it goes to. `null` for none. */
+  agentId: string | null;
 }
 
 export type NewColumn = Omit<
@@ -188,21 +190,14 @@ export interface ColumnRepository {
    * there is no such column.
    */
   moveColumn(id: string, to: number): Promise<boolean>;
-  /** It can't go while work items are in it. */
+  /** It can't go while tickets are in it. */
   deleteColumn(id: string): Promise<boolean>;
 }
 
 /**
- * Whose session a named agent keeps: one per work item, working in the work
- * item's own folder, or one for the whole task, working in its combined
- * folder.
- */
-export type AgentScope = 'item' | 'task';
-
-/**
  * One of a workflow's named agents, like Build or Reviewer: which agent runs
- * it and how, and what its role is. It's only a definition: its session
- * starts the first time something is sent to it.
+ * it and how, and what its role is. It's only a definition: each ticket has
+ * its own session of it, started the first time something is sent to it.
  */
 export interface WorkflowAgentRecord extends Timestamps {
   id: string;
@@ -218,7 +213,6 @@ export interface WorkflowAgentRecord extends Timestamps {
   model: string | null;
   /** How hard it thinks. `null` leaves the agent's own default. */
   effort: string | null;
-  scope: AgentScope;
   /** Its role, added to what every agent is told. */
   instructions: string;
   /**
@@ -245,7 +239,7 @@ export interface WorkflowAgentRepository {
   listAgentsByWorkflow(workflowId: string): Promise<WorkflowAgentRecord[]>;
   /** `false` if there is no such agent. */
   updateAgent(id: string, changes: WorkflowAgentChanges): Promise<boolean>;
-  /** Agents that forked from it start fresh instead. */
+  /** Its sessions stay, no longer an agent's. */
   deleteAgent(id: string): Promise<boolean>;
 }
 
@@ -292,7 +286,7 @@ export interface WorkflowNodeRepository {
   deleteNode(id: string): Promise<boolean>;
 }
 
-/** An arrow from one node's way out to another node. It carries the work item. */
+/** An arrow from one node's way out to another node. It carries the ticket. */
 export interface WireRecord extends Timestamps {
   id: string;
   workflowId: string;
@@ -314,8 +308,8 @@ export interface WireRepository {
 
 /**
  * A workflow's columns, agents, nodes and wires, to make one whole. They
- * name each other by `ref`, since none has an id yet: a wire its nodes, an
- * agent the agent it forks from, and a node's `config` its columns and
+ * name each other by `ref`, since none has an id yet: a wire its nodes, a
+ * column the agent its comments go to, and a node's `config` its columns and
  * agents under `columnId` and `agentId`.
  */
 export interface WorkflowShape {
@@ -328,9 +322,7 @@ export interface WorkflowShape {
 export interface WorkflowRepository {
   createWorkflow(workflow: NewWorkflow): Promise<WorkflowRecord>;
   getWorkflow(id: string): Promise<WorkflowRecord | null>;
-  /** The task's board. */
-  getWorkflowByTask(taskId: string): Promise<WorkflowRecord | null>;
-  /** The saved workflows, not tasks' boards, in the order they were made. */
+  /** In the order they were made. */
   listWorkflows(): Promise<WorkflowRecord[]>;
   /** `false` if there is no such workflow. */
   updateWorkflow(id: string, changes: WorkflowChanges): Promise<boolean>;
@@ -338,19 +330,18 @@ export interface WorkflowRepository {
   deleteWorkflow(id: string): Promise<boolean>;
   /**
    * A new workflow with copies of this one's columns, agents, nodes and
-   * wires, in one step. It is copied from this one.
+   * wires, in one step.
    */
   copyWorkflow(id: string, copy: NewWorkflow): Promise<WorkflowRecord>;
-  /** How many tasks' boards were copied from it. */
-  countBoardsFrom(id: string): Promise<number>;
+  /** How many projects' boards run on it. */
+  countProjectsOn(id: string): Promise<number>;
   /**
-   * Makes a saved workflow of this shape, unless there are saved ones
-   * already, in one step. `null` if there were.
+   * Makes workflows of these shapes, in order, unless there is one already,
+   * in one step. None are made if there was.
    */
-  seedWorkflow(
-    name: string,
-    shape: WorkflowShape,
-  ): Promise<WorkflowRecord | null>;
+  seedWorkflows(
+    seeds: ReadonlyArray<{name: string; shape: WorkflowShape}>,
+  ): Promise<WorkflowRecord[]>;
 }
 
 /** A piece of work on a project, planned before it's done: its dev plan. */
@@ -372,22 +363,35 @@ export interface TaskRecord extends Timestamps {
   /** When it was dropped. `null` while it isn't. */
   cancelledAt: Date | null;
   /**
-   * Its combined folder: a copy of the repo made when the task was, on no
-   * branch, where everything runs and its work items' changes come together.
-   * `null` once it is gone.
+   * Its folder: a copy of the repo made when the task was, on no branch,
+   * where its agents work on it. `null` once it is gone.
    */
   worktreePath: string | null;
   /** When the person approved it. `null` until they do. */
   approvedAt: Date | null;
-  /** The branch its combined folder was made from. `null` if not known. */
+  /** The branch its folder was made from. `null` if not known. */
   fromBranch: string | null;
+  /** The board column it is in. `null` while its project has no board. */
+  columnId: string | null;
+  /**
+   * The Do work items node working through its work items now. `null` when
+   * none is.
+   */
+  runningNodeId: string | null;
+  /**
+   * How many times each node of the workflow sent for it since the person
+   * last stepped in, by node. Past five, a loop is stopped.
+   */
+  sendCounts: Record<string, number>;
+  /** The send a stopped loop held back, waiting for the person. */
+  heldSend: HeldSend | null;
 }
 
 export type NewTask = Pick<
   TaskRecord,
   'projectId' | 'title' | 'goal' | 'scope' | 'type'
 > &
-  Partial<Pick<TaskRecord, 'fromBranch'>>;
+  Partial<Pick<TaskRecord, 'fromBranch' | 'columnId'>>;
 
 export type TaskChanges = Partial<
   Pick<
@@ -399,6 +403,10 @@ export type TaskChanges = Partial<
     | 'cancelledAt'
     | 'worktreePath'
     | 'approvedAt'
+    | 'columnId'
+    | 'runningNodeId'
+    | 'sendCounts'
+    | 'heldSend'
   >
 >;
 
@@ -412,6 +420,8 @@ export interface TaskRepository {
   ): Promise<TaskRecord | null>;
   /** By number, which is the order they were made in. */
   listTasksByProject(projectId: string): Promise<TaskRecord[]>;
+  /** The tickets in the column, of every project on its workflow. */
+  listTasksByColumn(columnId: string): Promise<TaskRecord[]>;
   /** `false` if there is no such task. */
   updateTask(id: string, changes: TaskChanges): Promise<boolean>;
   /** Its questions, milestones, goals and work items go with it. */
@@ -547,6 +557,9 @@ export interface GoalRepository {
   deleteGoal(id: string): Promise<boolean>;
 }
 
+/** Whether a work item is still to be done, being done now, or done. */
+export type WorkItemStatus = 'todo' | 'active' | 'done';
+
 /** One step of a task's work, numbered W1, W2, … in it, in the order it's done. */
 export interface WorkItemRecord extends Timestamps {
   id: string;
@@ -554,8 +567,10 @@ export interface WorkItemRecord extends Timestamps {
   number: number;
   title: string;
   description: string;
-  /** The board column it is in. `null` while the board has none. */
-  columnId: string | null;
+  /** At most one of a task's is active at a time. */
+  status: WorkItemStatus;
+  /** What the person asked to change, once it was done. `null` for nothing. */
+  request: string | null;
   milestoneId: string | null;
   /** The task's goals it serves. */
   goalIds: string[];
@@ -563,15 +578,6 @@ export interface WorkItemRecord extends Timestamps {
   tagIds: string[];
   /** What its agent said it did, for the work items after it. */
   outcome: string | null;
-  /** Its own folder, where its agents change code. `null` once it is gone. */
-  worktreePath: string | null;
-  /**
-   * How many times each Send node of the workflow sent for it since the
-   * person last stepped in, by node. Past five, a loop is stopped.
-   */
-  sendCounts: Record<string, number>;
-  /** The send a stopped loop held back, waiting for the person. */
-  heldSend: HeldSend | null;
 }
 
 /** A send the workflow held back: a loop went round too often on its own. */
@@ -587,18 +593,12 @@ export interface HeldSend {
 
 export type NewWorkItem = Pick<
   WorkItemRecord,
-  | 'taskId'
-  | 'title'
-  | 'description'
-  | 'columnId'
-  | 'milestoneId'
-  | 'goalIds'
-  | 'tagIds'
+  'taskId' | 'title' | 'description' | 'milestoneId' | 'goalIds' | 'tagIds'
 >;
 
 export type WorkItemChanges = Partial<
   Omit<NewWorkItem, 'taskId'> &
-    Pick<WorkItemRecord, 'outcome' | 'worktreePath' | 'sendCounts' | 'heldSend'>
+    Pick<WorkItemRecord, 'outcome' | 'status' | 'request'>
 >;
 
 /** Whether a test case passed when last checked. */
@@ -666,11 +666,11 @@ export interface SessionRecord extends Timestamps {
   /** The task it belongs to. `null` for one of the project's chats. */
   taskId: string | null;
   /**
-   * The work item it is tied to: its named agent keeps one per work item.
-   * `null` for a chat, or a named agent that keeps one for the whole task.
+   * Whether it is its task's story: where the board logs what happens to the
+   * ticket, and no agent works.
    */
-  workItemId: string | null;
-  /** The task's named agent it is a session of. `null` for a chat. */
+  story: boolean;
+  /** The named agent it is a session of. `null` for a chat or a story. */
   agentId: string | null;
   /** The agent profile, like `claude-code`. */
   agent: string;
@@ -756,7 +756,7 @@ export type NewSession = Pick<SessionRecord, 'projectId' | 'agent'> &
     Pick<
       SessionRecord,
       | 'taskId'
-      | 'workItemId'
+      | 'story'
       | 'agentId'
       | 'mode'
       | 'model'
@@ -788,15 +788,10 @@ export interface SessionRepository {
   listSessionsByProject(projectId: string | null): Promise<SessionRecord[]>;
   /** The task's sessions, in the order they were made. */
   listSessionsByTask(taskId: string): Promise<SessionRecord[]>;
-  /** The sessions tied to the work item, in the order they were made. */
-  listSessionsByWorkItem(workItemId: string): Promise<SessionRecord[]>;
-  /**
-   * The named agent's session for the work item, or, with `null`, for the
-   * whole task. `null` if it has none yet.
-   */
+  /** The named agent's session for the task. `null` if it has none yet. */
   findAgentSession(
     agentId: string,
-    workItemId: string | null,
+    taskId: string,
   ): Promise<SessionRecord | null>;
   /** `false` if there is no such session. */
   updateSession(id: string, changes: SessionChanges): Promise<boolean>;
@@ -843,6 +838,8 @@ export interface SessionEventRepository {
    * in the order they happened.
    */
   listEventsByWorkItem(workItemId: string): Promise<SessionEventRecord[]>;
+  /** Every event of the task's sessions, in the order they happened. */
+  listEventsByTask(taskId: string): Promise<SessionEventRecord[]>;
   /**
    * The session's latest event of one of these types, by its place in the
    * log, read without the rest of it. `null` if it has none.

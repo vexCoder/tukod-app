@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {and, asc, count, eq, isNotNull, isNull, sql} from 'drizzle-orm';
+import {asc, count, eq, sql} from 'drizzle-orm';
 import type {Db} from '../adapters/sqlite/connection';
 import type {
   ColumnRecord,
@@ -42,22 +42,11 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
     return row ?? null;
   }
 
-  async getWorkflowByTask(taskId: string): Promise<WorkflowRecord | null> {
-    const {workflows} = this.ctx.tables;
-    const [row] = await this.ctx.db
-      .select()
-      .from(workflows)
-      .where(eq(workflows.taskId, taskId))
-      .limit(1);
-    return row ?? null;
-  }
-
   listWorkflows(): Promise<WorkflowRecord[]> {
     const {workflows} = this.ctx.tables;
     return this.ctx.db
       .select()
       .from(workflows)
-      .where(isNull(workflows.taskId))
       .orderBy(asc(workflows.createdAt), sql`rowid`);
   }
 
@@ -110,12 +99,13 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
         .orderBy(asc(wires.createdAt), sql`rowid`);
       // The copy's parts are named by the old ids, so they can find each
       // other.
-      return this.write(db, copy, id, {
+      return this.write(db, copy, {
         columns: cols.map(column => ({
           ref: column.id,
           name: column.name,
           category: column.category,
           color: column.color,
+          agentId: column.agentId,
         })),
         agents: agents.map(agent => ({
           ref: agent.id,
@@ -124,7 +114,6 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
           mode: agent.mode,
           model: agent.model,
           effort: agent.effort,
-          scope: agent.scope,
           instructions: agent.instructions,
           autoCompact: agent.autoCompact,
         })),
@@ -145,20 +134,22 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
     });
   }
 
-  seedWorkflow(
-    name: string,
-    shape: WorkflowShape,
-  ): Promise<WorkflowRecord | null> {
+  seedWorkflows(
+    seeds: ReadonlyArray<{name: string; shape: WorkflowShape}>,
+  ): Promise<WorkflowRecord[]> {
     const {workflows} = this.ctx.tables;
     // Looking and making in one transaction, so two seeds at once make one.
     return this.ctx.transaction(async db => {
       const [saved] = await db
         .select({id: workflows.id})
         .from(workflows)
-        .where(isNull(workflows.taskId))
         .limit(1);
-      if (saved) return null;
-      return this.write(db, {name, taskId: null}, null, shape);
+      if (saved) return [];
+      const made: WorkflowRecord[] = [];
+      for (const {name, shape} of seeds) {
+        made.push(await this.write(db, {name}, shape));
+      }
+      return made;
     });
   }
 
@@ -166,12 +157,11 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
   private async write(
     db: Db,
     workflow: NewWorkflow,
-    copiedFromId: string | null,
     shape: WorkflowShape,
   ): Promise<WorkflowRecord> {
     const {workflows, columns, workflowAgents, workflowNodes, wires} =
       this.ctx.tables;
-    const record = {...this.record(workflow), copiedFromId};
+    const record = this.record(workflow);
     const at = record.createdAt;
     await db.insert(workflows).values(record);
 
@@ -180,18 +170,6 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
       agent: new Map(shape.agents.map(a => [a.ref, randomUUID()])),
       node: new Map(shape.nodes.map(n => [n.ref, randomUUID()])),
     };
-
-    const madeColumns: ColumnRecord[] = shape.columns.map(
-      ({ref, ...column}, index) => ({
-        ...column,
-        id: idOf(ids.column, ref, 'column'),
-        workflowId: record.id,
-        position: index + 1,
-        createdAt: at,
-        updatedAt: at,
-      }),
-    );
-    if (madeColumns.length > 0) await db.insert(columns).values(madeColumns);
 
     const madeAgents: WorkflowAgentRecord[] = shape.agents.map(
       ({ref, ...agent}, index) => ({
@@ -206,6 +184,19 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
     if (madeAgents.length > 0) {
       await db.insert(workflowAgents).values(madeAgents);
     }
+
+    const madeColumns: ColumnRecord[] = shape.columns.map(
+      ({ref, agentId, ...column}, index) => ({
+        ...column,
+        agentId: agentId === null ? null : idOf(ids.agent, agentId, 'agent'),
+        id: idOf(ids.column, ref, 'column'),
+        workflowId: record.id,
+        position: index + 1,
+        createdAt: at,
+        updatedAt: at,
+      }),
+    );
+    if (madeColumns.length > 0) await db.insert(columns).values(madeColumns);
 
     const madeNodes: WorkflowNodeRecord[] = shape.nodes.map(
       ({ref, config, ...node}) => ({
@@ -232,12 +223,12 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
     return record;
   }
 
-  async countBoardsFrom(id: string): Promise<number> {
-    const {workflows} = this.ctx.tables;
+  async countProjectsOn(id: string): Promise<number> {
+    const {projects} = this.ctx.tables;
     const [row] = await this.ctx.db
       .select({count: count()})
-      .from(workflows)
-      .where(and(eq(workflows.copiedFromId, id), isNotNull(workflows.taskId)));
+      .from(projects)
+      .where(eq(projects.workflowId, id));
     return row?.count ?? 0;
   }
 
@@ -246,7 +237,6 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
     return {
       id: randomUUID(),
       ...workflow,
-      copiedFromId: null,
       createdAt: now,
       updatedAt: now,
     };
