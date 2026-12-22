@@ -26,9 +26,7 @@ describe('folderRefusal', () => {
   });
 
   it('lets any other folder be added', () => {
-    expect(folderRefusal(project, 'W:\\work\\shared\\auth-notes')).toBe(
-      null,
-    );
+    expect(folderRefusal(project, 'W:\\work\\shared\\auth-notes')).toBe(null);
     expect(folderRefusal(project, 'W:\\work\\tukod\\docs')).toBe(null);
   });
 });
