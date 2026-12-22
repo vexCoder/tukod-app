@@ -166,93 +166,93 @@ export function DiffFile({
   };
 
   return (
-    <section
-      aria-label={file.path}
-      data-status={file.status}
-      className="transition-[opacity,translate] duration-180 ease-out starting:opacity-0 motion-safe:starting:-translate-y-4"
-    >
-      <Collapsible open={open} onOpenChange={next => onOpenChange(next)}>
-        <div className="flex flex-wrap items-center gap-x-10 gap-y-4 border-y border-line bg-band px-16 py-8">
-          <CollapsibleTrigger
-            aria-label={file.path}
-            className="group flex min-w-0 cursor-default items-center gap-10 text-left outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink"
-          >
-            <Icon
-              icon={ChevronRight}
-              size={12}
-              className="text-faint transition-transform duration-120 group-data-open:rotate-90"
-            />
-            <span
-              title={status.label}
-              data-letter={status.letter}
-              className={cn(
-                'flex size-14 shrink-0 items-center justify-center font-mono text-caption font-semibold',
-                status.tone,
-              )}
+    // The slide in is its content's: whoever scrolls to the file finds it
+    // where it will be.
+    <section aria-label={file.path} data-status={file.status}>
+      <div className="transition-[opacity,translate] duration-180 ease-out starting:opacity-0 motion-safe:starting:-translate-y-4">
+        <Collapsible open={open} onOpenChange={next => onOpenChange(next)}>
+          <div className="flex flex-wrap items-center gap-x-10 gap-y-4 border-y border-line bg-band px-16 py-8">
+            <CollapsibleTrigger
+              aria-label={file.path}
+              className="group flex min-w-0 cursor-default items-center gap-10 text-left outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink"
             >
-              {status.letter}
-            </span>
-            <span className="font-mono text-small break-all text-fg">
-              {file.path}
-            </span>
-          </CollapsibleTrigger>
-          {file.oldPath && (
-            <span className="font-mono text-small break-all text-faint">
-              from {file.oldPath}
-            </span>
-          )}
-          <PlusMinus added={file.added} removed={file.removed} />
-          <span className="flex-1" />
-          {notes.length > 0 && (
-            <span
-              aria-label={`${notes.length} review ${notes.length === 1 ? 'note' : 'notes'}`}
-              className="flex items-center gap-4 text-small text-muted"
-            >
-              <Icon icon={MessageSquare} size={12} />
-              {notes.length}
-            </span>
-          )}
-          {owners.map(owner => (
-            <Button
-              key={owner.label}
-              onClick={owner.onPick}
-              className="flex cursor-default items-center gap-6 font-mono text-small text-faint outline-none transition-colors duration-120 hover:text-fg-soft focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink"
-            >
-              <ColumnMark color={owner.color} decorative />
-              {owner.label}
-            </Button>
-          ))}
-        </div>
-        <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
-          <div className="bg-code">
-            {folded ? (
-              <FoldedNotice folded={folded} onUnfold={onUnfold} />
-            ) : file.binary ? (
-              <BinaryNotice file={file} />
-            ) : file.hunks.length === 0 ? (
-              <p className="px-16 py-6 text-small text-faint">
-                {file.mode
-                  ? `Only its mode changed: ${file.mode.from} → ${file.mode.to}`
-                  : 'An empty file'}
-              </p>
-            ) : (
-              <Hunks file={file} tint={tint} {...notesProps} />
+              <Icon
+                icon={ChevronRight}
+                size={12}
+                className="text-faint transition-transform duration-120 group-data-open:rotate-90"
+              />
+              <span
+                title={status.label}
+                data-letter={status.letter}
+                className={cn(
+                  'flex size-14 shrink-0 items-center justify-center font-mono text-caption font-semibold',
+                  status.tone,
+                )}
+              >
+                {status.letter}
+              </span>
+              <span className="font-mono text-small break-all text-fg">
+                {file.path}
+              </span>
+            </CollapsibleTrigger>
+            {file.oldPath && (
+              <span className="font-mono text-small break-all text-faint">
+                from {file.oldPath}
+              </span>
             )}
-            {!folded && orphans.length > 0 && (
-              <div className="flex flex-col gap-6 pt-6 pr-16 pb-10 pl-52">
-                {orphans.map(note => (
-                  <NoteRow
-                    key={note.id}
-                    note={note}
-                    where={`line ${note.line}, no longer in the diff`}
-                    {...notesProps}
-                  />
-                ))}
-              </div>
+            <PlusMinus added={file.added} removed={file.removed} />
+            <span className="flex-1" />
+            {notes.length > 0 && (
+              <span
+                aria-label={`${notes.length} review ${notes.length === 1 ? 'note' : 'notes'}`}
+                className="flex items-center gap-4 text-small text-muted"
+              >
+                <Icon icon={MessageSquare} size={12} />
+                {notes.length}
+              </span>
             )}
+            {owners.map(owner => (
+              <Button
+                key={owner.label}
+                onClick={owner.onPick}
+                className="flex cursor-default items-center gap-6 font-mono text-small text-faint outline-none transition-colors duration-120 hover:text-fg-soft focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink"
+              >
+                <ColumnMark color={owner.color} decorative />
+                {owner.label}
+              </Button>
+            ))}
           </div>
-        </CollapsiblePanel>
-      </Collapsible>
+          <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
+            <div className="bg-code">
+              {folded ? (
+                <FoldedNotice folded={folded} onUnfold={onUnfold} />
+              ) : file.binary ? (
+                <BinaryNotice file={file} />
+              ) : file.hunks.length === 0 ? (
+                <p className="px-16 py-6 text-small text-faint">
+                  {file.mode
+                    ? `Only its mode changed: ${file.mode.from} → ${file.mode.to}`
+                    : 'An empty file'}
+                </p>
+              ) : (
+                <Hunks file={file} tint={tint} {...notesProps} />
+              )}
+              {!folded && orphans.length > 0 && (
+                <div className="flex flex-col gap-6 pt-6 pr-16 pb-10 pl-52">
+                  {orphans.map(note => (
+                    <NoteRow
+                      key={note.id}
+                      note={note}
+                      where={`line ${note.line}, no longer in the diff`}
+                      {...notesProps}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </CollapsiblePanel>
+        </Collapsible>
+      </div>
     </section>
   );
 }
