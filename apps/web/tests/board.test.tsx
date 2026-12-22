@@ -53,6 +53,7 @@ async function seedBoard(b: FakeBackend): Promise<Seeded> {
     b.testCases.find(t => t.id === made.id)!.status = status;
   }
   await b.api.tasks.board.moveTask({taskId: first.taskId, to: column.doing});
+  b.startItem(first.taskId, 2);
 
   const fix = await add('Stop runs outliving the board', 'fix');
   await addItem(b, {taskId: fix}, 'End them with the app');
@@ -117,7 +118,7 @@ const PLAIN = 'TUK-5 Plain worktrees';
 const OLD = 'TUK-6 An old idea';
 
 describe('the project’s board', () => {
-  it('shows each column with its head, count and agent, and its tasks by number, without the cancelled', async () => {
+  it('shows each column with its head and count, naming no agent, and its tasks by number, without the cancelled', async () => {
     await openBoard();
 
     await expect
@@ -129,12 +130,7 @@ describe('the project’s board', () => {
         .getByRole('heading', {level: 2})
         .elements()
         .map(h => h.getAttribute('aria-label')),
-    ).toEqual([
-      'To do, 2, Build works it',
-      'In progress, 1, Build works it',
-      'Review, 1, Build works it',
-      'Done, 1, Build works it',
-    ]);
+    ).toEqual(['To do, 2', 'In progress, 1', 'Review, 1', 'Done, 1']);
     expect(cardsIn('To do')).toEqual([FIX, DOCS]);
     expect(cardsIn('In progress')).toEqual([AUTH]);
     expect(cardsIn('Review')).toEqual([DIFF]);
@@ -251,11 +247,20 @@ async function moveByKeys(name: string, ...arrows: string[]) {
 
 const movesAsked = (backend: FakeBackend) =>
   callsTo(backend, 'tasks.board.moveTask');
+/** What a task's agents were told, in order. */
+const told = (backend: FakeBackend, taskId: string) =>
+  backend.events
+    .filter(
+      e =>
+        e.type === 'prompt' &&
+        backend.sessions.find(s => s.id === e.sessionId)?.taskId === taskId,
+    )
+    .map(e => (e.data as {text: string}).text);
 const approval = (key: string) =>
   page.getByRole('alertdialog', {name: `Approve ${key}?`});
 
 describe('moving a task', () => {
-  it('starts it as its card is dropped in In progress: its first work item is being done', async () => {
+  it('starts it as its card is dropped in In progress: Build is told, and its card names the work item once Build turns it on', async () => {
     const {backend, task, column: columns} = await openBoard();
 
     await card(FIX).dropTo(page.getByRole('list', {name: 'In progress cards'}));
@@ -264,10 +269,19 @@ describe('moving a task', () => {
     expect(movesAsked(backend)).toEqual([
       {taskId: task['TUK-2'], to: columns.doing},
     ]);
+    expect(told(backend, task['TUK-2'])).toEqual([
+      'Do the work items of TUK-2.',
+    ]);
     expect(
       backend.workItems.find(i => i.taskId === task['TUK-2'])?.status,
-    ).toBe('active');
+    ).toBe('todo');
     expect(cardsIn('To do')).toEqual([DOCS]);
+
+    backend.setStatus(backend.startItem(task['TUK-2'], 1).id, 'working');
+
+    await expect
+      .element(card(FIX).getByText('End them with the app'))
+      .toBeVisible();
   });
 
   it('stops it as its card goes back to To do by keys, its work item to do again', async () => {
@@ -300,43 +314,47 @@ describe('moving a task', () => {
   it('dims the columns that would refuse a card while it is up, saying why, and asks again on each pick-up', async () => {
     const {backend, task} = await openBoard();
     const chip = () =>
-      column('In progress').getByText(
-        'Won’t take TUK-3: It has no work items yet. Add one first.',
+      column('Review').getByText(
+        'Won’t take TUK-2: Finish first: W1 End them with the app',
       );
 
-    focus(DOCS);
+    focus(FIX);
     await userEvent.keyboard(' ');
 
     await expect.element(chip()).toBeVisible();
-    expect(column('Review').element().hasAttribute('data-refuses')).toBe(false);
+    expect(
+      ['To do', 'In progress', 'Review', 'Done'].filter(name =>
+        column(name).element().hasAttribute('data-refuses'),
+      ),
+    ).toEqual(['Review', 'Done']);
     await userEvent.keyboard('{Escape}');
     await expect.element(chip()).not.toBeInTheDocument();
-    focus(DOCS);
+    focus(FIX);
     await userEvent.keyboard(' ');
     await userEvent.keyboard('{Escape}');
 
     await expect
       .poll(() => callsTo(backend, 'tasks.board.moveChecks'))
-      .toEqual([{taskId: task['TUK-3']}, {taskId: task['TUK-3']}]);
+      .toEqual([{taskId: task['TUK-2']}, {taskId: task['TUK-2']}]);
     expect(movesAsked(backend)).toEqual([]);
   });
 
-  it('keeps a task with no work items where it is, saying why on its card and in a toast that fades', async () => {
+  it('keeps a task with no work items out of Review, saying why on its card and in a toast that fades', async () => {
     const {backend} = await openBoard();
 
-    await moveByKeys(DOCS, 'ArrowRight');
+    await moveByKeys(DOCS, 'ArrowRight', 'ArrowRight');
 
     const toast = page.getByRole('status').filter({hasText: 'refused by'});
     await expect
       .element(toast)
       .toHaveTextContent(
-        'TUK-3 can’t move to In progress: It has no work items yet. Add one first.refused by Default',
+        'TUK-3 can’t move to Review: Finish first: its work items (it has none yet).refused by Default',
       );
     await expect.poll(() => cardsIn('To do')).toEqual([FIX, DOCS]);
     await expect
       .element(
         card(DOCS).getByText(
-          'Move to In progress refused: It has no work items yet. Add one first.',
+          'Move to Review refused: Finish first: its work items (it has none yet)',
         ),
       )
       .toBeVisible();
@@ -345,24 +363,20 @@ describe('moving a task', () => {
     await expect.element(toast, {timeout: 6000}).not.toBeInTheDocument();
   });
 
-  it('keeps a task with an unanswered question where it is, saying which', async () => {
-    await openBoard((b, {task}) =>
+  it('starts a task with no work items and an unanswered question: nothing checks that it is ready', async () => {
+    const {backend, task} = await openBoard((b, {task: tasks}) =>
       b.api.tasks.questions.askQuestion({
-        taskId: task['TUK-2'],
-        text: 'Which runs?',
+        taskId: tasks['TUK-3'],
+        text: 'Which pages?',
       }),
     );
 
-    await moveByKeys(FIX, 'ArrowRight');
+    await moveByKeys(DOCS, 'ArrowRight');
 
-    await expect
-      .element(
-        card(FIX).getByText(
-          "Move to In progress refused: Q1 isn't answered yet.",
-        ),
-      )
-      .toBeVisible();
-    expect(cardsIn('To do')).toEqual([FIX, DOCS]);
+    await expect.poll(() => cardsIn('In progress')).toEqual([AUTH, DOCS]);
+    expect(told(backend, task['TUK-3'])).toEqual([
+      'Do the work items of TUK-3.',
+    ]);
   });
 
   it('puts a card back, saying why, when the move fails', async () => {
@@ -486,10 +500,7 @@ describe('a task that stopped after its rounds', () => {
     'Needs you: The workflow went to Build 5 times on its own. Keep going?';
 
   const stopped = (b: FakeBackend, {task}: Seeded) =>
-    b.stopLoop(
-      task['TUK-4'],
-      b.nodes.find(n => n.type === 'send' && n.config.to === 'agent')!.id,
-    );
+    b.stopLoop(task['TUK-4'], b.nodes.find(n => n.type === 'send')!.id);
 
   it('says so on its card, and goes on with Keep going', async () => {
     const {backend, task} = await openBoard(stopped);

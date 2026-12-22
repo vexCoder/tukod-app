@@ -1,6 +1,5 @@
 import type {SessionOptions, StopReason} from '@tukod/infra-agent';
 import type {
-  ProjectRecord,
   SessionEventRecord,
   SessionRecord,
   TaskRecord,
@@ -20,21 +19,21 @@ import type {SendOptions} from '../sessions/live-session';
 import {
   describeTask,
   STATUS_TEXT,
+  taskPlan,
   type TaskTextServices,
   testCaseText,
 } from '../tasks/task.tools';
 import type {TaskService, TaskState} from '../tasks/task.service';
 import {NoWorktreeError, TaskNotFoundError} from '../tasks/task.errors';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
-import {
-  AgentNotFoundError,
-  NodeNotFoundError,
-} from '../workflows/workflow.errors';
+import {AgentNotFoundError} from '../workflows/workflow.errors';
 import type {BoardService} from './board.service';
 import {NotAnAgentSessionError} from './board.errors';
 import type {CodingAgentService} from '../agents/coding-agent.service';
+import {columnSteps, workColumn} from '../workflows/column-steps';
 import {agentTools} from './agent.tools';
-import {fillTemplate, itemValues} from './fill-ins';
+import {fillTemplate, taskValues} from './fill-ins';
+import {changedSince, type Told} from './told';
 
 export interface AgentSessionServiceDeps extends TaskTextServices {
   projectService: ProjectService;
@@ -50,27 +49,6 @@ export interface EventRange {
   to?: number;
 }
 
-/** What a node tells its named agent, in the three parts the agent gets. */
-export interface SendPreview {
-  /** What tukod tells every agent, as this one gets it. `null` without a task. */
-  tukod: string | null;
-  /** The rest of what its session starts with: the agent's role. */
-  agent: string;
-  /**
-   * The message as the agent gets it, the task's blanks filled. What only
-   * the event that sends it says stays a blank.
-   */
-  message: string;
-}
-
-/** The blocks of context a message can carry. */
-export interface ContextBlocks {
-  project: string;
-  rules: string;
-  task: string;
-  item: string;
-}
-
 /** What a named agent's session works on. */
 export interface AgentScope {
   task: TaskState;
@@ -82,9 +60,10 @@ const STORY_EVENTS = 50;
 
 /**
  * The sessions of a task's named agents: one each, in the task's folder,
- * kept from one message to the next. Each is told what tukod is and how it
- * works in it, then its role, and runs in the mode its workflow set. The
- * project, the task and the work item come with what it is sent.
+ * kept from one message to the next. Each starts with its instructions, their
+ * blocks and blanks filled, and nothing else, and runs in the mode its
+ * workflow set. A message to it later says what changed since the last one,
+ * of what its instructions told it.
  */
 export class AgentSessionService {
   private readonly projectService: ProjectService;
@@ -145,7 +124,8 @@ export class AgentSessionService {
 
   /**
    * Sends the named agent a message, without waiting for its turn: how that
-   * goes is in the session's log, and `turn` is how it ends.
+   * goes is in the session's log, and `turn` is how it ends. If its rules or
+   * its task changed since its last message, the message says how.
    */
   async send(
     task: Pick<TaskRecord, 'id' | 'projectId'>,
@@ -154,58 +134,19 @@ export class AgentSessionService {
     options: SendOptions,
   ): Promise<{session: SessionState; turn: Promise<StopReason>}> {
     const session = await this.sessionFor(task, agent);
-    const turn = this.sessionService.send(session.id, text, options);
+    const now = await this.toldBy(agent, await this.task(task.id));
+    await this.sessionService.keepTold(session.id, now);
+    // One that hasn't started yet starts with it all as it is now.
+    const note =
+      session.agentSessionId === null || session.told === null
+        ? null
+        : changedSince(session.told, now);
+    const turn = this.sessionService.send(session.id, text, {
+      ...options,
+      ...(note !== null && {note}),
+    });
     turn.catch(() => {});
     return {session, turn};
-  }
-
-  /**
-   * What a Send or a Do work items tells its named agent, as the task would
-   * get it now: built the way its session and the workflow build them. Do
-   * work items is about its next unfinished work item. Without a task, only
-   * the agent's role and the message as written.
-   */
-  async previewSend(
-    workflowId: string,
-    nodeId: string,
-    taskId?: string,
-  ): Promise<SendPreview> {
-    const {textServices} = this;
-    const whole = await textServices.workflowService.getWorkflow(workflowId);
-    const node = whole.nodes.find(n => n.id === nodeId);
-    if (node?.type !== 'send' && node?.type !== 'do_work_items') {
-      throw new NodeNotFoundError(nodeId);
-    }
-    const task = taskId === undefined ? null : await this.task(taskId);
-    const agentId =
-      node.config.to === 'column'
-        ? whole.columns.find(c => c.id === task?.columnId)?.agentId
-        : node.config.agentId;
-    const agent = whole.agents.find(a => a.id === agentId);
-    const template =
-      typeof node.config.text === 'string' ? node.config.text : '';
-    if (task === null) {
-      return {
-        tukod: null,
-        agent: agent ? roleOf(agent) : '',
-        message: template,
-      };
-    }
-    const project = await this.projectService.getProject(task.projectId);
-    if (project === null) throw new ProjectNotFoundError(task.projectId);
-    const items = await textServices.workItemService.listWorkItems(task.id);
-    const item =
-      node.type === 'do_work_items'
-        ? (items.find(i => i.status !== 'done') ?? items.at(-1) ?? null)
-        : null;
-    return {
-      tukod: agent ? toldFirst(project, task, agent) : null,
-      agent: agent ? roleOf(agent) : '',
-      message: fillTemplate(template, {
-        ...itemValues(project, task, item),
-        ...(await this.contextBlocks(task.id, item)),
-      }),
-    };
   }
 
   /**
@@ -243,24 +184,22 @@ export class AgentSessionService {
   }
 
   /**
-   * How a named agent's session starts: in its task's folder, told tukod's
-   * own instructions and then its role, with the tools to work on its task.
+   * How a named agent's session starts: in its task's folder, told its
+   * instructions and nothing else, with the tools to work on its task.
    */
   async sessionOptions(session: SessionRecord): Promise<SessionOptions> {
     const {task, agent} = await this.scope(session);
     const project = await this.projectService.getProject(task.projectId);
     if (project === null) throw new ProjectNotFoundError(task.projectId);
     if (task.worktreePath === null) throw new NoWorktreeError(task.key);
-    const role = roleOf(agent);
-    const told = toldFirst(project, task, agent);
+    const instructions = await this.instructionsFor(agent, task);
     // Its mode, model, effort and auto-compact are the session scope's.
     return {
       cwd: task.worktreePath,
       additionalDirectories: [project.path, ...project.folders],
-      systemPrompt: {
-        mode: 'append',
-        text: role ? `${told}\n\n${role}` : told,
-      },
+      ...(instructions !== '' && {
+        systemPrompt: {mode: 'append', text: instructions},
+      }),
       tools: agentTools(
         {
           agentSessionService: this,
@@ -275,21 +214,73 @@ export class AgentSessionService {
   }
 
   /**
-   * What a message's `{project}`, `{rules}`, `{task}` and `{item}` blocks
-   * say: each as it is now. No work item, no item block.
+   * The agent's instructions for the task: each block as it is now, and the
+   * blanks filled.
    */
-  async contextBlocks(
-    taskId: string,
-    item: WorkItemRecord | null,
-  ): Promise<ContextBlocks> {
-    const task = await this.task(taskId);
-    const parts = await this.projectService.describeProjectParts(
-      task.projectId,
-    );
+  async instructionsFor(
+    agent: WorkflowAgentRecord,
+    task: TaskState,
+  ): Promise<string> {
+    const project = await this.projectService.getProject(task.projectId);
+    if (project === null) throw new ProjectNotFoundError(task.projectId);
+    const template = agent.instructions;
+    const has = (block: string) => template.includes(`{${block}}`);
+    const details =
+      has('project') || has('rules')
+        ? await this.projectService.describeProjectParts(project.id)
+        : null;
+    const board = has('tukod')
+      ? await this.textServices.workflowService.boardOf(project.id)
+      : null;
+    return fillTemplate(template, {
+      ...taskValues(project, task),
+      ...(has('tukod') && {
+        tukod: agentInstructions({
+          agentName: agent.name,
+          project,
+          task: {
+            key: task.key,
+            title: task.title,
+            folder: task.worktreePath ?? '',
+          },
+          columns: (board ? columnSteps(board) : []).map(
+            ({column: {name, category}, sends, needsAllDone}) => ({
+              name,
+              category,
+              needsAllDone,
+              sends: sends.map(({agent: to, text}) => ({
+                agent: to,
+                text: fillTemplate(text, taskValues(project, task)),
+              })),
+            }),
+          ),
+          column:
+            board?.columns.find(c => c.id === task.columnId)?.name ?? null,
+          workColumn: (board && workColumn(board)?.name) ?? null,
+        }),
+      }),
+      ...(details && {project: details.project, rules: details.rules}),
+      ...(has('task') && {task: await describeTask(this.textServices, task)}),
+    }).trim();
+  }
+
+  /** What the agent's instructions tell it of the rules and the task, as it is now. */
+  private async toldBy(
+    agent: WorkflowAgentRecord,
+    task: TaskState,
+  ): Promise<Told> {
+    const has = (block: string) => agent.instructions.includes(`{${block}}`);
+    const columns =
+      has('tukod') || has('task')
+        ? await this.textServices.workflowService.columnsOf(task.projectId)
+        : [];
+    const column = columns.find(c => c.id === task.columnId);
     return {
-      ...parts,
-      task: await describeTask(this.textServices, task),
-      item: item ? await this.describeWorkItem(task.id, item.number) : '',
+      ...(column && {column: `The task is in "${column.name}" now.`}),
+      ...(has('rules') &&
+        (await this.projectService.describeProjectParts(task.projectId))
+          .eachRule),
+      ...(has('task') && (await taskPlan(this.textServices, task))),
     };
   }
 
@@ -537,12 +528,10 @@ function storyLine(
       return [
         `its earlier conversation couldn't be resumed: ${text('message')}`,
       ];
-    case 'finished':
-      return [`finished: ${text('outcome')}`];
     case 'item_started':
       return [`${text('agent')} started on it`];
     case 'item_finished':
-      return ['done'];
+      return [text('outcome') ? `done: ${text('outcome')}` : 'done'];
     case 'test_marked':
       return [
         `T${String(d.number)} marked ${text('status')}${text('note') ? `: ${text('note')}` : ''}`,
@@ -554,28 +543,4 @@ function storyLine(
     default:
       return [`${type}: ${JSON.stringify(data)}`];
   }
-}
-
-/** The named agent's role, as its instructions end. Nothing without one. */
-function roleOf(agent: WorkflowAgentRecord): string {
-  return agent.instructions
-    ? `## Your role as ${agent.name}\n${agent.instructions}`
-    : '';
-}
-
-/** What tukod tells the named agent before anything else. */
-function toldFirst(
-  project: ProjectRecord,
-  task: TaskState,
-  agent: WorkflowAgentRecord,
-): string {
-  return agentInstructions({
-    agentName: agent.name,
-    project,
-    task: {
-      key: task.key,
-      title: task.title,
-      folder: task.worktreePath ?? '',
-    },
-  });
 }

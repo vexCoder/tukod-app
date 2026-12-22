@@ -44,12 +44,29 @@ const w1 = () =>
     .parentElement!.querySelector('[role="img"]')
     ?.getAttribute('aria-label');
 
-/** W1 was being done in In progress when its agent was stopped. */
+/** The lines saying what the workflow sent Build. */
+const sends = () =>
+  section('Activity')
+    .getByRole('button', {name: /^Workflow → Build/})
+    .elements()
+    .map(line => line.textContent);
+
+/** W1 was being done in In progress when its agent was stopped: it is to do again, and what Build was told is kept. */
 async function partWay(backend: FakeBackend, seeded: Seeded) {
   await addItem(backend, seeded, 'Users table');
-  const {taskId} = seeded;
+  const {taskId, buildId} = seeded;
   await backend.api.tasks.board.moveTask({taskId, to: 'In progress'});
+  backend.startItem(taskId, 1);
   backend.changeWorkItem(taskId, 1, {status: 'todo'});
+  backend.changeTask(taskId, {
+    heldSend: {
+      nodeId: backend.nodes.find(n => n.type === 'send')!.id,
+      agentId: buildId,
+      text: 'Do the work items of TUK-1.',
+      event: 'task_moved',
+      at: new Date().toISOString(),
+    },
+  });
   backend.taskSays(taskId, 'work_stopped', {
     agent: 'Build',
     message: 'Build was stopped.',
@@ -59,9 +76,7 @@ async function partWay(backend: FakeBackend, seeded: Seeded) {
 /** The workflow stopped at its Send to Build after 5 rounds, in Review. */
 async function looped(backend: FakeBackend, {taskId, column}: Seeded) {
   backend.changeTask(taskId, {columnId: column.review});
-  const send = backend.nodes.find(
-    n => n.type === 'send' && n.config.to === 'agent',
-  )!;
+  const send = backend.nodes.find(n => n.type === 'send')!;
   send.config.text = 'Look again.';
   backend.stopLoop(taskId, send.id);
 }
@@ -112,8 +127,8 @@ describe('TaskScreen', () => {
     ).toBe('Board');
   });
 
-  it('has no Start: moving it to In progress starts it, one work item at a time', async () => {
-    const {backend} = await openTask(async (b, seeded) => {
+  it('has no Start: moving it to In progress tells Build, which turns its work items on itself', async () => {
+    const {backend, taskId} = await openTask(async (b, seeded) => {
       await addItem(b, seeded, 'Users table');
       await addItem(b, seeded, 'OAuth client');
     });
@@ -122,8 +137,17 @@ describe('TaskScreen', () => {
 
     await moveTo('In progress').click();
 
+    await expect
+      .poll(sends)
+      .toEqual(['Workflow → BuildDo the work items of TUK-1.']);
+    expect(w1()).toBe('To do');
+    expect(section('Activity').getByText('Build started').elements()).toEqual(
+      [],
+    );
+
+    backend.startItem(taskId, 1);
+
     await expect.poll(w1).toBe('Being done');
-    expect(backend.workItems.map(i => i.status)).toEqual(['active', 'todo']);
     await expect
       .element(section('Activity').getByText('Build started'))
       .toBeVisible();
@@ -178,16 +202,16 @@ describe('TaskScreen', () => {
     expect(stopped().elements()).toEqual([]);
   });
 
-  it('says why it didn’t start, once it was refused', async () => {
-    await openTask();
+  it('says what is left to finish, once a move of it to Review was refused', async () => {
+    await openTask(async (b, seeded) => {
+      await addItem(b, seeded, 'Users table');
+    });
 
-    await moveTo('In progress').click();
+    await moveTo('Review').click();
 
     await expect
       .element(task().getByRole('alert'))
-      .toHaveTextContent(
-        'Not moved to In progress. It has no work items yet. Add one first.',
-      );
+      .toHaveTextContent('Not moved to Review. Finish first: W1 Users table');
     await expect.element(section('Status').getByText('To do')).toBeVisible();
     expect(stopped().elements()).toEqual([]);
   });
@@ -240,7 +264,7 @@ describe('TaskScreen', () => {
         .toBeVisible();
     });
 
-    it('starts the unfinished work item again on Keep going', async () => {
+    it('tells Build again what it was told on Keep going', async () => {
       const {backend, taskId} = await openTask(partWay);
       await expect
         .element(stopped().getByText('Build was stopped.'))
@@ -251,7 +275,12 @@ describe('TaskScreen', () => {
       await expect
         .poll(() => callsTo(backend, 'tasks.board.keepGoing'))
         .toEqual([{taskId}]);
-      await expect.poll(w1).toBe('Being done');
+      await expect
+        .poll(sends)
+        .toEqual([
+          'Workflow → BuildDo the work items of TUK-1.',
+          'Workflow → BuildDo the work items of TUK-1.',
+        ]);
       await expect.element(stopped()).not.toBeInTheDocument();
     });
 

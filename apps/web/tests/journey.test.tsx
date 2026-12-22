@@ -60,7 +60,6 @@ function toReview(b: FakeBackend, taskId: string, session: string) {
   b.setStatus(session, 'idle');
   b.changeTask(taskId, {
     columnId: b.columns.find(c => c.name === 'Review')!.id,
-    runningNodeId: null,
   });
   b.taskSays(taskId, 'moved', {
     from: 'In progress',
@@ -105,6 +104,8 @@ describe('a task, from the idea to approved', () => {
       .toBeVisible();
     const build = backend.sessions.find(s => s.agentId !== null)!.id;
     backend.setStatus(build, 'working');
+    // Build turns on the first work item itself.
+    backend.startItem(taskId, 1);
     await expect.element(card()).toHaveAttribute('data-state', 'working');
     await expect.element(card().getByText('Exchange the code')).toBeVisible();
 
@@ -115,14 +116,20 @@ describe('a task, from the idea to approved', () => {
       .toEqual(['Being done: W1Exchange the code', 'To do: W2Google button']);
     await expect
       .element(property('Status'))
-      .toHaveTextContent(
-        'StatusIn progress· Build is doing W1Comments here go to Build',
-      );
+      .toHaveTextContent('StatusIn progress· Build is doing W1');
+
+    // Its activity says what the workflow told Build.
+    const thread = page.getByRole('log', {name: 'Thread'});
+    await expect.element(thread.getByText('Workflow → Build')).toBeVisible();
+    await expect
+      .element(thread.getByText('Do the work items of TUK-1.').first())
+      .toBeVisible();
 
     // A comment goes in the activity, and never moves it.
-    const thread = page.getByRole('log', {name: 'Thread'});
     await page
-      .getByPlaceholder('Leave a comment for Build, or @name another agent…')
+      .getByPlaceholder(
+        'Leave a comment: Build will answer. @name another agent to ask them…',
+      )
       .fill('Use the existing Button please');
     await userEvent.keyboard('{Enter}');
     await expect
@@ -165,9 +172,7 @@ describe('a task, from the idea to approved', () => {
     toReview(backend, taskId, build);
     await expect
       .element(property('Status'))
-      .toHaveTextContent(
-        'StatusReview· Nothing runs nowComments here go to Build',
-      );
+      .toHaveTextContent('StatusReview· Nothing runs now');
     await expect.element(thread.getByText('Workflow moved it')).toBeVisible();
 
     // Reviewed in Changes: everything first, then only W1's.
@@ -215,6 +220,14 @@ describe('a task, from the idea to approved', () => {
       },
     ]);
     await page.getByRole('link', {name: 'Back to TUK-1'}).click();
+    await expect
+      .poll(steps)
+      .toEqual([
+        'To do: W1Exchange the codeChanges asked for',
+        'Done: W2Google button',
+      ]);
+    // Build, told of the move, turns W1 on again.
+    backend.startItem(taskId, 1);
     await expect
       .poll(steps)
       .toEqual(['Being done: W1Exchange the code', 'Done: W2Google button']);

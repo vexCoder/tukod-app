@@ -265,21 +265,33 @@ export class ProjectService {
 
   /**
    * The project's details and its rules as text apart, for the `{project}`
-   * and `{rules}` blanks a Send fills.
+   * and `{rules}` blocks of an agent's instructions.
    */
-  async describeProjectParts(
-    projectId: string,
-  ): Promise<{project: string; rules: string}> {
+  async describeProjectParts(projectId: string): Promise<{
+    project: string;
+    rules: string;
+    /** Each rule on a line of its own, by its key. */
+    eachRule: Record<string, string>;
+  }> {
     const project = await this.projectRepository.getProject(projectId);
     if (project === null) throw new ProjectNotFoundError(projectId);
+    const facts = await this.factService.listFacts(projectId);
     const parts = detailsParts({
       project,
-      facts: await this.factService.listFacts(projectId),
+      facts,
       tags: await this.tagService.listTags(projectId),
     });
     return {
       project: [...parts.header, '', ...parts.facts].join('\n'),
       rules: [`# Rules of ${project.name}`, ...parts.rules].join('\n'),
+      eachRule: Object.fromEntries(
+        facts
+          .filter(({key}) => sectionOf(key) === 'rule')
+          .map(({key, label, value}) => [
+            key,
+            `The rule ${label}${value ? `: ${value}` : ''}`,
+          ]),
+      ),
     };
   }
 

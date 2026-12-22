@@ -1,20 +1,13 @@
 import {describe, expect, it} from 'vite-plus/test';
-import {page} from 'vite-plus/test/browser';
+import {page, userEvent} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
 import {useWorkflow} from '../../api/workflows';
-import {TUKOD_LATER} from '../../utils/preview';
 import {AgentsTab} from './AgentsTab';
-import {ColumnsTab} from './ColumnsTab';
 
 function Tab({id}: {id: string}) {
   const {data} = useWorkflow(id);
   return <AgentsTab whole={data} />;
-}
-
-function Columns({id}: {id: string}) {
-  const {data} = useWorkflow(id);
-  return <ColumnsTab whole={data} />;
 }
 
 /** The Agents tab of the first saved workflow, once `seed` has filled the backend. */
@@ -45,11 +38,11 @@ async function choose(label: string, option: string) {
   await expect.element(page.getByRole('listbox')).not.toBeInTheDocument();
 }
 
-/** Build's role, as the Default workflow has it. */
-const BUILD_INSTRUCTIONS =
-  "You build the task's work items. Follow the project's rules, about testing too: run what they say to run, and nothing they say not to.";
-/** Build's role, as the backend gives it to the agent. */
-const BUILD_ROLE = `## Your role as Build\n${BUILD_INSTRUCTIONS}`;
+/** What a new agent starts with: every block. */
+const EVERY_BLOCK = '{tukod}\n\n{project}\n\n{rules}\n\n{task}';
+const instructions = () => page.getByRole('textbox', {name: 'Instructions'});
+/** What the editor says when the agent isn't given the rules. */
+const noRules = () => page.getByRole('note');
 
 describe('AgentsTab', () => {
   it('says how each agent is set up and how many nodes tell it something', async () => {
@@ -62,7 +55,7 @@ describe('AgentsTab', () => {
       }),
     );
 
-    // Build does the work items and hears of an approval; the comment goes to the column's agent.
+    // Build is told to do the work items, to carry on, and of an approval.
     await expect
       .poll(() =>
         rows()
@@ -70,9 +63,28 @@ describe('AgentsTab', () => {
           .map(r => r.textContent),
       )
       .toEqual([
-        'BuildClaude Code · auto2 nodes',
+        'BuildClaude Code · auto3 nodes',
         'ReviewerClaude Code · plan · high0 nodes',
       ]);
+  });
+
+  it('shows each agent with the logo of the coding agent it runs on', async () => {
+    await openTab(b =>
+      b.api.workflows.agents.addAgent({
+        workflowId: b.workflows[0]!.id,
+        name: 'Reviewer',
+        agent: 'antigravity',
+      }),
+    );
+
+    await expect.element(row('Reviewer')).toBeVisible();
+    expect(
+      rows()
+        .elements()
+        .map(r =>
+          [...r.querySelectorAll('img')].map(logo => logo.dataset['agent']),
+        ),
+    ).toEqual([['claude-code'], ['antigravity']]);
   });
 
   it('offers only what the chosen coding agent reports, each starting on Default with Settings’ value beside it', async () => {
@@ -179,7 +191,7 @@ describe('AgentsTab', () => {
 
     await expect
       .element(rows().first())
-      .toHaveTextContent('BuildClaude Code · high2 nodes');
+      .toHaveTextContent('BuildClaude Code · high3 nodes');
     const build = backend.agents[0]!;
     expect(inputsOf(backend, 'workflows.agents.updateAgent')).toEqual([
       {
@@ -257,89 +269,116 @@ describe('AgentsTab', () => {
       .toBeVisible();
   });
 
-  it('previews a saved workflow’s agent as written: no tukod part yet, then its saved role', async () => {
-    await openTab();
+  it('opens an agent’s Instructions as they are, saying they are all it starts with', async () => {
+    const {backend} = await openTab();
 
     await row('Build').click();
-    await page
-      .getByRole('button', {
-        name: 'Preview · what Build starts with',
-      })
-      .click();
 
     await expect
-      .element(page.getByRole('region', {name: 'tukod · always'}))
-      .toHaveTextContent(`tukod · always${TUKOD_LATER}`);
-    await expect
-      .element(page.getByRole('region', {name: 'Build · Role'}))
-      .toHaveTextContent(`Build · Role${BUILD_ROLE}`, {
-        normalizeWhitespace: false,
-      });
-    await expect
-      .element(page.getByRole('region', {name: 'This message'}))
-      .not.toBeInTheDocument();
-  });
-
-  it('has a Role, in a box, saying what it is for and that a Send brings the rest', async () => {
-    await openTab();
-
-    await row('Build').click();
-    const role = page.getByRole('textbox', {name: 'Role'});
-
-    await expect.element(role).toHaveValue(BUILD_INSTRUCTIONS);
-    await expect
-      .element(role)
-      .toHaveAccessibleDescription(
-        "What Build is for, in its own words. Project, rules, task and item aren't added here: a Send puts them in its message.",
-      );
-    expect(getComputedStyle(role.element()).borderTopWidth).toBe('1px');
-    await expect.element(page.getByText(/built from/i)).not.toBeInTheDocument();
-  });
-
-  it('says the preview shows the role as saved until it is, then shows the new one', async () => {
-    await openTab();
-
-    await row('Build').click();
-    await page.getByRole('textbox', {name: 'Role'}).fill('You build.');
+      .element(instructions())
+      .toHaveValue(backend.agents[0]!.instructions);
     await expect
       .element(
-        page.getByText('It shows the role as saved: Save to see your change.'),
+        page.getByText(
+          'All that Build starts a task with. Each block is the whole text as it is then.',
+        ),
       )
       .toBeVisible();
-    await page.getByRole('button', {name: 'Save'}).click();
-    await row('Build').click();
-    await page
-      .getByRole('button', {
-        name: 'Preview · what Build starts with',
-      })
-      .click();
-
     await expect
-      .element(page.getByRole('region', {name: 'Build · Role'}))
-      .toHaveTextContent('Build · Role## Your role as Build You build.');
+      .element(page.getByRole('textbox', {name: 'Role'}))
+      .not.toBeInTheDocument();
     await expect
-      .element(
-        page.getByText('It shows the role as saved: Save to see your change.'),
-      )
+      .element(page.getByRole('button', {name: /^Preview/}))
       .not.toBeInTheDocument();
   });
 
-  it('says an agent no node tells anything is told nothing yet', async () => {
-    await openTab();
+  it('offers the four blocks and the task’s blanks, and puts one in where the cursor is', async () => {
+    const {backend} = await openTab();
 
-    await page.getByRole('button', {name: 'Add agent'}).click();
-    await page.getByRole('textbox', {name: 'Name'}).fill('Reviewer');
-    await page
-      .getByRole('button', {
-        name: 'Preview · what Reviewer starts with',
-      })
-      .click();
+    await row('Build').click();
+    const chips = (name: string) =>
+      page
+        .getByRole('group', {name})
+        .getByRole('button')
+        .elements()
+        .map(b => b.textContent);
+    expect(chips('Blocks')).toEqual([
+      '{tukod}',
+      '{project}',
+      '{rules}',
+      '{task}',
+    ]);
+    expect(chips('Blanks')).toEqual([
+      '{task.key}',
+      '{task.title}',
+      '{task.type}',
+      '{task.slug}',
+      '{project.key}',
+      '{project.name}',
+    ]);
+    await instructions().fill('You review .');
+    await userEvent.keyboard('{ArrowLeft}');
+    await page.getByRole('button', {name: 'Put in {task.key}'}).click();
+    await expect.element(instructions()).toHaveValue('You review {task.key}.');
+    await page.getByRole('button', {name: 'Save'}).click();
 
     await expect
-      .element(page.getByRole('region', {name: 'Nothing is said to it yet'}))
-      .toHaveTextContent(
-        'Nothing is said to it yetReviewer is told its instructions with the first message to it. Pick it in a Send or a Do work items on the canvas to see them here.',
-      );
+      .poll(() => backend.agents[0]!.instructions)
+      .toBe('You review {task.key}.');
+  });
+
+  it('says the agent won’t see the project’s rules once {rules} is out, until it is back', async () => {
+    await openTab();
+
+    await row('Build').click();
+    await expect.element(instructions()).toBeVisible();
+    await expect.element(noRules()).not.toBeInTheDocument();
+    await instructions().fill('{tukod}\n\n{task}');
+    await expect
+      .element(noRules())
+      .toHaveTextContent('Build won’t see the project’s rules.');
+    await page.getByRole('button', {name: 'Put in {rules}'}).click();
+
+    await expect.element(noRules()).not.toBeInTheDocument();
+  });
+
+  it('starts a new agent with all four blocks', async () => {
+    const {backend} = await openTab();
+
+    await page.getByRole('button', {name: 'Add agent'}).click();
+    await expect.element(instructions()).toHaveValue(EVERY_BLOCK);
+    await expect.element(noRules()).not.toBeInTheDocument();
+    await page.getByRole('textbox', {name: 'Name'}).fill('Reviewer');
+    await page.getByRole('button', {name: 'Add agent'}).click();
+
+    await expect.element(row('Reviewer')).toBeVisible();
+    expect(inputsOf(backend, 'workflows.agents.addAgent')).toEqual([
+      {
+        workflowId: backend.workflows[0]!.id,
+        name: 'Reviewer',
+        agent: 'claude-code',
+        mode: null,
+        model: null,
+        effort: null,
+        autoCompact: null,
+        instructions: EVERY_BLOCK,
+      },
+    ]);
+  });
+
+  it('makes a blank agent when all of its instructions are deleted', async () => {
+    const {backend} = await openTab();
+
+    await page.getByRole('button', {name: 'Add agent'}).click();
+    await page.getByRole('textbox', {name: 'Name'}).fill('Blank');
+    await instructions().fill('');
+    await page.getByRole('button', {name: 'Add agent'}).click();
+
+    await expect.element(row('Blank')).toBeVisible();
+    expect(backend.agents.at(-1)).toMatchObject({
+      name: 'Blank',
+      instructions: '',
+    });
   });
 
   it('says why a blank name is refused', async () => {
@@ -353,34 +392,17 @@ describe('AgentsTab', () => {
       .toHaveTextContent('An agent needs a name.');
   });
 
-  it('removes an agent from its menu, and from the columns whose comments it got', async () => {
-    const {backend} = await renderComponent(backend => {
-      const id = backend.workflows[0]!.id;
-      return (
-        <>
-          <Tab id={id} />
-          <Columns id={id} />
-        </>
-      );
-    });
-    const columnAgents = () =>
-      page
-        .getByRole('list', {name: 'Columns'})
-        .getByRole('listitem')
-        .elements()
-        .map(r => /Build|no agent/.exec(r.textContent!)?.[0]);
-    await expect
-      .poll(columnAgents)
-      .toEqual(['Build', 'Build', 'Build', 'Build']);
+  it('removes an agent from its menu', async () => {
+    const {backend} = await openTab();
+    const build = backend.agents[0]!.id;
 
     await row('Build').hover();
     await page.getByRole('button', {name: "Build's actions"}).click();
     await page.getByRole('menuitem', {name: 'Remove agent'}).click();
 
     await expect.element(row('Build')).not.toBeInTheDocument();
-    await expect
-      .poll(columnAgents)
-      .toEqual(['no agent', 'no agent', 'no agent', 'no agent']);
-    expect(inputsOf(backend, 'workflows.agents.removeAgent')).toHaveLength(1);
+    expect(inputsOf(backend, 'workflows.agents.removeAgent')).toEqual([
+      {id: build},
+    ]);
   });
 });

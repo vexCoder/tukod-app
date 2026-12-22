@@ -8,14 +8,13 @@ import {type BoardColumns, type BoardMove} from './board.primitive';
 import {KanbanCard} from './KanbanCard';
 
 const COLUMNS: BoardColumnInfo[] = [
-  {id: 'todo', name: 'Todo', color: 'gray', worker: {kind: 'you'}},
+  {id: 'todo', name: 'Todo', color: 'gray'},
   {
     id: 'doing',
     name: 'In progress',
     color: 'amber',
-    worker: {kind: 'agent', name: 'Claude Code'},
   },
-  {id: 'done', name: 'Done', color: 'green', worker: {kind: 'you'}},
+  {id: 'done', name: 'Done', color: 'green'},
 ];
 
 const TITLES: Record<string, string> = {
@@ -95,10 +94,10 @@ describe('Board', () => {
     expect(titlesIn('Todo')).toEqual(['W1 Users table', 'W2 Sign-in screen']);
     expect(titlesIn('In progress')).toEqual(['W3 Google OAuth client']);
     await expect
-      .element(page.getByRole('heading', {name: 'Todo, 2, Needs you'}))
+      .element(page.getByRole('heading', {name: 'Todo, 2'}))
       .toBeVisible();
     await expect
-      .element(page.getByRole('heading', {name: 'Done, 0, Needs you'}))
+      .element(page.getByRole('heading', {name: 'Done, 0'}))
       .toBeVisible();
   });
 

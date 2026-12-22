@@ -33,7 +33,7 @@ const whole = workflow({
     node(
       'into',
       'column_is',
-      {columnId: 'done', which: 'to'},
+      {columnIds: ['done'], which: 'to'},
       {x: 264, y: 144},
     ),
     node(
@@ -44,13 +44,13 @@ const whole = workflow({
     ),
     node('finished', 'session_finished', {}, {x: 0, y: 324}),
   ],
-  wires: [wire('w1', 'moved', 'into'), wire('w2', 'into', 'send', 'true')],
+  wires: [wire('w1', 'moved', 'into'), wire('w2', 'into', 'send', 'yes')],
 });
 
-const CREATED = 'On task created: A task is made.';
-const INTO = 'Column is: moved to Done';
+const CREATED = 'Task created: A task is made.';
+const INTO = 'Is it in…? moved to Done';
 const SEND = 'Send: “Hand it over” → Build';
-const FINISHED = 'On session finished: any agent';
+const FINISHED = 'Agent finished: any agent';
 const card = (label: string) =>
   page.getByRole('group', {name: label, exact: true});
 const pane = () =>
@@ -210,12 +210,18 @@ describe('WorkflowCanvas', () => {
       .toEqual([['send', {x: 540, y: 144}]]);
   });
 
-  it('wires a condition’s true and false ways out onto another node', async () => {
+  it('wires a check’s yes and no ways out onto another node', async () => {
     const {on} = await renderCanvas();
 
+    expect(
+      card(INTO)
+        .getByText(/^(yes|no)$/)
+        .elements()
+        .map(way => way.textContent),
+    ).toEqual(['yes', 'no']);
     await drag(card(INTO).getByTitle(WAY_OUT_TITLE).last(), card(SEND));
     await drag(
-      card('On task moved: A task moved to another column.').getByTitle(
+      card('Task moved: A task moved to another column.').getByTitle(
         WAY_OUT_TITLE,
       ),
       card(SEND),
@@ -224,7 +230,7 @@ describe('WorkflowCanvas', () => {
     await expect
       .poll(() => on.connect.mock.calls)
       .toEqual([
-        [{from: 'into', port: 'false', to: 'send'}],
+        [{from: 'into', port: 'no', to: 'send'}],
         [{from: 'moved', port: 'out', to: 'send'}],
       ]);
   });
@@ -236,7 +242,7 @@ describe('WorkflowCanvas', () => {
 
     await expect
       .poll(() => on.connect.mock.calls)
-      .toEqual([[{from: 'into', port: 'true', to: 'finished'}]]);
+      .toEqual([[{from: 'into', port: 'yes', to: 'finished'}]]);
   });
 
   it('adds a node dragged in from the palette where it is let go, on the grid', async () => {

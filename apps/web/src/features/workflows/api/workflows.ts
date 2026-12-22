@@ -50,18 +50,6 @@ export function useNodeTypes() {
   });
 }
 
-/** What a Send or a Do work items tells its agent, in the three parts it gets, as written. */
-export function usePreviewSend(workflowId: string, nodeId: string | null) {
-  const trpc = useTRPC();
-  return useQuery({
-    ...trpc.workflows.previewSend.queryOptions({
-      workflowId,
-      nodeId: nodeId ?? '',
-    }),
-    enabled: nodeId !== null,
-  });
-}
-
 /** What is wrong with the workflow, errors first; none while it loads. */
 export function useProblems(id: string) {
   const trpc = useTRPC();
@@ -307,8 +295,7 @@ export function useAddNode(workflow: WorkflowRecord) {
 
 /**
  * Moves a node or changes its settings: shown at once, put back if refused.
- * What its Sends tell their agents, and what is wrong with the workflow,
- * are asked again once the backend has it.
+ * What is wrong with the workflow is asked again once the backend has it.
  */
 export function useUpdateNode(workflow: WorkflowRecord) {
   const trpc = useTRPC();
@@ -325,16 +312,9 @@ export function useUpdateNode(workflow: WorkflowRecord) {
       onError: (_error, _edit, kept) => kept?.putBack(),
       // What is wrong with it is asked again once the backend has the edit too.
       onSettled: () =>
-        Promise.all([
-          queryClient.invalidateQueries({
-            queryKey: trpc.workflows.previewSend.queryKey({
-              workflowId: workflow.id,
-            }),
-          }),
-          queryClient.invalidateQueries({
-            queryKey: trpc.workflows.problems.queryKey({id: workflow.id}),
-          }),
-        ]),
+        queryClient.invalidateQueries({
+          queryKey: trpc.workflows.problems.queryKey({id: workflow.id}),
+        }),
     }),
   );
 }

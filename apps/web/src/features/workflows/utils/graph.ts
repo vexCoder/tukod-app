@@ -1,6 +1,6 @@
 // The workflow's graph as the canvas draws it (handover §6): its nodes, each
 // marked by what is wrong with it; its wires; and the dashed lines from each
-// Send and Do work items to the events its agent's turns fire, so loops show without an arrow
+// Send to the events its agent's turns fire, so loops show without an arrow
 // drawn back.
 import type {NodeKind, NodeMark, NodeTagProps} from '@tukod/ui';
 import type {Edge, Node} from '@xyflow/react';
@@ -89,18 +89,20 @@ export function nodesFrom(
     const info = infoOf(types, node.type);
     const name = labelOf(node, types);
     const line = summaryOf(node, whole, types);
+    // A check's name is a question already.
+    const label = `${name}${name.endsWith('?') ? '' : ':'} ${plainOf(line)}`;
     const before = drawn.find(n => n.id === node.id);
     const {mark, tag} = markOf(node, faults.get(node.id));
     const drawnNode: GraphNode = {
       id: node.id,
       type: 'graph',
       position: before?.dragging ? before.position : {x: node.x, y: node.y},
-      ariaLabel: `${name}: ${plainOf(line)}`,
+      ariaLabel: label,
       data: {
         node,
         kind: node.kind,
         name,
-        label: `${name}: ${plainOf(line)}`,
+        label,
         line,
         ways: [...(info?.ports ?? [])],
         ...(mark && {mark}),
@@ -127,33 +129,19 @@ export function wiresFrom(whole: Workflow): WireEdge[] {
   }));
 }
 
-/** The agents a node tells something: the one picked, or for a Send to the column's agent, every column's. */
-function toldBy(node: WorkflowNode, whole: Workflow): string[] {
-  if (node.type !== 'send' && node.type !== 'do_work_items') return [];
-  if (node.type === 'send' && node.config.to === 'column') {
-    return whole.columns.flatMap(c => c.agentId ?? []);
-  }
-  const agentId = textIn(node.config, 'agentId');
-  return agentId === null ? [] : [agentId];
-}
-
 /**
- * The dashed lines from each Send and Do work items to every event its
- * agent's turns fire: stuck, or a question asked, for any agent or that
- * one; and finished, for a Send, as Do work items goes on by itself.
+ * The dashed lines from each Send to every event its agent's turns fire:
+ * finished, failed, or a question asked, for any agent or that one.
  */
 export function firesFrom(whole: Workflow): FiresEdge[] {
   const lines: FiresEdge[] = [];
   for (const send of whole.nodes) {
-    const agentIds = toldBy(send, whole);
-    if (agentIds.length === 0) continue;
+    const agentId = textIn(send.config, 'agentId');
+    if (send.type !== 'send' || agentId === null) continue;
     const fired = whole.nodes.filter(n => {
       if (!SESSION_EVENTS.includes(n.type)) return false;
-      if (send.type === 'do_work_items' && n.type === 'session_finished') {
-        return false;
-      }
       const only = textIn(n.config, 'agentId');
-      return only === null || agentIds.includes(only);
+      return only === null || only === agentId;
     });
     for (const event of fired) {
       lines.push({

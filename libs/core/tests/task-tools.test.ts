@@ -380,7 +380,10 @@ describe("a project's task tools", () => {
   it('say where a task is, and once it is approved, that its folder is gone', async () => {
     await call('create_task', {type: 'feat', title: 'Sessions'});
     await call('create_task', {type: 'feat', title: 'Boards'});
+    await call('add_work_item', {task: 'TUK-1', title: 'Schema'});
     const {id} = await taskOf('TUK-1');
+    const one = await services.workItemService.getWorkItem(id, 1);
+    await db.workItems.updateWorkItem(one.id, {status: 'done'});
     await services.boardService.moveTask(id, 'Review');
     expect(await call('list_tasks', {})).toBe(
       ['- TUK-1: Sessions [in_progress]', '- TUK-2: Boards [planning]'].join(

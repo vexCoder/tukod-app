@@ -13,7 +13,7 @@ CREATE TABLE `coding_agents` (
 	`model` text,
 	`effort` text,
 	`auto_compact` text,
-	`signed_in` integer DEFAULT false NOT NULL,
+	`signed_out` integer DEFAULT false NOT NULL,
 	`updated_at` integer NOT NULL
 );
 --> statement-breakpoint
@@ -24,11 +24,9 @@ CREATE TABLE `workflow_columns` (
 	`position` integer NOT NULL,
 	`category` text NOT NULL,
 	`color` text NOT NULL,
-	`agent_id` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
-	CONSTRAINT `fk_workflow_columns_workflow_id_workflows_id_fk` FOREIGN KEY (`workflow_id`) REFERENCES `workflows`(`id`) ON DELETE CASCADE,
-	CONSTRAINT `fk_workflow_columns_agent_id_workflow_agents_id_fk` FOREIGN KEY (`agent_id`) REFERENCES `workflow_agents`(`id`) ON DELETE SET NULL
+	CONSTRAINT `fk_workflow_columns_workflow_id_workflows_id_fk` FOREIGN KEY (`workflow_id`) REFERENCES `workflows`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
 CREATE TABLE `project_counters` (
@@ -135,6 +133,7 @@ CREATE TABLE `sessions` (
 	`agent` text NOT NULL,
 	`agent_session_id` text,
 	`cleared_at` integer,
+	`told` text,
 	`mode` text,
 	`model` text,
 	`effort` text,
@@ -168,13 +167,14 @@ CREATE TABLE `tasks` (
 	`approved_at` integer,
 	`from_branch` text,
 	`column_id` text,
-	`running_node_id` text,
+	`last_agent_id` text,
 	`send_counts` text NOT NULL,
 	`held_send` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_tasks_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE,
-	CONSTRAINT `fk_tasks_column_id_workflow_columns_id_fk` FOREIGN KEY (`column_id`) REFERENCES `workflow_columns`(`id`)
+	CONSTRAINT `fk_tasks_column_id_workflow_columns_id_fk` FOREIGN KEY (`column_id`) REFERENCES `workflow_columns`(`id`),
+	CONSTRAINT `fk_tasks_last_agent_id_workflow_agents_id_fk` FOREIGN KEY (`last_agent_id`) REFERENCES `workflow_agents`(`id`) ON DELETE SET NULL
 );
 --> statement-breakpoint
 CREATE TABLE `test_cases` (

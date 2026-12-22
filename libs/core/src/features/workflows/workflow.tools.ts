@@ -27,12 +27,12 @@ const columnName = z.string().describe("The column's name.");
 const agentName = z.string().describe("The named agent's name.");
 const nodeId = z.string().describe("The node's id, as get_workflow gives it.");
 const way = z
-  .enum(['out', 'true', 'false'])
-  .describe("The node's way out: out, or true or false for a condition.");
+  .enum(['out', 'yes', 'no'])
+  .describe("The node's way out: out, or yes or no for a check.");
 const category = z
   .enum(['unstarted', 'started', 'done'])
   .describe(
-    'What a task in it is: not started, started, or done. Moving one to a done column approves it.',
+    'What a task in it is: not started, started, or done. There is always one not-started column, where new tasks start, and one done column, where moving a task approves it: making another column either takes it over.',
   );
 const color = z.enum(COLUMN_COLORS);
 const autoCompact = z
@@ -54,7 +54,9 @@ const agentFields = {
   effort: z.string().nullable(),
   instructions: z
     .string()
-    .describe('Its role, added to what every agent is told.'),
+    .describe(
+      "All that it is told as it starts on a task: a template. {tukod} is how it works in tukod, {project} the project's details, {rules} its rules and {task} the task; {task.key}, {project.name} and the like work too. Its job goes after them. A new agent has the four blocks.",
+    ),
   autoCompact,
 };
 /** How the canvas is laid out, as every tool that places a node says it. */
@@ -64,19 +66,12 @@ const y = z.number().int().describe('Its top edge on the canvas, in pixels.');
 const config = z
   .record(z.string(), z.unknown())
   .describe(
-    "Its settings, laid over what it has. A column or named agent can be given by its name, like {columnId: 'Review'}.",
-  );
-
-const columnAgent = z
-  .string()
-  .nullable()
-  .describe(
-    'The named agent that answers the comments on tasks in it, by name. null for none.',
+    "Its settings, laid over what it has. A column or named agent can be given by its name, like {columnId: 'Review'} or {columnIds: ['Review', 'Done']}.",
   );
 
 /** The keys of a node's settings that name a column, or a named agent. */
-const COLUMN_KEYS = new Set(['columnId', 'fromColumnId']);
-const AGENT_KEYS = new Set(['agentId']);
+const COLUMN_KEYS = new Set(['columnId', 'columnIds', 'fromColumnId']);
+const AGENT_KEYS = new Set(['agentId', 'agentIds']);
 
 /**
  * The tools a chat changes workflows with, for the person. A project runs on
@@ -125,16 +120,19 @@ export function workflowTools({
   const idsIn = (whole: Workflow, given: Record<string, unknown>) =>
     Object.fromEntries(
       Object.entries(given).map(([key, value]) => {
-        if (typeof value !== 'string') return [key, value];
-        if (COLUMN_KEYS.has(key)) {
-          const byId = whole.columns.find(c => c.id === value);
-          return [key, byId?.id ?? columnOf(whole, value).id];
-        }
-        if (AGENT_KEYS.has(key)) {
-          const byId = whole.agents.find(a => a.id === value);
-          return [key, byId?.id ?? agentOf(whole, value).id];
-        }
-        return [key, value];
+        const id = (named: unknown): unknown => {
+          if (typeof named !== 'string') return named;
+          if (COLUMN_KEYS.has(key)) {
+            const byId = whole.columns.find(c => c.id === named);
+            return byId?.id ?? columnOf(whole, named).id;
+          }
+          if (AGENT_KEYS.has(key)) {
+            const byId = whole.agents.find(a => a.id === named);
+            return byId?.id ?? agentOf(whole, named).id;
+          }
+          return named;
+        };
+        return [key, Array.isArray(value) ? value.map(id) : id(value)];
       }),
     );
 
@@ -165,7 +163,6 @@ export function workflowTools({
               name: c.name,
               category: c.category,
               color: c.color,
-              agent: whole.agents.find(a => a.id === c.agentId)?.name ?? null,
             })),
             agents: whole.agents.map(a => ({
               id: a.id,
@@ -199,7 +196,7 @@ export function workflowTools({
     defineTool({
       name: 'list_node_types',
       description:
-        "Every kind of node a workflow can have, as JSON: events start a chain, conditions split it on true or false, actions do one thing. Each with its ways out and its settings' defaults.",
+        "Every kind of node a workflow can have, as JSON: events start a chain, checks split it on yes or no, actions do one thing. Each with its ways out and its settings' defaults.",
       input: z.object({}),
       run: () =>
         Promise.resolve(
@@ -273,16 +270,14 @@ export function workflowTools({
         name: z.string(),
         category: category.optional(),
         color: color.optional(),
-        agent: columnAgent.optional(),
         position: z.number().int().min(1).optional(),
       }),
-      run: async ({workflow, name, category, color, agent, position}) => {
+      run: async ({workflow, name, category, color, position}) => {
         const whole = await target(workflow);
         const column = await workflowService.addColumn(whole.workflow.id, {
           name,
           category,
           color,
-          agentId: agent ? agentOf(whole, agent).id : null,
         });
         if (position !== undefined) {
           await workflowService.moveColumn(column.id, position);
@@ -301,18 +296,12 @@ export function workflowTools({
         name: z.string().optional(),
         category: category.optional(),
         color: color.optional(),
-        agent: columnAgent.optional(),
         position: z.number().int().min(1).optional(),
       }),
-      run: async ({workflow, column, agent, position, ...edit}) => {
+      run: async ({workflow, column, position, ...edit}) => {
         const whole = await target(workflow);
         const found = columnOf(whole, column);
-        await workflowService.updateColumn(found.id, {
-          ...edit,
-          ...(agent !== undefined && {
-            agentId: agent === null ? null : agentOf(whole, agent).id,
-          }),
-        });
+        await workflowService.updateColumn(found.id, edit);
         if (position !== undefined) {
           await workflowService.moveColumn(found.id, position);
         }
@@ -322,7 +311,8 @@ export function workflowTools({
     }),
     defineTool({
       name: 'remove_column',
-      description: 'Deletes a column. One with tasks in it stays.',
+      description:
+        'Deletes a column. One with tasks in it stays, and so do the one new tasks start in and the done one.',
       input: z.object({workflow: workflowName, column: columnName}),
       run: async ({workflow, column}) => {
         const whole = await target(workflow);

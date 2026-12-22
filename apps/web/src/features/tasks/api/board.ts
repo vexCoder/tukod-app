@@ -57,7 +57,7 @@ export function useWatchBoard(projectId: string) {
           again(trpc.tasks.questions.listQuestions.pathKey());
           if (changed.length === 0) return;
           again(trpc.tasks.listTasks.queryKey({projectId}));
-          again(trpc.tasks.board.commentReaders.pathKey());
+          again(trpc.tasks.board.answererOf.pathKey());
           for (const id of changed) {
             again(trpc.tasks.getTask.queryKey({id}));
             again(trpc.tasks.taskDiff.queryKey({id}));

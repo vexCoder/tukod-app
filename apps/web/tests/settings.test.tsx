@@ -219,8 +219,8 @@ describe('Settings', () => {
     ).toEqual([
       'tukod0.1.0',
       'DatabaseC:\\Users\\you\\AppData\\Roaming\\tukod\\tukod.dbShow in folder',
-      'CCClaude Codeclaude-agent-acp 0.113.0',
-      'AGAntigravitynot installed',
+      'Claude Codeclaude-agent-acp 0.113.0',
+      'Antigravitynot installed',
     ]);
     await main().getByRole('button', {name: 'Show in folder'}).click();
     await main().getByRole('button', {name: 'Copy all'}).click();

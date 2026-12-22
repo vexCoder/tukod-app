@@ -19,13 +19,13 @@ export function useTaskEvents(taskId: string) {
   return useSuspenseQuery(trpc.tasks.listEvents.queryOptions({id: taskId}));
 }
 
-/** The agents a comment that names none goes to now, by name. `undefined` until known. */
-export function useCommentReaders(taskId: string) {
+/** The agent that answers a comment that names none, by name; `null` if none can. `undefined` until known. */
+export function useAnswerer(taskId: string) {
   const trpc = useTRPC();
-  return useQuery(trpc.tasks.board.commentReaders.queryOptions({taskId})).data;
+  return useQuery(trpc.tasks.board.answererOf.queryOptions({taskId})).data;
 }
 
-/** A comment: it goes in the activity, and to the agent of the task's column. */
+/** A comment: it goes in the activity, and an agent answers it. */
 export function useCommentOnTask(taskId: string) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();

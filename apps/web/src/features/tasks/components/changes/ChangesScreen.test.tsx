@@ -480,7 +480,7 @@ describe('ChangesScreen', () => {
       .toBeVisible();
   });
 
-  it('has a work item done again from a note on its line, and takes the task back to In progress', async () => {
+  it('puts a work item back to do from a note on its line, and takes the task back to In progress, where Build is told', async () => {
     const {backend, taskId, column} = await openChanges();
 
     await note(
@@ -515,9 +515,14 @@ describe('ChangesScreen', () => {
     expect(headOf('All changes')).not.toContain('note');
     expect(backend.tasks[0]!.columnId).toBe(column.doing);
     expect(backend.workItems.map(i => [i.number, i.status])).toEqual([
-      [1, 'active'],
+      [1, 'todo'],
       [2, 'done'],
     ]);
+    expect(
+      backend.events
+        .filter(e => e.type === 'prompt')
+        .map(e => (e.data as {text: string}).text),
+    ).toEqual(['Do the work items of TUK-1.']);
   });
 
   it('asks the last work item that changed a line, or the picked one if it did too', async () => {

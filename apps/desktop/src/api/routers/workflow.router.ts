@@ -12,8 +12,6 @@ const columnFields = {
   category: z.enum(['unstarted', 'started', 'done']),
   /** How it shows, by name from the palette. */
   color: z.enum(COLUMN_COLORS),
-  /** The named agent that gets its comments; `null` for none. */
-  agentId: z.string().nullable(),
 };
 
 /**
@@ -26,7 +24,7 @@ const agentFields = {
   mode: z.string().nullable(),
   model: z.string().nullable(),
   effort: z.string().nullable(),
-  /** Its role, added to what every agent is told. */
+  /** All it starts a task with, its blocks and blanks filled in then. */
   instructions: z.string(),
   /** When its conversations compact themselves, taken as each one starts. */
   autoCompact,
@@ -60,25 +58,6 @@ export const workflowRouter = router({
       signal ?? new AbortController().signal,
     );
   }),
-  /**
-   * What a Send or a Do work items tells its named agent, in the three parts
-   * it gets: as the task given would get it now.
-   */
-  previewSend: procedure
-    .input(
-      z.object({
-        workflowId: z.string(),
-        nodeId: z.string(),
-        taskId: z.string().optional(),
-      }),
-    )
-    .query(({ctx, input}) =>
-      ctx.agentSessionService.previewSend(
-        input.workflowId,
-        input.nodeId,
-        input.taskId,
-      ),
-    ),
   /** A new one with a To do and a Done column. */
   createWorkflow: procedure
     .input(z.object({name: z.string()}))
@@ -204,7 +183,7 @@ export const workflowRouter = router({
         z.object({
           workflowId: z.string(),
           fromNodeId: z.string(),
-          fromPort: z.enum(['out', 'true', 'false']),
+          fromPort: z.enum(['out', 'yes', 'no']),
           toNodeId: z.string(),
         }),
       )

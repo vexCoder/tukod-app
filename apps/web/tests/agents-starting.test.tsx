@@ -64,7 +64,7 @@ describe('while the coding agents start', () => {
     await expect
       .element(
         page.getByRole('region', {name: 'Canvas'}).getByRole('group', {
-          name: 'Column is: moved to In progress',
+          name: 'Is it in…? moved to In progress',
           exact: true,
         }),
       )

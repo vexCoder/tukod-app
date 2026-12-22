@@ -396,6 +396,8 @@ export interface ChatFeedProps {
   items: readonly FeedItem[];
   /** Who the agent is, like `Claude Code`. */
   agent?: string;
+  /** The coding agent it runs on, like `claude-code`, for its logo. */
+  agentId?: string;
   /**
    * The work item whose agent speaks, by number, when the chat is a work
    * item's: its words read as another agent's, like `Claude Code on W1`.
@@ -409,6 +411,7 @@ export interface ChatFeedProps {
 export function ChatFeed({
   items,
   agent = 'Claude Code',
+  agentId,
   workItem,
   onAnswer,
 }: ChatFeedProps) {
@@ -467,6 +470,7 @@ export function ChatFeed({
                 author={
                   workItem === undefined ? agent : `${agent} on W${workItem}`
                 }
+                agent={agentId}
                 time={item.at ? clockOf(item.at) : undefined}
                 thinking={item.streaming}
               >

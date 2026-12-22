@@ -298,6 +298,11 @@ export interface Agent {
    * logged in.
    */
   login(methodId: string): Promise<void>;
+  /**
+   * Whether it is logged in now, as it says itself; `null` for one that
+   * can't say. One logged in to or out of elsewhere says so too.
+   */
+  signedIn(): Promise<boolean | null>;
   /** Whether it can be logged out of. */
   readonly canLogOut: boolean;
   /** Whether it can see pictures sent with a prompt. */

@@ -57,17 +57,28 @@ async function open(seed?: (b: FakeBackend, seeded: Seeded) => unknown) {
   return {...mounted, ...seeded};
 }
 
-/** The workflow went round to the default's hand-over Send five times. */
+/** The workflow went round to a Send of it to Build five times. */
 function loops(b: FakeBackend, {taskId}: Seeded) {
-  const send = b.nodes.find(n => n.type === 'send' && n.config.to === 'agent')!;
-  b.stopLoop(taskId, send.id);
+  b.stopLoop(taskId, b.nodes.find(n => n.type === 'send')!.id);
+}
+
+/** What Build was told is kept, to tell it again. */
+function holds(b: FakeBackend, {taskId, buildId}: Seeded) {
+  b.changeTask(taskId, {
+    heldSend: {
+      nodeId: b.nodes.find(n => n.type === 'send')!.id,
+      agentId: buildId,
+      text: 'Do the work items of TUK-1.',
+      event: 'task_moved',
+      at: new Date().toISOString(),
+    },
+  });
 }
 
 /** Its agent was stopped part-way through its work items. */
-function stops(b: FakeBackend, {taskId}: Seeded) {
-  b.changeTask(taskId, {
-    runningNodeId: b.nodes.find(n => n.type === 'do_work_items')!.id,
-  });
+function stops(b: FakeBackend, seeded: Seeded) {
+  const {taskId} = seeded;
+  holds(b, seeded);
   b.taskSays(taskId, 'work_stopped', {
     agent: 'Build',
     message: 'Build was stopped.',
@@ -121,11 +132,7 @@ describe('useStoppedTask', () => {
   });
 
   it('says its work stopped part-way when the story has no words for it', async () => {
-    await open((b, {taskId}) =>
-      b.changeTask(taskId, {
-        runningNodeId: b.nodes.find(n => n.type === 'do_work_items')!.id,
-      }),
-    );
+    await open(holds);
 
     await expect
       .element(box('It stopped').getByRole('paragraph'))

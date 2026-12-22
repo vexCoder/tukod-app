@@ -68,6 +68,19 @@ export class ColumnInUseError extends Error {
   }
 }
 
+/** It's the one column of its kind the workflow must have: To do's, or Done's. */
+export class OnlyColumnError extends Error {
+  override readonly name = 'OnlyColumnError';
+
+  constructor(readonly category: 'unstarted' | 'done') {
+    super(
+      category === 'done'
+        ? 'A workflow always has one Done column. Make another column that one first.'
+        : 'A workflow always has one column new tasks start in. Make another column that one first.',
+    );
+  }
+}
+
 /** No named agent has that id, or it is in another workflow. */
 export class AgentNotFoundError extends Error {
   override readonly name = 'AgentNotFoundError';

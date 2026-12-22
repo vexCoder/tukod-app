@@ -1,15 +1,7 @@
 // A task's questions as its page shows them: open ones first, what each
 // answer says in short, and who asked and hears it.
 import type {Chat, Question, WorkItem} from '@/lib/api';
-
-/** The agents tukod runs, by their profile's id, as people know them. */
-const AGENTS: Record<string, string> = {'claude-code': 'Claude Code'};
-
-/** An agent's name, like `Claude Code` for `claude-code`. */
-export function agentName(agent: string | undefined): string {
-  if (agent === undefined) return 'Claude Code';
-  return AGENTS[agent] ?? agent;
-}
+import {agentName} from '@/utils/context/who';
 
 /** The open questions, then the answered ones, each by number. */
 export function inOrder(questions: readonly Question[]): Question[] {
@@ -72,7 +64,7 @@ export function askerOf(
   const item = items.find(i => i.id === question.workItemId);
   if (item) {
     const session = sessions.find(s => s.id === question.sessionId);
-    const who = `${agentName(session?.agent)} on W${item.number}`;
+    const who = `${agentName(session?.agent ?? 'claude-code')} on W${item.number}`;
     return {askedBy: who, answersTo: who};
   }
   if (question.sessionId !== null) {
@@ -84,7 +76,7 @@ export function askerOf(
         answersTo: `${agentName(session.agent)} in the chat`,
       };
     }
-    const agent = agentName(session?.agent);
+    const agent = agentName(session?.agent ?? 'claude-code');
     return {askedBy: agent, answersTo: agent};
   }
   return {askedBy: 'You', answersTo: 'whoever works this task'};

@@ -16,8 +16,6 @@ const FAILED = '#e5534b';
 
 const FAINT = '#5a5b61';
 
-const MUTED = '#8a8b91';
-
 const AMBER = '#e4b64b';
 
 describe('Properties', () => {
@@ -44,11 +42,12 @@ describe('Properties', () => {
 });
 
 describe('ItemAgent', () => {
-  it('shows an idle agent’s bot, its name, and its conversation faint under it, inset', async () => {
+  it('shows an idle agent’s logo, its name, and its conversation faint under it, inset', async () => {
     await render(
       <ul>
         <ItemAgent
           name="Build"
+          agent="claude-code"
           working={false}
           line="idle · its conversation since 13:40"
         />
@@ -59,9 +58,9 @@ describe('ItemAgent', () => {
     await expect
       .element(build)
       .toHaveTextContent('Buildidle · its conversation since 13:40');
-    const icon = build.element().querySelector('svg')!;
-    expect(icon.classList).toContain('lucide-bot');
-    expect(styleOf(icon).color).toBe(rgb(MUTED));
+    expect(build.element().querySelector('img')?.dataset['agent']).toBe(
+      'claude-code',
+    );
     const line = build.getByText('idle · its conversation since 13:40');
     expect(styleOf(line.element()).color).toBe(rgb(FAINT));
     expect(styleOf(line.element()).paddingLeft).toBe('22px');

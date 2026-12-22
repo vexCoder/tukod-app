@@ -54,14 +54,30 @@ export class NotAnAgentSessionError extends Error {
   }
 }
 
-/** An agent named no work item, and its turn is about none. */
+/** An agent named no work item, and none is on. */
 export class WhichWorkItemError extends Error {
   override readonly name = 'WhichWorkItemError';
 
   constructor() {
-    super(
-      "Say which work item, by number: this turn is about none of the task's work items.",
-    );
+    super('No work item is on. Say which one, by number.');
+  }
+}
+
+/** Another work item of the task is on, and only one can be. */
+export class OtherWorkItemOnError extends Error {
+  override readonly name = 'OtherWorkItemOnError';
+
+  constructor(readonly number: number) {
+    super(`W${number} is on. Finish it first: only one can be on at a time.`);
+  }
+}
+
+/** The work item isn't on, so it can't be finished. */
+export class WorkItemOffError extends Error {
+  override readonly name = 'WorkItemOffError';
+
+  constructor(readonly number: number) {
+    super(`W${number} isn't on. Turn it on with start_work_item first.`);
   }
 }
 

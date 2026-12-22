@@ -1,10 +1,11 @@
 import {
+  AgentLogo,
   AddRow,
   ListEditor,
   ListLayout,
   ListRow,
+  MessageField,
   MoreMenu,
-  PromptPreview,
   RowMeta,
   Select,
   type SelectOption,
@@ -35,14 +36,13 @@ import {
   SETTING_NAMES,
   SETTINGS,
 } from '@/utils/coding-agents';
+import {useAddAgent, useRemoveAgent, useUpdateAgent} from '../../api/workflows';
 import {
-  useAddAgent,
-  usePreviewSend,
-  useRemoveAgent,
-  useUpdateAgent,
-} from '../../api/workflows';
-import {agentLine, counted, firstSendTo, sendsTo} from '../../utils/lists';
-import {instructionsParts, instructionsPreviewTitle} from '../../utils/preview';
+  INSTRUCTION_BLOCKS,
+  NEW_AGENT_INSTRUCTIONS,
+  TASK_BLANKS,
+} from '../../utils/blanks';
+import {agentLine, counted, sendsTo} from '../../utils/lists';
 
 /**
  * A Select's value for Default: left to the coding agent's default from
@@ -64,7 +64,7 @@ interface AgentDraft {
   instructions: string;
 }
 
-/** A new agent is Claude Code, on Settings' defaults. */
+/** A new agent is Claude Code, on Settings' defaults, told every block. */
 function draftOf(agent: WorkflowAgent | null): AgentDraft {
   return {
     name: agent?.name ?? '',
@@ -73,7 +73,7 @@ function draftOf(agent: WorkflowAgent | null): AgentDraft {
     model: agent?.model ?? null,
     effort: agent?.effort ?? null,
     autoCompact: agent?.autoCompact ?? null,
-    instructions: agent?.instructions ?? '',
+    instructions: agent?.instructions ?? NEW_AGENT_INSTRUCTIONS,
   };
 }
 
@@ -123,14 +123,7 @@ export function AgentsTab({whole}: {whole: Workflow}) {
           ) : (
             <div role="listitem" key={agent.id}>
               <ListRow
-                icon={
-                  <Bot
-                    size={14}
-                    strokeWidth={1.75}
-                    className="shrink-0 text-muted"
-                    aria-hidden
-                  />
-                }
+                icon={<AgentLogo agent={agent.agent} />}
                 title={agent.name}
                 line={
                   <span className="truncate text-small text-faint">
@@ -189,8 +182,7 @@ interface AgentEditorProps {
 
 /**
  * A named agent opened in place: its name, its coding agent and the options
- * that agent offers, each on Default until picked, its role, and what its
- * conversation starts with.
+ * that agent offers, each on Default until picked, and its instructions.
  */
 function AgentEditor({whole, agent, codingAgents, onDone}: AgentEditorProps) {
   const [draft, setDraft] = useState<AgentDraft>(() => draftOf(agent));
@@ -232,7 +224,6 @@ function AgentEditor({whole, agent, codingAgents, onDone}: AgentEditorProps) {
       confirmLabel={agent ? 'Save' : 'Add agent'}
       onConfirm={save}
       onCancel={onDone}
-      hint="tukod's own instructions are always added"
       className="pb-14"
     >
       <TextField
@@ -306,23 +297,24 @@ function AgentEditor({whole, agent, codingAgents, onDone}: AgentEditorProps) {
           {optionsLine(coding, draft, name, gone, compacts)}
         </p>
       </div>
-      <TextField
-        label="Role"
+      <MessageField
+        label="Instructions"
         value={draft.instructions}
         onValueChange={set('instructions')}
-        placeholder="You review tasks: read what changed, and say what to fix."
-        hint={`What ${named ?? 'this agent'} is for, in its own words. Project, rules, task and item aren't added here: a Send puts them in its message.`}
-        multiline
-        boxed
-      />
-      <InstructionsPreview
-        whole={whole}
-        agent={agent}
-        name={name}
-        changed={
-          agent !== null &&
-          draft.instructions.trim() !== agent.instructions.trim()
+        blocks={INSTRUCTION_BLOCKS}
+        blanks={TASK_BLANKS}
+        note={
+          <>
+            All that {named ?? 'this agent'} starts a task with. Each block is
+            the whole text as it is then.
+            {!draft.instructions.includes('{rules}') && (
+              <span role="note" className="mt-4 block text-needs-you">
+                {name} won’t see the project’s rules.
+              </span>
+            )}
+          </>
         }
+        placeholder="Nothing: a blank agent."
       />
     </ListEditor>
   );
@@ -402,57 +394,4 @@ function optionsLine(
   return compacts
     ? `Options read from ${coding.name}. Default follows Settings; Auto-compact is fixed when ${name}'s conversation starts.`
     : `Options read from ${coding.name}. Default follows Settings.`;
-}
-
-interface InstructionsPreviewProps {
-  whole: Workflow;
-  agent: WorkflowAgent | null;
-  name: string;
-  /** Its role was changed and isn't saved yet. */
-  changed: boolean;
-}
-
-/**
- * What the agent's conversation starts with, as saved: tukod's own
- * instructions and its role, nothing else, as its first Send gives them. An
- * agent no Send goes to is told nothing yet.
- */
-function InstructionsPreview({
-  whole,
-  agent,
-  name,
-  changed,
-}: InstructionsPreviewProps) {
-  const sendId = agent ? firstSendTo(agent.id, whole.nodes) : null;
-  const {data: preview} = usePreviewSend(whole.workflow.id, sendId);
-  const title = instructionsPreviewTitle(name);
-  if (sendId === null || agent === null) {
-    return (
-      <PromptPreview
-        title={title}
-        parts={[
-          {
-            label: 'Nothing is said to it yet',
-            text: `${name} is told its instructions with the first message to it. Pick it in a Send or a Do work items on the canvas to see them here.`,
-            empty: true,
-          },
-        ]}
-        defaultOpen={false}
-      />
-    );
-  }
-  return (
-    <div className="flex flex-col gap-6">
-      <PromptPreview
-        title={title}
-        parts={preview ? instructionsParts(preview, agent) : []}
-        defaultOpen={false}
-      />
-      {changed && (
-        <span className="text-small text-faint">
-          It shows the role as saved: Save to see your change.
-        </span>
-      )}
-    </div>
-  );
 }

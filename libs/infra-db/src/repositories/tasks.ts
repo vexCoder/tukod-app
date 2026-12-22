@@ -24,7 +24,7 @@ export class DrizzleTaskRepository implements TaskRepository {
         approvedAt: null,
         fromBranch: task.fromBranch ?? null,
         columnId: task.columnId ?? null,
-        runningNodeId: null,
+        lastAgentId: null,
         sendCounts: {},
         heldSend: null,
         createdAt: now,

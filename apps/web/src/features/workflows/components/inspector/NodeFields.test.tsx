@@ -3,7 +3,14 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import type {WorkflowNode} from '@/lib/api';
-import {agent, column, node, TYPES, workflow} from '../../testing/fixtures';
+import {
+  agent,
+  column,
+  node,
+  TYPES,
+  wire,
+  workflow,
+} from '../../testing/fixtures';
 import {NodeFields} from './NodeFields';
 
 const base = workflow({
@@ -95,19 +102,29 @@ describe('NodeFields', () => {
     ).toEqual(['{reply}', '{agent}']);
   });
 
-  it('picks the column Column is looks at, and whether in it or moving from or to it', async () => {
+  it('ticks each column a check takes, kept in the board’s order, and whether in them or moving from or to them', async () => {
     const onConfig = await fieldsOf(
-      node('n', 'column_is', {columnId: 'doing', which: 'to'}),
+      node('n', 'column_is', {columnIds: ['done'], which: 'to'}),
     );
+    const columns = page.getByRole('region', {name: 'Columns'});
+    const tick = (name: string) => columns.getByRole('checkbox', {name});
 
+    await expect.element(tick('Done')).toBeChecked();
+    await expect.element(tick('In progress')).not.toBeChecked();
+    await expect
+      .element(columns.getByText('Yes when it is any of these.'))
+      .toBeVisible();
     await expect
       .element(page.getByRole('radio', {name: 'Moved to'}))
       .toHaveAttribute('aria-checked', 'true');
-    await choose('Column', 'Done');
+    await tick('In progress').click();
+    await expect.element(tick('In progress')).toBeChecked();
+    await tick('Done').click();
     await page.getByRole('radio', {name: 'Moved from'}).click();
 
     expect(onConfig.mock.calls).toEqual([
-      [{columnId: 'done'}],
+      [{columnIds: ['doing', 'done']}],
+      [{columnIds: ['doing']}],
       [{which: 'from'}],
     ]);
   });
@@ -124,12 +141,22 @@ describe('NodeFields', () => {
     expect(moved.mock.calls).toEqual([[{by: 'agent'}], [{by: 'workflow'}]]);
   });
 
-  it('picks the agent Agent is names', async () => {
-    const onConfig = await fieldsOf(node('n', 'agent_is'));
+  it('ticks each agent a check takes', async () => {
+    const onConfig = await fieldsOf(
+      node('n', 'agent_is', {agentIds: ['review']}),
+    );
+    const tick = (name: string) =>
+      page.getByRole('region', {name: 'Agents'}).getByRole('checkbox', {name});
 
-    await choose('Agent', 'Build');
+    await expect.element(tick('Reviewer')).toBeChecked();
+    await tick('Build').click();
+    await expect.element(tick('Build')).toBeChecked();
+    await tick('Reviewer').click();
 
-    expect(onConfig.mock.calls).toEqual([[{agentId: 'build'}]]);
+    expect(onConfig.mock.calls).toEqual([
+      [{agentIds: ['build', 'review']}],
+      [{agentIds: ['build']}],
+    ]);
   });
 
   it('picks what the task’s agents are doing', async () => {
@@ -157,25 +184,34 @@ describe('NodeFields', () => {
     expect(onConfig.mock.calls).toEqual([[{atLeast: 2}], [{atLeast: null}]]);
   });
 
-  it('saves a tag once it changed and is left, trimmed, and nothing when it didn’t change', async () => {
-    const onConfig = await fieldsOf(node('n', 'has_tag', {tag: 'auth'}));
-    const field = page.getByRole('textbox', {name: 'Tag'});
+  it('saves the tags typed with commas between once they changed and are left, and nothing when they didn’t', async () => {
+    const onConfig = await fieldsOf(
+      node('n', 'has_tag', {tags: ['auth', 'api']}),
+    );
+    const field = page.getByRole('textbox', {name: 'Tags'});
 
+    await expect.element(field).toHaveValue('auth, api');
     await field.click();
     await userEvent.tab();
-    await field.fill('  db ');
+    await field.fill('  db ,, auth, ');
     await userEvent.tab();
 
-    expect(onConfig.mock.calls).toEqual([[{tag: 'db'}]]);
+    expect(onConfig.mock.calls).toEqual([[{tags: ['db', 'auth']}]]);
   });
 
-  it('saves the files a node touches on Enter', async () => {
-    const onConfig = await fieldsOf(node('n', 'touches_files'));
+  it('saves the files a node touches, one path a line, once they are left', async () => {
+    const onConfig = await fieldsOf(
+      node('n', 'touches_files', {patterns: ['src/db/**']}),
+    );
+    const field = page.getByRole('textbox', {name: 'Files'});
 
-    await page.getByRole('textbox', {name: 'Files'}).fill('src/db/**');
-    await userEvent.keyboard('{Enter}');
+    await expect.element(field).toHaveValue('src/db/**');
+    await field.click();
+    await userEvent.keyboard('{Control>}{End}{/Control}{Enter}*.sql{Enter}');
+    expect(onConfig.mock.calls).toEqual([]);
+    await userEvent.tab();
 
-    expect(onConfig.mock.calls).toEqual([[{pattern: 'src/db/**'}]]);
+    expect(onConfig.mock.calls).toEqual([[{patterns: ['src/db/**', '*.sql']}]]);
   });
 
   it('picks the column that must have room, and how many it takes', async () => {
@@ -199,7 +235,7 @@ describe('NodeFields', () => {
 
     await expect
       .element(page.getByRole('combobox', {name: 'From'}))
-      .toHaveTextContent('The first not started: To do');
+      .toHaveTextContent('Where new tasks start: To do');
     await choose('To', 'Done');
     await choose('From', 'In progress');
     await page.getByRole('radio', {name: 'By number'}).click();
@@ -224,17 +260,36 @@ describe('NodeFields', () => {
     expect(onConfig.mock.calls).toEqual([[{number: 4}]]);
   });
 
-  it('says why Refuse refuses', async () => {
-    const onConfig = await fieldsOf(node('n', 'refuse'));
+  it('says why a move is blocked, with the work items left as a blank', async () => {
+    const block = node('n', 'refuse');
+    const onConfig = await fieldsOf(
+      block,
+      [node('moving', 'before_task_moved'), block],
+      [wire('w', 'moving', 'n')],
+    );
+    const why = page.getByRole('textbox', {name: 'Why'});
 
-    await page
-      .getByRole('textbox', {name: 'Reason'})
-      .fill('In progress takes 3 at a time');
+    await expect.element(why).toHaveValue('Finish first: {left}');
+    await expect
+      .element(page.getByRole('group', {name: 'Blocks'}))
+      .not.toBeInTheDocument();
+    await why.fill('Still to do: ');
+    await page.getByRole('button', {name: 'Put in {left}'}).click();
+    await expect.element(why).toHaveValue('Still to do: {left}');
     await userEvent.tab();
 
-    expect(onConfig.mock.calls).toEqual([
-      [{reason: 'In progress takes 3 at a time'}],
+    expect(onConfig.mock.calls.at(-1)).toEqual([
+      {reason: 'Still to do: {left}'},
     ]);
+  });
+
+  it('saves nothing when why a move is blocked is left as it was', async () => {
+    const onConfig = await fieldsOf(node('n', 'refuse'));
+
+    await page.getByRole('textbox', {name: 'Why'}).click();
+    await userEvent.tab();
+
+    expect(onConfig.mock.calls).toEqual([]);
   });
 
   it('shows the blanks an event with no settings gives', async () => {

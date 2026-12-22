@@ -42,7 +42,7 @@ const task: TaskRecord = {
   approvedAt: null,
   fromBranch: 'dev',
   columnId: 'todo',
-  runningNodeId: null,
+  lastAgentId: null,
   sendCounts: {},
   heldSend: null,
   ...stamped,
@@ -80,6 +80,7 @@ const sessionRecord = (
   agent: 'fake',
   agentSessionId: null,
   clearedAt: null,
+  told: null,
   mode: null,
   model: null,
   effort: null,
@@ -219,7 +220,9 @@ function setup() {
   const graphRunner = {
     fire: vi.fn<GraphRunner['fire']>().mockResolvedValue(),
     personActed: vi.fn<GraphRunner['personActed']>().mockResolvedValue(),
-    approveIfReady: vi.fn<GraphRunner['approveIfReady']>().mockResolvedValue(),
+    questionsSettled: vi
+      .fn<GraphRunner['questionsSettled']>()
+      .mockResolvedValue(),
   };
   const boardEvents = {changed: vi.fn<BoardEvents['changed']>()};
   // QuestionService only uses these methods, so only those are mocked.
@@ -517,30 +520,44 @@ describe('questions an agent asks', () => {
     ]);
   });
 
-  it('keeps the answer in the plan, sending nothing, when its work item was stopped, finished or removed since', async () => {
+  it('keeps the answer in the plan, sending nothing, when its work item was stopped since, to be done again', async () => {
     const {service, items, log, sent, questions} = setup();
-    for (const text of ['one', 'two', 'three']) {
-      await service.askQuestion(
-        't1',
-        {text},
-        {sessionId: 'build', workItemId: 'w3'},
-      );
-    }
+    await service.askQuestion(
+      't1',
+      {text: 'one'},
+      {sessionId: 'build', workItemId: 'w3'},
+    );
     log.length = 0;
 
     items[0] = workItem(3, 'todo');
     await service.answerQuestion('t1', 1, {text: 'a'});
-    items[0] = workItem(3, 'done');
-    await service.answerQuestion('t1', 2, {text: 'b'});
-    items.shift();
-    await service.answerQuestion('t1', 3, {text: 'c'});
 
     expect(sent).toEqual([]);
-    expect(questions().map(q => q.customAnswer)).toEqual(['a', 'b', 'c']);
+    expect(questions().map(q => q.customAnswer)).toEqual(['a']);
     expect(log.map(([id, type]) => [id, type])).toEqual([
       ['build', 'question_answered'],
-      ['build', 'question_answered'],
-      ['build', 'question_answered'],
+    ]);
+  });
+
+  it('an answer about a finished work item still reaches the asker', async () => {
+    const {service, items, causes, sent} = setup();
+    causes.set('build', {event: 'task_moved', byPerson: false});
+    await service.askQuestion(
+      't1',
+      {text: 'Which name?'},
+      {sessionId: 'build', workItemId: 'w3'},
+    );
+    items[0] = workItem(3, 'done');
+
+    await service.answerQuestion('t1', 1, {text: 'users'});
+
+    // It is part of what the agent was doing, but no longer of the work item.
+    expect(sent).toEqual([
+      [
+        'build',
+        'The person answered Q1, "Which name?": users',
+        {workItemId: null, cause: {event: 'task_moved', byPerson: true}},
+      ],
     ]);
   });
 
@@ -716,35 +733,69 @@ describe('answerQuestion', () => {
   });
 });
 
-describe('a task in Done that waited on a question', () => {
-  it('is approved if nothing else holds it, once no agent of its own goes on', async () => {
+describe('what waits on questions', () => {
+  it('may go on after each one answered or taken back, whoever asked it and whether an agent is told or not', async () => {
     const {service, graphRunner} = setup();
+    const settled = graphRunner.questionsSettled;
     await service.askQuestion('t1', {text: 'Ship it?'});
-    await service.askQuestion(
-      't1',
-      {text: 'From the chat'},
-      {sessionId: 'chat', workItemId: null},
-    );
+    for (const [sessionId, workItemId] of [
+      ['chat', null],
+      ['build', 'w3'],
+      // Its work item is done: its agent isn't told.
+      ['build', 'w4'],
+      ['build', 'w3'],
+    ] as const) {
+      await service.askQuestion(
+        't1',
+        {text: 'Which?'},
+        {sessionId, workItemId},
+      );
+    }
     await service.askQuestion('t1', {text: 'Taken back'});
+    expect(settled).not.toHaveBeenCalled();
 
-    await service.answerQuestion('t1', 1, {text: 'Yes'});
-    expect(graphRunner.approveIfReady.mock.calls).toEqual([['t1']]);
-    await service.answerQuestion('t1', 2, {text: 'Yes'});
-    expect(graphRunner.approveIfReady.mock.calls).toEqual([['t1'], ['t1']]);
-    await service.removeQuestion('t1', 3);
-    expect(graphRunner.approveIfReady).toHaveBeenCalledTimes(3);
+    for (const [at, number] of [1, 2, 3, 4].entries()) {
+      await service.answerQuestion('t1', number, {text: 'Yes'});
+      expect(settled).toHaveBeenCalledTimes(at + 1);
+    }
+    await service.removeQuestion('t1', 5);
+    await service.removeQuestion('t1', 6);
+
+    expect(settled.mock.calls).toEqual(Array.from({length: 6}, () => ['t1']));
   });
 
-  it('is left to the end of the turn the answer starts', async () => {
-    const {service, graphRunner} = setup();
+  it('is asked to go on only once the answer is saved and on its way to the agent that asked', async () => {
+    const {service, graphRunner, sent, questions} = setup();
     const by = {sessionId: 'build', workItemId: 'w3'};
     await service.askQuestion('t1', {text: 'Which?'}, by);
     await service.askQuestion('t1', {text: 'And this?'}, by);
+    const seen: unknown[] = [];
+    graphRunner.questionsSettled.mockImplementation(() => {
+      seen.push([questions().map(q => q.customAnswer), sent.length]);
+      return Promise.resolve();
+    });
 
     await service.answerQuestion('t1', 1, {text: 'This'});
     await service.removeQuestion('t1', 2);
 
-    expect(graphRunner.approveIfReady).not.toHaveBeenCalled();
+    expect(seen).toEqual([
+      [['This', null], 1],
+      [['This'], 2],
+    ]);
+  });
+
+  it('is left waiting by an answer or a removal that is refused', async () => {
+    const {service, graphRunner} = setup();
+    await service.askQuestion('t1', {text: 'Which?'});
+
+    await expect(service.answerQuestion('t1', 1, {})).rejects.toStrictEqual(
+      new BlankAnswerError(),
+    );
+    await expect(service.removeQuestion('t1', 9)).rejects.toStrictEqual(
+      new QuestionNotFoundError(9),
+    );
+
+    expect(graphRunner.questionsSettled).not.toHaveBeenCalled();
   });
 });
 
@@ -843,8 +894,8 @@ describe('removeQuestion and listQuestions', () => {
     expect(await service.listQuestions('t1')).toEqual([]);
   });
 
-  it("tells no agent of one that was answered, was the person's own, or was asked on a work item not being done now", async () => {
-    const {service, sent} = setup();
+  it("tells no agent of one that was answered, was the person's own, or was asked on a work item that was stopped since", async () => {
+    const {service, items, sent} = setup();
     await service.askQuestion(
       't1',
       {text: 'one'},
@@ -855,8 +906,9 @@ describe('removeQuestion and listQuestions', () => {
     await service.askQuestion(
       't1',
       {text: 'three'},
-      {sessionId: 'build', workItemId: 'w4'},
+      {sessionId: 'build', workItemId: 'w3'},
     );
+    items[0] = workItem(3, 'todo');
     sent.length = 0;
 
     for (const number of [1, 2, 3]) await service.removeQuestion('t1', number);

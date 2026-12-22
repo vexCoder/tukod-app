@@ -19,6 +19,7 @@ import {
   type SendOptions,
   type StatusUpdate,
   type TurnCause,
+  type StopOnly,
   type TurnEnd,
   type Watcher,
 } from './live-session';
@@ -245,6 +246,14 @@ export class SessionService {
     });
   }
 
+  /** Keeps what a named agent was told last of its rules and its task. */
+  async keepTold(
+    sessionId: string,
+    told: Record<string, string>,
+  ): Promise<void> {
+    await this.sessionRepository.updateSession(sessionId, {told});
+  }
+
   /** A new session of one of a task's named agents. */
   async createTaskSession(session: NewTaskSession): Promise<SessionState> {
     return this.stateOf(
@@ -314,7 +323,17 @@ export class SessionService {
     return this.agentHost.findLiveSession(sessionId)?.currentCause ?? null;
   }
 
-  /** The work item the session's turn running now does, if any. */
+  /** What set off the session's turn running now and those queued, in order. */
+  causes(sessionId: string): TurnCause[] {
+    return this.agentHost.findLiveSession(sessionId)?.causes ?? [];
+  }
+
+  /** From now on, what the session's turn logs is about this work item, or none. */
+  workOn(sessionId: string, workItemId: string | null): void {
+    this.agentHost.findLiveSession(sessionId)?.workOn(workItemId);
+  }
+
+  /** The work item that is on in the session's turn running now, if any. */
   currentItem(sessionId: string): string | null {
     return this.agentHost.findLiveSession(sessionId)?.currentItem ?? null;
   }
@@ -410,9 +429,9 @@ export class SessionService {
     while (this.telling.size > 0) await Promise.all(this.telling);
   }
 
-  /** Stops the session's turn, and drops what was queued after it. */
-  async stop(sessionId: string): Promise<void> {
-    await this.agentHost.findLiveSession(sessionId)?.stop();
+  /** Stops the session's turn, and drops what was queued after it, or `only` some. */
+  async stop(sessionId: string, only?: StopOnly): Promise<void> {
+    await this.agentHost.findLiveSession(sessionId)?.stop(only);
   }
 
   /** Stops every session's turn, and drops everything queued. */

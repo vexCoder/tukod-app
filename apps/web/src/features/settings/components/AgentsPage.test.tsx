@@ -58,9 +58,15 @@ describe('AgentsPage', () => {
         .elements()
         .map(r => r.textContent),
     ).toEqual([
-      'CCClaude CodeAuto · Opus · High effort · auto-compact at 400KSigned in',
-      'AGAntigravityAccept edits · Gemini 4 Neon · High thinking · always compactsSigned in',
+      'Claude CodeAuto · Opus · High effort · auto-compact at 400KSigned in',
+      'AntigravityAccept edits · Gemini 4 Neon · High thinking · always compactsSigned in',
     ]);
+    // Each by its own logo.
+    expect(
+      rows()
+        .elements()
+        .map(r => r.querySelector('img')?.dataset['agent']),
+    ).toEqual(['claude-code', 'antigravity']);
     await expect.element(select('Model')).not.toBeInTheDocument();
   });
 
@@ -94,14 +100,14 @@ describe('AgentsPage', () => {
     await expect
       .element(opened('Claude Code'))
       .toMatchTextContent(
-        /^CCClaude Codeclaude-agent-acpoptions read 2m agoSigned in/,
+        /^Claude Codeclaude-agent-acpoptions read 2m agoSigned in/,
       );
     await expect.element(select('Model')).toBeVisible();
     await open('Antigravity');
     await expect.element(opened('Claude Code')).not.toBeInTheDocument();
     await expect
       .element(opened('Antigravity'))
-      .toMatchTextContent(/^AGAntigravityagy/);
+      .toMatchTextContent(/^Antigravityagy/);
     await page
       .getByRole('button', {name: 'Antigravity', expanded: true})
       .click();
@@ -269,7 +275,7 @@ describe('AgentsPage', () => {
     await expect
       .element(opened('Antigravity'))
       .toHaveTextContent(
-        "AGAntigravityagyNot signed inLog in to Antigravity firsttukod hasn't seen a login to Antigravity work, or Antigravity refused a turn because its login expired. Until you log in here, chats and agents can't use Antigravity.Log inCheck again",
+        "AntigravityagyNot signed inLog in to Antigravity firstAntigravity isn't logged in on this computer, or its login expired. Until you log in, chats and agents can't use Antigravity.Log inCheck again",
       );
     await expect.element(save()).not.toBeInTheDocument();
     Object.assign(backend.codingAgents[1]!, {
@@ -304,7 +310,7 @@ describe('AgentsPage', () => {
     await expect
       .element(opened('Antigravity'))
       .toHaveTextContent(
-        "AGAntigravityagyNot installedAntigravity isn't installedtukod runs Antigravity through its command-line tool, agy, and couldn't find it on this computer. Install Antigravity, then check again.Check again",
+        "AntigravityagyNot installedAntigravity isn't installedtukod runs Antigravity through its command-line tool, agy, and couldn't find it on this computer. Install Antigravity, then check again.Check again",
       );
   });
 

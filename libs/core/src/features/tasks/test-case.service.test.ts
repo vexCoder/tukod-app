@@ -26,6 +26,7 @@ const story: SessionState = {
   agent: 'fake',
   agentSessionId: null,
   clearedAt: null,
+  told: null,
   mode: null,
   model: null,
   effort: null,

@@ -1,6 +1,6 @@
-import type {ProjectRecord, TaskRecord, WorkItemRecord} from '@tukod/infra-db';
+import type {ProjectRecord, TaskRecord} from '@tukod/infra-db';
 import {describe, expect, it} from 'vite-plus/test';
-import {fillTemplate, itemValues, slug} from './fill-ins';
+import {fillTemplate, slug, taskValues} from './fill-ins';
 
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
 
@@ -28,24 +28,9 @@ const task: TaskRecord = {
   approvedAt: null,
   fromBranch: 'dev',
   columnId: 'doing',
-  runningNodeId: null,
+  lastAgentId: null,
   sendCounts: {},
   heldSend: null,
-  ...stamped,
-};
-
-const item: WorkItemRecord = {
-  id: 'w3',
-  taskId: 't1',
-  number: 3,
-  title: 'Save the token',
-  description: 'In the keychain.',
-  status: 'active',
-  request: null,
-  milestoneId: null,
-  goalIds: [],
-  tagIds: [],
-  outcome: null,
   ...stamped,
 };
 
@@ -83,24 +68,9 @@ describe('slug', () => {
   });
 });
 
-describe('itemValues', () => {
-  it("fills the project's, the task's and the work item's blanks", () => {
-    expect(itemValues(project, task, item)).toEqual({
-      'project.key': 'TUK',
-      'project.name': 'tukod',
-      'task.key': 'TUK-12',
-      'task.title': 'Google Auth, for Teams',
-      'task.type': 'feat',
-      'task.slug': 'google-auth-for-teams',
-      'item.number': '3',
-      'item.title': 'Save the token',
-      'item.description': 'In the keychain.',
-      'item.slug': 'save-the-token',
-    });
-  });
-
-  it("has no work item's blanks while none is being done", () => {
-    expect(itemValues(project, task, null)).toEqual({
+describe('taskValues', () => {
+  it("fills the project's and the task's blanks", () => {
+    expect(taskValues(project, task)).toEqual({
       'project.key': 'TUK',
       'project.name': 'tukod',
       'task.key': 'TUK-12',

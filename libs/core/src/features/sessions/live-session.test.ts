@@ -17,6 +17,8 @@ import {
   LiveSession,
   type SessionUpdate,
   type StatusUpdate,
+  sentPrompt,
+  type TurnCause,
   type TurnHooks,
 } from './live-session';
 import {
@@ -45,6 +47,7 @@ const session = (agentSessionId: string | null = null): SessionRecord => ({
   agentId: null,
   agent: 'fake',
   clearedAt: null,
+  told: null,
   mode: null,
   model: null,
   effort: null,
@@ -63,6 +66,12 @@ const ofBuild = (): SessionRecord => ({
 
 /** What set off a prompt the person sent. */
 const byPerson = {event: null, byPerson: true};
+
+/** What a turn was sent, when that is only its text. */
+const prompt = (text: string) => ({text, images: []});
+
+/** When a turn started, where which moment it was doesn't matter. */
+const startedAt = expect.any(Date) as Date;
 
 /**
  * Behaves like AgentHost: one run of the program at a time, and a new one
@@ -421,6 +430,69 @@ describe('where the person is', () => {
   });
 });
 
+describe('a note after a prompt', () => {
+  const note = 'Changed since last time:\n- Goal: Keep them';
+
+  it('is told the agent after the text, and logged as part of it and on its own', async () => {
+    const {live, agent, events} = setup();
+    const told: string[] = [];
+    agent.work = text => {
+      told.push(text);
+    };
+
+    await Promise.all([
+      live.send('Do it.', {note}),
+      // The next prompt has none of its own.
+      live.send('Thanks'),
+    ]);
+
+    expect(told).toEqual([`Do it.\n\n${note}`, 'Thanks']);
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: `Do it.\n\n${note}`, note},
+      {text: 'Thanks'},
+    ]);
+  });
+});
+
+describe('sentPrompt', () => {
+  const source = {from: 'Workflow', nodeId: 'n1'};
+  const cause = {event: 'task_moved', byPerson: false};
+  const images = [{mimeType: 'image/png', data: 'iVBORw0KGgo='}];
+
+  it('is what the agent was sent, from the log as from the end of its turn: without the note or where the person was', async () => {
+    const {live, events, turnHooks} = setup();
+
+    await live.send('Do it.', {
+      source,
+      cause,
+      images,
+      note: 'Changed since last time:\n- Goal: Keep them',
+      view: "TUK-3's board",
+    });
+    await live.send('Thanks');
+
+    const sent = [
+      {text: 'Do it.', images, source, cause},
+      {text: 'Thanks', images: []},
+    ];
+    expect(
+      events.filter(e => e.type === 'prompt').map(e => sentPrompt(e.data)),
+    ).toEqual(sent);
+    expect(turnHooks.after.mock.calls.map(([, , end]) => end.prompt)).toEqual(
+      sent,
+    );
+  });
+
+  it('takes off only the note at the end, and is empty for a log that says nothing', () => {
+    const text = 'Say this.\n\nThis.';
+
+    expect(sentPrompt({text, note: 'This.'}).text).toBe('Say this.');
+    expect(sentPrompt({text, note: 'Say this.'}).text).toBe(text);
+    expect(sentPrompt({text}).text).toBe(text);
+    expect(sentPrompt(null)).toEqual({text: '', images: []});
+  });
+});
+
 describe('queueing and interrupting', () => {
   it('queues a prompt sent while the agent works, and runs it after', async () => {
     const {live, agent, events} = setup();
@@ -516,6 +588,15 @@ describe('reading the context', () => {
     ]);
   });
 
+  it('is no part of the work item the turn before it was on', async () => {
+    const {live, events} = setup();
+    await live.send('Do W2.', {workItemId: 'w2'});
+
+    await live.readContext();
+
+    expect(events.at(-1)).toMatchObject({type: 'context', workItemId: null});
+  });
+
   it('is null from an agent that can’t say, logging nothing', async () => {
     const agent = new FakeAgent();
     agent.context = null;
@@ -598,6 +679,69 @@ describe('stop', () => {
       'message',
       'stop',
     ]);
+  });
+
+  describe('only some', () => {
+    const work = {event: 'task_moved', byPerson: false};
+    const comment = {event: 'comment_added', byPerson: true};
+    const isWork = (cause: TurnCause) => cause.event === 'task_moved';
+
+    /** A turn on `running`, with work, a comment, a read and a comment after it. */
+    const busy = async (running: TurnCause) => {
+      const made = setup();
+      const {live, agent} = made;
+      const turns = [live.send('wait', {cause: running})];
+      await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+      turns.push(
+        live.send('work', {cause: work}),
+        live.send('one', {cause: comment}),
+      );
+      const read = live.readContext();
+      turns.push(
+        live.send('more work', {cause: work}),
+        live.send('two', {cause: comment}),
+      );
+      return {...made, turns, read};
+    };
+
+    it('drops the queued prompts it says, and leaves the turn running and the rest in order', async () => {
+      const {live, agent, turns, read, events, log} = await busy(comment);
+
+      await live.stop({running: false, queued: isWork});
+
+      expect(live.status).toEqual({status: 'working', queued: ['one', 'two']});
+      expect(log()).toEqual(['prompt']);
+      agent.sessions[0]?.finish();
+      expect(await Promise.all(turns)).toEqual([
+        'end_turn',
+        'cancelled',
+        'end_turn',
+        'cancelled',
+        'end_turn',
+      ]);
+      expect(await read).toEqual(SAMPLE_CONTEXT);
+      expect(
+        events
+          .filter(e => e.type === 'prompt' || e.type === 'context')
+          .map(e => (e.data as {text?: string}).text ?? e.type),
+      ).toEqual(['wait', 'one', 'context', 'two']);
+    });
+
+    it('stops the turn running too when told to, and goes on with the rest', async () => {
+      const {live, turns, read} = await busy(work);
+
+      await live.stop({running: true, queued: isWork});
+
+      expect(await Promise.all(turns)).toEqual([
+        'cancelled',
+        'cancelled',
+        'end_turn',
+        'cancelled',
+        'end_turn',
+      ]);
+      expect(await read).toEqual(SAMPLE_CONTEXT);
+      expect(live.status).toEqual({status: 'idle', queued: []});
+    });
   });
 
   it('does nothing when no turn is running', async () => {
@@ -1096,6 +1240,66 @@ describe('the work item a turn does', () => {
 
     expect(live.currentItem).toBeNull();
   });
+
+  it('is another, or none, from when its agent turns one on or off, for what it logs then and as it ends', async () => {
+    const {live, agent, events, log, turnHooks} = setup([ofBuild()]);
+
+    const turn = live.send('wait');
+    await vi.waitFor(() => expect(log()).toContain('prompt'));
+    live.workOn('w1');
+    expect(live.currentItem).toBe('w1');
+    await live.log('first', {});
+    live.workOn(null);
+    expect(live.currentItem).toBeNull();
+    await live.log('between', {});
+    live.workOn('w2');
+    agent.sessions[0]?.finish();
+    await turn;
+
+    expect(tagged(events)).toEqual([
+      ['prompt', null],
+      ['first', 'w1'],
+      ['between', null],
+      ['message', 'w2'],
+      ['stop', 'w2'],
+    ]);
+    expect(turnHooks.after.mock.calls.map(([, item]) => item)).toEqual(['w2']);
+  });
+
+  it('is still the one its agent turned on when the turn fails', async () => {
+    const {live, agent, turnHooks} = setup([ofBuild()]);
+
+    const turn = live.send('wait', {workItemId: 'w1'});
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    live.workOn('w2');
+    agent.exit(1);
+    await turn.catch(() => {});
+
+    expect(turnHooks.after.mock.calls.map(([, item]) => item)).toEqual(['w2']);
+  });
+
+  it('is only of the turn running: turning one on between turns does nothing, and the next turn starts with its own', async () => {
+    const {live, events, log} = setup([ofBuild()]);
+
+    live.workOn('w1');
+    expect(live.currentItem).toBeNull();
+    await live.log('note', {});
+    const first = live.send('Do it.');
+    await first;
+    const second = live.send('Do W2.', {workItemId: 'w2'});
+    await second;
+
+    expect(log()).toHaveLength(7);
+    expect(events.map(e => e.workItemId)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      'w2',
+      'w2',
+      'w2',
+    ]);
+  });
 });
 
 describe('what set a turn off', () => {
@@ -1106,12 +1310,12 @@ describe('what set a turn off', () => {
     expect(live.currentCause).toBeNull();
 
     const first = live.send('wait', {
-      cause: {event: 'do_work_items', byPerson: false},
+      cause: {event: 'task_moved', byPerson: false},
     });
     const second = live.send('wait', {cause: byComment});
     await vi.waitFor(() => expect(log()).toEqual(['prompt']));
     expect(live.currentCause).toEqual({
-      event: 'do_work_items',
+      event: 'task_moved',
       byPerson: false,
     });
     agent.sessions[0]?.finish();
@@ -1124,6 +1328,44 @@ describe('what set a turn off', () => {
     await second;
 
     expect(live.currentCause).toBeNull();
+  });
+
+  it('says what set off the turn running now and then those queued, in order', async () => {
+    const {live, agent, log} = setup([ofBuild()]);
+    expect(live.causes).toEqual([]);
+    const work = {event: 'task_moved', byPerson: false};
+
+    const turns = [live.send('wait', {cause: work})];
+    await vi.waitFor(() => expect(log()).toEqual(['prompt']));
+    turns.push(live.send('Hm?', {cause: byComment}));
+    const read = live.readContext();
+    turns.push(live.send('Thanks'));
+    expect(live.causes).toEqual([work, byComment, byPerson]);
+    agent.sessions[0]?.finish();
+    await Promise.all([...turns, read]);
+
+    expect(live.causes).toEqual([]);
+  });
+
+  it('is nothing while only the context is read, even right after a turn', async () => {
+    const {live, agent} = setup([ofBuild()]);
+    await live.send('Do it.', {cause: byComment});
+    let done!: () => void;
+    const reading = vi.spyOn(agent.sessions[0]!, 'readContext');
+    reading.mockReturnValue(
+      new Promise(resolve => {
+        done = () => resolve(SAMPLE_CONTEXT);
+      }),
+    );
+
+    const read = live.readContext();
+    await vi.waitFor(() => expect(reading).toHaveBeenCalledOnce());
+    const next = live.send('Thanks');
+
+    expect(live.currentCause).toBeNull();
+    expect(live.causes).toEqual([byPerson]);
+    done();
+    await Promise.all([read, next]);
   });
 
   it('takes the person for it when none is given, or the workflow when the prompt has a source', async () => {
@@ -1185,11 +1427,11 @@ describe('turn hooks', () => {
     expect(log()).toEqual(['prompt', 'message', 'stop']);
   });
 
-  it('tells the hook after each turn, with its work item, how it ended and what set it off', async () => {
+  it('tells the hook after each turn, with its work item, how it ended, what set it off and what was sent', async () => {
     const {live, turnHooks, log} = setup([ofBuild()]);
 
     await live.send('hello');
-    const cause = {event: 'do_work_items', byPerson: false};
+    const cause = {event: 'task_moved', byPerson: false};
     await live.send('fail', {workItemId: 'w2', cause}).catch(() => {});
     const turn = live.send('wait');
     await vi.waitFor(() =>
@@ -1199,7 +1441,17 @@ describe('turn hooks', () => {
     await turn;
 
     expect(turnHooks.after.mock.calls).toEqual([
-      ['s1', null, {stopReason: 'end_turn', failure: null, cause: byPerson}],
+      [
+        's1',
+        null,
+        {
+          stopReason: 'end_turn',
+          failure: null,
+          cause: byPerson,
+          prompt: prompt('hello'),
+          startedAt,
+        },
+      ],
       [
         's1',
         'w2',
@@ -1207,10 +1459,49 @@ describe('turn hooks', () => {
           stopReason: null,
           failure: {reason: 'error', message: 'The agent hit an error.'},
           cause,
+          prompt: {...prompt('fail'), cause},
+          startedAt,
         },
       ],
-      ['s1', null, {stopReason: 'cancelled', failure: null, cause: byPerson}],
+      [
+        's1',
+        null,
+        {
+          stopReason: 'cancelled',
+          failure: null,
+          cause: byPerson,
+          prompt: prompt('wait'),
+          startedAt,
+        },
+      ],
     ]);
+  });
+
+  it('tells the hook when the turn started: not when it was queued, nor when it ended', async () => {
+    vi.useFakeTimers({toFake: ['Date']});
+    try {
+      const at = (minute: number) => new Date(Date.UTC(2026, 11, 2, 9, minute));
+      const {live, agent, turnHooks, log} = setup();
+      vi.setSystemTime(at(0));
+      const first = live.send('wait');
+      const second = live.send('wait');
+      await vi.waitFor(() => expect(log()).toEqual(['prompt']));
+      vi.setSystemTime(at(5));
+      agent.sessions[0]?.finish();
+      await first;
+      await vi.waitFor(() =>
+        expect(log().filter(type => type === 'prompt')).toHaveLength(2),
+      );
+      vi.setSystemTime(at(9));
+      agent.exit(1);
+      await second.catch(() => {});
+
+      expect(
+        turnHooks.after.mock.calls.map(([, , end]) => end.startedAt),
+      ).toEqual([at(0), at(5)]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('tells the hook why the turn failed as the log says it, when the agent program exits', async () => {
@@ -1227,7 +1518,17 @@ describe('turn hooks', () => {
     };
     expect(events.find(e => e.type === 'failed')?.data).toEqual(failure);
     expect(turnHooks.after.mock.calls).toEqual([
-      ['s1', null, {stopReason: null, failure, cause: byPerson}],
+      [
+        's1',
+        null,
+        {
+          stopReason: null,
+          failure,
+          cause: byPerson,
+          prompt: prompt('wait'),
+          startedAt,
+        },
+      ],
     ]);
   });
 
@@ -1241,7 +1542,17 @@ describe('turn hooks', () => {
     await turn.catch(() => {});
 
     expect(turnHooks.after.mock.calls).toEqual([
-      ['s1', null, {stopReason: null, failure: null, cause: byPerson}],
+      [
+        's1',
+        null,
+        {
+          stopReason: null,
+          failure: null,
+          cause: byPerson,
+          prompt: prompt('wait'),
+          startedAt,
+        },
+      ],
     ]);
   });
 

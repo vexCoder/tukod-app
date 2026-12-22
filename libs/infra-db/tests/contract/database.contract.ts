@@ -50,7 +50,6 @@ export function describeDatabaseContract(
       name,
       category: 'unstarted',
       color: 'gray',
-      agentId: null,
       ...changes,
     });
 
@@ -609,20 +608,6 @@ export function describeDatabaseContract(
         expect(await db.workflows.getWorkflow(board.id)).toEqual(board);
       });
 
-      it("keeps the agent a column's comments go to, until that agent goes", async () => {
-        const workflow = await db.workflows.createWorkflow({name: 'Default'});
-        const build = await db.workflowAgents.createAgent(
-          agent(workflow.id, 'Build'),
-        );
-        const todo = await db.columns.createColumn(column(workflow.id, 'Todo'));
-
-        expect(todo.agentId).toBeNull();
-        await db.columns.updateColumn(todo.id, {agentId: build.id});
-        expect((await db.columns.getColumn(todo.id))?.agentId).toBe(build.id);
-        await db.workflowAgents.deleteAgent(build.id);
-        expect((await db.columns.getColumn(todo.id))?.agentId).toBeNull();
-      });
-
       it('adds columns at the right end, and lists them left to right', async () => {
         const workflow = await db.workflows.createWorkflow({name: 'Default'});
         const other = await db.workflows.createWorkflow({name: 'Other'});
@@ -643,7 +628,6 @@ export function describeDatabaseContract(
           position: 2,
           category: 'started',
           color: 'amber',
-          agentId: null,
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -866,19 +850,19 @@ export function describeDatabaseContract(
         const yes = await db.wires.createWire({
           workflowId: workflow.id,
           fromNodeId: gate.id,
-          fromPort: 'true',
+          fromPort: 'yes',
           toNodeId: send.id,
         });
         const no = await db.wires.createWire({
           workflowId: workflow.id,
           fromNodeId: gate.id,
-          fromPort: 'false',
+          fromPort: 'no',
           toNodeId: send.id,
         });
         const also = await db.wires.createWire({
           workflowId: workflow.id,
           fromNodeId: gate.id,
-          fromPort: 'true',
+          fromPort: 'yes',
           toNodeId: move.id,
         });
 
@@ -886,7 +870,7 @@ export function describeDatabaseContract(
           id: yes.id,
           workflowId: workflow.id,
           fromNodeId: gate.id,
-          fromPort: 'true',
+          fromPort: 'yes',
           toNodeId: send.id,
           createdAt: t(0),
           updatedAt: t(0),
@@ -900,7 +884,7 @@ export function describeDatabaseContract(
           db.wires.createWire({
             workflowId: workflow.id,
             fromNodeId: gate.id,
-            fromPort: 'true',
+            fromPort: 'yes',
             toNodeId: send.id,
           }),
         ).rejects.toBeInstanceOf(Error);
@@ -922,7 +906,6 @@ export function describeDatabaseContract(
           column(saved.id, 'Doing', {
             category: 'started',
             color: 'amber',
-            agentId: build.id,
           }),
         );
         const review = await db.workflowAgents.createAgent(
@@ -934,7 +917,7 @@ export function describeDatabaseContract(
         const into = await db.workflowNodes.createNode(
           node(saved.id, 'column_is', {
             kind: 'condition',
-            config: {columnId: doing.id, which: 'to'},
+            config: {columnIds: [doing.id, todo.id], which: 'to'},
           }),
         );
         const send = await db.workflowNodes.createNode(
@@ -963,7 +946,7 @@ export function describeDatabaseContract(
         await db.wires.createWire({
           workflowId: saved.id,
           fromNodeId: into.id,
-          fromPort: 'true',
+          fromPort: 'yes',
           toNodeId: send.id,
         });
         clockAt(6);
@@ -977,16 +960,10 @@ export function describeDatabaseContract(
         expect(copy).toMatchObject({name: 'Mine'});
         expect(await db.workflows.getWorkflow(copy.id)).toEqual(copy);
         expect(
-          columns.map(c => [
-            c.name,
-            c.position,
-            c.category,
-            c.color,
-            c.agentId,
-          ]),
+          columns.map(c => [c.name, c.position, c.category, c.color]),
         ).toEqual([
-          ['Todo', 1, 'unstarted', 'gray', null],
-          ['Doing', 2, 'started', 'amber', agents[0]?.id],
+          ['Todo', 1, 'unstarted', 'gray'],
+          ['Doing', 2, 'started', 'amber'],
         ]);
         expect(
           columns.every(c => c.createdAt.getTime() === t(6).getTime()),
@@ -1001,7 +978,11 @@ export function describeDatabaseContract(
         expect(agents.map(a => a.id)).not.toContain(review.id);
         expect(nodes.map(n => [n.type, n.x, n.config])).toEqual([
           ['item_moved', 5, {}],
-          ['column_is', 0, {columnId: columns[1]?.id, which: 'to'}],
+          [
+            'column_is',
+            0,
+            {columnIds: [columns[1]?.id, columns[0]?.id], which: 'to'},
+          ],
           ['send', 0, {agentId: agents[0]?.id, text: 'Do {item.title}.'}],
           [
             'move',
@@ -1016,7 +997,7 @@ export function describeDatabaseContract(
         ]);
         expect(links.map(w => [w.fromNodeId, w.fromPort, w.toNodeId])).toEqual([
           [nodes[0]?.id, 'out', nodes[1]?.id],
-          [nodes[1]?.id, 'true', nodes[2]?.id],
+          [nodes[1]?.id, 'yes', nodes[2]?.id],
         ]);
         expect(await db.columns.listColumnsByWorkflow(saved.id)).toHaveLength(
           2,
@@ -1031,14 +1012,12 @@ export function describeDatabaseContract(
               name: 'Todo',
               category: 'unstarted',
               color: 'gray',
-              agentId: 'build',
             },
             {
               ref: 'done',
               name: 'Done',
               category: 'done',
               color: 'green',
-              agentId: null,
             },
           ],
           agents: [
@@ -1058,7 +1037,7 @@ export function describeDatabaseContract(
               ref: 'start',
               kind: 'event',
               type: 'start',
-              config: {columnId: 'todo'},
+              config: {columnId: 'todo', agentIds: ['build', 'gone']},
               x: 0,
               y: 0,
             },
@@ -1093,12 +1072,12 @@ export function describeDatabaseContract(
         const columns = await db.columns.listColumnsByWorkflow(id);
         const agents = await db.workflowAgents.listAgentsByWorkflow(id);
         const nodes = await db.workflowNodes.listNodesByWorkflow(id);
-        expect(columns.map(c => [c.name, c.category, c.agentId])).toEqual([
-          ['Todo', 'unstarted', agents[0]?.id],
-          ['Done', 'done', null],
+        expect(columns.map(c => [c.name, c.category])).toEqual([
+          ['Todo', 'unstarted'],
+          ['Done', 'done'],
         ]);
         expect(nodes.map(n => n.config)).toEqual([
-          {columnId: columns[0]?.id},
+          {columnId: columns[0]?.id, agentIds: [agents[0]?.id, 'gone']},
           {agentId: agents[0]?.id, text: 'Go.'},
         ]);
         expect(
@@ -1215,7 +1194,7 @@ export function describeDatabaseContract(
           worktreePath: null,
           approvedAt: null,
           columnId: null,
-          runningNodeId: null,
+          lastAgentId: null,
           sendCounts: {},
           heldSend: null,
           createdAt: t(0),
@@ -1302,10 +1281,13 @@ export function describeDatabaseContract(
       });
 
       it('moves on its board, and keeps where its workflow is with it', async () => {
-        const {columns, task} = await newTask();
+        const {columns, task, board} = await newTask();
+        const build = await db.workflowAgents.createAgent(
+          agent(board.id, 'Build'),
+        );
         const changes = {
           columnId: columns[1]?.id as string,
-          runningNodeId: 'do',
+          lastAgentId: build.id,
           sendCounts: {send: 2},
           heldSend: {
             nodeId: 'send',
@@ -1323,14 +1305,10 @@ export function describeDatabaseContract(
           ...changes,
           updatedAt: t(6),
         });
-        await db.tasks.updateTask(task.id, {
-          runningNodeId: null,
-          heldSend: null,
-        });
-        expect(await db.tasks.getTask(task.id)).toMatchObject({
-          runningNodeId: null,
-          heldSend: null,
-        });
+        await db.tasks.updateTask(task.id, {heldSend: null});
+        expect((await db.tasks.getTask(task.id))?.heldSend).toBeNull();
+        await db.workflowAgents.deleteAgent(build.id);
+        expect((await db.tasks.getTask(task.id))?.lastAgentId).toBeNull();
       });
 
       it('keeps its worktree until it is cleared', async () => {
@@ -1890,7 +1868,7 @@ export function describeDatabaseContract(
         await db.codingAgents.setDefaults('antigravity', {
           model: 'gemini-4-neon',
           autoCompact: 400_000,
-          signedIn: true,
+          signedOut: true,
         });
         clockAt(2);
         await db.codingAgents.setDefaults('antigravity', {model: null});
@@ -1901,7 +1879,7 @@ export function describeDatabaseContract(
           model: 'opus',
           effort: 'high',
           autoCompact: null,
-          signedIn: false,
+          signedOut: false,
           updatedAt: t(1),
         });
         expect(await db.codingAgents.listDefaults()).toEqual([
@@ -1911,7 +1889,7 @@ export function describeDatabaseContract(
             model: null,
             effort: null,
             autoCompact: 400_000,
-            signedIn: true,
+            signedOut: true,
             updatedAt: t(2),
           },
           await db.codingAgents.getDefaults('claude-code'),
@@ -1970,6 +1948,7 @@ export function describeDatabaseContract(
           agent: 'claude-code',
           agentSessionId: null,
           clearedAt: null,
+          told: null,
           mode: null,
           model: null,
           effort: null,
@@ -2087,6 +2066,12 @@ export function describeDatabaseContract(
           others,
         );
         expect(await db.sessions.listSessionsByProject(project.id)).toEqual([]);
+
+        // What it was told is kept with it.
+        expect(own.told).toBeNull();
+        const told = {'task.goal': 'Goal: Ship it'};
+        await db.sessions.updateSession(own.id, {told});
+        expect((await db.sessions.getSession(own.id))?.told).toEqual(told);
 
         // A cleared one is no longer the agent's: a new one is, and the
         // cleared one stays, with when it was cleared.

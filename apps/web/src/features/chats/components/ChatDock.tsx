@@ -197,6 +197,8 @@ function DockedChat({projectId}: {projectId: string | null}) {
       >
         <ChatFeed
           items={items}
+          agent={agentName}
+          agentId={chat.agent}
           onAnswer={(toolCallId, decision) =>
             answer
               .mutateAsync({sessionId: chat.id, toolCallId, decision})

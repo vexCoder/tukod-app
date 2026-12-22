@@ -20,7 +20,6 @@ import {
   nextKey,
   NO_FILTERS,
   passes,
-  readerOf,
   refusalWords,
   shownColumns,
   workingNames,
@@ -113,22 +112,6 @@ describe('doneColumn', () => {
       'done',
     );
     expect(doneColumn(COLUMNS.slice(0, 3))).toBeUndefined();
-  });
-});
-
-describe('readerOf', () => {
-  it('names the agent that gets the column’s comments', () => {
-    const review = boardColumn('review', 'started', {agentId: 'agent-review'});
-
-    expect(readerOf(review, AGENTS)).toBe('Reviewer');
-  });
-
-  it('is nobody for a column with no agent, one whose agent is gone, or no column', () => {
-    expect(readerOf(boardColumn('todo', 'unstarted'), AGENTS)).toBeNull();
-    expect(
-      readerOf(boardColumn('todo', 'unstarted', {agentId: 'gone'}), AGENTS),
-    ).toBeNull();
-    expect(readerOf(undefined, AGENTS)).toBeNull();
   });
 });
 
@@ -233,13 +216,13 @@ describe('cardLineOf', () => {
     },
   );
 
-  it('says why it didn’t start in red, as it is', () => {
+  it('says why a move of it was refused in red, as it is', () => {
     expect(
       cardLineOf(
         boardTask(1, {
           attention: waits(
             'refused',
-            'Not moved to In progress. It has no work items yet. Add one first.',
+            'Not moved to Review. Finish first: W2 Token refresh',
           ),
         }),
         AGENTS,
@@ -247,7 +230,7 @@ describe('cardLineOf', () => {
     ).toEqual({
       tone: 'failed',
       about: 'refused',
-      text: 'Not moved to In progress. It has no work items yet. Add one first.',
+      text: 'Not moved to Review. Finish first: W2 Token refresh',
       id: `refused-${AT.getTime()}`,
     });
   });

@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "2ec679b6-aabe-4655-a5ec-a2815f6764a4",
+  "id": "7d952db4-e051-4093-87c3-7b5fe7bb6e53",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
@@ -204,7 +204,7 @@
     },
     {
       "table": "coding_agents",
-      "name": "signed_in",
+      "name": "signed_out",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,
@@ -277,16 +277,6 @@
       "name": "color",
       "type": "text",
       "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "workflow_columns",
-      "name": "agent_id",
-      "type": "text",
-      "notNull": false,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -974,6 +964,16 @@
     },
     {
       "table": "sessions",
+      "name": "told",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "sessions",
       "name": "mode",
       "type": "text",
       "notNull": false,
@@ -1204,7 +1204,7 @@
     },
     {
       "table": "tasks",
-      "name": "running_node_id",
+      "name": "last_agent_id",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -2228,17 +2228,6 @@
       "entityType": "fks"
     },
     {
-      "table": "workflow_columns",
-      "name": "fk_workflow_columns_agent_id_workflow_agents_id_fk",
-      "columns": ["agent_id"],
-      "tableTo": "workflow_agents",
-      "columnsTo": ["id"],
-      "onUpdate": "NO ACTION",
-      "onDelete": "SET NULL",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
       "table": "project_counters",
       "name": "fk_project_counters_project_id_projects_id_fk",
       "columns": ["project_id"],
@@ -2433,6 +2422,17 @@
       "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "NO ACTION",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "tasks",
+      "name": "fk_tasks_last_agent_id_workflow_agents_id_fk",
+      "columns": ["last_agent_id"],
+      "tableTo": "workflow_agents",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
       "nameExplicit": false,
       "entityType": "fks"
     },

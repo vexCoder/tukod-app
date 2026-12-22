@@ -7,6 +7,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {basename, dirname, join} from 'node:path';
+import type {AgentTool} from '@tukod/infra-agent';
 import {FakeAgent} from '@tukod/infra-agent/testing';
 import {openDatabase, type Database} from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
@@ -341,10 +342,12 @@ describe('a task', () => {
     const itemStatus = async () =>
       (await workItemService.getWorkItem(task.id, 1)).status;
     let working = false;
-    agent.work = (_text, {cwd}) => {
+    agent.work = async (_text, {cwd, tools = []}) => {
+      const start = tools.find(t => t.name === 'start_work_item') as AgentTool;
+      await start.run({number: 1});
       write(cwd, 'half.txt', 'half done\n');
       working = true;
-      return new Promise(() => {});
+      await new Promise(() => {});
     };
     await boardService.moveTask(task.id, 'In progress');
     await vi.waitFor(() => expect(working).toBe(true), {timeout: 10_000});

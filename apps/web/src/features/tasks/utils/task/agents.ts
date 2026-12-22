@@ -10,7 +10,7 @@ import {STORY} from './activity';
 export interface AgentRow {
   name: string;
   working: boolean;
-  /** Like `idle · its conversation since 13:40` or `no conversation · cleared at 14:09`. */
+  /** Like `idle · its conversation since 13:40` or `no conversation · ended at 14:09`. */
   line: string;
 }
 
@@ -66,7 +66,7 @@ export function agentRows(
           working: false,
           line:
             since === undefined
-              ? `no conversation · cleared at ${clock(cleared)}`
+              ? `no conversation · ended at ${clock(cleared)}`
               : `a new conversation since ${clock(since.createdAt)}`,
         },
       ];

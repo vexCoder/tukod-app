@@ -3,6 +3,7 @@ import type {
   ColumnCategory,
   ColumnColor,
   ColumnRecord,
+  HeldSend,
   NodePort,
   ProjectRecord,
   ProjectRepository,
@@ -23,7 +24,7 @@ import type {
   WorkItemRepository,
 } from '@tukod/infra-db';
 import {afterEach, describe, expect, it, vi} from 'vite-plus/test';
-import type {SendOptions, TurnFailure} from '../sessions/live-session';
+import type {SendOptions, TurnEnd, TurnFailure} from '../sessions/live-session';
 import type {
   SessionService,
   SessionState,
@@ -38,6 +39,7 @@ import type {AgentSessionService} from './agent-session.service';
 import type {BoardEvents} from './board-events';
 import {type EventInput, GraphRunner, type Mover} from './graph-runner';
 import type {Locks} from './locks';
+import type {WorkItemTurns} from './work-item-turns';
 
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
 
@@ -78,7 +80,7 @@ const task = (
   approvedAt: null,
   fromBranch: 'dev',
   columnId,
-  runningNodeId: null,
+  lastAgentId: null,
   sendCounts: {},
   heldSend: null,
   ...stamped,
@@ -90,7 +92,6 @@ const column = (
   name: string,
   category: ColumnCategory,
   color: ColumnColor,
-  agentId: string | null = 'build',
 ): ColumnRecord => ({
   id,
   workflowId: 'board',
@@ -98,15 +99,14 @@ const column = (
   position: 1,
   category,
   color,
-  agentId,
   ...stamped,
 });
 
-/** To do, In progress, Review and Done, left to right. Review is Reviewer's. */
+/** To do, In progress, Review and Done, left to right. */
 const columns = [
   column('todo', 'To do', 'unstarted', 'gray'),
   column('doing', 'In progress', 'started', 'amber'),
-  column('review', 'Review', 'started', 'purple', 'reviewer'),
+  column('review', 'Review', 'started', 'purple'),
   column('done', 'Done', 'done', 'green'),
 ];
 
@@ -146,10 +146,6 @@ const node = (
 /** A Send node; to Build unless another agent is given. */
 const send = (id: string, text: string, agentId = 'build') =>
   node(id, 'send', {agentId, text});
-
-/** A Send node to the agent of the column the task is in. */
-const sendColumn = (id: string, text: string) =>
-  node(id, 'send', {to: 'column', text});
 
 const wire = (
   from: string,
@@ -197,6 +193,7 @@ const record = (
   agent: 'claude-code',
   agentSessionId: null,
   clearedAt: null,
+  told: null,
   mode: null,
   model: null,
   effort: null,
@@ -214,7 +211,7 @@ const session = (
   ...changes,
 });
 
-/** Q1, Q2, … of the task, asked by the session, on a turn doing the work item. */
+/** Q1, Q2, … of the task, asked by the session long ago, about the work item. */
 const question = (
   number: number,
   sessionId: string | null,
@@ -257,6 +254,15 @@ const tag = (id: string, name: string): TagRecord => ({
   ...stamped,
 });
 
+/** What a stuck or stopped Build was told. */
+const held: HeldSend = {
+  nodeId: 'fix',
+  agentId: 'build',
+  text: 'Fix it',
+  event: 'task_moved',
+  at: '2026-12-02T10:00:00.000Z',
+};
+
 const shot: PromptImage = {mimeType: 'image/png', data: 'iVBORw0KGgo='};
 
 /** Lets every turn end be told, and everything it sets off settle. */
@@ -270,11 +276,18 @@ interface World {
   nodes?: WorkflowNodeRecord[];
   wires?: WireRecord[];
   columns?: ColumnRecord[];
+  agents?: WorkflowAgentRecord[];
   /** TUK-12's own fields, over a task in To do. */
   task?: Partial<TaskRecord>;
   /** Tasks besides TUK-12. */
   others?: TaskRecord[];
   items?: WorkItemRecord[];
+  /** The agent that turned on the work item that is active. */
+  turnedOnBy?: string;
+  /** What the sessions' logs say already, by session, and when it was. */
+  past?: Array<readonly [string, string, unknown, Date?]>;
+  /** What changed since last time, told with every message. */
+  note?: string;
   sessions?: SessionState[];
   questions?: QuestionRecord[];
   testCases?: TestCaseRecord[];
@@ -290,6 +303,9 @@ interface World {
 interface Prompt {
   text: string;
   options: SendOptions;
+  startedAt: Date;
+  /** The work item that is on in it. */
+  itemId: string | null;
   end: (reason: StopReason) => void;
   fail: (error: Error) => void;
 }
@@ -299,15 +315,20 @@ interface Prompt {
  * with `columns`, Build and Reviewer, and the graph of `nodes` and `wires`.
  * Tasks, work items and questions are saved as they change. An agent sent
  * something starts a turn, or queues it while on one; the turn goes on until
- * the test ends it with `endTurn`, or something stops it.
+ * the test ends it with `endTurn`, or something stops it. Meanwhile the agent
+ * can turn a work item on, get work further, or ask something.
  */
 function setup({
   nodes = [],
   wires = [],
   columns: boardColumns = columns,
+  agents = [build, reviewer],
   task: taskChanges = {},
   others = [],
   items = [item(1), item(2)],
+  turnedOnBy,
+  past = [],
+  note,
   sessions = [],
   questions = [],
   testCases = [],
@@ -328,7 +349,7 @@ function setup({
   const board: Workflow = {
     workflow: {id: 'board', name: 'Board', ...stamped},
     columns: boardColumns,
-    agents: [build, reviewer],
+    agents,
     nodes,
     wires,
   };
@@ -338,12 +359,13 @@ function setup({
     type: string,
     data: unknown,
     workItemId: string | null,
+    createdAt = new Date(0),
   ): SessionEventRecord => {
     const saved = {
       id: `e${events.length + 1}`,
       sessionId,
       seq: events.length + 1,
-      createdAt: new Date(0),
+      createdAt,
       type,
       data,
       workItemId,
@@ -351,12 +373,15 @@ function setup({
     events.push(saved);
     return saved;
   };
+  for (const [id, type, data, at] of past) save(id, type, data, null, at);
 
   // The agents' turns.
   const turnEnds = new Set<TurnEndListener>();
   const running = new Map<string, Prompt>();
   const waiting = new Map<string, Prompt[]>();
   const telling = new Set<Promise<void>>();
+  /** Who waits for the turn running now to end, by session. */
+  const overs = new Map<string, Array<() => void>>();
   const change = (id: string, changes: Partial<SessionState>) => {
     const now = states.get(id);
     if (now) states.set(id, {...now, ...changes});
@@ -371,12 +396,19 @@ function setup({
       running.delete(id);
       return;
     }
+    next.startedAt = new Date();
     running.set(id, next);
-    const {source, cause, images = [], workItemId = null} = next.options;
+    const {source, cause, note, images = [], workItemId = null} = next.options;
     save(
       id,
       'prompt',
-      {text: next.text, source, cause, ...(images.length > 0 && {images})},
+      {
+        text: note === undefined ? next.text : `${next.text}\n\n${note}`,
+        source,
+        cause,
+        note,
+        ...(images.length > 0 && {images}),
+      },
       workItemId,
     );
   };
@@ -387,13 +419,26 @@ function setup({
     options: SendOptions,
   ): Promise<StopReason> => {
     const turn = new Promise<StopReason>((end, fail) => {
-      waiting.set(id, [...(waiting.get(id) ?? []), {text, options, end, fail}]);
+      const startedAt = new Date();
+      waiting.set(id, [
+        ...(waiting.get(id) ?? []),
+        {
+          text,
+          options,
+          startedAt,
+          itemId: options.workItemId ?? null,
+          end,
+          fail,
+        },
+      ]);
     });
     turn.catch(() => {});
     if (running.has(id)) showQueue(id);
     else startNext(id);
     return turn;
   };
+  const causeOf = ({cause, source}: SendOptions = {}) =>
+    cause ?? {event: null, byPerson: source === undefined};
   /** Whoever listens is told once the session is read, after `turn` resolves. */
   const finish = (
     id: string,
@@ -403,7 +448,7 @@ function setup({
     const turn = running.get(id);
     const state = states.get(id);
     if (!state) return;
-    const {cause, source, workItemId = null} = turn?.options ?? {};
+    const workItemId = turn?.itemId ?? null;
     const told: Promise<void> = new Promise<void>(resolve =>
       setTimeout(resolve, 0),
     ).then(() => {
@@ -412,19 +457,40 @@ function setup({
         listener(record(id, state.agentId), workItemId, {
           stopReason,
           failure,
-          cause: cause ?? {event: null, byPerson: source === undefined},
+          cause: causeOf(turn?.options),
+          prompt: {
+            text: turn?.text ?? '',
+            images: turn?.options.images ?? [],
+            ...(turn?.options.source && {source: turn.options.source}),
+            ...(turn?.options.cause && {cause: turn.options.cause}),
+          },
+          startedAt: turn?.startedAt ?? new Date(0),
         });
       }
     });
     telling.add(told);
+    if (stopReason === null) save(id, 'failed', {...failure}, workItemId);
+    else save(id, 'stop', {stopReason}, workItemId);
     if (stopReason === null) turn?.fail(new Error(failure?.message));
     else turn?.end(stopReason);
     startNext(id);
+    for (const over of overs.get(id)?.splice(0) ?? []) over();
   };
   const sessionOf = (agentId: string): string => {
     const id = `${agentId}-session`;
     if (!states.has(id)) states.set(id, session(agentId));
     return id;
+  };
+
+  // The work item that is on, and the sessions that got work further.
+  let onBy = turnedOnBy === undefined ? null : `${turnedOnBy}-session`;
+  const movers = new Set<string>();
+  const activeItem = (taskId: string) =>
+    savedItems.find(i => i.taskId === taskId && i.status === 'active');
+  const setStatus = (number: number, status: WorkItemRecord['status']) => {
+    savedItems = savedItems.map(i =>
+      i.taskId === 't1' && i.number === number ? {...i, status} : i,
+    );
   };
 
   const projectRepository = {
@@ -480,15 +546,6 @@ function setup({
             .sort((a, b) => a.number - b.number),
         ),
       ),
-    updateWorkItem: vi
-      .fn<WorkItemRepository['updateWorkItem']>()
-      .mockImplementation((id, changes) => {
-        const found = savedItems.some(i => i.id === id);
-        savedItems = savedItems.map(i =>
-          i.id === id ? {...i, ...changes} : i,
-        );
-        return Promise.resolve(found);
-      }),
   };
   const testCaseRepository = {
     listTestCasesByWorkItem: vi
@@ -562,6 +619,21 @@ function setup({
         if (sessionId === 'story-t1') logged.push([type, data]);
         return Promise.resolve(save(sessionId, type, data, workItemId ?? null));
       }),
+    currentCause: vi
+      .fn<SessionService['currentCause']>()
+      .mockImplementation(id => {
+        const turn = running.get(id);
+        return turn ? causeOf(turn.options) : null;
+      }),
+    currentItem: vi
+      .fn<SessionService['currentItem']>()
+      .mockImplementation(id => running.get(id)?.itemId ?? null),
+    causes: vi.fn<SessionService['causes']>().mockImplementation(id => {
+      const now = running.get(id);
+      return [...(now ? [now] : []), ...(waiting.get(id) ?? [])].map(p =>
+        causeOf(p.options),
+      );
+    }),
     listTaskSessions: vi
       .fn<SessionService['listTaskSessions']>()
       .mockImplementation(id =>
@@ -570,47 +642,47 @@ function setup({
           ...[...states.values()].filter(s => s.taskId === id),
         ]),
       ),
-    // Drops what is queued, then ends the turn, cancelled.
-    stop: vi.fn<SessionService['stop']>().mockImplementation(async id => {
-      const dropped = waiting.get(id) ?? [];
-      waiting.set(id, []);
-      for (const {end} of dropped) end('cancelled');
-      if (states.get(id)?.status !== 'idle') finish(id, 'cancelled', null);
-      showQueue(id);
+    // Drops what is queued, then ends the turn, cancelled; or `only` some.
+    stop: vi
+      .fn<SessionService['stop']>()
+      .mockImplementation(async (id, only) => {
+        const drops = ({options}: Prompt) =>
+          only?.queued(causeOf(options)) ?? true;
+        const queue = waiting.get(id) ?? [];
+        waiting.set(
+          id,
+          queue.filter(p => !drops(p)),
+        );
+        for (const {end} of queue.filter(drops)) end('cancelled');
+        if ((only?.running ?? true) && states.get(id)?.status !== 'idle') {
+          finish(id, 'cancelled', null);
+        }
+        showQueue(id);
+      }),
+    // Of the turn running as it is asked: one after it isn't waited for.
+    afterTurn: vi.fn<SessionService['afterTurn']>().mockImplementation(id => {
+      if (!running.has(id)) return Promise.resolve();
+      return new Promise(resolve => {
+        overs.set(id, [...(overs.get(id) ?? []), resolve]);
+      });
     }),
-    afterTurn: vi.fn<SessionService['afterTurn']>().mockResolvedValue(),
   };
   const agentSessionService = {
     send: vi
       .fn<AgentSessionService['send']>()
       .mockImplementation(async (_task, {id: agentId}, text, options) => {
         const id = sessionOf(agentId);
-        const turn = prompt(id, text, options);
+        const turn = prompt(id, text, {
+          ...options,
+          ...(note !== undefined && {note}),
+        });
         return {session: states.get(id) as SessionState, turn};
       }),
-    // Like the real ones: each block as it is now, and no item block
-    // without a work item.
-    contextBlocks: vi
-      .fn<AgentSessionService['contextBlocks']>()
-      .mockImplementation((_taskId, about) =>
-        Promise.resolve({
-          project: '# Project: tukod',
-          rules: '# Rules of tukod',
-          task: '# Task TUK-12: Sessions',
-          item: about ? `# W${about.number} of TUK-12` : '',
-        }),
-      ),
     clearSession: vi
       .fn<AgentSessionService['clearSession']>()
       .mockResolvedValue(),
   };
   const worktreeService = {
-    itemStarted: vi
-      .fn<WorktreeService['itemStarted']>()
-      .mockResolvedValue(undefined),
-    itemStopped: vi
-      .fn<WorktreeService['itemStopped']>()
-      .mockResolvedValue(undefined),
     leftovers: vi
       .fn<WorktreeService['leftovers']>()
       .mockResolvedValue(leftovers),
@@ -621,6 +693,26 @@ function setup({
           ? Promise.resolve(files)
           : Promise.reject(new Error('The task is gone.')),
       ),
+  };
+  const workItemTurns = {
+    on: vi.fn<WorkItemTurns['on']>().mockImplementation(async taskId => {
+      const on = activeItem(taskId);
+      return on ? {item: on, sessionId: onBy} : null;
+    }),
+    stop: vi
+      .fn<WorkItemTurns['stop']>()
+      .mockImplementation(async (taskId, sessionId) => {
+        const on = activeItem(taskId);
+        if (!on || (sessionId !== undefined && sessionId !== onBy)) return null;
+        setStatus(on.number, 'todo');
+        return on;
+      }),
+    tookFurther: vi
+      .fn<WorkItemTurns['tookFurther']>()
+      .mockImplementation(id => movers.delete(id)),
+    gotFurther: vi.fn<WorkItemTurns['gotFurther']>().mockImplementation(id => {
+      movers.add(id);
+    }),
   };
   const boardEvents = {changed: vi.fn<BoardEvents['changed']>()};
   // One piece of work at a time per key, in the order asked for.
@@ -650,20 +742,19 @@ function setup({
     sessionService: sessionService as unknown as SessionService,
     agentSessionService: agentSessionService as unknown as AgentSessionService,
     worktreeService: worktreeService as unknown as WorktreeService,
+    workItemTurns: workItemTurns as unknown as WorkItemTurns,
     boardEvents: boardEvents as unknown as BoardEvents,
     locks: locks as unknown as Locks,
   });
   const taskNow = (id = 't1') => tasks.find(t => t.id === id) as TaskRecord;
   return {
     runner,
-    board,
     asked,
     taskRepository,
-    workItemRepository,
     taskService,
     sessionService,
     agentSessionService,
-    worktreeService,
+    workItemTurns,
     boardEvents,
     locks,
     /** What was logged in TUK-12's story: each entry's type and what it says. */
@@ -677,8 +768,6 @@ function setup({
     /** Where each of TUK-12's work items is, in order. */
     statuses: () =>
       savedItems.filter(i => i.taskId === 't1').map(i => i.status),
-    itemNow: (number: number) =>
-      savedItems.find(i => i.number === number) as WorkItemRecord,
     /** What agents were sent, in order. */
     sentTexts: () => agentSessionService.send.mock.calls.map(call => call[2]),
     /** Who was sent something, in order. */
@@ -686,6 +775,24 @@ function setup({
     /** The person, or their answer, starts a turn of the agent's. */
     say: (agentId: string, text: string, options: SendOptions = {}) => {
       void prompt(sessionOf(agentId), text, options);
+    },
+    /** An agent turns one of TUK-12's work items on. */
+    turnOn: (number: number, agentId = 'build') => {
+      setStatus(number, 'active');
+      onBy = sessionOf(agentId);
+      const turn = running.get(onBy);
+      if (turn) turn.itemId = `w${number}`;
+    },
+    /** The agent finishes a work item, or asks for changes. */
+    gotFurther: (agentId: string) => {
+      movers.add(sessionOf(agentId));
+    },
+    /** The agent asks something now. */
+    ask: (number: number, agentId: string, workItemId: string | null) => {
+      asked.push({
+        ...question(number, sessionOf(agentId), workItemId),
+        createdAt: new Date(),
+      });
     },
     /** Ends the agent's turn, and lets what it sets off settle. */
     endTurn: async (
@@ -704,22 +811,14 @@ function setup({
   };
 }
 
-/** Moved to In progress, Build does the work items; then it goes to Review. */
+/** Moved to In progress, Build is told to do the work items. */
 const DO_WORK: Required<Pick<World, 'nodes' | 'wires'>> = {
   nodes: [
     node('moved', 'task_moved'),
-    node('into-doing', 'column_is', {columnId: 'doing', which: 'to'}),
-    node('do-items', 'do_work_items', {
-      agentId: 'build',
-      text: 'Do W{item.number}',
-    }),
-    node('to-review', 'move', {columnId: 'review'}),
+    node('into-doing', 'column_is', {columnIds: ['doing'], which: 'to'}),
+    send('do-work', 'Do the work items'),
   ],
-  wires: [
-    wire('moved', 'into-doing'),
-    wire('into-doing', 'do-items', 'true'),
-    wire('do-items', 'to-review'),
-  ],
+  wires: [wire('moved', 'into-doing'), wire('into-doing', 'do-work', 'yes')],
 };
 
 /** DO_WORK with more nodes and wires. */
@@ -731,6 +830,12 @@ const doWork = (
   wires: [...DO_WORK.wires, ...wires],
 });
 
+/** Every task made goes to `to`. */
+const onCreated = (...to: WorkflowNodeRecord[]): World => ({
+  nodes: [node('created', 'task_created'), ...to],
+  wires: to.map(({id}) => wire('created', id)),
+});
+
 /** Every comment goes to `to`. */
 const onComment = (...to: WorkflowNodeRecord[]): World => ({
   nodes: [node('commented', 'comment_added'), ...to],
@@ -739,7 +844,7 @@ const onComment = (...to: WorkflowNodeRecord[]): World => ({
 
 /**
  * What a condition decides for an On task moved event with `input`: the
- * board sends "yes" on its true way out and "no" on its false one.
+ * board sends "yes" on its yes way out and "no" on its no one.
  */
 async function decide(
   condition: WorkflowNodeRecord,
@@ -756,8 +861,8 @@ async function decide(
     ],
     wires: [
       wire('moved', condition.id),
-      wire(condition.id, 'yes', 'true'),
-      wire(condition.id, 'no', 'false'),
+      wire(condition.id, 'yes', 'yes'),
+      wire(condition.id, 'no', 'no'),
     ],
   });
   await runner.fire('t1', 'task_moved', input);
@@ -774,7 +879,7 @@ describe('events', () => {
       task: {columnId: 'doing'},
       nodes: [
         node('moved-a', 'task_moved'),
-        node('in-doing', 'column_is', {columnId: 'doing', which: 'in'}),
+        node('in-doing', 'column_is', {columnIds: ['doing'], which: 'in'}),
         send('first', 'First'),
         node('commented', 'comment_added'),
         send('comment', 'Comment'),
@@ -784,7 +889,7 @@ describe('events', () => {
       wires: [
         wire('moved-b', 'second'),
         wire('moved-a', 'in-doing'),
-        wire('in-doing', 'first', 'true'),
+        wire('in-doing', 'first', 'yes'),
         wire('commented', 'comment'),
       ],
     });
@@ -798,13 +903,13 @@ describe('events', () => {
     'passes the task on from %s',
     async type => {
       const {runner, sentTo} = setup({
-        nodes: [node('heard', type), send('tell', 'Heard')],
+        nodes: [node('heard', type), send('tell', 'Heard', 'reviewer')],
         wires: [wire('heard', 'tell')],
       });
 
       await runner.fire('t1', type, {});
 
-      expect(sentTo()).toEqual(['build']);
+      expect(sentTo()[0]).toBe('reviewer');
     },
   );
 
@@ -830,7 +935,7 @@ describe('events', () => {
     const {runner, logged, sessionService} = setup({
       nodes: [
         node('moved-a', 'task_moved'),
-        node('to-doing', 'column_is', {columnId: 'doing', which: 'to'}),
+        node('to-doing', 'column_is', {columnIds: ['doing'], which: 'to'}),
         send('tell', 'Tell'),
         node('created', 'task_created'),
         node('moved-b', 'task_moved'),
@@ -839,9 +944,9 @@ describe('events', () => {
       ],
       wires: [
         wire('moved-a', 'to-doing'),
-        wire('to-doing', 'tell', 'true'),
+        wire('to-doing', 'tell', 'yes'),
         wire('moved-b', 'by-agent'),
-        wire('by-agent', 'never', 'true'),
+        wire('by-agent', 'never', 'yes'),
         wire('created', 'never'),
       ],
     });
@@ -887,7 +992,7 @@ describe('events', () => {
       nodes: [
         node('commented', 'comment_added'),
         node('before', 'before_task_moved'),
-        node('to-done', 'column_is', {columnId: 'done', which: 'to'}),
+        node('to-done', 'column_is', {columnIds: ['done'], which: 'to'}),
       ],
       wires: [wire('before', 'to-done')],
     });
@@ -895,7 +1000,7 @@ describe('events', () => {
     await runner.fire('t1', 'comment_added', {});
     await runner.checkMove(taskNow(), 'done', 'person');
     await runner.refusals(taskNow(), 'person');
-    await runner.commentReaders(taskNow());
+    await runner.answererOf(taskNow());
 
     expect(logged).toEqual([]);
   });
@@ -903,21 +1008,21 @@ describe('events', () => {
   it('ends the chain at a node of a type tukod does not know', async () => {
     const {runner, sentTexts} = setup({
       nodes: [
-        node('commented', 'comment_added'),
+        node('created', 'task_created'),
         {...node('odd', 'clear_session'), type: 'dance'},
         send('after', 'After'),
         send('beside', 'Beside', 'reviewer'),
       ],
       wires: [
-        wire('commented', 'odd'),
+        wire('created', 'odd'),
         wire('odd', 'after'),
-        wire('commented', 'beside'),
+        wire('created', 'beside'),
       ],
     });
 
-    await runner.fire('t1', 'comment_added', {});
+    await runner.fire('t1', 'task_created', {});
 
-    expect(sentTexts()).toEqual([expect.stringMatching(/^Beside/)]);
+    expect(sentTexts()).toEqual(['Beside']);
   });
 
   it("runs a task's events one after another, under its own lock", async () => {
@@ -980,8 +1085,8 @@ describe.each(['session_finished', 'session_stuck', 'question_asked'] as const)(
 );
 
 describe('the wires', () => {
-  it('follow a condition out of its true or its false way', async () => {
-    const inDoing = node('c', 'column_is', {columnId: 'doing', which: 'in'});
+  it('follow a check out of its yes or its no way', async () => {
+    const inDoing = node('c', 'column_is', {columnIds: ['doing'], which: 'in'});
 
     expect(await decide(inDoing, {}, {task: {columnId: 'doing'}})).toEqual([
       'yes',
@@ -991,19 +1096,19 @@ describe('the wires', () => {
     ]);
   });
 
-  it('run a node two wires lead into once for each event, when either or both are true', async () => {
+  it('run a node two wires lead into once for each event, when either or both say yes', async () => {
     const {runner, sentTexts} = setup({
       nodes: [
         node('moved', 'task_moved'),
-        node('to-done', 'column_is', {columnId: 'done', which: 'to'}),
+        node('to-done', 'column_is', {columnIds: ['done'], which: 'to'}),
         node('by-person', 'moved_by', {by: 'person'}),
         send('tell', 'Tell'),
       ],
       wires: [
         wire('moved', 'to-done'),
         wire('moved', 'by-person'),
-        wire('to-done', 'tell', 'true'),
-        wire('by-person', 'tell', 'true'),
+        wire('to-done', 'tell', 'yes'),
+        wire('by-person', 'tell', 'yes'),
       ],
     });
     const moved = (to: string, by: Mover) =>
@@ -1034,18 +1139,18 @@ describe('the wires', () => {
     expect(sentTexts()).toEqual(['Tell', 'Tell']);
   });
 
-  it('go on past conditions in a row only while each is true', async () => {
+  it('go on past checks in a row only while each says yes', async () => {
     const {runner, sentTexts} = setup({
       nodes: [
         node('moved', 'task_moved'),
-        node('to-done', 'column_is', {columnId: 'done', which: 'to'}),
+        node('to-done', 'column_is', {columnIds: ['done'], which: 'to'}),
         node('by-person', 'moved_by', {by: 'person'}),
         send('tell', 'Tell'),
       ],
       wires: [
         wire('moved', 'to-done'),
-        wire('to-done', 'by-person', 'true'),
-        wire('by-person', 'tell', 'true'),
+        wire('to-done', 'by-person', 'yes'),
+        wire('by-person', 'tell', 'yes'),
       ],
     });
     const moved = (to: string, by: Mover) =>
@@ -1061,7 +1166,7 @@ describe('the wires', () => {
 
 describe('conditions', () => {
   it('Column is: where the task is now, even where a Move before it just put it', async () => {
-    const inDoing = node('c', 'column_is', {columnId: 'doing', which: 'in'});
+    const inDoing = node('c', 'column_is', {columnIds: ['doing'], which: 'in'});
 
     expect(
       await decide(
@@ -1086,15 +1191,39 @@ describe('conditions', () => {
         inDoing,
         send('yes', 'yes'),
       ],
-      wires: [wire('created', 'go'), wire('go', 'c'), wire('c', 'yes', 'true')],
+      wires: [wire('created', 'go'), wire('go', 'c'), wire('c', 'yes', 'yes')],
     });
     await runner.fire('t1', 'task_created', {});
     expect(sentTexts()).toEqual(['yes']);
   });
 
+  it('Column is: any of the columns picked, and none when none is', async () => {
+    const is = (which: string, ...columnIds: string[]) =>
+      node('c', 'column_is', {columnIds, which});
+    const at = (columnId: string) => ({task: {columnId}});
+
+    for (const [columnId, answer] of [
+      ['doing', 'yes'],
+      ['review', 'yes'],
+      ['todo', 'no'],
+    ] as const) {
+      const event = {from: columnId, to: columnId};
+      expect(
+        await decide(is('in', 'doing', 'review'), {}, at(columnId)),
+      ).toEqual([answer]);
+      expect(await decide(is('from', 'doing', 'review'), event)).toEqual([
+        answer,
+      ]);
+      expect(await decide(is('to', 'doing', 'review'), event)).toEqual([
+        answer,
+      ]);
+      expect(await decide(is('in'), event, at(columnId))).toEqual(['no']);
+    }
+  });
+
   it('Column is: where it moves from, or to', async () => {
-    const from = node('c', 'column_is', {columnId: 'todo', which: 'from'});
-    const to = node('c', 'column_is', {columnId: 'done', which: 'to'});
+    const from = node('c', 'column_is', {columnIds: ['todo'], which: 'from'});
+    const to = node('c', 'column_is', {columnIds: ['done'], which: 'to'});
 
     expect(await decide(from, {from: 'todo', to: 'doing'})).toEqual(['yes']);
     expect(await decide(from, {from: 'review', to: 'todo'})).toEqual(['no']);
@@ -1118,12 +1247,15 @@ describe('conditions', () => {
   });
 
   it('Agent is: which named agent the event came from', async () => {
-    const isBuild = node('c', 'agent_is', {agentId: 'build'});
+    const isBuild = node('c', 'agent_is', {agentIds: ['build']});
+    const either = node('c', 'agent_is', {agentIds: ['build', 'reviewer']});
 
     expect(await decide(isBuild, {agentId: 'build'})).toEqual(['yes']);
     expect(await decide(isBuild, {agentId: 'reviewer'})).toEqual(['no']);
     expect(await decide(isBuild, {})).toEqual(['no']);
-    expect(await decide(node('c', 'agent_is'), {agentId: null})).toEqual([
+    expect(await decide(either, {agentId: 'reviewer'})).toEqual(['yes']);
+    expect(await decide(either, {agentId: 'ghost'})).toEqual(['no']);
+    expect(await decide(node('c', 'agent_is'), {agentId: 'build'})).toEqual([
       'no',
     ]);
   });
@@ -1181,24 +1313,11 @@ describe('conditions', () => {
       ]);
     });
 
-    it('stuck when a loop was stopped, or its work items stopped partway', async () => {
-      const heldSend = {
-        nodeId: 'fix',
-        agentId: 'build',
-        text: 'Fix it',
-        at: '2026-12-02T10:00:00.000Z',
-      };
-
-      expect(await stateIn({task: {heldSend}})).toEqual(['stuck']);
-      expect(await stateIn({task: {runningNodeId: 'do-items'}})).toEqual([
-        'stuck',
-      ]);
-      expect(
-        await stateIn({
-          task: {runningNodeId: 'do-items'},
-          items: [item(1, {status: 'active'})],
-        }),
-      ).toEqual(['idle']);
+    it('stuck while what an agent was told is held back, or waiting when it waits on an answer', async () => {
+      expect(await stateIn({task: {heldSend: held}})).toEqual(['stuck']);
+      expect(await stateIn({task: {heldSend: {...held, waits: true}}})).toEqual(
+        ['waiting'],
+      );
     });
   });
 
@@ -1235,34 +1354,45 @@ describe('conditions', () => {
     ).toEqual(['yes']);
   });
 
-  it("Has tag: one of its work items', by its name, whatever its case", async () => {
+  it('Has tag: one of its work items has one of them, by its name, whatever its case', async () => {
     const world: World = {
       items: [item(1, {tagIds: ['ui']}), item(2, {tagIds: ['ui', 'db']})],
       tags: [tag('ui', 'UI'), tag('db', 'Database')],
     };
-    const has = (name: string) => node('c', 'has_tag', {tag: name});
+    const has = (...tags: string[]) => node('c', 'has_tag', {tags});
 
     expect(await decide(has('database'), {}, world)).toEqual(['yes']);
     expect(await decide(has(' DATABASE '), {}, world)).toEqual(['yes']);
     expect(await decide(has('auth'), {}, world)).toEqual(['no']);
+    expect(await decide(has('auth', 'Database'), {}, world)).toEqual(['yes']);
+    expect(await decide(has('auth', 'api'), {}, world)).toEqual(['no']);
+    expect(await decide(has(), {}, world)).toEqual(['no']);
     expect(await decide(has('database'), {}, {tags: world.tags})).toEqual([
       'no',
     ]);
   });
 
-  it('Touches files: a file its changes touch matches the pattern', async () => {
+  it('Touches files: a file its changes touch matches one of the patterns', async () => {
     const world: World = {files: ['src/db/schema.ts', 'docs/notes.md']};
-    const touches = (pattern: string) => node('c', 'touches_files', {pattern});
+    const touches = (...patterns: string[]) =>
+      node('c', 'touches_files', {patterns});
 
     expect(await decide(touches('src/db/**'), {}, world)).toEqual(['yes']);
     expect(await decide(touches('*.md'), {}, world)).toEqual(['yes']);
     expect(await decide(touches('*.sql'), {}, world)).toEqual(['no']);
     expect(await decide(touches('src/ui/**'), {}, world)).toEqual(['no']);
+    expect(await decide(touches('src/ui/**', '*.md'), {}, world)).toEqual([
+      'yes',
+    ]);
+    expect(await decide(touches('src/ui/**', '*.sql'), {}, world)).toEqual([
+      'no',
+    ]);
+    expect(await decide(touches(), {}, world)).toEqual(['no']);
   });
 
-  it('Touches files: false when its changes can not be read', async () => {
+  it('Touches files: no when its changes can not be read', async () => {
     expect(
-      await decide(node('c', 'touches_files', {pattern: '**'}), {}, {}),
+      await decide(node('c', 'touches_files', {patterns: ['**']}), {}, {}),
     ).toEqual(['no']);
   });
 
@@ -1305,20 +1435,20 @@ describe('conditions', () => {
       ).toEqual(['yes']);
     });
 
-    it('is false without a column', async () => {
+    it('is no without a column', async () => {
       expect(await decide(node('c', 'column_has_room'))).toEqual(['no']);
     });
   });
 });
 
 describe('Send', () => {
-  it("fills in the task's and the move's blanks, leaving others as they are", async () => {
+  it("is only its message, with the task's and the move's blanks filled, and others left as they are", async () => {
     const {runner, sentTexts} = setup({
       nodes: [
         node('moved', 'task_moved'),
         send(
           'tell',
-          '{task.key} "{task.title}" went from {from} to {to}, by {by}. {nope} {item.title}',
+          '{task.key} "{task.title}" went from {from} to {to}, by {by}. {nope} {rules}',
         ),
       ],
       wires: [wire('moved', 'tell')],
@@ -1327,7 +1457,7 @@ describe('Send', () => {
     await runner.moveTask('t1', 'doing', 'person');
 
     expect(sentTexts()).toEqual([
-      'TUK-12 "Sessions" went from To do to In progress, by person. {nope} {item.title}',
+      'TUK-12 "Sessions" went from To do to In progress, by person. {nope} {rules}',
     ]);
   });
 
@@ -1359,7 +1489,7 @@ describe('Send', () => {
     expect(boardEvents.changed).toHaveBeenCalledWith('t1');
   });
 
-  it("passes on a comment as the person's words, with its pictures, to answer without changing any files", async () => {
+  it("passes on a comment as the person's words, with its pictures", async () => {
     const {runner, agentSessionService} = setup(
       onComment(send('tell', 'The person said: {comment}')),
     );
@@ -1373,9 +1503,7 @@ describe('Send', () => {
       [
         expect.objectContaining({id: 't1'}),
         build,
-        expect.stringMatching(
-          /^The person said: Use the keychain\.\n\n.*only answer: don't change any files/,
-        ),
+        'The person said: Use the keychain.',
         {
           source: {from: 'Workflow', nodeId: 'tell'},
           cause: {event: 'comment_added', byPerson: true},
@@ -1385,47 +1513,26 @@ describe('Send', () => {
     ]);
   });
 
-  it('passes on a comment as it is while its work items are being done', async () => {
-    const {runner, sentTexts} = setup({
-      ...onComment(send('tell', '{comment}')),
-      task: {columnId: 'doing', runningNodeId: 'do-items'},
-      items: [item(1, {status: 'active'})],
-    });
-
-    await runner.fire('t1', 'comment_added', {values: {comment: 'Plurals.'}});
-
-    expect(sentTexts()).toEqual(['Plurals.']);
-  });
-
-  it('goes to the agent of the column the task is in, even where a Move before it just put it, or to nobody where the column has none', async () => {
-    const world: World = {
-      columns: [
-        column('todo', 'To do', 'unstarted', 'gray'),
-        column('doing', 'In progress', 'started', 'amber', null),
-        column('review', 'Review', 'started', 'purple', 'reviewer'),
-      ],
+  it('keeps who was told last, as the one that answers comments from then on', async () => {
+    const {runner, taskNow} = setup({
       nodes: [
         node('created', 'task_created'),
-        sendColumn('before', 'Before'),
-        node('go', 'move', {columnId: 'review'}),
-        sendColumn('after', 'After'),
+        send('first', 'First', 'reviewer'),
+        send('second', 'Second'),
+        node('moved', 'task_moved'),
+        send('third', 'Third', 'reviewer'),
       ],
       wires: [
-        wire('created', 'before'),
-        wire('before', 'go'),
-        wire('go', 'after'),
+        wire('created', 'first'),
+        wire('first', 'second'),
+        wire('moved', 'third'),
       ],
-    };
-    const fromTodo = setup(world);
-    const fromDoing = setup({...world, task: {columnId: 'doing'}});
+    });
 
-    await fromTodo.runner.fire('t1', 'task_created', {});
-    await fromDoing.runner.fire('t1', 'task_created', {});
-
-    expect(fromTodo.sentTo()).toEqual(['build', 'reviewer']);
-    expect(fromTodo.sentTexts()).toEqual(['Before', 'After']);
-    expect(fromDoing.sentTo()).toEqual(['reviewer']);
-    expect(fromDoing.sentTexts()).toEqual(['After']);
+    await runner.fire('t1', 'task_created', {});
+    expect(taskNow().lastAgentId).toBe('build');
+    await runner.fire('t1', 'task_moved', {});
+    expect(taskNow().lastAgentId).toBe('reviewer');
   });
 
   it('sends nothing with no text, or to an agent the workflow lacks, and goes on all the same', async () => {
@@ -1434,11 +1541,9 @@ describe('Send', () => {
         node('created', 'task_created'),
         send('blank', '  '),
         send('ghost', 'Boo', 'ghost'),
-        send('nobody', 'Hm', undefined),
+        node('nobody', 'send', {text: 'Hm'}),
         send('last', 'Last'),
-      ].map(n =>
-        n.id === 'nobody' ? {...n, config: {...n.config, agentId: null}} : n,
-      ),
+      ],
       wires: [
         wire('created', 'blank'),
         wire('blank', 'ghost'),
@@ -1455,84 +1560,173 @@ describe('Send', () => {
 
   it('counts how many times each Send sent for each task', async () => {
     const {runner, taskNow} = setup({
-      ...onComment(send('a', 'A'), send('b', 'B', 'reviewer')),
+      ...onCreated(send('a', 'A'), send('b', 'B', 'reviewer')),
       others: [task(2, 'todo')],
     });
 
-    await runner.fire('t1', 'comment_added', {});
-    await runner.fire('t1', 'comment_added', {});
-    await runner.fire('t2', 'comment_added', {});
+    await runner.fire('t1', 'task_created', {});
+    await runner.fire('t1', 'task_created', {});
+    await runner.fire('t2', 'task_created', {});
 
     expect(taskNow().sendCounts).toEqual({a: 2, b: 2});
     expect(taskNow('t2').sendCounts).toEqual({a: 1, b: 1});
   });
+});
 
-  it("fills a message's project, rules and task blocks as they are now, asking only when it has them", async () => {
-    const {runner, sentTexts, agentSessionService} = setup({
-      nodes: [
-        node('created', 'task_created'),
-        send('full', '{project}|{rules}|{task}|{item}|'),
-        send('bare', 'Just {task.key}', 'reviewer'),
-      ],
-      wires: [wire('created', 'full'), wire('created', 'bare')],
-    });
+describe('who answers a comment', () => {
+  const answerer = async (world: World) => {
+    const {runner, taskNow, sentTexts, taskRepository} = setup(world);
+    const found = await runner.answererOf(taskNow());
+    expect(sentTexts()).toEqual([]);
+    expect(taskRepository.updateTask).not.toHaveBeenCalled();
+    return found?.name ?? null;
+  };
 
-    await runner.fire('t1', 'task_created', {});
+  it('is the one working on the task, or else the last one told something, or else the first of the workflow', async () => {
+    const lastReviewer = {task: {lastAgentId: 'reviewer'}};
 
-    expect(sentTexts()).toEqual([
-      '# Project: tukod|# Rules of tukod|# Task TUK-12: Sessions||',
-      'Just TUK-12',
-    ]);
-    expect(agentSessionService.contextBlocks.mock.calls).toEqual([
-      ['t1', null],
-    ]);
+    expect(await answerer({})).toBe('Build');
+    expect(await answerer(lastReviewer)).toBe('Reviewer');
+    expect(
+      await answerer({...lastReviewer, sessions: [session('build')]}),
+    ).toBe('Reviewer');
+    for (const busy of [
+      {status: 'working'},
+      {status: 'waiting'},
+      {queued: ['Next']},
+    ] satisfies Array<Partial<SessionState>>) {
+      expect(
+        await answerer({...lastReviewer, sessions: [session('build', busy)]}),
+      ).toBe('Build');
+      expect(await answerer({sessions: [session('reviewer', busy)]})).toBe(
+        'Reviewer',
+      );
+    }
+  });
+
+  it('is the last one told when several are working', async () => {
+    const sessions = [
+      session('build', {status: 'working'}),
+      session('reviewer', {status: 'working'}),
+    ];
+
+    expect(await answerer({sessions, task: {lastAgentId: 'reviewer'}})).toBe(
+      'Reviewer',
+    );
+    expect(await answerer({sessions, task: {lastAgentId: 'build'}})).toBe(
+      'Build',
+    );
+  });
+
+  it("is not one the workflow no longer has, or one working on another task's", async () => {
+    expect(await answerer({task: {lastAgentId: 'ghost'}})).toBe('Build');
+    expect(
+      await answerer({
+        sessions: [session('reviewer', {taskId: 't2', status: 'working'})],
+      }),
+    ).toBe('Build');
+  });
+
+  it('is nobody once the task is approved or cancelled, or with no workflow or no agents', async () => {
+    expect(await answerer({task: {approvedAt: new Date(0)}})).toBeNull();
+    expect(await answerer({task: {cancelledAt: new Date(0)}})).toBeNull();
+    expect(await answerer({noBoard: true})).toBeNull();
+    expect(await answerer({agents: []})).toBeNull();
   });
 });
 
-describe('naming agents in a comment', () => {
-  it("has a Send to the column's agent go to them instead, once each", async () => {
-    const {runner, sentTo, sentTexts} = setup(
-      onComment(sendColumn('pass', 'Said: {comment}')),
-    );
+describe('a comment', () => {
+  const said = {values: {comment: 'Use plural names.'}};
+  const answer = 'The person commented on TUK-12: Use plural names.';
+  const toYou = 'The person commented on TUK-12, to you: Use plural names.';
+  /** Who was told what, in order. */
+  const told = ({sentTo, sentTexts}: ReturnType<typeof setup>) =>
+    sentTo().map((id, at) => [id, sentTexts()[at]]);
 
-    await runner.fire('t1', 'comment_added', {
-      mentions: ['reviewer', 'reviewer'],
-      values: {comment: 'And you?'},
+  it('that names nobody goes to the one that answers, with its pictures, though the workflow has nothing for comments', async () => {
+    const {runner, agentSessionService, taskNow} = setup({
+      task: {lastAgentId: 'reviewer'},
     });
 
-    expect(sentTo()).toEqual(['reviewer']);
-    expect(sentTexts()[0]).toMatch(/^Said: And you\?/);
+    await runner.fire('t1', 'comment_added', {...said, images: [shot]});
+
+    expect(agentSessionService.send.mock.calls).toEqual([
+      [
+        expect.objectContaining({id: 't1'}),
+        reviewer,
+        answer,
+        {
+          source: {from: 'Workflow'},
+          cause: {event: 'comment_added', byPerson: true},
+          images: [shot],
+        },
+      ],
+    ]);
+    // It is no step of the workflow, so it counts for no loop.
+    expect(taskNow().sendCounts).toEqual({});
   });
 
-  it('tells the ones no Send told, even with nothing in the workflow for comments', async () => {
-    const {runner, agentSessionService} = setup(
-      onComment(send('tell', 'Said: {comment}')),
-    );
+  it('goes to the ones it names instead, once each, told it is to them', async () => {
+    const one = setup();
+    const both = setup({task: {lastAgentId: 'reviewer'}});
 
-    await runner.fire('t1', 'comment_added', {
+    await one.runner.fire('t1', 'comment_added', {
+      ...said,
+      mentions: ['reviewer', 'reviewer'],
+    });
+    await both.runner.fire('t1', 'comment_added', {
+      ...said,
       mentions: ['build', 'reviewer', 'ghost'],
-      values: {comment: 'And you?'},
-      images: [shot],
     });
 
-    const [first, second, ...more] = agentSessionService.send.mock.calls;
-    expect(more).toEqual([]);
-    expect(first?.[1]).toBe(build);
-    expect(first?.[2]).toMatch(/^Said: And you\?/);
-    expect(second?.[1]).toBe(reviewer);
-    for (const part of [
-      '# Rules of tukod',
-      '# Task TUK-12: Sessions',
-      'And you?',
-      "only answer: don't change any files",
-    ]) {
-      expect(second?.[2]).toContain(part);
-    }
-    expect(second?.[3]).toEqual({
-      source: {from: 'Workflow'},
-      cause: {event: 'comment_added', byPerson: true},
-      images: [shot],
+    expect(told(one)).toEqual([['reviewer', toYou]]);
+    expect(one.taskNow().lastAgentId).toBe('reviewer');
+    expect(told(both)).toEqual([
+      ['build', toYou],
+      ['reviewer', toYou],
+    ]);
+  });
+
+  it('is not sent again to one a Send after Comment added already told, but is to the others it is for', async () => {
+    const passOn = onComment(send('pass', 'Said: {comment}'));
+    const unnamed = setup(passOn);
+    const named = setup(passOn);
+
+    await unnamed.runner.fire('t1', 'comment_added', said);
+    await named.runner.fire('t1', 'comment_added', {
+      ...said,
+      mentions: ['build', 'reviewer'],
     });
+
+    expect(told(unnamed)).toEqual([['build', 'Said: Use plural names.']]);
+    expect(told(named)).toEqual([
+      ['build', 'Said: Use plural names.'],
+      ['reviewer', toYou],
+    ]);
+  });
+
+  it('is still answered by whoever it was for as it came, when a Send only told another agent, or nobody', async () => {
+    const other = setup(onComment(send('note', 'Take note', 'reviewer')));
+    const nobody = setup(onComment(send('blank', ' ')));
+
+    await other.runner.fire('t1', 'comment_added', said);
+    await nobody.runner.fire('t1', 'comment_added', said);
+
+    expect(told(other)).toEqual([
+      ['reviewer', 'Take note'],
+      ['build', answer],
+    ]);
+    expect(told(nobody)).toEqual([['build', answer]]);
+  });
+
+  it('is the only event answered on its own', async () => {
+    const {runner, sentTexts} = setup();
+
+    for (const type of ['task_created', 'task_moved'] as const) {
+      await runner.fire('t1', type, said);
+    }
+
+    expect(sentTexts()).toEqual([]);
   });
 });
 
@@ -1595,329 +1789,13 @@ describe('Clear session', () => {
   });
 });
 
-describe('Do work items', () => {
-  it('has its agent do them one at a time, in order, then goes on to what comes next', async () => {
-    const world = setup(DO_WORK);
-    const {runner, endTurn, statuses, taskNow, sentTexts} = world;
-    runner.listen();
-
-    expect(await runner.moveTask('t1', 'doing', 'person')).toEqual({
-      moved: true,
-      columnId: 'doing',
-      refusal: null,
-    });
-    expect(statuses()).toEqual(['active', 'todo']);
-    expect(taskNow().runningNodeId).toBe('do-items');
-    expect(sentTexts()).toEqual(['Do W1']);
-
-    await endTurn('build');
-    expect(statuses()).toEqual(['done', 'active']);
-    expect(taskNow()).toMatchObject({
-      columnId: 'doing',
-      runningNodeId: 'do-items',
-    });
-    expect(sentTexts()).toEqual(['Do W1', 'Do W2']);
-
-    await endTurn('build');
-    expect(statuses()).toEqual(['done', 'done']);
-    expect(taskNow()).toMatchObject({columnId: 'review', runningNodeId: null});
-    expect(sentTexts()).toEqual(['Do W1', 'Do W2']);
-    expect(world.story('item_started', 'item_finished', 'moved')).toEqual([
-      ['moved', expect.objectContaining({to: 'In progress', by: 'person'})],
-      ['item_started', {number: 1, title: 'Item 1', agent: 'Build'}],
-      ['item_finished', {number: 1, title: 'Item 1'}],
-      ['item_started', {number: 2, title: 'Item 2', agent: 'Build'}],
-      ['item_finished', {number: 2, title: 'Item 2'}],
-      ['moved', expect.objectContaining({to: 'Review', by: 'workflow'})],
-    ]);
-  });
-
-  it('sends each as the turn that does it, and ties what is logged to it', async () => {
-    const {runner, agentSessionService, sessionService} = setup(DO_WORK);
-
-    await runner.moveTask('t1', 'doing', 'person');
-
-    expect(agentSessionService.send.mock.calls).toEqual([
-      [
-        expect.objectContaining({id: 't1'}),
-        build,
-        'Do W1',
-        {
-          source: {from: 'Workflow', nodeId: 'do-items'},
-          workItemId: 'w1',
-          cause: {event: 'do_work_items', byPerson: false},
-        },
-      ],
-    ]);
-    expect(sessionService.log).toHaveBeenCalledWith(
-      'story-t1',
-      'item_started',
-      expect.anything(),
-      'w1',
-    );
-  });
-
-  it('takes a snapshot before each starts, and one as it stops', async () => {
-    const {runner, endTurn, worktreeService, agentSessionService} =
-      setup(DO_WORK);
-    runner.listen();
-    const order: string[] = [];
-    worktreeService.itemStarted.mockImplementation(async ({number}) => {
-      order.push(`W${number} starts`);
-    });
-    worktreeService.itemStopped.mockImplementation(async ({number}) => {
-      order.push(`W${number} stops`);
-    });
-    const real = agentSessionService.send.getMockImplementation();
-    agentSessionService.send.mockImplementation((...args) => {
-      order.push(args[2]);
-      return real?.(...args) as ReturnType<AgentSessionService['send']>;
-    });
-
-    await runner.moveTask('t1', 'doing', 'person');
-    await endTurn('build');
-    await endTurn('build');
-
-    expect(order).toEqual([
-      'W1 starts',
-      'Do W1',
-      'W1 stops',
-      'W2 starts',
-      'Do W2',
-      'W2 stops',
-    ]);
-  });
-
-  it('leaves out the ones already done', async () => {
-    const {runner, sentTexts, statuses} = setup({
-      ...DO_WORK,
-      items: [item(1, {status: 'done'}), item(2), item(3)],
-    });
-
-    await runner.moveTask('t1', 'doing', 'person');
-
-    expect(sentTexts()).toEqual(['Do W2']);
-    expect(statuses()).toEqual(['done', 'active', 'todo']);
-  });
-
-  it('keeps the way it went on in its story, from the step it waited at', async () => {
-    const {runner, endTurn, story} = setup({...DO_WORK, items: [item(1)]});
-    runner.listen();
-
-    await runner.moveTask('t1', 'doing', 'person');
-    await endTurn('build');
-
-    expect(story('workflow_ran')).toEqual([
-      [
-        'workflow_ran',
-        {event: 'task_moved', nodes: ['moved', 'into-doing', 'do-items']},
-      ],
-      // Moving to Review set off its own.
-      ['workflow_ran', {event: 'task_moved', nodes: ['moved', 'into-doing']}],
-      ['workflow_ran', {event: 'task_moved', nodes: ['do-items', 'to-review']}],
-    ]);
-  });
-
-  it('tells its agent what the person asked to change, in the item block or else after the message', async () => {
-    const world = (text: string): World => ({
-      ...DO_WORK,
-      nodes: DO_WORK.nodes.map(n =>
-        n.id === 'do-items' ? {...n, config: {agentId: 'build', text}} : n,
-      ),
-      items: [item(1, {request: 'Name it users'})],
-    });
-    const plain = setup(world('Do W{item.number}'));
-    const block = setup(world('{item}: do it'));
-
-    await plain.runner.moveTask('t1', 'doing', 'person');
-    await block.runner.moveTask('t1', 'doing', 'person');
-
-    expect(plain.sentTexts()).toEqual([
-      'Do W1\n\nThe person asked for this change to it: Name it users',
-    ]);
-    expect(block.sentTexts()).toEqual(['# W1 of TUK-12: do it']);
-    expect(block.agentSessionService.contextBlocks.mock.calls).toEqual([
-      ['t1', expect.objectContaining({id: 'w1', status: 'active'})],
-    ]);
-  });
-
-  it('is done with a change once it is made, but does the work item again when another was asked for meanwhile', async () => {
-    const {runner, endTurn, itemNow, sentTexts, taskNow, workItemRepository} =
-      setup({
-        ...DO_WORK,
-        items: [item(1, {request: 'Name it users'})],
-      });
-    runner.listen();
-
-    await runner.moveTask('t1', 'doing', 'person');
-    await workItemRepository.updateWorkItem('w1', {request: 'Add an index'});
-    await endTurn('build');
-
-    expect(itemNow(1)).toMatchObject({
-      status: 'active',
-      request: 'Add an index',
-    });
-    expect(sentTexts()).toEqual([
-      expect.stringContaining('Name it users'),
-      expect.stringContaining('Add an index'),
-    ]);
-
-    await endTurn('build');
-    expect(itemNow(1)).toMatchObject({status: 'done', request: null});
-    expect(taskNow().columnId).toBe('review');
-  });
-
-  it('keeps a work item going while its agent waits for an answer', async () => {
-    const {runner, asked, endTurn, say, statuses, sentTexts, story} =
-      setup(DO_WORK);
-    runner.listen();
-    await runner.moveTask('t1', 'doing', 'person');
-
-    asked.push(question(1, 'build-session', 'w1'));
-    await endTurn('build');
-    expect(statuses()).toEqual(['active', 'todo']);
-    expect(sentTexts()).toEqual(['Do W1']);
-    expect(story('item_finished')).toEqual([]);
-
-    asked.splice(0, 1, question(1, 'build-session', 'w1', true));
-    say('build', 'Yes', {workItemId: 'w1'});
-    await endTurn('build');
-    expect(statuses()).toEqual(['done', 'active']);
-    expect(sentTexts()).toEqual(['Do W1', 'Do W2']);
-  });
-
-  it('is not held up by a question asked in answer to a comment', async () => {
-    const {runner, asked, endTurn, statuses} = setup(DO_WORK);
-    runner.listen();
-    await runner.moveTask('t1', 'doing', 'person');
-
-    asked.push(question(1, 'build-session', null));
-    await endTurn('build');
-
-    expect(statuses()).toEqual(['done', 'active']);
-  });
-
-  it('answers a comment between work items, and finishes none by it', async () => {
-    const comments = onComment(send('tell', '{comment}'));
-    const {runner, endTurn, statuses, sentTexts, sessionService} = setup(
-      doWork(comments.nodes, comments.wires),
-    );
-    runner.listen();
-    await runner.moveTask('t1', 'doing', 'person');
-    await runner.fire('t1', 'comment_added', {values: {comment: 'Plurals'}});
-
-    await endTurn('build');
-    expect(statuses()).toEqual(['done', 'active']);
-    expect(sentTexts()).toEqual(['Do W1', 'Plurals', 'Do W2']);
-    // The comment's turn ends, and W2's begins.
-    await endTurn('build');
-    expect(statuses()).toEqual(['done', 'active']);
-    expect(sessionService.stop).not.toHaveBeenCalled();
-    await endTurn('build');
-    expect(statuses()).toEqual(['done', 'done']);
-  });
-
-  it("says why it can't start when no move could be refused for it, and does nothing", async () => {
-    const world: World = {
-      nodes: [
-        node('created', 'task_created'),
-        node('do-items', 'do_work_items', {agentId: 'build'}),
-        send('after', 'After'),
-      ],
-      wires: [wire('created', 'do-items'), wire('do-items', 'after')],
-    };
-    const reason = async (changes: World) => {
-      const {runner, story, sentTexts, taskNow} = setup({...world, ...changes});
-      await runner.fire('t1', 'task_created', {});
-      expect(sentTexts()).toEqual([]);
-      expect(taskNow().runningNodeId).toBeNull();
-      return story('work_refused').map(([, data]) => data);
-    };
-
-    expect(await reason({items: []})).toEqual([
-      {message: 'It has no work items yet. Add one first.', unready: true},
-    ]);
-    expect(await reason({questions: [question(1, null, null)]})).toEqual([
-      {message: "Q1 isn't answered yet.", unready: true},
-    ]);
-    expect(
-      await reason({
-        nodes: world.nodes?.map(n =>
-          n.id === 'do-items' ? node('do-items', 'do_work_items') : n,
-        ),
-      }),
-    ).toEqual([{message: 'Do work items has no agent.'}]);
-  });
-
-  it('leaves work already going on to go on', async () => {
-    const {runner, sentTexts, logged} = setup({
-      nodes: [
-        node('created', 'task_created'),
-        node('do-items', 'do_work_items', {agentId: 'build', text: 'Do it'}),
-      ],
-      wires: [wire('created', 'do-items')],
-      items: [item(1, {status: 'active'}), item(2)],
-    });
-
-    await runner.fire('t1', 'task_created', {});
-
-    expect(sentTexts()).toEqual([]);
-    expect(logged.map(([type]) => type)).toEqual(['workflow_ran']);
-  });
-
-  it('stops at a work item that could not be started, and says so', async () => {
-    const {runner, worktreeService, statuses, taskNow, story, sentTexts} =
-      setup(DO_WORK);
-    worktreeService.itemStarted.mockRejectedValueOnce(new Error('git broke'));
-
-    await runner.moveTask('t1', 'doing', 'person');
-
-    expect(statuses()).toEqual(['todo', 'todo']);
-    expect(sentTexts()).toEqual([]);
-    // Kept, for the person to try again.
-    expect(taskNow().runningNodeId).toBe('do-items');
-    expect(story('turn_stuck')).toEqual([
-      ['turn_stuck', {agent: 'Build', message: 'git broke'}],
-    ]);
-  });
-
-  it('stops, saying so, when the workflow lost the step or its agent meanwhile', async () => {
-    for (const lose of [
-      (board: Workflow) => {
-        board.nodes = board.nodes.filter(n => n.id !== 'do-items');
-      },
-      (board: Workflow) => {
-        board.agents = [reviewer];
-      },
-    ]) {
-      const {runner, board, endTurn, statuses, taskNow, story, sentTexts} =
-        setup(DO_WORK);
-      runner.listen();
-      await runner.moveTask('t1', 'doing', 'person');
-
-      lose(board);
-      await endTurn('build');
-
-      expect(statuses()).toEqual(['done', 'todo']);
-      expect(sentTexts()).toEqual(['Do W1']);
-      expect(taskNow().runningNodeId).toBeNull();
-      expect(story('turn_stuck')).toEqual([
-        [
-          'turn_stuck',
-          {message: expect.stringContaining('no longer has that step')},
-        ],
-      ]);
-    }
-  });
-});
-
 describe('loops', () => {
-  const world = onComment(send('again', 'Again: {comment}'));
-  const text = (n: number) =>
-    expect.stringMatching(new RegExp(`^Again: ${n}\n`));
-  const comment = async (runner: GraphRunner, times: number, from = 1) => {
+  const world = onCreated(send('again', 'Again: {n}'));
+  const text = (n: number) => `Again: ${n}`;
+  /** The event happens this many times, numbered from `from`. */
+  const again = async (runner: GraphRunner, times: number, from = 1) => {
     for (let n = from; n < from + times; n += 1) {
-      await runner.fire('t1', 'comment_added', {values: {comment: String(n)}});
+      await runner.fire('t1', 'task_created', {values: {n: String(n)}});
     }
   };
 
@@ -1926,20 +1804,20 @@ describe('loops', () => {
     vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
     const {runner, sentTexts, taskNow, logged, boardEvents} = setup(world);
 
-    await comment(runner, 6);
+    await again(runner, 6);
 
     expect(sentTexts()).toEqual([1, 2, 3, 4, 5].map(text));
     expect(taskNow().heldSend).toEqual({
       nodeId: 'again',
       agentId: 'build',
       text: text(6),
-      event: 'comment_added',
+      event: 'task_created',
       at: '2026-12-02T10:00:00.000Z',
     });
     expect(taskNow().sendCounts).toEqual({again: 5});
     const ran = [
       'workflow_ran',
-      {event: 'comment_added', nodes: ['commented', 'again']},
+      {event: 'task_created', nodes: ['created', 'again']},
     ];
     expect(logged).toEqual([
       ...Array.from({length: 5}, () => ran),
@@ -1951,16 +1829,16 @@ describe('loops', () => {
 
   it('starts counting again once the person steps in', async () => {
     const {runner, sentTexts, taskNow, taskRepository} = setup(world);
-    await comment(runner, 5);
+    await again(runner, 5);
 
     await runner.personActed('t1');
     expect(taskRepository.updateTask).toHaveBeenLastCalledWith('t1', {
       sendCounts: {},
     });
-    await comment(runner, 1, 6);
+    await again(runner, 1, 6);
 
     expect(sentTexts()).toHaveLength(6);
-    expect(sentTexts().at(-1)).toEqual(text(6));
+    expect(sentTexts().at(-1)).toBe(text(6));
     expect(taskNow().heldSend).toBeNull();
     expect(taskNow().sendCounts).toEqual({again: 1});
   });
@@ -1977,7 +1855,7 @@ describe('loops', () => {
   it('keep going sends what was held back, counted as the first of five more', async () => {
     const {runner, sentTexts, taskNow, agentSessionService, story} =
       setup(world);
-    await comment(runner, 6);
+    await again(runner, 6);
     agentSessionService.send.mockClear();
 
     expect(await runner.keepGoing('t1')).toBeNull();
@@ -1989,23 +1867,23 @@ describe('loops', () => {
         text(6),
         {
           source: {from: 'Workflow', nodeId: 'again'},
-          cause: {event: 'comment_added', byPerson: true},
+          cause: {event: 'task_created', byPerson: false},
         },
       ],
     ]);
     expect(taskNow().heldSend).toBeNull();
     expect(taskNow().sendCounts).toEqual({again: 1});
     expect(story('kept_going')).toEqual([['kept_going', {agent: 'Build'}]]);
-    await comment(runner, 5, 7);
+    await again(runner, 5, 7);
     expect(sentTexts()).toEqual([6, 7, 8, 9, 10].map(text));
-    expect(taskNow().heldSend?.text).toEqual(text(11));
+    expect(taskNow().heldSend?.text).toBe(text(11));
   });
 
   it('holds back the pictures with the text, and keep going sends them', async () => {
     const {runner, taskNow, agentSessionService} = setup(world);
-    await comment(runner, 5);
-    await runner.fire('t1', 'comment_added', {
-      values: {comment: '6'},
+    await again(runner, 5);
+    await runner.fire('t1', 'task_created', {
+      values: {n: '6'},
       images: [shot],
     });
     expect(taskNow().heldSend?.images).toEqual([shot]);
@@ -2018,7 +1896,7 @@ describe('loops', () => {
 
   it('stop here drops what was held back and sends nothing', async () => {
     const {runner, taskNow, agentSessionService, story} = setup(world);
-    await comment(runner, 6);
+    await again(runner, 6);
     agentSessionService.send.mockClear();
 
     await runner.stopHere('t1');
@@ -2031,119 +1909,68 @@ describe('loops', () => {
     expect(agentSessionService.send).not.toHaveBeenCalled();
     expect(story('stopped_here')).toEqual([['stopped_here', {}]]);
   });
-
-  /** Do work items has gone round five times already. */
-  const worked: World = {
-    ...DO_WORK,
-    task: {columnId: 'todo', sendCounts: {'do-items': 5}},
-  };
-
-  it('stop a Do work items that went round five times too, and keep going has it go on', async () => {
-    const {runner, taskNow, statuses, sentTexts, story} = setup(worked);
-
-    await runner.moveTask('t1', 'doing', 'workflow');
-
-    expect(sentTexts()).toEqual([]);
-    expect(statuses()).toEqual(['todo', 'todo']);
-    expect(taskNow()).toMatchObject({
-      columnId: 'doing',
-      runningNodeId: null,
-      heldSend: {nodeId: 'do-items', agentId: 'build'},
-    });
-    expect(story('loop_stopped')).toEqual([
-      ['loop_stopped', {agent: 'Build', rounds: 5}],
-    ]);
-
-    expect(await runner.keepGoing('t1')).toBeNull();
-
-    expect(sentTexts()).toEqual(['Do W1']);
-    expect(statuses()).toEqual(['active', 'todo']);
-    expect(taskNow()).toMatchObject({
-      runningNodeId: 'do-items',
-      heldSend: null,
-      sendCounts: {'do-items': 1},
-    });
-  });
-
-  it('keep going says so, and sends nothing, when the Do work items it stopped at is gone from the workflow', async () => {
-    const {runner, board, sentTexts} = setup(worked);
-    await runner.moveTask('t1', 'doing', 'workflow');
-    board.nodes = board.nodes.filter(n => n.id !== 'do-items');
-
-    expect(await runner.keepGoing('t1')).toBe(
-      'The workflow no longer has the step it stopped at. Move the task instead.',
-    );
-    expect(sentTexts()).toEqual([]);
-  });
 });
 
 describe('keep going', () => {
-  it('has the work item that stopped done again', async () => {
-    const {runner, endTurn, statuses, sentTexts, taskNow} = setup(DO_WORK);
-    runner.listen();
-    await runner.moveTask('t1', 'doing', 'person');
-    await endTurn('build', 'refusal');
-    expect(statuses()).toEqual(['todo', 'todo']);
+  it("tells a comment's agent again too, starting every count again", async () => {
+    const {runner, agentSessionService, taskNow} = setup({
+      task: {
+        sendCounts: {fix: 3},
+        heldSend: {
+          nodeId: null,
+          agentId: 'reviewer',
+          text: 'The person commented on TUK-12: Hm',
+          event: 'comment_added',
+          at: '2026-12-02T10:00:00.000Z',
+        },
+      },
+    });
 
     expect(await runner.keepGoing('t1')).toBeNull();
 
-    expect(statuses()).toEqual(['active', 'todo']);
-    expect(sentTexts()).toEqual(['Do W1', 'Do W1']);
-    expect(taskNow().runningNodeId).toBe('do-items');
+    expect(agentSessionService.send.mock.calls).toEqual([
+      [
+        expect.objectContaining({id: 't1'}),
+        reviewer,
+        'The person commented on TUK-12: Hm',
+        {
+          source: {from: 'Workflow'},
+          cause: {event: 'comment_added', byPerson: true},
+        },
+      ],
+    ]);
+    expect(taskNow()).toMatchObject({
+      heldSend: null,
+      sendCounts: {},
+      lastAgentId: 'reviewer',
+    });
   });
 
-  it("says why the work can't go on", async () => {
+  it('and stop here do nothing when nothing stopped', async () => {
+    const {runner, sentTexts, taskRepository, logged} = setup(DO_WORK);
+
+    expect(await runner.keepGoing('t1')).toBeNull();
+    await runner.stopHere('t1');
+
+    expect(sentTexts()).toEqual([]);
+    expect(taskRepository.updateTask).not.toHaveBeenCalled();
+    expect(logged).toEqual([]);
+  });
+
+  it('says so when the workflow no longer has the agent it was for', async () => {
     const {runner, sentTexts} = setup({
-      ...DO_WORK,
-      task: {columnId: 'doing', runningNodeId: 'do-items'},
-      questions: [question(1, null, null)],
+      task: {heldSend: {...held, agentId: 'ghost'}},
     });
 
-    expect(await runner.keepGoing('t1')).toBe("Q1 isn't answered yet.");
+    expect(await runner.keepGoing('t1')).toBe(
+      'The workflow no longer has the agent it was for. Move the task instead.',
+    );
     expect(sentTexts()).toEqual([]);
   });
 
-  it('does nothing when nothing stopped, or while a work item is being done', async () => {
-    const idle = setup(DO_WORK);
-    const busy = setup({
-      ...DO_WORK,
-      task: {columnId: 'doing', runningNodeId: 'do-items'},
-      items: [item(1, {status: 'active'})],
-    });
-
-    for (const {runner, sentTexts, taskRepository, logged} of [idle, busy]) {
-      expect(await runner.keepGoing('t1')).toBeNull();
-      await runner.stopHere('t1');
-      expect(sentTexts()).toEqual([]);
-      expect(taskRepository.updateTask).not.toHaveBeenCalled();
-      expect(logged).toEqual([]);
-    }
-  });
-
-  it('says so when the workflow no longer has the step, or the agent, it stopped at', async () => {
-    const heldSend = {
-      nodeId: 'fix',
-      agentId: 'ghost',
-      text: 'Fix it',
-      at: '2026-12-02T10:00:00.000Z',
-    };
-    const step = setup({task: {columnId: 'doing', runningNodeId: 'gone'}});
-    const noAgent = setup({task: {heldSend}});
-
-    expect(await step.runner.keepGoing('t1')).toBe(
-      'The workflow no longer has the step it stopped at. Move the task instead.',
-    );
-    expect(step.taskNow().runningNodeId).toBeNull();
-    expect(await noAgent.runner.keepGoing('t1')).toBe(
-      'The workflow no longer has the agent it was for. Move the task instead.',
-    );
-    expect(noAgent.sentTexts()).toEqual([]);
-  });
-
   it('says why for a task approved or cancelled, and refuses one that is gone', async () => {
-    const runningNodeId = 'do-items';
-    const approved = setup({task: {runningNodeId, approvedAt: new Date(0)}});
-    const cancelled = setup({task: {runningNodeId, cancelledAt: new Date(0)}});
+    const approved = setup({task: {heldSend: held, approvedAt: new Date(0)}});
+    const cancelled = setup({task: {heldSend: held, cancelledAt: new Date(0)}});
 
     expect(await approved.runner.keepGoing('t1')).toBe(
       "It's approved, and its folder is gone.",
@@ -2154,29 +1981,64 @@ describe('keep going', () => {
     await expect(approved.runner.keepGoing('nope')).rejects.toThrow(
       TaskNotFoundError,
     );
+    expect(approved.sentTexts()).toEqual([]);
+    expect(cancelled.sentTexts()).toEqual([]);
   });
 });
 
-describe('stop here', () => {
-  it('leaves the task where it is, with its work items still to do', async () => {
-    const {runner, taskNow, statuses, story} = setup({
-      ...DO_WORK,
-      task: {
-        columnId: 'doing',
-        runningNodeId: 'do-items',
-        sendCounts: {'do-items': 1},
-      },
+describe('once questions are settled', () => {
+  const waiting: World = {
+    task: {columnId: 'doing', heldSend: {...held, waits: true}},
+  };
+
+  it('an agent that waited on them is told the same again', async () => {
+    const {runner, sentTo, sentTexts, taskNow} = setup({
+      ...waiting,
+      questions: [question(1, null, null, true)],
     });
 
-    await runner.stopHere('t1');
+    await runner.questionsSettled('t1');
 
-    expect(taskNow()).toMatchObject({
-      columnId: 'doing',
-      runningNodeId: null,
-      sendCounts: {},
+    expect(sentTo()).toEqual(['build']);
+    expect(sentTexts()).toEqual([held.text]);
+    expect(taskNow().heldSend).toBeNull();
+  });
+
+  it('an agent that waited goes on waiting while another is open', async () => {
+    const {runner, sentTexts, taskNow} = setup({
+      ...waiting,
+      questions: [question(1, null, null, true), question(2, null, null)],
     });
-    expect(statuses()).toEqual(['todo', 'todo']);
-    expect(story('stopped_here')).toHaveLength(1);
+
+    await runner.questionsSettled('t1');
+
+    expect(sentTexts()).toEqual([]);
+    expect(taskNow().heldSend).toEqual({...held, waits: true});
+  });
+
+  it('what got stuck or was stopped still waits for the person', async () => {
+    const {runner, sentTexts, taskNow} = setup({
+      task: {columnId: 'doing', heldSend: held},
+    });
+
+    await runner.questionsSettled('t1');
+
+    expect(sentTexts()).toEqual([]);
+    expect(taskNow().heldSend).toEqual(held);
+  });
+
+  it('a task in a done column that waited only for them is approved', async () => {
+    const {runner, asked, taskService} = setup({
+      task: {columnId: 'done'},
+      questions: [question(1, null, null)],
+    });
+
+    await runner.questionsSettled('t1');
+    expect(taskService.approveTask).not.toHaveBeenCalled();
+    asked.splice(0, 1, question(1, null, null, true));
+    await runner.questionsSettled('t1');
+
+    expect(taskService.approveTask.mock.calls).toEqual([['t1']]);
   });
 });
 
@@ -2222,13 +2084,13 @@ describe('moving a task', () => {
       task: {columnId: 'doing'},
       nodes: [
         node('before', 'before_task_moved'),
-        node('to-done', 'column_is', {columnId: 'done', which: 'to'}),
+        node('to-done', 'column_is', {columnIds: ['done'], which: 'to'}),
         node('no', 'refuse', {reason: 'Tests first.'}),
         ...toldOnMove,
       ],
       wires: [
         wire('before', 'to-done'),
-        wire('to-done', 'no', 'true'),
+        wire('to-done', 'no', 'yes'),
         toldWire,
       ],
     });
@@ -2262,18 +2124,34 @@ describe('moving a task', () => {
     ]);
   });
 
-  it('refuses for the workflow when the Refuse gives no reason', async () => {
-    const {runner} = setup({
-      nodes: [
-        node('before', 'before_task_moved'),
-        node('no', 'refuse', {reason: ' '}),
-      ],
-      wires: [wire('before', 'no')],
-    });
+  it("says why it is blocked with the reason's blanks filled, and which work items are left", async () => {
+    const refusal = async (reason: string, items: WorkItemRecord[]) => {
+      const {runner} = setup({
+        items,
+        nodes: [
+          node('before', 'before_task_moved'),
+          node('no', 'refuse', {reason}),
+        ],
+        wires: [wire('before', 'no')],
+      });
+      return (await runner.moveTask('t1', 'done', 'person')).refusal;
+    };
+    const some = [
+      item(1, {status: 'done'}),
+      item(2, {title: 'Mobile layout'}),
+      item(3, {title: 'Login', status: 'active'}),
+    ];
 
-    expect((await runner.moveTask('t1', 'done', 'person')).refusal).toBe(
-      'The workflow refused it.',
+    expect(await refusal('Finish first: {left}', some)).toBe(
+      'Finish first: W2 Mobile layout, W3 Login',
     );
+    expect(await refusal('Finish first: {left}', [])).toBe(
+      'Finish first: its work items (it has none yet)',
+    );
+    expect(
+      await refusal('{task.key} stays in {from}, not {to}, {by}. {nope}', some),
+    ).toBe('TUK-12 stays in To do, not Done, person. {nope}');
+    expect(await refusal(' ', some)).toBe('The workflow blocks it.');
   });
 
   it('does nothing for the column it is in, one the board lacks, or a task that is gone', async () => {
@@ -2293,36 +2171,6 @@ describe('moving a task', () => {
     expect(taskRepository.updateTask).not.toHaveBeenCalled();
   });
 
-  it('is refused where work would start, saying why, while the task is not ready for it', async () => {
-    const refusal = async (world: World, to = 'doing') => {
-      const {runner, taskNow, sentTexts} = setup({...DO_WORK, ...world});
-      const outcome = await runner.moveTask('t1', to, 'person');
-      expect(taskNow().columnId).toBe(outcome.moved ? to : 'todo');
-      expect(sentTexts()).toEqual([]);
-      return outcome.refusal;
-    };
-    const open = (count: number) =>
-      Array.from({length: count}, (_, n) => question(n + 1, null, null));
-
-    expect(await refusal({items: []})).toBe(
-      'It has no work items yet. Add one first.',
-    );
-    expect(await refusal({questions: open(1)})).toBe("Q1 isn't answered yet.");
-    expect(await refusal({questions: open(2)})).toBe(
-      "Q1 and Q2 aren't answered yet.",
-    );
-    expect(
-      await refusal({
-        questions: [...open(3), question(4, null, null, true)],
-      }),
-    ).toBe("Q1, Q2 and Q3 aren't answered yet.");
-    expect(await refusal({items: [item(1, {status: 'done'})]})).toBe(
-      'Nothing is left to do: all its work items are done. Add one, or ask for changes to one, first.',
-    );
-    // Elsewhere no work starts, so it may go.
-    expect(await refusal({items: []}, 'review')).toBeNull();
-  });
-
   it('is refused once the task is approved or cancelled', async () => {
     const approved = setup({task: {approvedAt: new Date(0)}});
     const cancelled = setup({task: {cancelledAt: new Date(0)}});
@@ -2339,81 +2187,191 @@ describe('moving a task', () => {
     });
   });
 
-  it('back to To do stops its agent and its work item, keeping the changes, and starting again does what is left', async () => {
-    const {
-      runner,
-      endTurn,
-      statuses,
-      taskNow,
-      sentTexts,
-      story,
-      sessionService,
-      worktreeService,
-    } = setup(
-      doWork(
-        [node('stuck', 'session_stuck'), send('help', 'Stuck', 'reviewer')],
-        [wire('stuck', 'help')],
-      ),
-    );
+  it('back to To do stops its agent and the work item it has on, whoever moves it, and sets off nothing by it', async () => {
+    for (const by of ['person', 'workflow', 'agent'] as const) {
+      const {runner, turnOn, statuses, taskNow, story, sentTexts, ...mocks} =
+        setup(
+          doWork(
+            [node('stuck', 'session_stuck'), send('help', 'Stuck', 'reviewer')],
+            [wire('stuck', 'help')],
+          ),
+        );
+      runner.listen();
+      await runner.moveTask('t1', 'doing', 'person');
+      turnOn(1);
+
+      await runner.moveTask('t1', 'todo', by);
+      await settle();
+
+      expect(mocks.sessionService.stop.mock.calls).toEqual([['build-session']]);
+      expect(statuses()).toEqual(['todo', 'todo']);
+      expect(taskNow()).toMatchObject({columnId: 'todo', heldSend: null});
+      // Stopped by the move, not by itself or by the person.
+      expect(story('work_stopped', 'turn_stuck')).toEqual([]);
+      expect(sentTexts()).toEqual(['Do the work items']);
+    }
+  });
+
+  it('by the person stops the work going on, with a work item on or without', async () => {
+    for (const on of [true, false]) {
+      const {runner, turnOn, statuses, sessionService} = setup(DO_WORK);
+      runner.listen();
+      await runner.moveTask('t1', 'doing', 'person');
+      if (on) turnOn(1);
+
+      await runner.moveTask('t1', 'review', 'person');
+
+      expect(sessionService.stop.mock.calls.map(([id]) => id)).toEqual([
+        'build-session',
+      ]);
+      expect(sessionService.causes('build-session')).toEqual([]);
+      expect(statuses()).toEqual(['todo', 'todo']);
+    }
+  });
+
+  it('by the person lets another agent answering a comment go on while it stops the work', async () => {
+    const {runner, turnOn, endTurn, sessionService, statuses, taskNow} =
+      setup(DO_WORK);
     runner.listen();
     await runner.moveTask('t1', 'doing', 'person');
-    await endTurn('build');
-    expect(statuses()).toEqual(['done', 'active']);
-    worktreeService.itemStopped.mockClear();
+    turnOn(1);
+    await runner.fire('t1', 'comment_added', {
+      mentions: ['reviewer'],
+      values: {comment: 'Hm'},
+    });
+    runner.moveAfterTurn('reviewer-session', {
+      taskId: 't1',
+      toColumnId: 'doing',
+    });
 
-    await runner.moveTask('t1', 'todo', 'person');
+    await runner.moveTask('t1', 'review', 'person');
+
+    expect(statuses()).toEqual(['todo', 'todo']);
+    expect(sessionService.causes('build-session')).toEqual([]);
+    expect(sessionService.causes('reviewer-session')).toEqual([
+      {event: 'comment_added', byPerson: true},
+    ]);
+    // What it was told to do in the comment still comes of it.
+    await endTurn('reviewer');
+    expect(taskNow().columnId).toBe('doing');
+  });
+
+  it('by the person stops an agent that turned a work item on in answer to a comment: that is work too', async () => {
+    const {runner, turnOn, sessionService, statuses} = setup({
+      task: {columnId: 'doing'},
+    });
+    runner.listen();
+    await runner.fire('t1', 'comment_added', {values: {comment: 'Hm'}});
+    turnOn(1);
+
+    await runner.moveTask('t1', 'review', 'person');
+
+    expect(sessionService.causes('build-session')).toEqual([]);
+    expect(statuses()).toEqual(['todo', 'todo']);
+  });
+
+  it('by the person lets an agent answer a comment to its end though its work item waits on an answer, and turns that off', async () => {
+    const {runner, sessionService, statuses} = setup({
+      task: {columnId: 'doing'},
+      items: [item(1, {status: 'active'})],
+      turnedOnBy: 'build',
+      questions: [question(1, 'build-session', 'w1')],
+    });
+    runner.listen();
+    await runner.fire('t1', 'comment_added', {values: {comment: 'Hm'}});
+
+    await runner.moveTask('t1', 'review', 'person');
+
+    expect(sessionService.causes('build-session')).toEqual([
+      {event: 'comment_added', byPerson: true},
+    ]);
+    expect(statuses()).toEqual(['todo']);
+  });
+
+  it('by the person has a comment queued behind the work it stops answered next, heard as any other', async () => {
+    const {runner, endTurn, sessionService, taskNow, story} = setup(DO_WORK);
+    runner.listen();
+    await runner.moveTask('t1', 'doing', 'person');
+    await runner.fire('t1', 'comment_added', {values: {comment: 'Hm'}});
+
+    await runner.moveTask('t1', 'review', 'person');
     await settle();
 
-    expect(sessionService.stop.mock.calls).toEqual([['build-session']]);
-    expect(worktreeService.itemStopped.mock.calls).toEqual([
-      [expect.objectContaining({id: 'w2'})],
+    expect(sessionService.causes('build-session')).toEqual([
+      {event: 'comment_added', byPerson: true},
     ]);
-    expect(statuses()).toEqual(['done', 'todo']);
-    expect(taskNow()).toMatchObject({columnId: 'todo', runningNodeId: null});
-    // Stopped by the move, not by itself or by the person.
-    expect(story('work_stopped', 'turn_stuck')).toEqual([]);
-
-    await runner.moveTask('t1', 'doing', 'person');
-    await endTurn('build');
-    expect(sentTexts()).toEqual(['Do W1', 'Do W2', 'Do W2']);
-    expect(taskNow().columnId).toBe('review');
+    expect(story('turn_stuck', 'work_stopped')).toEqual([]);
+    await endTurn('build', 'refusal');
+    expect(taskNow().heldSend?.text).toBe('The person commented on TUK-12: Hm');
   });
 
-  it('out of a column where its work goes on stops the work too', async () => {
-    const {runner, statuses, taskNow, sessionService} = setup(DO_WORK);
+  it('by the person drops work queued behind a comment, which is still answered', async () => {
+    const {runner, endTurn, sessionService, story} = setup(DO_WORK);
     runner.listen();
+    await runner.fire('t1', 'comment_added', {values: {comment: 'Hm'}});
     await runner.moveTask('t1', 'doing', 'person');
 
     await runner.moveTask('t1', 'review', 'person');
 
-    expect(sessionService.stop).toHaveBeenCalledWith('build-session');
-    expect(statuses()).toEqual(['todo', 'todo']);
-    expect(taskNow()).toMatchObject({columnId: 'review', runningNodeId: null});
+    expect(sessionService.causes('build-session')).toEqual([
+      {event: 'comment_added', byPerson: true},
+    ]);
+    await endTurn('build');
+    expect(sessionService.causes('build-session')).toEqual([]);
+    expect(story('turn_stuck', 'work_stopped')).toEqual([]);
   });
 
-  it('leaves an agent answering a comment alone, unless it goes to a column not started', async () => {
-    const {runner, say, sessionService} = setup({task: {columnId: 'doing'}});
-    say('build', 'Hello');
+  it('by the person turns off a work item that waits on an answer', async () => {
+    const {runner, statuses} = setup({
+      task: {columnId: 'doing'},
+      items: [item(1, {status: 'active'})],
+      turnedOnBy: 'build',
+      sessions: [session('build')],
+      questions: [question(1, 'build-session', 'w1')],
+    });
 
     await runner.moveTask('t1', 'review', 'person');
-    expect(sessionService.stop).not.toHaveBeenCalled();
-    await runner.moveTask('t1', 'todo', 'person');
-    expect(sessionService.stop.mock.calls).toEqual([['build-session']]);
+
+    expect(statuses()).toEqual(['todo']);
   });
 
-  it('lets go of a send held back, unless the workflow moved it', async () => {
-    const heldSend = {
-      nodeId: 'fix',
-      agentId: 'build',
-      text: 'Fix it',
-      at: '2026-12-02T10:00:00.000Z',
-    };
+  it('by the workflow or an agent lets the work go on', async () => {
+    for (const by of ['workflow', 'agent'] as const) {
+      const {runner, turnOn, statuses, sessionService} = setup(DO_WORK);
+      runner.listen();
+      await runner.moveTask('t1', 'doing', 'person');
+      turnOn(1);
+
+      await runner.moveTask('t1', 'review', by);
+
+      expect(sessionService.stop).not.toHaveBeenCalled();
+      expect(statuses()).toEqual(['active', 'todo']);
+    }
+  });
+
+  it('leaves an agent only answering a comment, or the person, to go on, unless it goes to a column not started', async () => {
+    const comment = setup({task: {columnId: 'doing'}});
+    const person = setup({task: {columnId: 'doing'}});
+    await comment.runner.fire('t1', 'comment_added', {
+      values: {comment: 'Hm'},
+    });
+    person.say('build', 'Hello');
+
+    for (const {runner, sessionService} of [comment, person]) {
+      await runner.moveTask('t1', 'review', 'person');
+      expect(sessionService.stop).not.toHaveBeenCalled();
+      await runner.moveTask('t1', 'todo', 'person');
+      expect(sessionService.stop.mock.calls).toEqual([['build-session']]);
+    }
+  });
+
+  it('lets go of what was held back, unless the workflow moved it', async () => {
     for (const [by, left] of [
       ['person', null],
       ['agent', null],
-      ['workflow', heldSend],
+      ['workflow', held],
     ] as const) {
-      const {runner, taskNow} = setup({task: {heldSend}});
+      const {runner, taskNow} = setup({task: {heldSend: held}});
       await runner.moveTask('t1', 'review', by);
       expect(taskNow().heldSend).toEqual(left);
     }
@@ -2463,10 +2421,10 @@ describe('Move', () => {
     task: {columnId: 'doing'},
     nodes: [
       node('moved', 'task_moved'),
-      node('to-done', 'column_is', {columnId: 'done', which: 'to'}),
+      node('to-done', 'column_is', {columnIds: ['done'], which: 'to'}),
       node('next', 'move', {columnId: 'doing', ...move}),
     ],
-    wires: [wire('moved', 'to-done'), wire('to-done', 'next', 'true')],
+    wires: [wire('moved', 'to-done'), wire('to-done', 'next', 'yes')],
   });
 
   it('moves the next task waiting in the column it names, or in the first not started', async () => {
@@ -2600,14 +2558,14 @@ describe('Move', () => {
       columns: columns.slice(0, 3),
       nodes: [
         node('moved', 'task_moved'),
-        node('to-doing', 'column_is', {columnId: 'doing', which: 'to'}),
+        node('to-doing', 'column_is', {columnIds: ['doing'], which: 'to'}),
         node('away', 'move', {columnId: 'review'}),
         node('back', 'move', {columnId: 'doing'}),
       ],
       wires: [
         wire('moved', 'to-doing'),
-        wire('to-doing', 'away', 'true'),
-        wire('to-doing', 'back', 'false'),
+        wire('to-doing', 'away', 'yes'),
+        wire('to-doing', 'back', 'no'),
       ],
     });
 
@@ -2627,14 +2585,14 @@ describe('checks', () => {
     task: {columnId: 'doing'},
     nodes: [
       node('before', 'before_task_moved'),
-      node('to-done', 'column_is', {columnId: 'done', which: 'to'}),
+      node('to-done', 'column_is', {columnIds: ['done'], which: 'to'}),
       node('no', 'refuse', {reason: 'Not yet.'}),
       send('tell', 'Never'),
       node('away', 'move', {columnId: 'review', target: 'this'}),
     ],
     wires: [
       wire('before', 'to-done'),
-      wire('to-done', 'no', 'true'),
+      wire('to-done', 'no', 'yes'),
       wire('before', 'tell'),
       wire('before', 'away'),
     ],
@@ -2660,7 +2618,7 @@ describe('checks', () => {
         node('by-agent', 'moved_by', {by: 'agent'}),
         node('no', 'refuse', {reason: 'Only the person.'}),
       ],
-      wires: [wire('before', 'by-agent'), wire('by-agent', 'no', 'true')],
+      wires: [wire('before', 'by-agent'), wire('by-agent', 'no', 'yes')],
     });
 
     expect(await runner.checkMove(taskNow(), 'done', 'agent')).toBe(
@@ -2674,12 +2632,12 @@ describe('checks', () => {
       ...world,
       nodes: [
         ...(world.nodes ?? []),
-        node('to-doing', 'column_is', {columnId: 'doing', which: 'to'}),
+        node('to-doing', 'column_is', {columnIds: ['doing'], which: 'to'}),
       ],
       wires: [
         ...(world.wires ?? []),
         wire('before', 'to-doing'),
-        wire('to-doing', 'no', 'true'),
+        wire('to-doing', 'no', 'yes'),
       ],
     });
 
@@ -2691,20 +2649,16 @@ describe('checks', () => {
     });
   });
 
-  it('say so for columns where work would start on a task not ready for it, and for all of them once it is closed', async () => {
-    const empty = setup({...DO_WORK, items: []});
-    const approved = setup({task: {approvedAt: new Date(0)}});
+  it('say every other column would refuse a task that is closed', async () => {
+    const {runner, taskNow} = setup({task: {approvedAt: new Date(0)}});
     const gone = "It's approved, and its folder is gone.";
 
-    expect(await empty.runner.refusals(empty.taskNow(), 'person')).toEqual({
+    expect(await runner.refusals(taskNow(), 'person')).toEqual({
       todo: null,
-      doing: 'It has no work items yet. Add one first.',
-      review: null,
-      done: null,
+      doing: gone,
+      review: gone,
+      done: gone,
     });
-    expect(
-      await approved.runner.refusals(approved.taskNow(), 'person'),
-    ).toEqual({todo: null, doing: gone, review: gone, done: gone});
   });
 
   it('refuse nothing without a workflow', async () => {
@@ -2712,7 +2666,6 @@ describe('checks', () => {
 
     expect(await runner.checkMove(taskNow(), 'done', 'person')).toBeNull();
     expect(await runner.refusals(taskNow(), 'person')).toEqual({});
-    expect(await runner.commentReaders(taskNow())).toEqual([]);
   });
 
   it('never run a Send or a Move after Before task moved, even for a real move', async () => {
@@ -2723,177 +2676,140 @@ describe('checks', () => {
     expect(taskNow().columnId).toBe('todo');
     expect(agentSessionService.send).not.toHaveBeenCalled();
   });
-
-  it('say who a comment would go to where the task is now, without sending it', async () => {
-    const readers = async (world: World, changes: Partial<TaskRecord>) => {
-      const {runner, taskNow, sentTexts, taskRepository} = setup({
-        ...world,
-        task: changes,
-      });
-      const names = (await runner.commentReaders(taskNow())).map(a => a.name);
-      expect(sentTexts()).toEqual([]);
-      expect(taskRepository.updateTask).not.toHaveBeenCalled();
-      return names;
-    };
-    const toColumn = onComment(sendColumn('pass', '{comment}'));
-    const toBoth = onComment(
-      send('two', '{comment}', 'reviewer'),
-      send('one', '{comment}'),
-    );
-    const onlyInReview: World = {
-      nodes: [
-        node('commented', 'comment_added'),
-        node('in-review', 'column_is', {columnId: 'review', which: 'in'}),
-        send('tell', '{comment}', 'reviewer'),
-      ],
-      wires: [
-        wire('commented', 'in-review'),
-        wire('in-review', 'tell', 'true'),
-      ],
-    };
-
-    /** The Send comes once the work items are done, so not with the comment. */
-    const afterWork: World = {
-      nodes: [
-        node('commented', 'comment_added'),
-        node('do-items', 'do_work_items', {agentId: 'build'}),
-        send('tell', 'Done', 'reviewer'),
-      ],
-      wires: [wire('commented', 'do-items'), wire('do-items', 'tell')],
-    };
-
-    expect(await readers(afterWork, {})).toEqual([]);
-    expect(await readers(toColumn, {columnId: 'todo'})).toEqual(['Build']);
-    expect(await readers(toColumn, {columnId: 'review'})).toEqual(['Reviewer']);
-    expect(await readers(toBoth, {})).toEqual(['Build', 'Reviewer']);
-    expect(await readers(onlyInReview, {columnId: 'todo'})).toEqual([]);
-    expect(await readers(onlyInReview, {columnId: 'review'})).toEqual([
-      'Reviewer',
-    ]);
-    expect(await readers(toColumn, {approvedAt: new Date(0)})).toEqual([]);
-    expect(await readers(toColumn, {cancelledAt: new Date(0)})).toEqual([]);
-  });
 });
 
-describe('starting work', () => {
-  it('moves the task to the first column where its work items are done', async () => {
-    const {runner, sentTexts, story} = setup(DO_WORK);
-
-    expect(await runner.startWork('t1')).toEqual({
-      moved: true,
-      columnId: 'doing',
-      refusal: null,
-    });
-    expect(sentTexts()).toEqual(['Do W1']);
-    expect(story('moved')).toEqual([
-      ['moved', expect.objectContaining({by: 'person'})],
-    ]);
+describe('having work gone on with', () => {
+  const stays = (columnId: string | null) => ({
+    moved: false,
+    columnId,
+    refusal: null,
   });
 
-  it('starts it where the task is, when work is done there', async () => {
-    const {runner, sentTexts, story} = setup({
+  it('moves the task to the column its work is done in, as the person', async () => {
+    for (const columnId of ['review', 'done']) {
+      const {runner, sentTexts, story} = setup({...DO_WORK, task: {columnId}});
+
+      expect(await runner.startWork('t1')).toEqual({
+        moved: true,
+        columnId: 'doing',
+        refusal: null,
+      });
+      expect(story('moved')).toEqual([
+        ['moved', expect.objectContaining({to: 'In progress', by: 'person'})],
+      ]);
+      expect(sentTexts()).toEqual(['Do the work items']);
+    }
+  });
+
+  it('leaves a task that has not started where it is, telling nobody', async () => {
+    const {runner, sentTexts, logged} = setup(DO_WORK);
+
+    expect(await runner.startWork('t1')).toEqual(stays('todo'));
+    expect(sentTexts()).toEqual([]);
+    expect(logged).toEqual([]);
+  });
+
+  it('tells its agent again when it is there already, letting go of what was held back', async () => {
+    const {runner, sentTexts, story, taskNow} = setup({
+      ...DO_WORK,
+      task: {columnId: 'doing', heldSend: held},
+      sessions: [session('build')],
+    });
+
+    expect(await runner.startWork('t1')).toEqual(stays('doing'));
+    expect(sentTexts()).toEqual(['Do the work items']);
+    expect(story('moved')).toEqual([]);
+    expect(taskNow().heldSend).toBeNull();
+  });
+
+  it('leaves an agent that is at it there to go on', async () => {
+    const {runner, sentTexts, sessionService} = setup(DO_WORK);
+    await runner.moveTask('t1', 'doing', 'person');
+
+    expect(await runner.startWork('t1')).toEqual(stays('doing'));
+    expect(sentTexts()).toEqual(['Do the work items']);
+    expect(sessionService.stop).not.toHaveBeenCalled();
+  });
+
+  it('tells its agent when agents there are only answering comments', async () => {
+    const {runner, endTurn, sentTexts, sessionService} = setup({
       ...DO_WORK,
       task: {columnId: 'doing'},
     });
+    runner.listen();
+    await runner.fire('t1', 'comment_added', {values: {comment: 'Hm'}});
 
-    expect(await runner.startWork('t1')).toEqual({
-      moved: false,
-      columnId: 'doing',
-      refusal: null,
-    });
-    expect(sentTexts()).toEqual(['Do W1']);
-    expect(story('moved')).toEqual([]);
+    expect(await runner.startWork('t1')).toEqual(stays('doing'));
+
+    expect(sentTexts().slice(1)).toEqual(['Do the work items']);
+    // Once: it is queued now, so it is at it.
+    await runner.startWork('t1');
+    expect(sentTexts()).toHaveLength(2);
+    await endTurn('build');
+    expect(sessionService.currentCause('build-session')?.event).toBe(
+      'task_moved',
+    );
   });
 
-  it('starts it where the task is, even when an earlier column has work done too', async () => {
-    const {runner, sentTexts, taskNow} = setup({
+  it('says why for a task approved or cancelled, wherever it is, keeping it as it is', async () => {
+    for (const columnId of ['todo', 'doing', 'review']) {
+      for (const [closed, refusal] of [
+        [{approvedAt: new Date(0)}, "It's approved, and its folder is gone."],
+        [{cancelledAt: new Date(0)}, "It's cancelled. Restore it first."],
+      ] as const) {
+        const {runner, sentTexts, taskRepository} = setup({
+          ...DO_WORK,
+          task: {columnId, ...closed},
+        });
+
+        expect(await runner.startWork('t1')).toEqual({
+          ...stays(columnId),
+          refusal,
+        });
+        expect(sentTexts()).toEqual([]);
+        expect(taskRepository.updateTask).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it('says why when no column has an agent told to do its work, or the move is blocked', async () => {
+    const nowhere = setup({task: {columnId: 'review'}});
+    const blocked = setup({
       ...doWork(
         [
-          node('into-review', 'column_is', {columnId: 'review', which: 'to'}),
-          node('fix-items', 'do_work_items', {
-            agentId: 'reviewer',
-            text: 'Fix W{item.number}',
-          }),
+          node('before', 'before_task_moved'),
+          node('no', 'refuse', {reason: 'Not now.'}),
         ],
-        [
-          wire('moved', 'into-review'),
-          wire('into-review', 'fix-items', 'true'),
-        ],
+        [wire('before', 'no')],
       ),
       task: {columnId: 'review'},
     });
 
-    expect(await runner.startWork('t1')).toEqual({
-      moved: false,
-      columnId: 'review',
-      refusal: null,
+    expect(await nowhere.runner.startWork('t1')).toEqual({
+      ...stays('review'),
+      refusal: 'No column of the workflow has an agent told to do its work.',
     });
-    expect(taskNow().columnId).toBe('review');
-    expect(sentTexts()).toEqual(['Fix W1']);
+    expect(await blocked.runner.startWork('t1')).toEqual({
+      ...stays('review'),
+      refusal: 'Not now.',
+    });
+    expect(blocked.sentTexts()).toEqual([]);
   });
 
-  it('leaves work already going on to come to them, wherever the task is', async () => {
-    for (const columnId of ['doing', 'review']) {
-      const {runner, sentTexts, taskNow} = setup({
-        ...DO_WORK,
-        task: {columnId, runningNodeId: 'do-items'},
-        items: [item(1, {status: 'active'}), item(2)],
-      });
+  it('does nothing without a workflow, and refuses a task that is gone', async () => {
+    const {runner} = setup({noBoard: true, task: {columnId: null}});
 
-      expect(await runner.startWork('t1')).toEqual({
-        moved: false,
-        columnId,
-        refusal: null,
-      });
-      expect(taskNow().columnId).toBe(columnId);
-      expect(sentTexts()).toEqual([]);
-    }
-  });
-
-  it("says why it can't", async () => {
-    const outcome = (world: World) => setup(world).runner.startWork('t1');
-    const question1 = {questions: [question(1, null, null)]};
-
-    expect(await outcome({...DO_WORK, ...question1})).toEqual({
-      moved: false,
-      columnId: 'todo',
-      refusal: "Q1 isn't answered yet.",
-    });
-    expect(
-      await outcome({...DO_WORK, ...question1, task: {columnId: 'doing'}}),
-    ).toEqual({
-      moved: false,
-      columnId: 'doing',
-      refusal: "Q1 isn't answered yet.",
-    });
-    expect(
-      await outcome({
-        ...DO_WORK,
-        task: {columnId: 'doing', cancelledAt: new Date(0)},
-      }),
-    ).toEqual({
-      moved: false,
-      columnId: 'doing',
-      refusal: "It's cancelled. Restore it first.",
-    });
-    for (const world of [{}, {noBoard: true}]) {
-      expect(await outcome(world)).toEqual({
-        moved: false,
-        columnId: 'todo',
-        refusal: 'No column of the workflow has work items done.',
-      });
-    }
+    expect(await runner.startWork('t1')).toEqual(stays(null));
+    await expect(runner.startWork('nope')).rejects.toThrow(TaskNotFoundError);
   });
 });
 
 describe('turns', () => {
-  /** Reviewer hears how agents' turns end; Build is told of comments. */
+  /** Reviewer hears how agents' turns end. */
   const world: World = {
     nodes: [
       node('created', 'task_created'),
       send('go', 'Go'),
-      node('commented', 'comment_added'),
-      send('pass', '{comment}'),
       node('finished', 'session_finished', {agentId: 'build'}),
       send('done', 'Finished: {reply} | {agent}', 'reviewer'),
       node('stuck', 'session_stuck'),
@@ -2901,7 +2817,6 @@ describe('turns', () => {
     ],
     wires: [
       wire('created', 'go'),
-      wire('commented', 'pass'),
       wire('finished', 'done'),
       wire('stuck', 'help'),
     ],
@@ -2910,8 +2825,10 @@ describe('turns', () => {
     reason: 'agent_exited',
     message: 'The agent exited.',
   };
+  const comment = {values: {comment: 'Hm'}};
+  const commented = 'The person commented on TUK-12: Hm';
 
-  it('a turn that did what a Send said sets off On session finished, with its last message as the reply', async () => {
+  it('one that did what a Send said sets off Agent finished, with its last message as the reply', async () => {
     const {runner, endTurn, sentTo, sentTexts, sessionService} = setup(world);
     runner.listen();
     await runner.fire('t1', 'task_created', {});
@@ -2925,55 +2842,364 @@ describe('turns', () => {
     expect(sentTexts()[1]).toBe('Finished: All done. | Build');
   });
 
-  it("answering a comment, the person's own message, or a work item does not", async () => {
-    const {runner, endTurn, say, sentTexts} = setup({
-      nodes: [...DO_WORK.nodes, ...(world.nodes ?? []).slice(2)],
-      wires: [...DO_WORK.wires, ...(world.wires ?? []).slice(1)],
-      items: [item(1)],
-    });
+  it("one that only answered a comment, or the person's own message, does not", async () => {
+    const {runner, endTurn, say, sentTexts} = setup(world);
     runner.listen();
 
-    await runner.fire('t1', 'comment_added', {values: {comment: 'Hm'}});
+    await runner.fire('t1', 'comment_added', comment);
     await endTurn('build');
     say('build', 'Hello');
     await endTurn('build');
-    await runner.moveTask('t1', 'doing', 'person');
-    await endTurn('build');
 
-    expect(sentTexts()).toEqual([expect.stringMatching(/^Hm/), 'Do W1']);
+    expect(sentTexts()).toEqual([commented]);
   });
 
-  it('a turn that did a work item no longer being done does not either', async () => {
-    const {runner, endTurn, sentTexts, workItemRepository} = setup({
-      nodes: [...DO_WORK.nodes, ...(world.nodes ?? []).slice(4)],
-      wires: [...DO_WORK.wires, ...(world.wires ?? []).slice(2)],
+  it('one that only answered a comment while its agent waits on an answer does not count later either', async () => {
+    const {runner, asked, endTurn, sentTexts} = setup({
+      ...world,
+      questions: [question(1, 'build-session', null)],
     });
     runner.listen();
-    await runner.moveTask('t1', 'doing', 'person');
-
-    await workItemRepository.updateWorkItem('w1', {status: 'done'});
+    await runner.fire('t1', 'comment_added', comment);
     await endTurn('build');
 
-    expect(sentTexts()).toEqual(['Do W1']);
+    asked.splice(0, 1, question(1, 'build-session', null, true));
+    await runner.fire('t1', 'comment_added', comment);
+    await endTurn('build');
+
+    expect(sentTexts()).toEqual([commented, commented]);
   });
 
-  it('a turn that ends while a question of its session is open sets off nothing', async () => {
-    const {runner, asked, endTurn, sentTexts} = setup(world);
+  it('one that got work further in answer to a comment does, that once', async () => {
+    const {runner, endTurn, gotFurther, sentTexts} = setup(world);
     runner.listen();
-    await runner.fire('t1', 'task_created', {});
 
-    asked.push(question(1, 'build-session', null));
-    await endTurn('build');
-    expect(sentTexts()).toEqual(['Go']);
+    await runner.fire('t1', 'comment_added', comment);
+    gotFurther('build');
+    await endTurn('build', 'end_turn', {reply: 'Did it.'});
+    expect(sentTexts()).toEqual([commented, 'Finished: Did it. | Build']);
+    await endTurn('reviewer');
 
-    // Another session's question doesn't hold it up.
-    await runner.fire('t1', 'task_created', {});
-    asked.splice(0, 1, question(1, 'reviewer-session', null));
+    await runner.fire('t1', 'comment_added', {
+      ...comment,
+      mentions: ['build'],
+    });
     await endTurn('build');
     expect(sentTexts()).toHaveLength(3);
   });
 
-  it('a turn that fails or ends short logs that the agent got stuck, and sets off On session stuck', async () => {
+  it('one that got work further in answer to a comment and moved the task does not, unless the move was blocked', async () => {
+    const sent = async (more: World) => {
+      const {runner, endTurn, gotFurther, sentTexts} = setup({
+        ...world,
+        nodes: [...(world.nodes ?? []), ...(more.nodes ?? [])],
+        wires: [...(world.wires ?? []), ...(more.wires ?? [])],
+      });
+      runner.listen();
+      await runner.fire('t1', 'comment_added', comment);
+      gotFurther('build');
+      runner.moveAfterTurn('build-session', {
+        taskId: 't1',
+        toColumnId: 'doing',
+      });
+      await endTurn('build', 'end_turn', {reply: 'Moved it.'});
+      return sentTexts();
+    };
+
+    expect(await sent({})).toEqual([commented]);
+    expect(
+      await sent({
+        nodes: [node('before', 'before_task_moved'), node('no', 'refuse')],
+        wires: [wire('before', 'no')],
+      }),
+    ).toEqual([commented, 'Finished: Moved it. | Build']);
+  });
+
+  it('one its agent asked something in sets off nothing, and holds nothing back: it goes on once that is answered', async () => {
+    const {runner, ask, endTurn, sentTexts, taskNow, turnOn, statuses} =
+      setup(world);
+    runner.listen();
+    await runner.fire('t1', 'task_created', {});
+    turnOn(1);
+
+    ask(1, 'build', 'w1');
+    await endTurn('build');
+
+    expect(sentTexts()).toEqual(['Go']);
+    expect(taskNow().heldSend).toBeNull();
+    expect(statuses()).toEqual(['active', 'todo']);
+  });
+
+  it('one that got work further in answer to a comment and asked something counts once it goes on and is through', async () => {
+    const {runner, ask, asked, say, gotFurther, endTurn, sentTexts} =
+      setup(world);
+    runner.listen();
+    await runner.fire('t1', 'comment_added', comment);
+    gotFurther('build');
+    ask(1, 'build', null);
+    await endTurn('build');
+    expect(sentTexts()).toEqual([commented]);
+
+    asked.splice(0, 1, question(1, 'build-session', null, true));
+    say('build', 'Yes', {cause: {event: 'comment_added', byPerson: true}});
+    await endTurn('build', 'end_turn', {reply: 'All done.'});
+
+    expect(sentTexts()).toEqual([commented, 'Finished: All done. | Build']);
+  });
+
+  it('one that got work further in answer to a comment and then failed or was stopped counts once it goes on and is through', async () => {
+    for (const stopReason of ['refusal', 'cancelled'] as const) {
+      const {runner, gotFurther, endTurn, sentTexts} = setup({
+        nodes: world.nodes?.slice(0, 4) ?? [],
+        wires: world.wires?.slice(0, 2) ?? [],
+      });
+      runner.listen();
+      await runner.fire('t1', 'comment_added', comment);
+      gotFurther('build');
+      await endTurn('build', stopReason);
+      expect(sentTexts()).toEqual([commented]);
+
+      await runner.keepGoing('t1');
+      await endTurn('build', 'end_turn', {reply: 'All done.'});
+
+      expect(sentTexts()).toEqual([
+        commented,
+        commented,
+        'Finished: All done. | Build',
+      ]);
+    }
+  });
+
+  it('one that answered another comment while its agent waits on an answer leaves work got further to count after that, once', async () => {
+    const {runner, ask, asked, say, gotFurther, endTurn, sentTexts} =
+      setup(world);
+    runner.listen();
+    await runner.fire('t1', 'comment_added', comment);
+    gotFurther('build');
+    ask(1, 'build', null);
+    // So the turn after it starts later than it was asked.
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await endTurn('build');
+    await runner.fire('t1', 'comment_added', comment);
+    await endTurn('build');
+    expect(sentTexts()).toEqual([commented, commented]);
+
+    asked.splice(0, 1, question(1, 'build-session', null, true));
+    say('build', 'Yes', {cause: {event: 'comment_added', byPerson: true}});
+    await endTurn('build', 'end_turn', {reply: 'All done.'});
+
+    expect(sentTexts()).toEqual([
+      commented,
+      commented,
+      'Finished: All done. | Build',
+    ]);
+  });
+
+  it('work got further in a turn that failed no longer counts once the person stops there, or the person or an agent moves the task', async () => {
+    const lettingGo: Array<(runner: GraphRunner) => Promise<unknown>> = [
+      runner => runner.stopHere('t1'),
+      runner => runner.moveTask('t1', 'todo', 'person'),
+      runner => runner.moveTask('t1', 'review', 'agent'),
+    ];
+    for (const letGo of lettingGo) {
+      const {runner, gotFurther, endTurn, sentTexts} = setup({
+        nodes: world.nodes?.slice(0, 4) ?? [],
+        wires: world.wires?.slice(0, 2) ?? [],
+        task: {columnId: 'doing'},
+      });
+      runner.listen();
+      await runner.fire('t1', 'comment_added', comment);
+      gotFurther('build');
+      await endTurn('build', 'refusal');
+
+      await letGo(runner);
+      await runner.fire('t1', 'comment_added', comment);
+      await endTurn('build');
+
+      expect(sentTexts()).toEqual([commented, commented]);
+    }
+  });
+
+  it('work got further in a turn that moved the task does not count once its question is answered', async () => {
+    const {runner, asked, say, gotFurther, endTurn, sentTexts, taskNow} = setup(
+      {...world, questions: [question(1, 'build-session', null)]},
+    );
+    runner.listen();
+    await runner.fire('t1', 'comment_added', comment);
+    gotFurther('build');
+    runner.moveAfterTurn('build-session', {taskId: 't1', toColumnId: 'doing'});
+    await endTurn('build');
+    expect(taskNow().columnId).toBe('doing');
+
+    asked.splice(0, 1, question(1, 'build-session', null, true));
+    say('build', 'Yes', {cause: {event: 'comment_added', byPerson: true}});
+    await endTurn('build');
+
+    expect(sentTexts()).toEqual([commented]);
+  });
+
+  it('what is held back is what the turn that ended was told, not a comment queued behind it', async () => {
+    for (const [stopReason, questions, waits] of [
+      ['refusal', [], undefined],
+      ['end_turn', [question(1, null, null)], true],
+    ] as const) {
+      const {runner, endTurn, taskNow} = setup({
+        ...world,
+        questions: [...questions],
+      });
+      runner.listen();
+      await runner.fire('t1', 'task_created', {});
+      await runner.fire('t1', 'comment_added', {...comment, images: [shot]});
+
+      await endTurn('build', stopReason);
+
+      expect(taskNow().heldSend).toEqual({
+        nodeId: 'go',
+        agentId: 'build',
+        text: 'Go',
+        event: 'task_created',
+        ...(waits && {waits}),
+        at: expect.any(String),
+      });
+    }
+  });
+
+  it("what is held back leaves out what had changed since last time: that is out of date once it's told again", async () => {
+    const {runner, endTurn, taskNow, sentTexts} = setup({
+      ...world,
+      note: 'Changed since last time:\n- Goal: Sessions',
+    });
+    runner.listen();
+    await runner.fire('t1', 'task_created', {});
+
+    await endTurn('build', 'cancelled');
+
+    expect(taskNow().heldSend?.text).toBe('Go');
+    await runner.keepGoing('t1');
+    expect(sentTexts()).toEqual(['Go', 'Go']);
+  });
+
+  it("another agent's question, or one from an earlier turn, does not hold up one that got work further", async () => {
+    for (const asker of ['reviewer-session', 'build-session', null]) {
+      const {runner, gotFurther, endTurn, sentTexts} = setup({
+        ...world,
+        questions: [question(1, asker, null)],
+      });
+      runner.listen();
+      await runner.fire('t1', 'task_created', {});
+      gotFurther('build');
+
+      await endTurn('build');
+
+      expect(sentTexts()).toEqual(['Go', 'Finished:  | Build']);
+    }
+
+    const during = setup(world);
+    during.runner.listen();
+    await during.runner.fire('t1', 'task_created', {});
+    during.gotFurther('build');
+    during.ask(1, 'reviewer', null);
+    await during.endTurn('build');
+    expect(during.sentTexts()).toEqual(['Go', 'Finished:  | Build']);
+  });
+
+  it('one that got no work further while a question is open waits for the answer, and is told the same again once it comes', async () => {
+    vi.useFakeTimers({toFake: ['Date']});
+    vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+    const {runner, asked, endTurn, sentTexts, taskNow, story} = setup({
+      ...world,
+      questions: [question(1, null, null)],
+    });
+    runner.listen();
+    await runner.fire('t1', 'task_created', {});
+
+    await endTurn('build');
+
+    expect(sentTexts()).toEqual(['Go']);
+    expect(taskNow().heldSend).toEqual({
+      nodeId: 'go',
+      agentId: 'build',
+      text: 'Go',
+      event: 'task_created',
+      waits: true,
+      at: '2026-12-02T10:00:00.000Z',
+    });
+    // Nothing went wrong.
+    expect(story('turn_stuck', 'work_stopped')).toEqual([]);
+
+    asked.splice(0, 1, question(1, null, null, true));
+    await runner.questionsSettled('t1');
+    expect(sentTexts()).toEqual(['Go', 'Go']);
+    await endTurn('build');
+    expect(sentTexts()).toEqual(['Go', 'Go', 'Finished:  | Build']);
+  });
+
+  it('one does not wait for an answer with no work left, or when it was only answering a comment', async () => {
+    const questions = [question(1, null, null)];
+    const done = setup({
+      ...world,
+      questions,
+      items: [item(1, {status: 'done'})],
+    });
+    const answering = setup({...world, questions});
+    done.runner.listen();
+    answering.runner.listen();
+
+    await done.runner.fire('t1', 'task_created', {});
+    await done.endTurn('build');
+    await answering.runner.fire('t1', 'comment_added', comment);
+    await answering.endTurn('build');
+
+    expect(done.sentTexts()).toEqual(['Go', 'Finished:  | Build']);
+    expect(done.taskNow().heldSend).toBeNull();
+    expect(answering.sentTexts()).toEqual([commented]);
+    expect(answering.taskNow().heldSend).toBeNull();
+  });
+
+  it('a work item left on as its turn ends is to do again, unless a question about it is open', async () => {
+    const left = async (questions: QuestionRecord[]) => {
+      const {runner, turnOn, endTurn, statuses, story} = setup({
+        ...world,
+        questions,
+      });
+      runner.listen();
+      await runner.fire('t1', 'task_created', {});
+      turnOn(1);
+      await endTurn('build');
+      expect(story('turn_stuck', 'work_stopped')).toEqual([]);
+      return statuses();
+    };
+
+    expect(await left([])).toEqual(['todo', 'todo']);
+    expect(await left([question(1, 'build-session', 'w1')])).toEqual([
+      'active',
+      'todo',
+    ]);
+    expect(await left([question(1, 'build-session', 'w1', true)])).toEqual([
+      'todo',
+      'todo',
+    ]);
+    expect(await left([question(1, 'build-session', 'w2')])).toEqual([
+      'todo',
+      'todo',
+    ]);
+  });
+
+  it("a work item stays on as another agent's turn ends or fails", async () => {
+    for (const stopReason of ['end_turn', 'refusal'] as const) {
+      const {runner, say, turnOn, endTurn, statuses} = setup(world);
+      runner.listen();
+      await runner.fire('t1', 'task_created', {});
+      turnOn(1);
+      say('reviewer', 'Hello');
+
+      await endTurn('reviewer', stopReason);
+
+      expect(statuses()).toEqual(['active', 'todo']);
+    }
+  });
+
+  it('one that fails or ends short logs that the agent got stuck, and sets off Agent failed', async () => {
     for (const [stopReason, failure, message] of [
       [null, exited, 'The agent exited.'],
       ['max_tokens', null, 'it ran out of room to answer'],
@@ -2999,39 +3225,40 @@ describe('turns', () => {
   it('what a stuck agent was told is kept, with its pictures, and keep going tells it again', async () => {
     vi.useFakeTimers({toFake: ['Date']});
     vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
-    const {runner, endTurn, taskNow, agentSessionService} = setup({
-      ...onComment(send('pass', '{comment}')),
-      task: {columnId: 'doing'},
-    });
-    runner.listen();
-    await runner.fire('t1', 'comment_added', {
-      values: {comment: 'Like this'},
-      images: [shot],
-    });
+    const passOn = onComment(send('pass', '{comment}'));
+    for (const [sent, nodeId, text] of [
+      [passOn, 'pass', 'Hm'],
+      [{}, null, commented],
+    ] as const) {
+      const {runner, endTurn, taskNow, agentSessionService} = setup(sent);
+      runner.listen();
+      await runner.fire('t1', 'comment_added', {...comment, images: [shot]});
 
-    await endTurn('build', null, {failure: exited});
+      await endTurn('build', null, {failure: exited});
 
-    expect(taskNow().heldSend).toEqual({
-      nodeId: 'pass',
-      agentId: 'build',
-      text: expect.stringMatching(/^Like this\n/),
-      images: [shot],
-      event: 'comment_added',
-      at: '2026-12-02T10:00:00.000Z',
-    });
+      expect(taskNow().heldSend).toEqual({
+        nodeId,
+        agentId: 'build',
+        text,
+        images: [shot],
+        event: 'comment_added',
+        at: '2026-12-02T10:00:00.000Z',
+      });
 
-    expect(await runner.keepGoing('t1')).toBeNull();
-    const [first, again] = agentSessionService.send.mock.calls;
-    expect(again?.slice(1)).toEqual(first?.slice(1));
-    expect(taskNow().heldSend).toBeNull();
+      expect(await runner.keepGoing('t1')).toBeNull();
+      const [first, again] = agentSessionService.send.mock.calls;
+      expect(again?.slice(1)).toEqual(first?.slice(1));
+      expect(taskNow().heldSend).toBeNull();
+    }
   });
 
-  it('what a stopped agent was told is kept too, but sets off no On session stuck', async () => {
-    const {runner, endTurn, taskNow, sentTexts, story} = setup(world);
+  it('what a stopped agent was told is kept too, but sets off no Agent failed', async () => {
+    const {runner, sessionService, taskNow, sentTexts, story} = setup(world);
     runner.listen();
     await runner.fire('t1', 'task_created', {});
 
-    await endTurn('build', 'cancelled');
+    await sessionService.stop('build-session');
+    await settle();
 
     expect(taskNow().heldSend).toMatchObject({
       nodeId: 'go',
@@ -3044,78 +3271,56 @@ describe('turns', () => {
     expect(sentTexts()).toEqual(['Go']);
   });
 
-  it("the person's own message failing is theirs to send again", async () => {
-    const {runner, say, endTurn, taskNow, story} = setup(world);
-    runner.listen();
-    say('build', 'Hello');
+  it('the work item a stuck or stopped agent had on is to do again, and its story says so once', async () => {
+    for (const [stopReason, type] of [
+      ['refusal', 'turn_stuck'],
+      ['cancelled', 'work_stopped'],
+    ] as const) {
+      const {runner, turnOn, endTurn, statuses, story} = setup(DO_WORK);
+      runner.listen();
+      await runner.moveTask('t1', 'doing', 'person');
+      turnOn(1);
 
-    await endTurn('build', null, {failure: exited});
+      await endTurn('build', stopReason);
 
-    expect(taskNow().heldSend).toBeNull();
-    expect(story('turn_stuck', 'work_stopped')).toEqual([]);
+      expect(statuses()).toEqual(['todo', 'todo']);
+      expect(
+        story('turn_stuck', 'work_stopped').map(([logged]) => logged),
+      ).toEqual([type]);
+    }
   });
 
-  it('a work item whose agent got stuck goes back to do, for the person to try again', async () => {
-    const {runner, endTurn, statuses, taskNow, story, worktreeService} =
-      setup(DO_WORK);
-    runner.listen();
-    await runner.moveTask('t1', 'doing', 'person');
+  it("the person's own message failing is theirs to send again, unless a work item was on", async () => {
+    for (const [on, said] of [
+      [false, []],
+      [true, ['turn_stuck']],
+    ] as const) {
+      const {runner, say, turnOn, endTurn, taskNow, story, statuses} =
+        setup(world);
+      runner.listen();
+      say('build', 'Hello');
+      if (on) turnOn(1);
 
-    await endTurn('build', null, {failure: exited});
+      await endTurn('build', null, {failure: exited});
 
-    expect(statuses()).toEqual(['todo', 'todo']);
-    expect(worktreeService.itemStopped.mock.calls).toEqual([
-      [expect.objectContaining({id: 'w1'})],
-    ]);
-    expect(taskNow()).toMatchObject({
-      columnId: 'doing',
-      runningNodeId: 'do-items',
-      heldSend: null,
-    });
-    expect(story('turn_stuck', 'work_stopped', 'item_finished')).toEqual([
-      ['turn_stuck', {agent: 'Build', message: 'The agent exited.'}],
-    ]);
+      expect(taskNow().heldSend).toBeNull();
+      expect(statuses()).toEqual(['todo', 'todo']);
+      expect(story('turn_stuck', 'work_stopped').map(([type]) => type)).toEqual(
+        said,
+      );
+    }
   });
 
-  it('a work item stopped by the person goes back to do, and its story says so once', async () => {
-    const {runner, sessionService, statuses, taskNow, story} = setup(DO_WORK);
-    runner.listen();
-    await runner.moveTask('t1', 'doing', 'person');
-
-    await sessionService.stop('build-session');
-    await settle();
-
-    expect(statuses()).toEqual(['todo', 'todo']);
-    expect(taskNow().runningNodeId).toBe('do-items');
-    expect(story('turn_stuck', 'work_stopped')).toEqual([
-      ['work_stopped', {agent: 'Build', message: 'Build was stopped.'}],
-    ]);
-  });
-
-  it('a work item still queued when the person stops the agent goes back to do too', async () => {
-    const {runner, say, sessionService, statuses, story} = setup(DO_WORK);
-    runner.listen();
-    say('build', 'Hello');
-    await runner.moveTask('t1', 'doing', 'person');
-    expect(statuses()).toEqual(['active', 'todo']);
-
-    await sessionService.stop('build-session');
-    await settle();
-
-    expect(statuses()).toEqual(['todo', 'todo']);
-    expect(story('turn_stuck', 'work_stopped')).toEqual([
-      ['work_stopped', {agent: 'Build', message: 'Build was stopped.'}],
-    ]);
-  });
-
-  it("a turn of a task's story, of a project's chat, or of a task that is gone, sets off nothing", async () => {
+  it("one of a task's story, of a project's chat, or of a task that is gone, sets off nothing", async () => {
     const {runner, turnEnds, sentTexts, logged, locks} = setup(world);
     runner.listen();
-    const end = {
+    const end: TurnEnd = {
       stopReason: 'refusal',
       failure: null,
       cause: {event: 'task_created', byPerson: false},
-    } as const;
+      prompt: {text: 'Go', images: []},
+      startedAt: new Date(0),
+    };
 
     for (const listener of turnEnds) {
       listener(record('story-t1', null), null, end);
@@ -3133,15 +3338,16 @@ describe('turns', () => {
   });
 
   it('settles once every turn that ended has been handled, and the session service has told them all', async () => {
-    const {runner, say, sessionService, endTurn, worktreeService, statuses} =
-      setup(DO_WORK);
+    const {runner, turnOn, workItemTurns, sessionService, endTurn, sentTexts} =
+      setup(world);
     runner.listen();
-    await runner.moveTask('t1', 'doing', 'person');
+    await runner.fire('t1', 'task_created', {});
+    turnOn(1);
     let snapshotted = () => {};
-    worktreeService.itemStopped.mockImplementationOnce(
+    workItemTurns.stop.mockImplementationOnce(
       () =>
-        new Promise<void>(resolve => {
-          snapshotted = resolve;
+        new Promise(resolve => {
+          snapshotted = () => resolve(null);
         }),
     );
     await endTurn('build');
@@ -3157,23 +3363,22 @@ describe('turns', () => {
 
     expect(sessionService.told).toHaveBeenCalled();
     // It doesn't wait for the turn that started.
-    expect(statuses()).toEqual(['done', 'active']);
-    say('reviewer', 'Hello');
-    await runner.settle();
+    expect(sentTexts()).toEqual(['Go', 'Finished:  | Build']);
   });
 
   it('settles though handling one failed', async () => {
-    const {runner, endTurn, worktreeService} = setup(DO_WORK);
+    const {runner, turnOn, endTurn, workItemTurns} = setup(world);
     runner.listen();
-    await runner.moveTask('t1', 'doing', 'person');
-    worktreeService.itemStopped.mockRejectedValueOnce(new Error('git broke'));
-
+    await runner.fire('t1', 'task_created', {});
+    turnOn(1);
+    workItemTurns.stop.mockRejectedValueOnce(new Error('The disk is full.'));
     await endTurn('build');
 
+    expect(workItemTurns.stop).toHaveBeenCalledOnce();
     await expect(runner.settle()).resolves.toBeUndefined();
   });
 
-  it('stops listening when told', async () => {
+  it('are no longer heard when told to stop listening', async () => {
     const {runner, turnEnds} = setup(world);
     const stop = runner.listen();
     expect(turnEnds.size).toBe(1);
@@ -3217,14 +3422,14 @@ describe("an agent's own move", () => {
   });
 
   it("isn't made by another agent's turn, and waits while its own waits for an answer", async () => {
-    const {runner, asked, say, endTurn, taskNow} = setup();
+    const {runner, ask, asked, say, endTurn, taskNow} = setup();
     runner.listen();
     say('build', 'Put this in review');
     say('reviewer', 'Hello');
     runner.moveAfterTurn('build-session', {taskId: 't1', toColumnId: 'review'});
 
     await endTurn('reviewer');
-    asked.push(question(1, 'build-session', null));
+    ask(1, 'build', null);
     await endTurn('build');
     expect(taskNow().columnId).toBe('todo');
 
@@ -3253,39 +3458,31 @@ describe("an agent's own move", () => {
   });
 
   it('starts the work where it goes, like any move', async () => {
-    const {runner, say, endTurn, statuses, sentTexts} = setup(DO_WORK);
+    const {runner, say, endTurn, sentTexts} = setup(DO_WORK);
     runner.listen();
     say('build', 'Start it');
     runner.moveAfterTurn('build-session', {taskId: 't1', toColumnId: 'doing'});
 
     await endTurn('build');
 
-    expect(statuses()).toEqual(['active', 'todo']);
-    expect(sentTexts()).toEqual(['Do W1']);
+    expect(sentTexts()).toEqual(['Do the work items']);
   });
 
-  it('comes once its work item is done, and the ones after it wait', async () => {
-    const {runner, endTurn, statuses, taskNow, sentTexts} = setup(DO_WORK);
-    runner.listen();
-    await runner.moveTask('t1', 'doing', 'person');
-    runner.moveAfterTurn('build-session', {taskId: 't1', toColumnId: 'review'});
-
-    await endTurn('build');
-
-    expect(taskNow()).toMatchObject({columnId: 'review', runningNodeId: null});
-    expect(statuses()).toEqual(['done', 'todo']);
-    expect(sentTexts()).toEqual(['Do W1']);
-  });
-
-  it('goes on with the work when it is refused', async () => {
-    const {runner, endTurn, statuses, taskNow, story} = setup(
+  it('is logged with why when it is blocked, and its work still counts as finished', async () => {
+    const {runner, endTurn, taskNow, story, sentTexts} = setup(
       doWork(
         [
           node('before', 'before_task_moved'),
           node('by-agent', 'moved_by', {by: 'agent'}),
           node('no', 'refuse', {reason: 'Only the person.'}),
+          node('finished', 'session_finished'),
+          send('next', 'Carry on'),
         ],
-        [wire('before', 'by-agent'), wire('by-agent', 'no', 'true')],
+        [
+          wire('before', 'by-agent'),
+          wire('by-agent', 'no', 'yes'),
+          wire('finished', 'next'),
+        ],
       ),
     );
     runner.listen();
@@ -3295,7 +3492,7 @@ describe("an agent's own move", () => {
     await endTurn('build');
 
     expect(taskNow().columnId).toBe('doing');
-    expect(statuses()).toEqual(['done', 'active']);
+    expect(sentTexts()).toEqual(['Do the work items', 'Carry on']);
     expect(story('move_refused')).toEqual([
       [
         'move_refused',
@@ -3309,58 +3506,22 @@ describe("an agent's own move", () => {
       ],
     ]);
   });
-
-  it('into another column where work is done has the next work item done there, once', async () => {
-    const {runner, endTurn, statuses, taskNow, sentTexts} = setup(
-      doWork(
-        [
-          node('into-review', 'column_is', {columnId: 'review', which: 'to'}),
-          node('fix-items', 'do_work_items', {
-            agentId: 'reviewer',
-            text: 'Fix W{item.number}',
-          }),
-        ],
-        [
-          wire('moved', 'into-review'),
-          wire('into-review', 'fix-items', 'true'),
-        ],
-      ),
-    );
-    runner.listen();
-    await runner.moveTask('t1', 'doing', 'person');
-    runner.moveAfterTurn('build-session', {taskId: 't1', toColumnId: 'review'});
-
-    await endTurn('build');
-
-    expect(taskNow()).toMatchObject({
-      columnId: 'review',
-      runningNodeId: 'fix-items',
-    });
-    expect(statuses()).toEqual(['done', 'active']);
-    expect(sentTexts()).toEqual(['Do W1', 'Fix W2']);
-  });
 });
 
 describe('halt', () => {
-  it("stops the task's agents and its work item, which goes back to do", async () => {
-    const {
-      runner,
-      say,
-      statuses,
-      taskNow,
-      sessionService,
-      worktreeService,
-      story,
-    } = setup({
-      ...DO_WORK,
-      sessions: [
-        session('idle'),
-        session('else', {taskId: 't2', status: 'working'}),
-      ],
-    });
+  it("stops the task's agents and the work item that is on, which goes back to do", async () => {
+    const {runner, say, turnOn, statuses, taskNow, sessionService, story} =
+      setup({
+        ...DO_WORK,
+        sessions: [
+          session('idle'),
+          session('else', {taskId: 't2', status: 'working'}),
+        ],
+      });
     runner.listen();
     say('reviewer', 'Hello');
     await runner.moveTask('t1', 'doing', 'person');
+    turnOn(1);
 
     await runner.halt('t1');
     await settle();
@@ -3372,13 +3533,8 @@ describe('halt', () => {
     expect(
       sessionService.afterTurn.mock.calls.map(([id]) => id).sort(),
     ).toEqual(['build-session', 'reviewer-session']);
-    expect(worktreeService.itemStopped).toHaveBeenCalledOnce();
     expect(statuses()).toEqual(['todo', 'todo']);
-    expect(taskNow()).toMatchObject({
-      columnId: 'doing',
-      runningNodeId: null,
-      heldSend: null,
-    });
+    expect(taskNow()).toMatchObject({columnId: 'doing', heldSend: null});
     expect(story('work_stopped', 'turn_stuck')).toEqual([]);
   });
 
@@ -3395,16 +3551,6 @@ describe('halt', () => {
 
     expect(taskNow().columnId).toBe('todo');
   });
-
-  it('goes on though the snapshot can not be taken', async () => {
-    const {runner, statuses, worktreeService} = setup(DO_WORK);
-    await runner.moveTask('t1', 'doing', 'person');
-    worktreeService.itemStopped.mockRejectedValueOnce(new Error('git broke'));
-
-    await runner.halt('t1');
-
-    expect(statuses()).toEqual(['todo', 'todo']);
-  });
 });
 
 describe('approving', () => {
@@ -3414,10 +3560,10 @@ describe('approving', () => {
     items: [item(1, {status: 'done'})],
     nodes: [
       node('moved', 'task_moved'),
-      node('into-done', 'column_is', {columnId: 'done', which: 'to'}),
+      node('into-done', 'column_is', {columnIds: ['done'], which: 'to'}),
       send('hand-over', 'Hand it over'),
     ],
-    wires: [wire('moved', 'into-done'), wire('into-done', 'hand-over', 'true')],
+    wires: [wire('moved', 'into-done'), wire('into-done', 'hand-over', 'yes')],
   };
 
   it('comes with the move to Done, once its agent has handed the work over', async () => {
@@ -3474,17 +3620,11 @@ describe('approving', () => {
   });
 
   it('waits for an open question, another agent, or a send held back', async () => {
-    const heldSend = {
-      nodeId: 'hand-over',
-      agentId: 'build',
-      text: 'Hand it over',
-      at: '2026-12-02T10:00:00.000Z',
-    };
     for (const world of [
       {questions: [question(1, null, null)]},
       {sessions: [session('reviewer', {status: 'working'})]},
       {sessions: [session('reviewer', {queued: ['Next']})]},
-      {task: {heldSend}},
+      {task: {heldSend: held}},
     ] satisfies World[]) {
       const {runner, taskService, story} = setup(world);
       await runner.moveTask('t1', 'done', 'workflow');
@@ -3538,48 +3678,186 @@ describe('approving', () => {
 });
 
 describe('recovering after tukod was closed', () => {
-  const working: World = {
-    ...DO_WORK,
-    task: {columnId: 'doing', runningNodeId: 'do-items'},
+  const told = {
+    text: 'Do the work items',
+    source: {from: 'Workflow', nodeId: 'go'},
+    cause: {event: 'task_moved', byPerson: false},
+  };
+  /** Build was told to do the work, and tukod closed before its turn ended. */
+  const cutOff: World = {
+    task: {columnId: 'doing'},
+    sessions: [session('build')],
+    past: [['build-session', 'prompt', told]],
+  };
+  const w2On: World = {
     items: [item(1, {status: 'done'}), item(2, {status: 'active'})],
+    turnedOnBy: 'build',
   };
 
-  it('stops a work item that was being done, for the person to try again', async () => {
-    const {runner, statuses, taskNow, story, worktreeService, sentTexts} =
-      setup(working);
+  it('stops a work item that was on, for the person to say to go on', async () => {
+    vi.useFakeTimers({toFake: ['Date']});
+    vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+    const {runner, statuses, taskNow, story, sentTexts} = setup({
+      ...cutOff,
+      ...w2On,
+    });
 
     await runner.recover();
 
     expect(statuses()).toEqual(['done', 'todo']);
-    expect(worktreeService.itemStopped.mock.calls).toEqual([
-      [expect.objectContaining({id: 'w2'})],
-    ]);
-    expect(taskNow().runningNodeId).toBe('do-items');
+    expect(taskNow().heldSend).toEqual({
+      nodeId: 'go',
+      agentId: 'build',
+      text: 'Do the work items',
+      event: 'task_moved',
+      at: '2026-12-02T10:00:00.000Z',
+    });
     expect(story('turn_stuck')).toEqual([
       ['turn_stuck', {message: 'tukod was closed while W2 was being done.'}],
     ]);
     expect(sentTexts()).toEqual([]);
 
     await runner.keepGoing('t1');
-    expect(sentTexts()).toEqual(['Do W2']);
+    expect(sentTexts()).toEqual(['Do the work items']);
   });
 
-  it('leaves one that waits on an answer, and finishes it once it is answered', async () => {
-    const {runner, asked, say, endTurn, statuses, logged, taskNow} = setup({
-      ...working,
-      questions: [question(1, 'build-session', 'w2')],
-    });
-    runner.listen();
+  it('keeps what an agent was told when no work item was on, too', async () => {
+    const {runner, taskNow, story} = setup(cutOff);
 
     await runner.recover();
+
+    expect(taskNow().heldSend).toMatchObject({text: 'Do the work items'});
+    expect(story('turn_stuck')).toEqual([
+      ['turn_stuck', {message: 'tukod was closed while an agent was working.'}],
+    ]);
+  });
+
+  it("leaves the person's own message for them to send again, saying so only when a work item was on", async () => {
+    const past: World['past'] = [['build-session', 'prompt', {text: 'Hello'}]];
+    const only = setup({...cutOff, past});
+    const working = setup({...cutOff, ...w2On, past});
+
+    await only.runner.recover();
+    await working.runner.recover();
+
+    expect(only.logged).toEqual([]);
+    expect(only.taskNow().heldSend).toBeNull();
+    expect(working.statuses()).toEqual(['done', 'todo']);
+    expect(working.taskNow().heldSend).toBeNull();
+    expect(working.story('turn_stuck')).toHaveLength(1);
+  });
+
+  it('keeps what an agent was told without what had changed since last time', async () => {
+    const note = 'Changed since last time:\n- Goal: Sessions';
+    const {runner, taskNow} = setup({
+      ...cutOff,
+      past: [
+        [
+          'build-session',
+          'prompt',
+          {...told, text: `${told.text}\n\n${note}`, note},
+        ],
+      ],
+    });
+
+    await runner.recover();
+
+    expect(taskNow().heldSend?.text).toBe('Do the work items');
+  });
+
+  it('leaves an agent that had asked something before it was cut off to go on from the answer', async () => {
+    const {runner, statuses, logged, taskNow} = setup({
+      ...cutOff,
+      ...w2On,
+      questions: [question(1, 'build-session', 'w2')],
+    });
+
+    await runner.recover();
+
     expect(statuses()).toEqual(['done', 'active']);
     expect(logged).toEqual([]);
+    expect(taskNow().heldSend).toBeNull();
+  });
 
-    asked.splice(0, 1, question(1, 'build-session', 'w2', true));
-    say('build', 'Yes', {workItemId: 'w2'});
-    await endTurn('build');
-    expect(statuses()).toEqual(['done', 'done']);
-    expect(taskNow().columnId).toBe('review');
+  it('keeps what an agent was told though a question from an earlier turn of its is open', async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 2, 9, minute));
+    const recovered = async (askedAt: Date) => {
+      const {runner, statuses, story, taskNow} = setup({
+        ...cutOff,
+        ...w2On,
+        questions: [
+          {...question(1, 'build-session', 'w1'), createdAt: askedAt},
+        ],
+        past: [
+          ['build-session', 'prompt', {text: 'Hello'}, at(0)],
+          ['build-session', 'stop', {stopReason: 'end_turn'}, at(2)],
+          ['build-session', 'prompt', told, at(5)],
+        ],
+      });
+      await runner.recover();
+      expect(statuses()).toEqual(['done', 'todo']);
+      return [taskNow().heldSend?.text, story('turn_stuck').length];
+    };
+
+    expect(await recovered(at(1))).toEqual(['Do the work items', 1]);
+    // One asked in the turn that was cut off: it goes on from the answer.
+    expect(await recovered(at(6))).toEqual([undefined, 0]);
+  });
+
+  it('puts back a work item left on in a turn that had ended, with nothing to go on with', async () => {
+    const {runner, statuses, logged, taskNow} = setup({
+      ...cutOff,
+      ...w2On,
+      past: [
+        ['build-session', 'prompt', told],
+        ['build-session', 'stop', {stopReason: 'end_turn'}],
+      ],
+    });
+
+    await runner.recover();
+
+    expect(statuses()).toEqual(['done', 'todo']);
+    expect(logged).toEqual([]);
+    expect(taskNow().heldSend).toBeNull();
+  });
+
+  it('leaves turns that had ended, conversations that were cleared, and closed tasks alone', async () => {
+    const prompt = ['build-session', 'prompt', told] as const;
+    for (const world of [
+      {past: [prompt, ['build-session', 'stop', {stopReason: 'end_turn'}]]},
+      {past: [prompt, ['build-session', 'failed', {message: 'No.'}]]},
+      {past: []},
+      {sessions: [session('build', {clearedAt: new Date(0)})]},
+      {task: {columnId: 'doing', cancelledAt: new Date(0)}},
+      {task: {columnId: 'doing', approvedAt: new Date(0)}},
+    ] satisfies World[]) {
+      const {runner, logged, taskNow} = setup({...cutOff, ...world});
+
+      await runner.recover();
+
+      expect(logged).toEqual([]);
+      expect(taskNow().heldSend).toBeNull();
+    }
+  });
+
+  it('leaves a work item that waits on an answer on, and what waits on one waiting', async () => {
+    const heldSend = {...held, waits: true} as const;
+    const {runner, statuses, logged, taskNow} = setup({
+      ...cutOff,
+      ...w2On,
+      task: {columnId: 'doing', heldSend},
+      questions: [question(1, 'build-session', 'w2')],
+      past: [
+        ['build-session', 'prompt', told],
+        ['build-session', 'stop', {stopReason: 'end_turn'}],
+      ],
+    });
+
+    await runner.recover();
+
+    expect(statuses()).toEqual(['done', 'active']);
+    expect(logged).toEqual([]);
+    expect(taskNow().heldSend).toEqual(heldSend);
   });
 
   it('approves tasks in a done column that would lose nothing, in every project', async () => {

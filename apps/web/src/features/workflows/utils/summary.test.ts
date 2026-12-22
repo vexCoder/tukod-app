@@ -8,7 +8,10 @@ const whole = workflow({
     column('doing', {name: 'In progress'}),
     column('done', {name: 'Done', category: 'done'}),
   ],
-  agents: [agent('build', {name: 'Build'})],
+  agents: [
+    agent('build', {name: 'Build'}),
+    agent('review', {name: 'Reviewer'}),
+  ],
 });
 
 const line = (type: string, config: Record<string, unknown> = {}) =>
@@ -27,9 +30,7 @@ describe('summaryOf', () => {
     expect(line('before_task_moved')).toEqual([
       {text: 'A task is about to move, by a drag, an agent or a Move.'},
     ]);
-    expect(line('comment_added')).toEqual([
-      {text: 'The person commented on a task.'},
-    ]);
+    expect(line('comment_added')).toEqual([{text: 'You commented on a task.'}]);
     expect(line('work_items_done')).toEqual([
       {
         text: 'All of its work items are done, with none asked to change since.',
@@ -37,36 +38,35 @@ describe('summaryOf', () => {
     ]);
   });
 
-  it('says where Column is looks: in a column, or moving from or to one', () => {
-    expect(line('column_is', {columnId: 'doing'})).toEqual([
+  it('says where a check of columns looks: in a column, or moving from or to one', () => {
+    expect(line('column_is', {columnIds: ['doing']})).toEqual([
       {text: 'in '},
       {code: 'In progress'},
     ]);
-    expect(line('column_is', {columnId: 'done', which: 'to'})).toEqual([
+    expect(line('column_is', {columnIds: ['done'], which: 'to'})).toEqual([
       {text: 'moved to '},
       {code: 'Done'},
     ]);
-    expect(line('column_is', {columnId: 'todo', which: 'from'})).toEqual([
+    expect(line('column_is', {columnIds: ['todo'], which: 'from'})).toEqual([
       {text: 'moved from '},
       {code: 'To do'},
     ]);
-    expect(line('column_is')).toEqual([{text: 'in '}, {text: 'no column yet'}]);
+    expect(line('column_is')).toEqual([{text: 'no column yet'}]);
   });
 
-  it('names each condition’s value', () => {
+  it('names each check’s value', () => {
     expect(plainOf(line('moved_by', {by: 'agent'}))).toBe('by an agent');
     expect(plainOf(line('moved_by', {by: 'workflow'}))).toBe('by the workflow');
     expect(plainOf(line('moved_by'))).toBe('by you');
-    expect(plainOf(line('agent_is', {agentId: 'build'}))).toBe('Build');
+    expect(plainOf(line('agent_is', {agentIds: ['build']}))).toBe('Build');
     expect(plainOf(line('task_is', {state: 'waiting'}))).toBe('waiting on you');
     expect(plainOf(line('test_cases_pass'))).toBe('all of them');
     expect(line('test_cases_pass', {atLeast: 3})).toEqual([
       {text: 'at least '},
       {code: '3'},
     ]);
-    expect(line('has_tag', {tag: 'auth'})).toEqual([{code: 'auth'}]);
-    expect(plainOf(line('has_tag'))).toBe('no tag yet');
-    expect(line('touches_files', {pattern: 'src/db/**'})).toEqual([
+    expect(line('has_tag', {tags: ['auth']})).toEqual([{code: 'auth'}]);
+    expect(line('touches_files', {patterns: ['src/db/**']})).toEqual([
       {code: 'src/db/**'},
     ]);
     expect(line('column_has_room', {columnId: 'doing', max: 3})).toEqual([
@@ -74,6 +74,53 @@ describe('summaryOf', () => {
       {text: ' has fewer than '},
       {code: '3'},
     ]);
+  });
+
+  it('names every column, agent, tag or path a check takes, any of which will do', () => {
+    expect(
+      line('column_is', {columnIds: ['doing', 'done'], which: 'to'}),
+    ).toEqual([
+      {text: 'moved to '},
+      {code: 'In progress'},
+      {text: ' or '},
+      {code: 'Done'},
+    ]);
+    expect(
+      plainOf(line('column_is', {columnIds: ['todo', 'doing', 'done']})),
+    ).toBe('in To do, In progress or Done');
+    expect(line('agent_is', {agentIds: ['build', 'review']})).toEqual([
+      {code: 'Build'},
+      {text: ' or '},
+      {code: 'Reviewer'},
+    ]);
+    expect(line('has_tag', {tags: ['auth', 'db']})).toEqual([
+      {code: 'auth'},
+      {text: ' or '},
+      {code: 'db'},
+    ]);
+    expect(line('touches_files', {patterns: ['src/db/**', '*.sql']})).toEqual([
+      {code: 'src/db/**'},
+      {text: ' or '},
+      {code: '*.sql'},
+    ]);
+  });
+
+  it('leaves out a column or agent the workflow no longer has', () => {
+    expect(plainOf(line('column_is', {columnIds: ['gone', 'done']}))).toBe(
+      'in Done',
+    );
+    expect(plainOf(line('column_is', {columnIds: ['gone']}))).toBe(
+      'no column yet',
+    );
+    expect(plainOf(line('agent_is', {agentIds: ['gone']}))).toBe(
+      'no agent yet',
+    );
+  });
+
+  it('says a check that takes nothing yet has none', () => {
+    expect(plainOf(line('agent_is'))).toBe('no agent yet');
+    expect(plainOf(line('has_tag'))).toBe('no tag yet');
+    expect(plainOf(line('touches_files'))).toBe('no files yet');
   });
 
   it('quotes the first line of a Send’s message, then says who it goes to', () => {
@@ -87,75 +134,20 @@ describe('summaryOf', () => {
     expect(plainOf(line('send'))).toBe('to no agent yet');
   });
 
-  it('leads a Send’s line with its blocks: all four as the four blocks, else each as code', () => {
+  it('quotes a Send’s first line with its blanks as written, past any blank lines', () => {
     expect(
       line('send', {
         agentId: 'build',
-        text: '{project}\n\n{rules}\n\n{task}\n\n{item}\n\nDo W{item.number}: make the change, with its tests.',
+        text: '\n\nDo the work items of {task.key}.\nIn order.',
       }),
     ).toEqual([
-      {text: 'the four blocks'},
-      {text: ', '},
-      {text: '“Do W{item.number}: make the change, with its tests.”'},
+      {text: '“Do the work items of {task.key}.”'},
       {text: ' → '},
       {code: 'Build'},
     ]);
-    expect(
-      line('send', {
-        agentId: 'build',
-        text: '{item}\n\nReview W{item.number}; say what to fix',
-      }),
-    ).toEqual([
-      {code: '{item}'},
-      {text: ', '},
-      {text: '“Review W{item.number}; say what to fix”'},
-      {text: ' → '},
-      {code: 'Build'},
-    ]);
-    expect(
-      plainOf(line('send', {agentId: 'build', text: '{task} {item}'})),
-    ).toBe('{task}, {item} → Build');
-    expect(
-      plainOf(line('send', {agentId: 'build', text: 'Read {item} now.'})),
-    ).toBe('{item}, “Read {item} now.” → Build');
   });
 
-  it('says a Send to the column’s agent goes to it, whoever was picked before', () => {
-    expect(
-      line('send', {to: 'column', agentId: null, text: '{task}\n\n{comment}'}),
-    ).toEqual([
-      {code: '{task}'},
-      {text: ', '},
-      {text: '“{comment}”'},
-      {text: ' → '},
-      {text: "the column's agent"},
-    ]);
-    expect(plainOf(line('send', {to: 'column', agentId: 'build'}))).toBe(
-      "to the column's agent",
-    );
-  });
-
-  it('says what Do work items tells its agent, and which agent that is', () => {
-    expect(
-      line('do_work_items', {
-        agentId: 'build',
-        text: '{project}\n\n{rules}\n\n{task}\n\n{item}\n\nDo W{item.number}.',
-      }),
-    ).toEqual([
-      {text: 'the four blocks'},
-      {text: ', '},
-      {text: '“Do W{item.number}.”'},
-      {text: ' → '},
-      {code: 'Build'},
-    ]);
-    expect(plainOf(line('do_work_items'))).toBe('to no agent yet');
-    // Only a Send can go to the column's agent.
-    expect(
-      plainOf(line('do_work_items', {to: 'column', agentId: 'build'})),
-    ).toBe('to Build');
-  });
-
-  it('says whose conversation Clear session ends, or that it has no agent', () => {
+  it('says whose conversation Start a new conversation ends, or that it has no agent', () => {
     expect(line('clear_session', {agentId: 'build'})).toEqual([
       {code: 'Build'},
       {text: "'s conversation"},
@@ -189,11 +181,11 @@ describe('summaryOf', () => {
     );
   });
 
-  it('quotes why Refuse refuses', () => {
+  it('quotes why Block the move blocks', () => {
     expect(line('refuse', {reason: 'In progress takes 3 at a time'})).toEqual([
       {text: '“In progress takes 3 at a time”'},
     ]);
-    expect(plainOf(line('refuse'))).toBe('no reason yet');
+    expect(plainOf(line('refuse', {reason: ' '}))).toBe('no reason yet');
   });
 
   it('says a node of a kind tukod no longer has is one', () => {
@@ -208,28 +200,41 @@ describe('stepName', () => {
     const name = (type: string, config: Record<string, unknown> = {}) =>
       stepName(node('n', type, config), whole, TYPES);
 
-    expect(name('session_finished')).toBe('On session finished');
-    expect(name('column_is', {columnId: 'doing', which: 'to'})).toBe(
-      'Column is: In progress',
+    expect(name('session_finished')).toBe('Agent finished');
+    expect(name('column_is', {columnIds: ['doing'], which: 'to'})).toBe(
+      'Is it in…? In progress',
+    );
+    expect(name('column_is', {columnIds: ['doing', 'done']})).toBe(
+      'Is it in…? In progress, Done',
     );
     expect(name('move', {columnId: 'done'})).toBe('Move → Done');
     expect(name('send', {agentId: 'build'})).toBe('Send → Build');
-    expect(name('send', {to: 'column', agentId: null})).toBe(
-      "Send → the column's agent",
-    );
-    expect(name('do_work_items', {agentId: 'build'})).toBe(
-      'Do work items: Build',
-    );
     expect(name('column_has_room', {columnId: 'doing'})).toBe(
-      'Column has room: In progress',
+      'Room in the column? In progress',
     );
-    expect(name('agent_is', {agentId: 'build'})).toBe('Agent is: Build');
+    expect(name('agent_is', {agentIds: ['build']})).toBe(
+      'Was it this agent? Build',
+    );
     expect(name('clear_session', {agentId: 'build'})).toBe(
-      'Clear session: Build',
+      'Start a new conversation: Build',
     );
-    expect(name('send')).toBe('Send');
-    expect(name('do_work_items')).toBe('Do work items');
-    expect(name('move')).toBe('Move');
-    expect(name('clear_session')).toBe('Clear session');
+  });
+
+  it('is only its node’s name while it is about none', () => {
+    const name = (type: string) => stepName(node('n', type), whole, TYPES);
+
+    expect([
+      name('column_is'),
+      name('send'),
+      name('move'),
+      name('clear_session'),
+      name('refuse'),
+    ]).toEqual([
+      'Is it in…?',
+      'Send',
+      'Move',
+      'Start a new conversation',
+      'Block the move',
+    ]);
   });
 });

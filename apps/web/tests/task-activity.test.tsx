@@ -15,8 +15,8 @@ type Seeded = Awaited<ReturnType<typeof seedTask>> & {
 };
 
 /**
- * TUK-1, Google auth, on its page: in progress, with Build doing the first
- * of its two work items, and then as `more` says.
+ * TUK-1, Google auth, on its page: in progress, where the workflow told Build
+ * to do its two work items and it is on the first, and then as `more` says.
  */
 async function openTask(more?: (b: FakeBackend, seeded: Seeded) => unknown) {
   let seeded!: Seeded;
@@ -25,6 +25,7 @@ async function openTask(more?: (b: FakeBackend, seeded: Seeded) => unknown) {
     await addItem(b, at, 'Google OAuth client');
     await addItem(b, at, 'Callback route');
     await b.api.tasks.board.moveTask({taskId: at.taskId, to: 'In progress'});
+    b.startItem(at.taskId, 1);
     seeded = {
       ...at,
       build: b.sessions.find(
@@ -60,6 +61,13 @@ const marksBy = (text: string) =>
 const hhmm = (at: Date) =>
   `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
 
+/** What each line of what the workflow sent says, in order. */
+const sends = () =>
+  thread()
+    .getByRole('button', {name: /^Workflow → /})
+    .elements()
+    .map(line => line.textContent);
+
 function says(b: FakeBackend, sessionId: string, text: string) {
   b.agentDoes(sessionId, {type: 'message', text});
 }
@@ -80,7 +88,7 @@ describe('a task’s activity', () => {
       .toBeVisible();
   });
 
-  it('shows your move with its columns’ colours, the work item it started, what the workflow sent and what Build said', async () => {
+  it('shows your move with its columns’ colours, what the workflow sent once, the work item Build started and what it said', async () => {
     await openTask((b, {build}) =>
       says(b, build, 'The client builds the consent URL.'),
     );
@@ -92,13 +100,7 @@ describe('a task’s activity', () => {
     expect(railLine('Build started')?.textContent).toMatch(
       /^Build startedW1Google OAuth client\d\d:\d\d$/,
     );
-    await expect
-      .element(
-        thread()
-          .getByRole('article', {name: /^Workflow at /})
-          .getByText('Do W1, "Google OAuth client".'),
-      )
-      .toBeVisible();
+    expect(sends()).toEqual(['Workflow → BuildDo the work items of TUK-1.']);
     await expect
       .element(
         thread()
@@ -113,10 +115,10 @@ describe('a task’s activity', () => {
     ).toEqual([]);
   });
 
-  it('says each work item it is done with, and which it started next', async () => {
+  it('says each work item it is done with, opening to what it did, and which it started next, without another Send', async () => {
     const {backend, taskId} = await openTask();
 
-    backend.finishItem(taskId, 1);
+    backend.finishItem(taskId, 1, 'The client refreshes its own tokens.');
     backend.startItem(taskId, 2);
 
     await expect.element(thread().getByText('Done with')).toBeVisible();
@@ -124,12 +126,23 @@ describe('a task’s activity', () => {
       /^Done withW1Google OAuth client\d\d:\d\d$/,
     );
     await expect
-      .element(
+      .poll(() =>
         thread()
-          .getByRole('article', {name: /^Workflow at /})
-          .last(),
+          .getByText('Build started', {exact: true})
+          .elements()
+          .map(e => e.parentElement?.textContent),
       )
-      .toMatchTextContent(/Do W2, "Callback route"\.$/);
+      .toEqual([
+        'Build startedW1Google OAuth client',
+        'Build startedW2Callback route',
+      ]);
+    expect(sends()).toEqual(['Workflow → BuildDo the work items of TUK-1.']);
+    await thread()
+      .getByRole('button', {name: /^Done with/})
+      .click();
+    await expect
+      .element(thread().getByText('The client refreshes its own tokens.'))
+      .toBeVisible();
   });
 
   it('says why a move was refused', async () => {
@@ -273,13 +286,13 @@ describe('a task’s activity', () => {
 });
 
 describe('commenting on a task', () => {
-  it('says who reads it, shows it as yours, and never moves the task', async () => {
+  it('says who will answer, shows it as yours, and never moves the task', async () => {
     const {backend, taskId, column} = await openTask();
     await expect
       .element(composer())
       .toHaveAttribute(
         'placeholder',
-        'Leave a comment for Build, or @name another agent…',
+        'Leave a comment: Build will answer. @name another agent to ask them…',
       );
 
     await composer().fill('Drop the debug line that prints the token.');
@@ -301,20 +314,54 @@ describe('commenting on a task', () => {
     expect(backend.workItems.map(i => i.status)).toEqual(['active', 'todo']);
   });
 
-  it('says no agent reads it in a column without one, and how to ask one', async () => {
-    await openTask((b, {column}) => {
-      b.columns.find(c => c.id === column.doing)!.agentId = null;
-    });
+  it('says the last agent told something will answer, in any column', async () => {
+    const {backend, taskId, column} = await openTask(
+      async (b, {taskId: task, projectId}) => {
+        const board = (await b.api.tasks.board.getBoard({projectId}))!;
+        await b.api.workflows.agents.addAgent({
+          workflowId: board.workflow.id,
+          name: 'Reviewer',
+        });
+        b.workflowSent(task, 'n1', 'Review it.', {agentName: 'Reviewer'});
+      },
+    );
+    const REVIEWER =
+      'Leave a comment: Reviewer will answer. @name another agent to ask them…';
+    await expect.element(composer()).toHaveAttribute('placeholder', REVIEWER);
+
+    backend.changeTask(taskId, {columnId: column.review});
 
     await expect
-      .element(composer())
-      .toHaveAttribute(
-        'placeholder',
-        'Leave a comment… No agent reads it here: @name one to ask it',
-      );
-    await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusIn progress· Nothing runs now');
+      .toHaveTextContent('StatusReview· Nothing runs now');
+    await expect.element(composer()).toHaveAttribute('placeholder', REVIEWER);
+  });
+
+  it('shows the answer under your comment, which isn’t repeated as it was passed on', async () => {
+    const {backend, taskId, build} = await openTask();
+
+    await composer().fill('Why a new table?');
+    await userEvent.keyboard('{Enter}');
+    await expect
+      .element(thread().getByRole('article', {name: /^You at /}))
+      .toBeVisible();
+    backend.workflowSent(
+      taskId,
+      null,
+      'The person commented on TUK-1: Why a new table?',
+      {event: 'comment_added'},
+    );
+    says(backend, build, 'It holds the tokens.');
+
+    await expect
+      .element(thread().getByText('It holds the tokens.'))
+      .toBeVisible();
+    expect(
+      thread()
+        .getByText(/Why a new table\?/)
+        .elements(),
+    ).toHaveLength(1);
+    expect(sends()).toEqual(['Workflow → BuildDo the work items of TUK-1.']);
   });
 
   it('says why a comment was refused, keeping what was typed', async () => {
@@ -341,7 +388,11 @@ describe('commenting on a task', () => {
       .element(activity().getByText('working', {exact: true}))
       .toBeVisible();
     await expect
-      .element(page.getByText('it goes in at once; the workflow passes it on'))
+      .element(
+        page.getByText(
+          'it goes in at once; a busy agent answers after its turn',
+        ),
+      )
       .toBeVisible();
 
     await page.getByRole('button', {name: 'Stop'}).click();
@@ -365,9 +416,7 @@ describe('what its agent asks', () => {
     });
     await expect
       .element(property('Status'))
-      .toHaveTextContent(
-        'StatusIn progress· Waits for your OKComments here go to Build',
-      );
+      .toHaveTextContent('StatusIn progress· Waits for your OK');
 
     await thread().getByRole('button', {name: 'Allow'}).click();
 
@@ -377,9 +426,7 @@ describe('what its agent asks', () => {
     ]);
     await expect
       .element(property('Status'))
-      .toHaveTextContent(
-        'StatusIn progress· Build is doing W1Comments here go to Build',
-      );
+      .toHaveTextContent('StatusIn progress· Build is doing W1');
   });
 
   it('answers the question its agent asked, and the agent hears it', async () => {
@@ -425,9 +472,7 @@ describe('what its agent asks', () => {
     });
     await expect
       .element(property('Status'))
-      .toHaveTextContent(
-        'StatusIn progress· Waits for your answerComments here go to Build',
-      );
+      .toHaveTextContent('StatusIn progress· Waits for your answer');
     await expect
       .element(question.getByText('The answer goes to Claude Code on W1'))
       .toBeVisible();
@@ -446,7 +491,7 @@ describe('what its agent asks', () => {
   });
 });
 
-describe('a task whose agent’s session the workflow cleared', () => {
+describe('a task whose agent’s conversation the workflow ended', () => {
   const build = () => property('Agents').getByRole('listitem', {name: 'Build'});
 
   it('says so under the old conversation, shows no conversation until the next Send, then a new one', async () => {
@@ -459,17 +504,15 @@ describe('a task whose agent’s session the workflow cleared', () => {
     )!.createdAt;
 
     await expect
-      .element(thread().getByText("Workflow cleared Build's session"))
+      .element(thread().getByText("Workflow ended Build's conversation"))
       .toBeVisible();
-    expect(railLine("Workflow cleared Build's session")?.textContent).toBe(
-      `Workflow cleared Build's sessionthe next Send to it starts a new conversation${hhmm(clearedAt)}`,
+    expect(railLine("Workflow ended Build's conversation")?.textContent).toBe(
+      `Workflow ended Build's conversationthe next message to it starts a new one${hhmm(clearedAt)}`,
     );
     await expect.element(thread().getByText('Fix the redirect.')).toBeVisible();
     await expect
       .element(build())
-      .toHaveTextContent(
-        `Buildno conversation · cleared at ${hhmm(clearedAt)}`,
-      );
+      .toHaveTextContent(`Buildno conversation · ended at ${hhmm(clearedAt)}`);
 
     const fresh = backend.workflowSent(taskId, 'n1', 'Review it again.');
 
@@ -479,13 +522,10 @@ describe('a task whose agent’s session the workflow cleared', () => {
         `Buildidle · a new conversation since ${hhmm(fresh.createdAt)}`,
       );
     await expect
-      .element(
-        thread()
-          .getByRole('article', {name: /^Workflow at /})
-          .last(),
-      )
-      .toMatchTextContent(
-        /^WorkflowSend → Buildnew conversation\d\d:\d\dReview it again\.$/,
-      );
+      .poll(sends)
+      .toEqual([
+        'Workflow → BuildDo the work items of TUK-1.',
+        'Workflow → BuildReview it again.new conversation',
+      ]);
   });
 });

@@ -29,7 +29,6 @@ import {
   firstColumn,
   NO_FILTERS,
   passes,
-  readerOf,
   type Refused,
   refusalWords,
   shownColumns,
@@ -117,15 +116,11 @@ function ProjectBoard({
   const columns = shownColumns(board.columns, filters);
   const first = firstColumn(board.columns);
   const shown = tasks.filter(task => passes(task, filters));
-  const info: BoardColumnInfo[] = columns.map(column => {
-    const agent = readerOf(column, board.agents);
-    return {
-      id: column.id,
-      name: column.name,
-      color: column.color,
-      ...(agent !== null && {worker: {kind: 'agent', name: agent}}),
-    };
-  });
+  const info: BoardColumnInfo[] = columns.map(({id, name, color}) => ({
+    id,
+    name,
+    color,
+  }));
   // While a card is up, the columns that would refuse it, in the chip's words.
   const refused: Record<string, string> = {};
   for (const [id, reason] of Object.entries(picked?.checks ?? {})) {

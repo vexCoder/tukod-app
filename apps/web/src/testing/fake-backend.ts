@@ -35,7 +35,6 @@ import type {
   WorkflowProblem,
   WorkItem,
   CodingAgent,
-  SendPreview,
   AppSettings,
   About,
 } from '@/lib/api';
@@ -145,7 +144,13 @@ export function codingAgents(readAt = new Date()): CodingAgent[] {
 type SessionRecord = Omit<Chat, 'status' | 'queued' | 'title'>;
 
 /** A session's own settings while it leaves every one to Settings. */
-const UNSET = {mode: null, model: null, effort: null, autoCompact: null};
+const UNSET = {
+  mode: null,
+  model: null,
+  effort: null,
+  autoCompact: null,
+  told: null,
+};
 
 /**
  * The events a task's attention is read from, as the real board reads them:
@@ -153,7 +158,6 @@ const UNSET = {mode: null, model: null, effort: null, autoCompact: null};
  */
 const STORY_STATES = [
   'move_refused',
-  'work_refused',
   'turn_stuck',
   'work_stopped',
   'loop_stopped',
@@ -164,6 +168,13 @@ const STORY_STATES = [
   'stopped_here',
   'approved',
 ];
+
+/** Why the one column of its kind can't stop being it, in the real one's words. */
+const ONLY_COLUMN = {
+  unstarted:
+    'A workflow always has one column new tasks start in. Make another column that one first.',
+  done: 'A workflow always has one Done column. Make another column that one first.',
+};
 
 /** How long the title of a work item made from a comment can get. */
 const TITLE_LENGTH = 80;
@@ -188,7 +199,7 @@ interface Turn {
 
 /**
  * The workflow new projects start on, as the real one seeds it: To do, In
- * progress, Review, Done. Build gets the comments in each.
+ * progress, Review, Done.
  */
 export const DEFAULT_COLUMNS: Array<
   Pick<Column, 'name' | 'category' | 'color'>
@@ -213,7 +224,7 @@ export const DEFAULT_AGENTS: Array<
     model: null,
     effort: null,
     instructions:
-      "You build the task's work items. Follow the project's rules, about testing too: run what they say to run, and nothing they say not to.",
+      "{tukod}\n\n{project}\n\n{rules}\n\n{task}\n\nYou do the task's work items. Check each one the way the project's rules say, and mark the test cases you checked.",
     autoCompact: null,
   },
 ];
@@ -226,35 +237,49 @@ export const DEFAULT_AGENTS: Array<
 export const DEFAULT_NODES: Array<
   Pick<WorkflowNode, 'kind' | 'type' | 'config' | 'x' | 'y'> & {ref: string}
 > = [
-  {
-    ref: 'moved',
-    kind: 'event',
-    type: 'task_moved',
-    config: {},
-    x: 0,
-    y: 0,
-  },
+  {ref: 'moved', kind: 'event', type: 'task_moved', config: {}, x: 0, y: 0},
   {
     ref: 'into-doing',
     kind: 'condition',
     type: 'column_is',
-    config: {columnId: 'col:1', which: 'to'},
+    config: {columnIds: ['col:1'], which: 'to'},
     x: 260,
     y: 0,
   },
   {
     ref: 'do-items',
     kind: 'action',
-    type: 'do_work_items',
-    config: {
-      agentId: 'agent:0',
-      text: '{project}\n\n{rules}\n\n{task}\n\n{item}\n\nDo W{item.number}, "{item.title}", and nothing else: the other work items get their own turn. Check it the way the project\'s rules say, and mark each of its test cases you checked with set_test_result. End your turn once it is done.',
-    },
+    type: 'send',
+    config: {agentId: 'agent:0', text: 'Do the work items of {task.key}.'},
     x: 520,
     y: 0,
   },
   {
-    ref: 'to-review',
+    ref: 'built',
+    kind: 'event',
+    type: 'session_finished',
+    config: {agentId: 'agent:0'},
+    x: 0,
+    y: 140,
+  },
+  {
+    ref: 'in-doing',
+    kind: 'condition',
+    type: 'column_is',
+    config: {columnIds: ['col:1'], which: 'in'},
+    x: 260,
+    y: 140,
+  },
+  {
+    ref: 'all-built',
+    kind: 'condition',
+    type: 'work_items_done',
+    config: {},
+    x: 520,
+    y: 140,
+  },
+  {
+    ref: 'built-on',
     kind: 'action',
     type: 'move',
     config: {
@@ -264,7 +289,50 @@ export const DEFAULT_NODES: Array<
       number: null,
     },
     x: 780,
-    y: 0,
+    y: 140,
+  },
+  {
+    ref: 'carry-on',
+    kind: 'action',
+    type: 'send',
+    config: {
+      agentId: 'agent:0',
+      text: 'Carry on with the rest of the work items.',
+    },
+    x: 780,
+    y: 280,
+  },
+  {
+    ref: 'moving',
+    kind: 'event',
+    type: 'before_task_moved',
+    config: {},
+    x: 0,
+    y: 420,
+  },
+  {
+    ref: 'into-finished',
+    kind: 'condition',
+    type: 'column_is',
+    config: {columnIds: ['col:2', 'col:3'], which: 'to'},
+    x: 260,
+    y: 420,
+  },
+  {
+    ref: 'nothing-left',
+    kind: 'condition',
+    type: 'work_items_done',
+    config: {},
+    x: 520,
+    y: 420,
+  },
+  {
+    ref: 'block',
+    kind: 'action',
+    type: 'refuse',
+    config: {reason: 'Finish first: {left}'},
+    x: 780,
+    y: 420,
   },
   {
     ref: 'moved-done',
@@ -272,58 +340,42 @@ export const DEFAULT_NODES: Array<
     type: 'task_moved',
     config: {},
     x: 0,
-    y: 140,
+    y: 560,
   },
   {
     ref: 'into-done',
     kind: 'condition',
     type: 'column_is',
-    config: {columnId: 'col:3', which: 'to'},
+    config: {columnIds: ['col:3'], which: 'to'},
     x: 260,
-    y: 140,
+    y: 560,
   },
   {
     ref: 'hand-over',
     kind: 'action',
     type: 'send',
     config: {
-      to: 'agent',
       agentId: 'agent:0',
       text: "The person approved {task.key}. Commit its changes and hand them over the way the project's rules say. If they don't say how, commit them on a new branch named {task.type}/{task.slug} and leave it there. The task's folder is deleted once you are done, so nothing may be left only in it.",
     },
     x: 520,
-    y: 140,
-  },
-  {
-    ref: 'commented',
-    kind: 'event',
-    type: 'comment_added',
-    config: {},
-    x: 0,
-    y: 280,
-  },
-  {
-    ref: 'pass-comment',
-    kind: 'action',
-    type: 'send',
-    config: {
-      to: 'column',
-      agentId: null,
-      text: '{rules}\n\n{task}\n\nThe person commented on {task.key}: {comment}',
-    },
-    x: 260,
-    y: 280,
+    y: 560,
   },
 ];
 
 export const DEFAULT_WIRES: Array<{from: string; port: NodePort; to: string}> =
   [
     {from: 'moved', port: 'out', to: 'into-doing'},
-    {from: 'into-doing', port: 'true', to: 'do-items'},
-    {from: 'do-items', port: 'out', to: 'to-review'},
+    {from: 'into-doing', port: 'yes', to: 'do-items'},
+    {from: 'built', port: 'out', to: 'in-doing'},
+    {from: 'in-doing', port: 'yes', to: 'all-built'},
+    {from: 'all-built', port: 'yes', to: 'built-on'},
+    {from: 'all-built', port: 'no', to: 'carry-on'},
+    {from: 'moving', port: 'out', to: 'into-finished'},
+    {from: 'into-finished', port: 'yes', to: 'nothing-left'},
+    {from: 'nothing-left', port: 'no', to: 'block'},
     {from: 'moved-done', port: 'out', to: 'into-done'},
-    {from: 'into-done', port: 'true', to: 'hand-over'},
-    {from: 'commented', port: 'out', to: 'pass-comment'},
+    {from: 'into-done', port: 'yes', to: 'hand-over'},
   ];
 
 const event = (
@@ -353,7 +405,7 @@ const condition = (
     kind: 'condition',
     label,
     description,
-    ports: ['true', 'false'],
+    ports: ['yes', 'no'],
     defaults,
     blanks: [],
   }) as NodeTypeInfo;
@@ -376,124 +428,150 @@ const action = (
 
 /** Every kind of node, as the real catalog has them, in its order. */
 export const NODE_TYPES: NodeTypeInfo[] = [
-  event('task_created', 'On task created', 'A task is made.'),
+  event('task_created', 'Task created', 'A task is made.', [], {}),
   event(
     'before_task_moved',
     'Before task moved',
-    'A task is about to move, by a drag, an agent or a Move. Its chain may only check conditions and refuse.',
-    ['from', 'to', 'by'],
+    'A task is about to move, by a drag, an agent or a Move. Its chain may only check things and block the move.',
+    ['from', 'to', 'by', 'left'],
+    {},
   ),
-  event('task_moved', 'On task moved', 'A task moved to another column.', [
-    'from',
-    'to',
-    'by',
-  ]),
+  event(
+    'task_moved',
+    'Task moved',
+    'A task moved to another column.',
+    ['from', 'to', 'by'],
+    {},
+  ),
   event(
     'session_finished',
-    'On session finished',
-    "A named agent did what a Send told it, with nothing waiting on the person. Answering a comment doesn't count, nor do work items: Do work items goes on by itself.",
+    'Agent finished',
+    "An agent is through with what a Send told it, or finished a work item, and isn't waiting on you. Only answering a comment doesn't count.",
     ['reply', 'agent'],
     {agentId: null},
   ),
   event(
     'session_stuck',
-    'On session stuck',
-    "A named agent's turn ended with an error, a refusal or a limit.",
+    'Agent failed',
+    "An agent's turn ended with an error, a refusal or a limit.",
     ['reason', 'agent'],
     {agentId: null},
   ),
   event(
     'question_asked',
-    'On question asked',
-    'A named agent asked the person something.',
+    'Agent asked you something',
+    'An agent asked you a question about a task.',
     ['question', 'agent'],
     {agentId: null},
   ),
   event(
     'comment_added',
-    'On comment added',
-    'The person commented on a task.',
+    'Comment added',
+    'You commented on a task. An agent answers it anyway: this is for anything more.',
     ['comment'],
+    {},
   ),
   condition(
     'column_is',
-    'Column is',
-    'Where the task is, or is moving from or to.',
-    {columnId: null, which: 'in'},
+    'Is it in…?',
+    'Where the task is, or is moving from or to: one of the columns you pick.',
+    {columnIds: [], which: 'in'},
   ),
   condition(
     'moved_by',
-    'Moved by',
-    'Who moved it: the person, the workflow, or an agent.',
+    'Moved by…?',
+    'Who moved it: you, the workflow, or an agent.',
     {by: 'person'},
   ),
-  condition('agent_is', 'Agent is', 'Which named agent the event came from.', {
-    agentId: null,
-  }),
+  condition(
+    'agent_is',
+    'Was it this agent?',
+    'The agent it came from is one of those you pick.',
+    {agentIds: []},
+  ),
   condition(
     'task_is',
-    'Task is',
-    'What its agents are doing: working, idle, waiting on the person, or stuck.',
+    'Are its agents…?',
+    'What its agents are doing: working, idle, waiting on you, or stuck.',
     {state: 'idle'},
   ),
   condition(
     'work_items_done',
-    'Work items done',
+    'All work items done?',
     'All of its work items are done, with none asked to change since.',
+    {},
   ),
   condition(
     'test_cases_pass',
-    'Test cases pass',
+    'Test cases passed?',
     "Its work items' test cases are marked passed: all of them, or at least some.",
     {atLeast: null},
   ),
-  condition('has_tag', 'Has tag', 'One of its work items is about this tag.', {
-    tag: '',
-  }),
+  condition(
+    'has_tag',
+    'Has the tag…?',
+    'One of its work items has one of these tags.',
+    {tags: []},
+  ),
   condition(
     'touches_files',
-    'Touches files',
-    'Its changes touch files like this, such as src/db/**.',
-    {pattern: ''},
+    'Touches files…?',
+    'Its changes touch files like one of these, such as src/db/**.',
+    {patterns: []},
   ),
   condition(
     'column_has_room',
-    'Column has room',
+    'Room in the column?',
     'Fewer tasks than this are in a column: a cap on how many run at once.',
     {columnId: null, max: 3},
   ),
   action(
-    'do_work_items',
-    'Do work items',
-    "Has a named agent do the task's unfinished work items, one after another, then goes on once all are done.",
-    {agentId: null, text: ''},
-  ),
-  action(
     'send',
     'Send',
-    "Tells a named agent something about the task: one you pick, or the agent of the column it's in.",
-    {to: 'agent', agentId: null, text: ''},
+    'Tells an agent something about the task, as if you typed it to them.',
+    {agentId: null, text: ''},
+    ['out'],
   ),
   action(
     'move',
     'Move',
     'Moves a task to a column: this one, the next one waiting in a column, or one by number.',
     {columnId: null, target: 'this', fromColumnId: null, number: null},
+    ['out'],
   ),
   action(
     'refuse',
-    'Refuse',
+    'Block the move',
     'Stops the move about to happen, saying why. Only after Before task moved.',
-    {reason: ''},
+    {reason: 'Finish first: {left}'},
     [],
   ),
   action(
     'clear_session',
-    'Clear session',
-    "Ends a named agent's conversation for the task, so the next message to it starts a new one.",
+    'Start a new conversation',
+    "Ends an agent's conversation on the task, so the next message to it starts a new one.",
     {agentId: null},
+    ['out'],
   ),
 ];
+
+/** A node's settings with the columns and agents they name swapped for these. */
+function pointedAt(
+  config: Record<string, unknown>,
+  ids: ReadonlyMap<string, string>,
+): Record<string, unknown> {
+  const now = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(now);
+    return typeof value === 'string' ? (ids.get(value) ?? value) : value;
+  };
+  const keys = ['columnId', 'fromColumnId', 'agentId', 'columnIds', 'agentIds'];
+  return Object.fromEntries(
+    Object.entries(config).map(([key, value]) => [
+      key,
+      keys.includes(key) ? now(value) : value,
+    ]),
+  );
+}
 
 /** The last part of a path, on Windows or anywhere else. */
 function baseName(path: string): string {
@@ -718,7 +796,6 @@ export class FakeBackend {
         id: this.id('column'),
         workflowId: workflow.id,
         position: position + 1,
-        agentId: null,
         ...column,
         ...this.stamps(),
       };
@@ -736,18 +813,9 @@ export class FakeBackend {
       refs.set(`agent:${position}`, made.id);
       this.agents.push(made);
     });
-    for (const column of this.columns) {
-      if (column.workflowId === workflow.id) {
-        column.agentId = refs.get('agent:0') ?? null;
-      }
-    }
     const nodeIds = new Map<string, string>();
     for (const {ref, ...node} of DEFAULT_NODES) {
-      const config = {...node.config};
-      for (const key of ['columnId', 'fromColumnId', 'agentId']) {
-        const value = config[key];
-        if (typeof value === 'string') config[key] = refs.get(value) ?? value;
-      }
+      const config = pointedAt(node.config, refs);
       const made: WorkflowNode = {
         id: this.id('node'),
         workflowId: workflow.id,
@@ -876,30 +944,41 @@ export class FakeBackend {
   }
 
   /**
-   * The runner starts the task's work item: it is active, the task's story
-   * says so, and its agent is told to do it. Its turn isn't run.
+   * An agent turns the task's work item on, as with its tool: it is active,
+   * and the task's story says so. Its session is the agent's, made if it has
+   * none yet.
    */
   startItem(taskId: string, number: number, agentName = 'Build'): Chat {
     const item = this.workItem(taskId, number);
+    const session = this.sessionFor(taskId, agentName);
     item.status = 'active';
     this.taskSays(
       taskId,
       'item_started',
-      {number, title: item.title, agent: agentName},
+      {
+        number,
+        title: item.title,
+        agent: agentName,
+        sessionId: session.id,
+        request: item.request,
+      },
       number,
     );
-    return this.workflowSent(taskId, null, `Do W${number}, "${item.title}".`, {
-      agentName,
-      number,
-    });
+    return this.chatOf(session);
   }
 
-  /** The runner is through with the task's active work item: it is done. */
-  finishItem(taskId: string, number: number): void {
+  /** The agent is through with the active work item, and says what it did. */
+  finishItem(taskId: string, number: number, outcome = 'Done.'): void {
     const item = this.workItem(taskId, number);
     item.status = 'done';
     item.request = null;
-    this.taskSays(taskId, 'item_finished', {number, title: item.title}, number);
+    item.outcome = outcome;
+    this.taskSays(
+      taskId,
+      'item_finished',
+      {number, title: item.title, outcome},
+      number,
+    );
   }
 
   /** Something the board logs in the task's story, about a work item if one is given. */
@@ -945,33 +1024,40 @@ export class FakeBackend {
     taskId: string,
     nodeId: string | null,
     text: string,
-    {agentName = 'Build', number}: {agentName?: string; number?: number} = {},
+    {
+      agentName = 'Build',
+      event = 'task_moved',
+    }: {
+      agentName?: string;
+      /** What set it off: `comment_added` for a comment passed on. */
+      event?: string;
+    } = {},
   ): Chat {
-    const task = this.task(taskId);
-    const agentId = this.agentNamed(task, agentName)?.id ?? null;
-    // A cleared session is over: the next message starts a new one.
-    const session =
-      this.sessions.find(
-        s =>
-          s.taskId === taskId &&
-          !s.story &&
-          s.agentId === agentId &&
-          s.clearedAt === null,
-      ) ?? this.addAgentSession(taskId, agentName);
-    this.log(
-      session.id,
-      'prompt',
-      {
-        text,
-        source: {from: 'Workflow', ...(nodeId !== null && {nodeId})},
-      },
-      number === undefined ? null : this.workItem(taskId, number).id,
-    );
+    const session = this.sessionFor(taskId, agentName);
+    this.task(taskId).lastAgentId = session.agentId;
+    this.log(session.id, 'prompt', {
+      text,
+      source: {from: 'Workflow', ...(nodeId !== null && {nodeId})},
+      cause: {event, byPerson: event === 'comment_added'},
+    });
     return this.chatOf(this.session(session.id));
   }
 
+  /** The named agent's session for the task; a cleared one is over, so it gets a new one. */
+  private sessionFor(taskId: string, agentName: string): SessionRecord {
+    const agentId = this.agentNamed(this.task(taskId), agentName)?.id ?? null;
+    const found = this.sessions.find(
+      s =>
+        s.taskId === taskId &&
+        !s.story &&
+        s.agentId === agentId &&
+        s.clearedAt === null,
+    );
+    return found ?? this.session(this.addAgentSession(taskId, agentName).id);
+  }
+
   /**
-   * A Clear session of the board ended a named agent's conversation for the
+   * A Start a new conversation of the board ended a named agent's conversation for the
    * task, as the runner does: the session is cleared, so the board no longer
    * shows it, and the task's story says so. Nothing if it has none.
    */
@@ -1436,7 +1522,7 @@ export class FakeBackend {
             approvedAt: null,
             fromBranch: input.from?.trim() || project.baseBranch,
             columnId: this.firstColumn(projectId),
-            runningNodeId: null,
+            lastAgentId: null,
             sendCounts: {},
             heldSend: null,
             ...this.stamps(),
@@ -1852,15 +1938,25 @@ export class FakeBackend {
               });
             },
           ),
-          commentReaders: call('tasks.board.commentReaders', ({taskId}) => {
+          answererOf: call('tasks.board.answererOf', ({taskId}) => {
             const task = this.task(taskId);
             const board = this.boardOf(task.projectId);
-            if (closedReason(task) !== null) return [];
-            // As the default workflow: the agent of the column it is in.
-            const column = board?.columns.find(c => c.id === task.columnId);
-            return (board?.agents ?? [])
-              .filter(a => a.id === column?.agentId)
-              .map(a => a.name);
+            if (!board || closedReason(task) !== null) return null;
+            const named = (id: string | null) =>
+              board.agents.find(a => a.id === id);
+            // One working now, else the last one told something, else the first.
+            const busy = this.sessions
+              .filter(
+                s =>
+                  s.taskId === taskId && this.statusOf(s.id).status !== 'idle',
+              )
+              .flatMap(s => named(s.agentId) ?? []);
+            const last = named(task.lastAgentId);
+            const answers =
+              last && (busy.length === 0 || busy.includes(last))
+                ? last
+                : (busy[0] ?? board.agents[0]);
+            return answers?.name ?? null;
           }),
           requestChanges: call(
             'tasks.board.requestChanges',
@@ -1905,33 +2001,26 @@ export class FakeBackend {
           keepGoing: call('tasks.board.keepGoing', ({taskId}) => {
             const task = this.task(taskId);
             const held = task.heldSend;
-            if (held === null) {
-              // Its work stopped part-way: the next unfinished one starts.
-              const going = this.byTask(this.workItems, taskId).some(
-                i => i.status === 'active',
-              );
-              if (task.runningNodeId === null || going) return null;
-              const refusal = this.notReady(taskId);
-              if (refusal === null) this.workOn(task);
-              return refusal;
-            }
+            const closed = closedReason(task);
+            if (closed !== null) return closed;
+            if (held === null) return null;
             const agent = this.agents.find(a => a.id === held.agentId);
             if (!agent) {
               return 'The workflow no longer has the agent it was for. Move the task instead.';
             }
             task.heldSend = null;
-            task.sendCounts = {[held.nodeId]: 1};
+            task.sendCounts = held.nodeId === null ? {} : {[held.nodeId]: 1};
             this.taskSays(taskId, 'kept_going', {agent: agent.name});
             this.workflowSent(taskId, held.nodeId, held.text, {
               agentName: agent.name,
+              ...(held.event !== undefined && {event: held.event}),
             });
             return null;
           }),
           stopHere: call('tasks.board.stopHere', ({taskId}) => {
             const task = this.task(taskId);
-            if (task.heldSend === null && task.runningNodeId === null) return;
+            if (task.heldSend === null) return;
             task.heldSend = null;
-            task.runningNodeId = null;
             task.sendCounts = {};
             this.taskSays(taskId, 'stopped_here', {});
           }),
@@ -1962,11 +2051,6 @@ export class FakeBackend {
           return this.copyWorkflow(id, name?.trim() ?? `${workflow.name} copy`)
             .workflow;
         }),
-        previewSend: call(
-          'workflows.previewSend',
-          ({workflowId, nodeId, taskId}) =>
-            this.previewSend(workflowId, nodeId, taskId),
-        ),
         getWorkflow: call('workflows.getWorkflow', ({id}) =>
           this.workflowOf(id),
         ),
@@ -1996,7 +2080,6 @@ export class FakeBackend {
               id: this.id('column'),
               workflowId: workflow.id,
               position: position + 1,
-              agentId: null,
               ...column,
               ...this.stamps(),
             });
@@ -2033,10 +2116,10 @@ export class FakeBackend {
                 position: Math.max(0, ...columns.map(c => c.position)) + 1,
                 category: input.category ?? 'started',
                 color: input.color ?? ('gray' as ColumnColor),
-                agentId: input.agentId ?? null,
                 name: input.name.trim(),
                 ...this.stamps(),
               };
+              this.takeOver(workflowId, column.category);
               this.columns.push(column);
               return column;
             },
@@ -2049,6 +2132,15 @@ export class FakeBackend {
                 throw new Error(`The workflow has no column "${id}".`);
               if (edit.name !== undefined && edit.name.trim() === '') {
                 throw new Error('A column needs a name.');
+              }
+              if (
+                edit.category !== undefined &&
+                edit.category !== column.category
+              ) {
+                if (column.category !== 'started') {
+                  throw new Error(ONLY_COLUMN[column.category]);
+                }
+                this.takeOver(column.workflowId, edit.category);
               }
               Object.assign(
                 column,
@@ -2074,6 +2166,9 @@ export class FakeBackend {
           removeColumn: call('workflows.columns.removeColumn', ({id}) => {
             const column = this.columns.find(c => c.id === id);
             if (!column) throw new Error(`The workflow has no column "${id}".`);
+            if (column.category !== 'started') {
+              throw new Error(ONLY_COLUMN[column.category]);
+            }
             if (this.tasks.some(t => t.columnId === id)) {
               throw new Error(
                 'Tasks are in that column. Move them out before removing it.',
@@ -2101,7 +2196,9 @@ export class FakeBackend {
                     : input.mode?.trim() || null,
                 model: input.model?.trim() || null,
                 effort: input.effort?.trim() || null,
-                instructions: input.instructions?.trim() ?? '',
+                instructions:
+                  input.instructions?.trim() ??
+                  '{tukod}\n\n{project}\n\n{rules}\n\n{task}',
                 autoCompact: input.autoCompact ?? null,
                 ...this.stamps(),
               };
@@ -2134,9 +2231,6 @@ export class FakeBackend {
             const agent = this.agents.find(a => a.id === id);
             if (!agent) throw new Error(`The workflow has no agent "${id}".`);
             this.remove(this.agents, agent);
-            for (const column of this.columns) {
-              if (column.agentId === id) column.agentId = null;
-            }
           }),
         },
         nodes: {
@@ -2149,7 +2243,15 @@ export class FakeBackend {
               workflowId,
               kind: info.kind,
               type: info.type,
-              config: {...info.defaults, ...input.config},
+              config: {
+                ...info.defaults,
+                // One that tells an agent something starts with the first.
+                ...(info.kind === 'action' &&
+                  'agentId' in info.defaults && {
+                    agentId: this.workflowOf(workflowId).agents[0]?.id ?? null,
+                  }),
+                ...input.config,
+              },
               x: input.x,
               y: input.y,
               ...this.stamps(),
@@ -2417,61 +2519,6 @@ export class FakeBackend {
     for (const w of wires) this.remove(this.wires, w);
   }
 
-  /**
-   * What a Send or a Do work items tells its agent, shaped as the real
-   * preview: what only a task can say, then its role, then the message.
-   */
-  private previewSend(
-    workflowId: string,
-    nodeId: string,
-    taskId?: string,
-  ): SendPreview {
-    const whole = this.workflowOf(workflowId);
-    const node = whole.nodes.find(n => n.id === nodeId);
-    if (node?.type !== 'send' && node?.type !== 'do_work_items') {
-      throw new Error(`The workflow has no node "${nodeId}".`);
-    }
-    const task = taskId === undefined ? null : this.task(taskId);
-    const agentId =
-      node.config.to === 'column'
-        ? whole.columns.find(c => c.id === task?.columnId)?.agentId
-        : node.config.agentId;
-    const agent = whole.agents.find(a => a.id === agentId);
-    const template =
-      typeof node.config.text === 'string' ? node.config.text : '';
-    const role = agent?.instructions
-      ? `## Your role as ${agent.name}\n${agent.instructions}`
-      : '';
-    if (task === null) return {tukod: null, agent: role, message: template};
-    const {key} = this.stateOf(task);
-    const project = this.project(task.projectId);
-    // The context blocks, shaped as the real ones begin.
-    let message = template
-      .replaceAll('{project}', `# Project: ${project.name}`)
-      .replaceAll('{rules}', `# Rules of ${project.name}`)
-      .replaceAll('{task}', `# Task ${key}: ${task.title}`)
-      .replaceAll('{task.key}', key)
-      .replaceAll('{task.title}', task.title);
-    const items = this.byTask(this.workItems, task.id);
-    const item = items.find(i => i.status !== 'done') ?? items.at(-1);
-    if (node.type === 'do_work_items' && item) {
-      message = message
-        .replaceAll(
-          '{item}',
-          `# W${item.number} of ${key}\nTitle: ${item.title}`,
-        )
-        .replaceAll('{item.number}', String(item.number))
-        .replaceAll('{item.title}', item.title);
-    }
-    return {
-      tukod: agent
-        ? `You are ${agent.name}, an agent in tukod, on ${key}.`
-        : null,
-      agent: role,
-      message,
-    };
-  }
-
   /** A copy of a workflow whole, its parts pointing at the copied ones. */
   private copyWorkflow(fromId: string, name: string): Workflow {
     const from = this.workflowOf(fromId);
@@ -2495,18 +2542,13 @@ export class FakeBackend {
         ...column,
         id,
         workflowId: workflow.id,
-        agentId: ids.get(column.agentId ?? '') ?? null,
         ...this.stamps(),
       });
     }
     for (const node of from.nodes) {
       const id = this.id('node');
       ids.set(node.id, id);
-      const config = {...node.config};
-      for (const key of ['columnId', 'fromColumnId', 'agentId']) {
-        const value = config[key];
-        if (typeof value === 'string') config[key] = ids.get(value) ?? value;
-      }
+      const config = pointedAt(node.config, ids);
       this.nodes.push({
         ...node,
         id,
@@ -2529,27 +2571,8 @@ export class FakeBackend {
   }
 
   /** What is wrong with a workflow, as the real check finds it, errors first. */
-  private problemsOf({
-    columns,
-    agents,
-    nodes,
-    wires,
-  }: Workflow): WorkflowProblem[] {
+  private problemsOf({agents, nodes, wires}: Workflow): WorkflowProblem[] {
     const problems: WorkflowProblem[] = [];
-    if (!columns.some(c => c.category === 'unstarted')) {
-      problems.push({
-        level: 'error',
-        message: 'No column for new tasks.',
-        fix: 'Mark a column "Not started": new tasks land in the first one.',
-      });
-    }
-    if (!columns.some(c => c.category === 'done')) {
-      problems.push({
-        level: 'error',
-        message: 'No done column.',
-        fix: 'Mark a column "Done", so tasks can finish.',
-      });
-    }
     const next = (id: string) =>
       wires.filter(w => w.fromNodeId === id).map(w => w.toNodeId);
     const reached = new Set<string>();
@@ -2563,31 +2586,26 @@ export class FakeBackend {
       queue.push(...next(id));
     }
     if (
-      ![...reached].some(id =>
-        ['send', 'do_work_items'].includes(
-          nodes.find(n => n.id === id)?.type ?? '',
-        ),
-      )
+      ![...reached].some(id => nodes.find(n => n.id === id)?.type === 'send')
     ) {
       problems.push({
         level: 'error',
         message: 'No agent is ever told anything, so nothing happens to tasks.',
-        fix: 'Wire an event, like On task moved, through to Do work items.',
+        fix: 'Wire an event, like Task moved, through to a Send.',
       });
     }
     for (const node of nodes) {
-      const agentId = node.config.agentId;
+      const has = (id: unknown) => agents.some(a => a.id === id);
+      const {agentId, agentIds} = node.config;
       if (
-        ((node.type === 'send' && node.config.to !== 'column') ||
-          node.type === 'do_work_items' ||
-          node.type === 'agent_is' ||
-          node.type === 'clear_session') &&
-        (typeof agentId !== 'string' || !agents.some(a => a.id === agentId))
+        (['send', 'clear_session'].includes(node.type) && !has(agentId)) ||
+        (node.type === 'agent_is' &&
+          !(Array.isArray(agentIds) && agentIds.some(has)))
       ) {
         problems.push({
           level: 'error',
           message: `${NODE_TYPES.find(t => t.type === node.type)?.label ?? node.type} has no agent.`,
-          fix: 'Pick one of the named agents.',
+          fix: 'Pick one of the agents.',
           nodeId: node.id,
         });
       }
@@ -2639,11 +2657,8 @@ export class FakeBackend {
       },
       sessions,
       attention: open ? this.attentionOf(task, sessions) : null,
-      stopped:
-        open &&
-        (task.heldSend !== null ||
-          (task.runningNodeId !== null &&
-            !items.some(i => i.status === 'active'))),
+      // One that waits on an answer didn't stop.
+      stopped: open && task.heldSend !== null && !task.heldSend.waits,
     };
   }
 
@@ -2683,12 +2698,12 @@ export class FakeBackend {
     );
     if (!last) return null;
     const at = last.createdAt;
-    const {message, to, rounds, agent, unready} = (last.data ?? {}) as Record<
+    const {message, to, rounds, agent, told} = (last.data ?? {}) as Record<
       string,
       unknown
     >;
-    // It could start now: the refusal no longer holds.
-    if (unready === true && this.notReady(task.id) === null) return null;
+    // An agent that was told why sees to it itself.
+    if (told === true) return null;
     const said = typeof message === 'string' ? message : '';
     switch (last.type) {
       case 'move_refused':
@@ -2697,8 +2712,6 @@ export class FakeBackend {
           message: `Not moved to ${String(to)}. ${said}`,
           at,
         };
-      case 'work_refused':
-        return {kind: 'refused', message: `Not started. ${said}`, at};
       case 'turn_stuck':
       case 'work_stopped':
         return {kind: 'stopped', message: said, at};
@@ -2751,39 +2764,58 @@ export class FakeBackend {
     return this.boardOf(projectId)?.columns.find(c => c.category === 'started');
   }
 
-  /** Why the task can't be started, in the real one's words; `null` if it can. */
-  private notReady(taskId: string): string | null {
-    const items = this.byTask(this.workItems, taskId);
-    if (items.length === 0) return 'It has no work items yet. Add one first.';
-    const open = this.byTask(this.questions, taskId)
-      .filter(q => q.answeredAt === null)
-      .map(q => `Q${q.number}`);
-    const last = open.pop();
-    if (last !== undefined) {
-      return open.length === 0
-        ? `${last} isn't answered yet.`
-        : `${open.join(', ')} and ${last} aren't answered yet.`;
-    }
-    return items.every(i => i.status === 'done')
-      ? 'Nothing is left to do: all its work items are done. Add one, or ask for changes to one, first.'
-      : null;
+  /**
+   * What the workflow says to a task with work left moving to the column:
+   * as the default's, a check of the column before a Block the move.
+   */
+  private blockOf(task: TaskRecord, to: Column): string | null {
+    const board = this.boardOf(task.projectId);
+    const block = board?.nodes.find(n => n.type === 'refuse');
+    const guarded = board?.nodes.some(
+      n =>
+        n.type === 'column_is' &&
+        Array.isArray(n.config.columnIds) &&
+        n.config.columnIds.includes(to.id) &&
+        board.wires.some(
+          w =>
+            w.toNodeId === n.id &&
+            board.nodes.find(e => e.id === w.fromNodeId)?.type ===
+              'before_task_moved',
+        ),
+    );
+    if (!block || !guarded) return null;
+    const items = this.byTask(this.workItems, task.id);
+    const left = items.filter(i => i.status !== 'done');
+    if (items.length > 0 && left.length === 0) return null;
+    return String(block.config.reason).replaceAll(
+      '{left}',
+      items.length === 0
+        ? 'its work items (it has none yet)'
+        : left.map(i => `W${i.number} ${i.title}`).join(', '),
+    );
   }
 
-  /** Why the task can't go to the column: closed, a test's refusal, or not ready to start. */
+  /** Why the task can't go to the column: closed, a test's refusal, or work left. */
   private refusalOf(task: TaskRecord, to: Column): string | null {
     return (
-      closedReason(task) ??
-      this.refusals.get(to.id) ??
-      (to.id === this.workColumn(task.projectId)?.id
-        ? this.notReady(task.id)
-        : null)
+      closedReason(task) ?? this.refusals.get(to.id) ?? this.blockOf(task, to)
     );
+  }
+
+  /** There is one column for new tasks and one done one: another becoming it takes it over. */
+  private takeOver(workflowId: string, category: Column['category']): void {
+    if (category === 'started') return;
+    for (const column of this.columns) {
+      if (column.workflowId === workflowId && column.category === category) {
+        column.category = 'started';
+      }
+    }
   }
 
   /**
    * Moves the task to the column unless it is refused, as the real board
    * does: the move or refusal goes in its story, one in the column where
-   * work is done has its first unfinished work item started, and one moved
+   * work is done has Build told to do its work items, and one moved
    * back to a column that isn't started has its agents stopped. Its agents'
    * turns aren't run.
    */
@@ -2802,13 +2834,17 @@ export class FakeBackend {
       this.taskSays(task.id, 'move_refused', {
         ...how,
         message: refusal,
-        ...(refusal === this.notReady(task.id) && {unready: true}),
       });
       return {moved: false, columnId: task.columnId, refusal};
     }
-    if (task.runningNodeId !== null || to.category === 'unstarted') {
+    const items = this.byTask(this.workItems, task.id);
+    if (
+      to.category === 'unstarted' ||
+      (by === 'person' && items.some(i => i.status === 'active'))
+    ) {
       this.stopWork(task.id);
     }
+    if (by !== 'workflow') task.heldSend = null;
     task.columnId = to.id;
     task.updatedAt = new Date();
     this.taskSays(task.id, 'moved', {
@@ -2819,34 +2855,40 @@ export class FakeBackend {
     return {moved: true, columnId: to.id, refusal: null};
   }
 
-  /** Has the task's work items done: where it is, or by moving it there. */
+  /** Has the task's work gone on with: where it is, or by moving it there. One not started stays. */
   private startWork(task: TaskRecord): MoveOutcome {
     const stay = {moved: false, columnId: task.columnId, refusal: null};
-    if (this.byTask(this.workItems, task.id).some(i => i.status === 'active')) {
-      return stay;
-    }
+    const now = this.columns.find(c => c.id === task.columnId);
+    if (now?.category === 'unstarted') return stay;
     const column = this.workColumn(task.projectId);
     if (!column) {
       return {
         ...stay,
-        refusal: 'No column of the workflow has work items done.',
+        refusal: 'No column of the workflow has an agent told to do its work.',
       };
     }
     if (column.id !== task.columnId) return this.move(task, column, 'person');
-    this.workOn(task);
+    const busy = this.sessions.some(
+      s => s.taskId === task.id && this.statusOf(s.id).status !== 'idle',
+    );
+    if (!busy) {
+      task.heldSend = null;
+      this.workOn(task);
+    }
     return stay;
   }
 
-  /** Starts the task's first unfinished work item. */
+  /** Has Build told to do the task's work items, as the default workflow's Send. */
   private workOn(task: TaskRecord): void {
-    const next = this.byTask(this.workItems, task.id).find(
-      i => i.status !== 'done',
+    const send = this.boardOf(task.projectId)?.nodes.find(
+      n => n.type === 'send',
     );
-    if (!next) return;
-    task.runningNodeId =
-      this.boardOf(task.projectId)?.nodes.find(n => n.type === 'do_work_items')
-        ?.id ?? null;
-    this.startItem(task.id, next.number);
+    if (!send) return;
+    this.workflowSent(
+      task.id,
+      send.id,
+      String(send.config.text).replaceAll('{task.key}', this.stateOf(task).key),
+    );
   }
 
   /** Stops the task's agents, and puts the work item being done back to do. */
@@ -2858,7 +2900,6 @@ export class FakeBackend {
     for (const item of this.byTask(this.workItems, taskId)) {
       if (item.status === 'active') item.status = 'todo';
     }
-    task.runningNodeId = null;
     task.heldSend = null;
   }
 
@@ -2910,7 +2951,7 @@ export class FakeBackend {
         columns[0];
       Object.assign(task, {
         columnId: to?.id ?? null,
-        runningNodeId: null,
+        lastAgentId: null,
         heldSend: null,
         sendCounts: {},
       });

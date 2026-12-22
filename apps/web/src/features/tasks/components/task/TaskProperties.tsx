@@ -7,7 +7,7 @@ import {
   Properties,
   Property,
 } from '@tukod/ui';
-import {FolderX, MessageSquare} from 'lucide-react';
+import {FolderX} from 'lucide-react';
 import {useState} from 'react';
 import {clockOf} from '@/components/chat-feed/ChatFeed';
 import {
@@ -21,7 +21,7 @@ import {useTaskEvents} from '../../api/activity';
 import {useMoveTask} from '../../api/board';
 import {useLockedBy} from '../../hooks/read-only';
 import {useApproval} from '../../hooks/use-approval';
-import {readerOf, refusalWords, workingNames} from '../../utils/board/board';
+import {refusalWords, workingNames} from '../../utils/board/board';
 import {agentRows} from '../../utils/task/agents';
 import {statusPhrase} from '../../utils/task/properties';
 import {TaskContext} from './TaskContext';
@@ -48,7 +48,6 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
   const columns = board?.columns ?? [];
   const named = board?.agents ?? [];
   const column = columns.find(c => c.id === task.columnId);
-  const reader = readerOf(column, named);
   const agents = agentRows(named, task.sessions, events, clockOf);
 
   async function moveTo(to: Column): Promise<void> {
@@ -85,12 +84,6 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
             · {statusPhrase(task, workingNames(task, named))}
           </span>
         </Flash>
-        {reader !== null && locked === null && (
-          <p className="flex items-center gap-6 text-small text-faint">
-            <Icon icon={MessageSquare} size={12} />
-            Comments here go to {reader}
-          </p>
-        )}
       </Property>
 
       <Property label="Move to">
@@ -122,7 +115,11 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
         <Property label="Agents">
           <ul className="flex flex-col gap-10">
             {agents.map(agent => (
-              <ItemAgent key={agent.name} {...agent} />
+              <ItemAgent
+                key={agent.name}
+                {...agent}
+                agent={named.find(n => n.name === agent.name)?.agent}
+              />
             ))}
           </ul>
         </Property>

@@ -1,13 +1,8 @@
 import {Button} from '@ui-sdk/react/button';
-import {
-  Collapsible,
-  CollapsiblePanel,
-  CollapsibleTrigger,
-} from '@ui-sdk/react/collapsible';
 import {Field, FieldLabel} from '@ui-sdk/react/field';
 import {Radio, RadioGroup} from '@ui-sdk/react/radio';
 import {Textarea} from '@ui-sdk/react/textarea';
-import {ChevronDown, Eye, type LucideIcon, Trash2} from 'lucide-react';
+import {type LucideIcon, Trash2} from 'lucide-react';
 import {type ReactNode, useRef} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
@@ -90,7 +85,7 @@ export interface MessageFieldProps {
   onCommit?: (value: string) => unknown;
   /**
    * The blocks it can have, like `project`: each a filled chip that puts
-   * `{project}` in, the whole current text when the Send runs.
+   * `{project}` in, which stands for a whole text.
    */
   blocks?: readonly string[];
   /** The blanks it can have, like `item.title`: each a chip that puts `{item.title}` in. */
@@ -101,7 +96,8 @@ export interface MessageFieldProps {
 }
 
 /**
- * A Send's message: the text in a raised box, then its blocks and its blanks
+ * A text for an agent with places to fill in, like a Send's message or an
+ * agent's instructions: the text in a raised box, then its blocks and its blanks
  * as two rows of chips, each led by its name and each chip putting itself
  * in where the cursor was; then a note.
  */
@@ -206,74 +202,6 @@ function ChipRow({name, chips, onPut, className}: ChipRowProps) {
         ))}
       </div>
     </div>
-  );
-}
-
-/** One labelled part of what an agent gets, like `This message`. */
-export interface PromptPart {
-  label: string;
-  text: string;
-  /**
-   * The agent gets nothing here: `text` says why, faint and in words, not
-   * as the agent's own text.
-   */
-  empty?: boolean;
-}
-
-export interface PromptPreviewProps {
-  /** Its head, like `Preview · as W2 gets it`. */
-  title: string;
-  parts: readonly PromptPart[];
-  defaultOpen?: boolean;
-}
-
-/**
- * What an agent gets, part by part, in a sunken box under an eye: the
- * exact text, its blanks filled in.
- */
-export function PromptPreview({
-  title,
-  parts,
-  defaultOpen = true,
-}: PromptPreviewProps) {
-  return (
-    <Collapsible defaultOpen={defaultOpen} className="flex flex-col gap-8">
-      <CollapsibleTrigger className="group flex cursor-default items-center gap-6 self-start text-caption text-faint outline-none hover:text-muted focus-visible:text-fg-soft">
-        <Icon icon={Eye} size={12} />
-        {title}
-        <Icon
-          icon={ChevronDown}
-          size={12}
-          className="-rotate-90 transition-transform duration-120 group-data-open:rotate-0"
-        />
-      </CollapsibleTrigger>
-      <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
-        <div
-          role="group"
-          aria-label={title}
-          className="flex flex-col gap-8 border border-line bg-sunken px-12 py-10"
-        >
-          {parts.map(part => (
-            <section
-              key={part.label}
-              aria-label={part.label}
-              className="flex flex-col gap-2"
-            >
-              <h4 className="text-caption text-faint">{part.label}</h4>
-              <p
-                className={
-                  part.empty
-                    ? 'text-small text-faint'
-                    : 'font-mono text-small break-words whitespace-pre-wrap text-muted'
-                }
-              >
-                {part.text}
-              </p>
-            </section>
-          ))}
-        </div>
-      </CollapsiblePanel>
-    </Collapsible>
   );
 }
 

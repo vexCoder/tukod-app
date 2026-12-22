@@ -1,7 +1,6 @@
 import {describe, expect, it} from 'vite-plus/test';
 import type {Chat, Question} from '@/lib/api';
 import {
-  agentName,
   answerOf,
   askerOf,
   inOrder,
@@ -46,14 +45,6 @@ function session(id: string, agent = 'claude-code'): Chat {
     title: null,
   };
 }
-
-describe('agentName', () => {
-  it('names an agent tukod knows as people do, and any other by its id', () => {
-    expect(agentName('claude-code')).toBe('Claude Code');
-    expect(agentName('codex')).toBe('codex');
-    expect(agentName(undefined)).toBe('Claude Code');
-  });
-});
 
 describe('inOrder', () => {
   it('puts the open questions first, then the answered ones, each by number', () => {
@@ -185,9 +176,12 @@ describe('askerOf', () => {
       askerOf(
         question({number: 2, workItemId: 'item-3', sessionId: 's3'}),
         [workItem(3)],
-        [agentSession('s3', 'idle', {agent: 'codex'})],
+        [agentSession('s3', 'idle', {agent: 'antigravity'})],
       ),
-    ).toEqual({askedBy: 'codex on W3', answersTo: 'codex on W3'});
+    ).toEqual({
+      askedBy: 'Antigravity on W3',
+      answersTo: 'Antigravity on W3',
+    });
   });
 
   it('isn’t the chat when one of the task’s agents asked about no work item', () => {

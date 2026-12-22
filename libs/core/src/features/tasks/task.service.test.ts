@@ -47,7 +47,6 @@ const column = (
   position,
   category,
   color: 'gray',
-  agentId: null,
   ...stamped,
 });
 
@@ -77,7 +76,7 @@ const task = (id: string, changes: Partial<TaskRecord> = {}): TaskRecord => ({
   approvedAt: null,
   fromBranch: 'dev',
   columnId: 'backlog',
-  runningNodeId: null,
+  lastAgentId: null,
   sendCounts: {},
   heldSend: null,
   ...stamped,

@@ -78,7 +78,7 @@ describe('agentRows', () => {
       {
         name: 'Reviewer',
         working: false,
-        line: 'no conversation · cleared at 14:09',
+        line: 'no conversation · ended at 14:09',
       },
     ]);
   });
@@ -99,7 +99,7 @@ describe('agentRows', () => {
       {
         name: 'Reviewer',
         working: false,
-        line: 'no conversation · cleared at 14:09',
+        line: 'no conversation · ended at 14:09',
       },
     ]);
   });

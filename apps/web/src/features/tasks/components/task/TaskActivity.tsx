@@ -18,6 +18,7 @@ import {
   Eraser,
   type LucideIcon,
   Play,
+  Send,
   TriangleAlert,
 } from 'lucide-react';
 import {Fragment, type ReactNode, useRef, useState} from 'react';
@@ -37,11 +38,7 @@ import {
 } from '@/lib/api';
 import {agentName} from '@/utils/context/who';
 import {feedOf, type ColumnRef} from '@/utils/session-feed/feed';
-import {
-  useCommentOnTask,
-  useCommentReaders,
-  useTaskEvents,
-} from '../../api/activity';
+import {useAnswerer, useCommentOnTask, useTaskEvents} from '../../api/activity';
 import {useFollowBottom} from '../../hooks/use-follow-bottom';
 import {useLockedBy} from '../../hooks/read-only';
 import {
@@ -61,12 +58,12 @@ export interface TaskActivityProps {
   feeds: Readonly<Record<string, SessionFeed>>;
 }
 
-/** What the comment box says: who reads it, and how to name another. */
-function placeholderFor(readers: readonly string[] | undefined): string {
-  if (readers === undefined) return 'Leave a comment…';
-  return readers.length === 0
-    ? 'Leave a comment… No agent reads it here: @name one to ask it'
-    : `Leave a comment for ${readers.join(' and ')}, or @name another agent…`;
+/** What the comment box says: who will answer, and how to ask another. */
+function placeholderFor(answerer: string | null | undefined): string {
+  if (answerer === undefined) return 'Leave a comment…';
+  return answerer === null
+    ? 'Leave a comment… The workflow has no agent to answer it'
+    : `Leave a comment: ${answerer} will answer. @name another agent to ask them…`;
 }
 
 /** What the task's agents most need the person for: waiting on them, else working. */
@@ -142,7 +139,7 @@ function StoryLine({event, at}: {event: StoryEvent; at: Date}) {
       return line(
         CircleX,
         'text-failed',
-        `${event.agent} got stuck: ${event.message}`,
+        `${event.agent} failed: ${event.message}`,
       );
     case 'loop':
       return line(
@@ -154,10 +151,10 @@ function StoryLine({event, at}: {event: StoryEvent; at: Date}) {
       return (
         <ChatEvent icon={Eraser} time={time}>
           <span className="shrink-0 text-body text-fg-soft">
-            {`Workflow cleared ${event.agent}'s session`}
+            {`Workflow ended ${event.agent}'s conversation`}
           </span>
           <span className="truncate text-body text-faint">
-            the next Send to it starts a new conversation
+            the next message to it starts a new one
           </span>
         </ChatEvent>
       );
@@ -170,7 +167,13 @@ function StoryLine({event, at}: {event: StoryEvent; at: Date}) {
       );
     case 'item_finished':
       return (
-        <ChatEvent icon={CircleCheck} time={time}>
+        <ChatEvent
+          icon={CircleCheck}
+          time={time}
+          {...(event.outcome !== '' && {
+            detail: <Markdown text={event.outcome} />,
+          })}
+        >
           <Verb>Done with</Verb>
           <ItemName number={event.number} title={event.title} />
         </ChatEvent>
@@ -189,31 +192,48 @@ function StoryLine({event, at}: {event: StoryEvent; at: Date}) {
 }
 
 /**
- * Whom a Send of the workflow went to, like `Send → Reviewer`, and, on the
- * first after its session was cleared, a chip saying it starts a new
- * conversation.
+ * What the workflow sent an agent, as one line: whom it went to and how it
+ * starts, and, on the first after its conversation was ended, that it starts
+ * a new one. It opens to all of it.
  */
-function SentTo({to, fresh}: {to: string; fresh: boolean}) {
+function SentLine({sent}: {sent: Extract<ActivityEntry, {kind: 'sent'}>}) {
   return (
-    <span className="flex min-w-0 items-center gap-6">
-      <span className="truncate text-body">{`Send → ${to}`}</span>
-      {fresh && (
+    <ChatEvent
+      icon={Send}
+      time={clockOf(sent.at)}
+      detail={
+        <div className="text-message break-words text-fg-soft">
+          <Markdown text={sent.text} />
+          {sent.images && (
+            <Pictures sources={sent.images.map(sourceOf)} className="mt-6" />
+          )}
+        </div>
+      }
+    >
+      <Verb>{`Workflow → ${sent.to}`}</Verb>
+      <span className="truncate text-body text-fg-soft">
+        {sent.text.trim().split('\n')[0]}
+      </span>
+      {sent.fresh && (
         <span className="flex shrink-0 items-center gap-6 border border-edge px-6 py-1 text-caption text-muted">
           <Icon icon={Eraser} size={12} />
           new conversation
         </span>
       )}
-    </span>
+    </ChatEvent>
   );
 }
 
 /** The activity's entries, what happened in a row joined on one rail. */
 function Entries({
   entries,
+  agentIdOf,
   readOnly,
   onAnswer,
 }: {
   entries: readonly ActivityEntry[];
+  /** The coding agent a session runs on, for its logo. */
+  agentIdOf: (sessionId: string) => string | undefined;
   readOnly: boolean;
   onAnswer: (toolCallId: string, decision: 'allow' | 'reject') => unknown;
 }) {
@@ -228,6 +248,8 @@ function Entries({
             <Fragment key={entry.id}>
               <StoryLine event={entry.event} at={entry.at} />
             </Fragment>
+          ) : entry.kind === 'sent' ? (
+            <SentLine key={entry.id} sent={entry} />
           ) : null,
         )}
       </Activity>,
@@ -235,7 +257,7 @@ function Entries({
     rail = [];
   };
   for (const entry of entries) {
-    if (entry.kind === 'event') {
+    if (entry.kind === 'event' || entry.kind === 'sent') {
       rail.push(entry);
       continue;
     }
@@ -246,9 +268,6 @@ function Entries({
           key={entry.id}
           kind={entry.mine ? 'you' : 'board'}
           author={entry.author}
-          {...(entry.to !== undefined && {
-            about: <SentTo to={entry.to} fresh={entry.fresh ?? false} />,
-          })}
           {...(entry.asks && {about: 'asked for changes'})}
           time={clockOf(entry.at)}
         >
@@ -273,6 +292,7 @@ function Entries({
         // What a stopped agent asked to run and never heard back on isn't shown.
         items={readOnly ? withoutAsks(items) : items}
         agent={entry.author}
+        agentId={agentIdOf(entry.sessionId)}
         onAnswer={onAnswer}
       />,
     );
@@ -283,14 +303,14 @@ function Entries({
 
 /**
  * The task's activity, in the chat's style: what was said to its agents and
- * by whom (your comments as You, what the workflow sent as Workflow), each
+ * by whom (your comments as You, what the workflow sent as a line), each
  * named agent's work as itself, like `Build · Claude Code`, its moves and
- * its work items on the rail, and a box to comment, which says who reads it.
+ * its work items on the rail, and a box to comment, which says who answers.
  */
 export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
   const {data: listed} = useTaskEvents(task.id);
   const comment = useCommentOnTask(task.id);
-  const readers = useCommentReaders(task.id);
+  const answerer = useAnswerer(task.id);
   const stop = useStopSession();
   const answerPermission = useAnswerPermission();
   const locked = useLockedBy();
@@ -309,13 +329,16 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
       draft: feeds[s.id]?.draft ?? null,
     })),
   );
-  const profileOf = (sessionId: string) => {
+  const agentIdOf = (sessionId: string) => {
     const session = task.sessions.find(s => s.id === sessionId);
-    if (session) return agentName(session.agent);
+    if (session) return session.agent;
     // A cleared session is no longer the task's: its named agent's coding agent names it.
     const author = events.find(e => e.sessionId === sessionId)?.author;
-    const agent = agents.find(a => a.name === author);
-    return agent ? agentName(agent.agent) : null;
+    return agents.find(a => a.name === author)?.agent;
+  };
+  const profileOf = (sessionId: string) => {
+    const id = agentIdOf(sessionId);
+    return id === undefined ? null : agentName(id);
   };
   const drafting = task.sessions.find(
     s => s.status !== 'idle' && feeds[s.id]?.draft,
@@ -358,6 +381,7 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
         ) : (
           <Entries
             entries={entries}
+            agentIdOf={agentIdOf}
             readOnly={locked !== null}
             onAnswer={(toolCallId, decision) => {
               const sessionId = askerOf(toolCallId);
@@ -383,15 +407,15 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
           The task is approved: its folder is gone.
         </p>
       ) : (
-        // A comment goes in at once; the workflow passes it on.
+        // A comment goes in at once, and an agent answers it.
         <Composer
           boxed
           interrupts
           status={statusOf(task)}
           value={text}
           onValueChange={setText}
-          placeholder={placeholderFor(readers)}
-          workingHint="it goes in at once; the workflow passes it on"
+          placeholder={placeholderFor(answerer)}
+          workingHint="it goes in at once; a busy agent answers after its turn"
           files={draft.files}
           onRemoveFile={draft.remove}
           onAddFiles={files => {

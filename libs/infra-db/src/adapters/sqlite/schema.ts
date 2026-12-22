@@ -39,8 +39,8 @@ export const codingAgents = sqliteTable('coding_agents', {
   model: text('model'),
   effort: text('effort'),
   autoCompact: text('auto_compact', {mode: 'json'}).$type<AutoCompact>(),
-  /** A login from tukod worked, and no turn was refused for want of one since. */
-  signedIn: integer('signed_in', {mode: 'boolean'}).notNull().default(false),
+  /** It was logged out of from tukod, or refused a turn for want of a login, and nothing said otherwise since. */
+  signedOut: integer('signed_out', {mode: 'boolean'}).notNull().default(false),
   updatedAt: time('updated_at').notNull(),
 });
 
@@ -156,10 +156,6 @@ export const columns = sqliteTable(
     position: integer('position').notNull(),
     category: text('category').$type<ColumnCategory>().notNull(),
     color: text('color').$type<ColumnColor>().notNull(),
-    /** Who a comment on a ticket in it goes to. */
-    agentId: text('agent_id').references(() => workflowAgents.id, {
-      onDelete: 'set null',
-    }),
     ...stamps(),
   },
   t => [uniqueIndex('workflow_columns_position').on(t.workflowId, t.position)],
@@ -251,8 +247,9 @@ export const tasks = sqliteTable(
     columnId: text('column_id').references(() => columns.id, {
       onDelete: 'no action',
     }),
-    // No foreign key: the node may be gone from the workflow since.
-    runningNodeId: text('running_node_id'),
+    lastAgentId: text('last_agent_id').references(() => workflowAgents.id, {
+      onDelete: 'set null',
+    }),
     sendCounts: text('send_counts', {mode: 'json'})
       .$type<Record<string, number>>()
       .notNull(),
@@ -418,6 +415,7 @@ export const sessions = sqliteTable(
     agent: text('agent').notNull(),
     agentSessionId: text('agent_session_id'),
     clearedAt: time('cleared_at'),
+    told: text('told', {mode: 'json'}).$type<Record<string, string>>(),
     mode: text('mode'),
     model: text('model'),
     effort: text('effort'),

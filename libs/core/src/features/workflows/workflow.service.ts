@@ -19,7 +19,12 @@ import type {
   WorkflowRepository,
 } from '@tukod/infra-db';
 import {READY_MADE_WORKFLOWS} from './default-workflow';
-import {isNodeType, NODE_TYPES, type NodeType} from './node-types';
+import {
+  isNodeType,
+  NEW_AGENT_INSTRUCTIONS,
+  NODE_TYPES,
+  type NodeType,
+} from './node-types';
 import {
   AgentNotFoundError,
   BadWireError,
@@ -30,6 +35,7 @@ import {
   ColumnNotFoundError,
   LastWorkflowError,
   NodeNotFoundError,
+  OnlyColumnError,
   UnknownNodeTypeError,
   WireNotFoundError,
   WorkflowInUseError,
@@ -64,13 +70,11 @@ export interface ColumnInput {
   name: string;
   category?: ColumnCategory;
   color?: ColumnColor;
-  /** The named agent that gets the comments on tasks in it. `null` for none. */
-  agentId?: string | null;
 }
 
 export type ColumnEdit = Partial<ColumnInput>;
 
-/** A new named agent. What isn't given is Claude Code in auto. */
+/** A new named agent. What isn't given is Claude Code in auto, told everything. */
 export interface AgentInput {
   name: string;
   agent?: string;
@@ -218,7 +222,6 @@ export class WorkflowService {
       await this.columnRepository.createColumn({
         ...column,
         workflowId: workflow.id,
-        agentId: null,
       });
     }
     return workflow;
@@ -256,41 +259,49 @@ export class WorkflowService {
     await this.workflowRepository.seedWorkflows(READY_MADE_WORKFLOWS);
   }
 
-  /** Adds a column at the right end: a started gray one unless told. */
+  /**
+   * Adds a column at the right end: a started gray one unless told. One for
+   * new tasks, or a done one, takes that over from the column that was it.
+   */
   async addColumn(
     workflowId: string,
     input: ColumnInput,
   ): Promise<ColumnRecord> {
     const name = textName(input.name, () => new BlankColumnNameError());
     await this.exists(workflowId);
-    if (input.agentId) await this.agentIn(workflowId, input.agentId);
+    if (input.category !== undefined) {
+      await this.takeOver(workflowId, input.category);
+    }
     return this.columnRepository.createColumn({
       category: input.category ?? 'started',
       color: input.color ?? 'gray',
-      agentId: input.agentId ?? null,
       workflowId,
       name,
     });
   }
 
-  /** Changes what is given. A name can't be made blank. */
+  /**
+   * Changes what is given. A name can't be made blank. There is always one
+   * column for new tasks and one done one: making a column either takes it
+   * over from the one that was, and that one can't just stop being it.
+   */
   async updateColumn(columnId: string, edit: ColumnEdit): Promise<void> {
-    if (edit.agentId) {
-      const column = await this.columnRepository.getColumn(columnId);
-      if (column === null) throw new ColumnNotFoundError(columnId);
-      await this.agentIn(column.workflowId, edit.agentId);
-    }
+    const column = await this.columnRepository.getColumn(columnId);
+    if (column === null) throw new ColumnNotFoundError(columnId);
     const changes: ColumnChanges = {
       ...(edit.category !== undefined && {category: edit.category}),
       ...(edit.color !== undefined && {color: edit.color}),
-      ...(edit.agentId !== undefined && {agentId: edit.agentId}),
       ...(edit.name !== undefined && {
         name: textName(edit.name, () => new BlankColumnNameError()),
       }),
     };
-    if (!(await this.columnRepository.updateColumn(columnId, changes))) {
-      throw new ColumnNotFoundError(columnId);
+    if (edit.category !== undefined && edit.category !== column.category) {
+      if (column.category !== 'started') {
+        throw new OnlyColumnError(column.category);
+      }
+      await this.takeOver(column.workflowId, edit.category);
     }
+    await this.columnRepository.updateColumn(columnId, changes);
   }
 
   /** Puts a column at this place, 1 being the left end, the others closing up. */
@@ -300,10 +311,12 @@ export class WorkflowService {
     }
   }
 
-  /** Deletes a column. One with tasks in it stays. */
+  /** Deletes a column. One with tasks in it stays, and so do the one for new tasks and the done one. */
   async removeColumn(columnId: string): Promise<void> {
-    if ((await this.columnRepository.getColumn(columnId)) === null) {
-      throw new ColumnNotFoundError(columnId);
+    const column = await this.columnRepository.getColumn(columnId);
+    if (column === null) throw new ColumnNotFoundError(columnId);
+    if (column.category !== 'started') {
+      throw new OnlyColumnError(column.category);
     }
     const tasks = await this.taskRepository.listTasksByColumn(columnId);
     if (tasks.length > 0) throw new ColumnInUseError(columnId);
@@ -324,7 +337,7 @@ export class WorkflowService {
       mode: blankToNull(input.mode, 'auto'),
       model: blankToNull(input.model, null),
       effort: blankToNull(input.effort, null),
-      instructions: input.instructions?.trim() ?? '',
+      instructions: input.instructions?.trim() ?? NEW_AGENT_INSTRUCTIONS,
       autoCompact: input.autoCompact ?? null,
     });
   }
@@ -359,7 +372,7 @@ export class WorkflowService {
 
   /**
    * Adds a node of a type the workflow can have, set to the type's defaults
-   * and then what's given.
+   * and then what's given. An action for an agent starts with the first one.
    */
   async addNode(
     workflowId: string,
@@ -368,11 +381,19 @@ export class WorkflowService {
     if (!isNodeType(input.type)) throw new UnknownNodeTypeError(input.type);
     const info = NODE_TYPES[input.type];
     await this.exists(workflowId);
+    const [first] =
+      info.kind === 'action' && Object.hasOwn(info.defaults, 'agentId')
+        ? await this.agentRepository.listAgentsByWorkflow(workflowId)
+        : [];
     return this.nodeRepository.createNode({
       workflowId,
       kind: info.kind,
       type: info.type,
-      config: {...info.defaults, ...input.config},
+      config: {
+        ...info.defaults,
+        ...(first && {agentId: first.id}),
+        ...input.config,
+      },
       x: input.x,
       y: input.y,
     });
@@ -448,10 +469,19 @@ export class WorkflowService {
     return project?.workflowId ?? null;
   }
 
-  /** Throws unless the named agent is this workflow's. */
-  private async agentIn(workflowId: string, agentId: string): Promise<void> {
-    const agent = await this.agentRepository.getAgent(agentId);
-    if (agent?.workflowId !== workflowId) throw new AgentNotFoundError(agentId);
+  /** Before a column becomes the one of its kind, the one that was is a started one. */
+  private async takeOver(
+    workflowId: string,
+    category: ColumnCategory,
+  ): Promise<void> {
+    if (category === 'started') return;
+    const columns =
+      await this.columnRepository.listColumnsByWorkflow(workflowId);
+    for (const column of columns.filter(c => c.category === category)) {
+      await this.columnRepository.updateColumn(column.id, {
+        category: 'started',
+      });
+    }
   }
 
   private async exists(id: string): Promise<void> {
@@ -502,21 +532,6 @@ export function problemsOf({
   };
   const byId = new Map(nodes.map(n => [n.id, n]));
 
-  if (!columns.some(c => c.category === 'unstarted')) {
-    add({
-      level: 'error',
-      message: 'No column for new tasks.',
-      fix: 'Mark a column "Not started": new tasks land in the first one.',
-    });
-  }
-  if (!columns.some(c => c.category === 'done')) {
-    add({
-      level: 'error',
-      message: 'No done column.',
-      fix: 'Mark a column "Done", so tasks can finish.',
-    });
-  }
-
   const before = nodes.filter(n => n.type === 'before_task_moved');
   const inBefore = new Set(before.flatMap(n => [...reachedFrom(n)]));
   const reachable = new Set(
@@ -524,15 +539,12 @@ export function problemsOf({
       .filter(n => n.kind === 'event' && n.type !== 'before_task_moved')
       .flatMap(n => [...reachedFrom(n)]),
   );
-  const works = [...reachable].some(id => {
-    const type = byId.get(id)?.type;
-    return type === 'do_work_items' || type === 'send';
-  });
+  const works = [...reachable].some(id => byId.get(id)?.type === 'send');
   if (!works) {
     add({
       level: 'error',
       message: 'No agent is ever told anything, so nothing happens to tasks.',
-      fix: 'Wire an event, like On task moved, through to Do work items.',
+      fix: 'Wire an event, like Task moved, through to a Send.',
     });
   }
 
@@ -544,6 +556,15 @@ export function problemsOf({
     const missingAgent = () =>
       typeof config.agentId !== 'string' ||
       !agentIds.has(config.agentId as string);
+    /** None of a setting's several is there. */
+    const none = (key: string, there: (value: string) => boolean) => {
+      const value = config[key];
+      return !(
+        Array.isArray(value) &&
+        value.some(v => typeof v === 'string' && there(v))
+      );
+    };
+    const something = (value: string) => value.trim() !== '';
     const blank = (key: string) =>
       typeof config[key] !== 'string' || (config[key] as string).trim() === '';
 
@@ -558,8 +579,8 @@ export function problemsOf({
     }
     const type: NodeType = node.type;
     if (
-      (type === 'column_is' || type === 'column_has_room') &&
-      missingColumn()
+      (type === 'column_is' && none('columnIds', id => columnIds.has(id))) ||
+      (type === 'column_has_room' && missingColumn())
     ) {
       add({
         level: 'error',
@@ -587,20 +608,17 @@ export function problemsOf({
       }
     }
     if (
-      (type === 'do_work_items' ||
-        type === 'agent_is' ||
-        type === 'clear_session' ||
-        (type === 'send' && config.to !== 'column')) &&
-      missingAgent()
+      (type === 'agent_is' && none('agentIds', id => agentIds.has(id))) ||
+      ((type === 'clear_session' || type === 'send') && missingAgent())
     ) {
       add({
         level: 'error',
         message: `${label} has no agent.`,
-        fix: 'Pick one of the named agents.',
+        fix: 'Pick one of the agents.',
         nodeId: node.id,
       });
     }
-    if ((type === 'send' || type === 'do_work_items') && blank('text')) {
+    if (type === 'send' && blank('text')) {
       add({
         level: 'error',
         message: `${label} has nothing to say to its agent.`,
@@ -611,23 +629,23 @@ export function problemsOf({
     if (type === 'refuse' && blank('reason')) {
       add({
         level: 'warning',
-        message: 'Refuse gives no reason.',
+        message: `${label} gives no reason.`,
         fix: 'Say why, so the person knows.',
         nodeId: node.id,
       });
     }
-    if (type === 'has_tag' && blank('tag')) {
+    if (type === 'has_tag' && none('tags', something)) {
       add({
         level: 'error',
-        message: 'Has tag has no tag.',
+        message: `${label} has no tag.`,
         fix: 'Name the tag.',
         nodeId: node.id,
       });
     }
-    if (type === 'touches_files' && blank('pattern')) {
+    if (type === 'touches_files' && none('patterns', something)) {
       add({
         level: 'error',
-        message: 'Touches files has no files.',
+        message: `${label} has no files.`,
         fix: 'Give a path like src/db/**.',
         nodeId: node.id,
       });
@@ -635,29 +653,16 @@ export function problemsOf({
     if (inBefore.has(node.id) && node.kind === 'action' && type !== 'refuse') {
       add({
         level: 'error',
-        message: `${label} comes after Before task moved, which can only check and refuse.`,
-        fix: 'Move it after On task moved instead.',
+        message: `${label} comes after Before task moved, which can only check and block.`,
+        fix: 'Move it after Task moved instead.',
         nodeId: node.id,
       });
     }
     if (type === 'refuse' && !inBefore.has(node.id)) {
       add({
         level: 'error',
-        message: 'Refuse only works after Before task moved.',
+        message: `${label} only works after Before task moved.`,
         fix: 'Wire it after Before task moved.',
-        nodeId: node.id,
-      });
-    }
-    if (
-      type === 'send' &&
-      config.to === 'column' &&
-      columns.some(c => c.agentId === null)
-    ) {
-      const without = columns.filter(c => c.agentId === null);
-      add({
-        level: 'warning',
-        message: `Send goes to the column's agent, and ${without.map(c => `"${c.name}"`).join(', ')} ${without.length === 1 ? 'has' : 'have'} none.`,
-        fix: 'Pick an agent for each column, or comments there are read by no one.',
         nodeId: node.id,
       });
     }

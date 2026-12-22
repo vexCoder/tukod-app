@@ -1,55 +1,33 @@
-// A Send's message, its blocks and its blanks (handover §6, The inspector):
-// the blocks of context, each the whole current text; the blanks of the task,
-// which every Send can fill in, and of the work item, which only Do work
-// items can, then those of the events that lead to it; and where the task
-// goes after it.
-import type {NodeTypeInfo, Workflow, WorkflowNode} from '@/lib/api';
+// What can be filled in (handover §6, The inspector): the blocks of an
+// agent's instructions, each a whole text; the blanks of the task, which
+// every text for an agent has; those of the events that lead to a node; and
+// where the task goes after it.
+import type {NodeTypeInfo, Workflow} from '@/lib/api';
 import {infoOf} from './catalog';
 
 /**
- * The blocks a Send's message can carry, each filled with the whole current
- * text when the Send runs: the project, its rules, the task and the work
- * item (core's CONTEXT_BLANKS). Nothing else tells an agent about them.
+ * The blocks an agent's instructions can have, each read as it is when the
+ * agent starts on a task: what tukod tells it, the project's details, its
+ * rules, and the task (core's INSTRUCTION_BLOCKS).
  */
-export const CONTEXT_BLANKS = ['project', 'rules', 'task', 'item'] as const;
+export const INSTRUCTION_BLOCKS = ['tukod', 'project', 'rules', 'task'];
 
-/** The blocks a node's message can carry: {item} only where there is one, in Do work items. */
-export function blocksFor(node: Pick<WorkflowNode, 'type'>): string[] {
-  return CONTEXT_BLANKS.filter(
-    block => block !== 'item' || node.type === 'do_work_items',
+/** What a new agent's instructions are: every block. */
+export const NEW_AGENT_INSTRUCTIONS = INSTRUCTION_BLOCKS.map(
+  name => `{${name}}`,
+).join('\n\n');
+
+/** The first line of a message with anything in it; `null` when it is blank. */
+export function firstWords(text: string): string | null {
+  return (
+    text
+      .split('\n')
+      .map(line => line.trim())
+      .find(line => line !== '') ?? null
   );
 }
 
-/** The blocks a message carries, in the blocks' order. */
-export function blocksIn(text: string): string[] {
-  return CONTEXT_BLANKS.filter(block => text.includes(`{${block}}`));
-}
-
-/** A line that is only blocks, like `{project}`. */
-const ONLY_BLOCKS = new RegExp(
-  `^(\\s*\\{(${CONTEXT_BLANKS.join('|')})\\}\\s*)+$`,
-);
-
-/**
- * The first line of a message after the lines that are only its blocks;
- * `null` when it has nothing else.
- */
-export function firstWords(text: string): string | null {
-  for (const line of text.split('\n')) {
-    if (line.trim() !== '' && !ONLY_BLOCKS.test(line)) return line.trim();
-  }
-  return null;
-}
-
-/** The blanks of the work item being done, as the runner fills them. */
-export const ITEM_BLANKS = [
-  'item.number',
-  'item.title',
-  'item.description',
-  'item.slug',
-] as const;
-
-/** The blanks every message can fill in, from the task and the project. */
+/** The blanks every text for an agent can fill in, from the task and the project. */
 export const TASK_BLANKS = [
   'task.key',
   'task.title',
@@ -79,18 +57,14 @@ export function eventsBefore(nodeId: string, whole: Workflow): string[] {
 }
 
 /**
- * The blanks a node's message can have: the work item's for Do work items,
- * whose message is said once for each; the task's; then, for a Send, each
- * event's before it, once each.
+ * The blanks a node's text can have: the task's, then each event's before
+ * it, once each.
  */
 export function blanksFor(
   sendId: string,
   whole: Workflow,
   types: readonly NodeTypeInfo[],
 ): string[] {
-  if (whole.nodes.find(n => n.id === sendId)?.type === 'do_work_items') {
-    return [...ITEM_BLANKS, ...TASK_BLANKS];
-  }
   const blanks: string[] = [...TASK_BLANKS];
   for (const id of eventsBefore(sendId, whole)) {
     const event = whole.nodes.find(n => n.id === id);
@@ -113,16 +87,8 @@ export function thenOf(
     .flatMap(n => (n ? [infoOf(types, n.type)?.label ?? n.type] : []));
   const next = after.join(' and ');
   const node = whole.nodes.find(n => n.id === sendId);
-  if (node?.type === 'do_work_items') {
-    return after.length === 0
-      ? 'Nothing is wired after it: once its work items are done, the task stays where it is.'
-      : `Once all its work items are done, the task goes on along its arrow to ${next}.`;
-  }
   const agent =
-    node?.config.to === 'column'
-      ? "the column's agent"
-      : (whole.agents.find(a => a.id === node?.config.agentId)?.name ??
-        'its agent');
+    whole.agents.find(a => a.id === node?.config.agentId)?.name ?? 'its agent';
   if (after.length === 0) {
     return `Nothing is wired after this Send: the task stays where it is while ${agent} works.`;
   }

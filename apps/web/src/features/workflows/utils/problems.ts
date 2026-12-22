@@ -1,18 +1,9 @@
-// What the Problems panel says (handover §6, Problems): where each problem
-// the API found is fixed, how it reads, and what was checked and is fine.
-// Valid means a column new tasks land in, a done column, an event's chain
-// that has an agent told something, and an agent picked on every node that
-// needs one.
+// What the Problems panel says (handover §6, Problems): how each problem
+// the API found reads, and what was checked and is fine.
+// Valid means an event's chain that has an agent told something, and an
+// agent picked on every node that needs one.
 import type {Workflow, WorkflowNode, WorkflowProblem} from '@/lib/api';
-
-/** Where a problem is fixed: on the canvas at its node, in the Columns tab, or nowhere in particular. */
-export type FixPlace = 'canvas' | 'columns' | null;
-
-export function fixPlaceOf(problem: WorkflowProblem): FixPlace {
-  if (problem.nodeId !== undefined) return 'canvas';
-  if (/column/i.test(problem.message)) return 'columns';
-  return null;
-}
+import {textsIn} from './summary';
 
 /** How a problem reads: its card's title and why, and the tag over its node. */
 export interface ProblemWords {
@@ -22,8 +13,8 @@ export interface ProblemWords {
 }
 
 /**
- * A problem in the design's words where it has its own: a Clear session
- * with no agent says what to pick, and its node's tag says to pick one.
+ * A problem in the design's words where it has its own: a Start a new
+ * conversation with no agent says what to pick, and its node's tag says to pick one.
  * Others read as the API says them.
  */
 export function wordsOf(
@@ -44,9 +35,6 @@ export function wordsOf(
 export function errorCount(problems: readonly WorkflowProblem[]): number {
   return problems.filter(p => p.level === 'error').length;
 }
-
-/** The nodes that tell an agent something. */
-const TELLS = ['send', 'do_work_items'];
 
 /** The nodes an event's chain reaches, Before task moved's apart: it only checks. */
 function reached(whole: Workflow): Set<string> {
@@ -70,23 +58,20 @@ export function checksOf(whole: Workflow): Array<{text: string; ok: boolean}> {
   const hit = reached(whole);
   return [
     {
-      text: 'A column new tasks land in',
-      ok: whole.columns.some(c => c.category === 'unstarted'),
-    },
-    {text: 'A done column', ok: whole.columns.some(c => c.category === 'done')},
-    {
       text: 'An agent that an event’s chain tells something',
-      ok: whole.nodes.some(n => TELLS.includes(n.type) && hit.has(n.id)),
+      ok: whole.nodes.some(n => n.type === 'send' && hit.has(n.id)),
     },
     {
       text: 'An agent picked on every node that needs one',
-      ok: whole.nodes
-        .filter(
-          n =>
-            ['agent_is', 'clear_session'].includes(n.type) ||
-            (TELLS.includes(n.type) && n.config.to !== 'column'),
-        )
-        .every(n => whole.agents.some(a => a.id === n.config.agentId)),
+      ok: whole.nodes.every(n => {
+        const has = (id: unknown) => whole.agents.some(a => a.id === id);
+        if (n.type === 'agent_is') {
+          return textsIn(n.config, 'agentIds').some(has);
+        }
+        return ['send', 'clear_session'].includes(n.type)
+          ? has(n.config.agentId)
+          : true;
+      }),
     },
   ];
 }

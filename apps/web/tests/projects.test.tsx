@@ -17,33 +17,53 @@ function badgeOf(name: string): string {
 }
 
 describe('the first launch', () => {
-  it('asks for the first project while there is none, with only the rail’s places beside it', async () => {
+  const welcome = () =>
+    page.getByRole('heading', {name: 'Add your first project'});
+  const rail = () => page.getByRole('navigation', {name: 'Projects'});
+
+  it('asks for the first project while there is none, with no rail beside it', async () => {
     await renderApp('/');
 
-    await expect
-      .element(page.getByRole('heading', {name: 'Add your first project'}))
-      .toBeVisible();
-    // React Bits' Faulty Terminal runs behind the welcome, unseen by assistive tech.
+    await expect.element(welcome()).toBeVisible();
+    // React Bits' Particle Rays run behind the welcome, unseen by assistive tech.
     await expect
       .poll(() =>
         document
-          .querySelector('canvas[data-faulty-terminal]')
-          ?.getAttribute('data-faulty-terminal'),
+          .querySelector('canvas[data-particle-rays]')
+          ?.getAttribute('data-particle-rays'),
       )
       .toBe('running');
-    const rail = page.getByRole('navigation', {name: 'Projects'});
-    await expect
-      .element(rail.getByRole('button', {name: 'Add project'}))
-      .toBeVisible();
-    expect(
-      rail
-        .getByRole('link')
+    expect(page.getByRole('navigation').elements()).toEqual([]);
+  });
+
+  it('opens Settings from the gear beside Minimise, and comes back from its rail', async () => {
+    const {history} = await renderApp('/');
+    await expect.element(welcome()).toBeVisible();
+    const cells = () =>
+      page
+        .getByRole('banner')
+        .getByRole('button')
         .elements()
-        .map(link => link.getAttribute('aria-label')),
-    ).toEqual(['Workflows', 'Settings']);
+        .map(cell => cell.getAttribute('aria-label'));
+    expect(cells()).toEqual(['Settings', 'Minimise', 'Maximise', 'Close']);
+
+    await page.getByRole('button', {name: 'Settings'}).click();
+
     await expect
-      .element(page.getByRole('navigation', {name: /pages$/}))
-      .not.toBeInTheDocument();
+      .element(page.getByRole('navigation', {name: 'Settings pages'}))
+      .toBeVisible();
+    expect(history.location.pathname).toBe('/settings');
+    // The rail has Settings now, so the gear is gone.
+    await expect
+      .element(rail().getByRole('link', {name: 'Settings'}))
+      .toBeVisible();
+    expect(cells()).toEqual(['Minimise', 'Maximise', 'Close']);
+
+    await rail().getByRole('link', {name: 'Home'}).click();
+
+    await expect.element(welcome()).toBeVisible();
+    expect(history.location.pathname).toBe('/');
+    expect(rail().elements()).toEqual([]);
   });
 });
 
@@ -86,7 +106,9 @@ describe('adding a project', () => {
     await expect
       .poll(() => history.location.pathname)
       .toBe(`/projects/${project!.id}/tasks`);
-    expect(document.querySelector('canvas[data-faulty-terminal]')).toBeNull();
+    expect(document.querySelector('canvas[data-particle-rays]')).toBeNull();
+    // The rail is back with the first project, and Settings on it.
+    expect(page.getByRole('button', {name: 'Settings'}).elements()).toEqual([]);
     await expect.poll(() => badgeOf('linkhq')).toBe(ACCENT);
   });
 
@@ -276,6 +298,7 @@ describe('removing a project', () => {
       .element(page.getByRole('heading', {name: 'Add your first project'}))
       .toBeVisible();
     expect(history.location.pathname).toBe('/');
+    expect(rail().elements()).toEqual([]);
     expect(backend.projects).toEqual([]);
     expect(
       backend.calls.filter(c => c.path === 'projects.removeProject'),

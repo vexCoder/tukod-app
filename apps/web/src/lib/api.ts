@@ -46,8 +46,6 @@ export type Theme = AppSettings['theme'];
 export type TextSize = AppSettings['textSize'];
 /** tukod itself: its version and where its database is. */
 export type About = Outputs['about']['about'];
-/** What a Send tells its agent, in the three parts the agent gets. */
-export type SendPreview = Outputs['workflows']['previewSend'];
 /** What one kind of node is: its label, ways out and defaults. */
 export type NodeTypeInfo = Outputs['workflows']['nodeTypes'][number];
 /** Something wrong with a workflow, and where. */

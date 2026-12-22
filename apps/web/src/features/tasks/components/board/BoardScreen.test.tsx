@@ -75,16 +75,20 @@ async function moveByKeys(name: string, ...arrows: string[]) {
 const moves = (backend: FakeBackend) =>
   callsTo(backend, 'tasks.board.moveTask');
 
+/** What the task's agents were told, in order. */
+const told = (backend: FakeBackend) =>
+  backend.events
+    .filter(e => e.type === 'prompt')
+    .map(e => (e.data as {text: string}).text);
+
 describe('BoardScreen', () => {
-  it('shows the project’s tasks in its workflow’s columns, each naming the agent that gets its comments', async () => {
-    await mountBoard((b, {column: ids}) => {
-      b.columns.find(c => c.id === ids.done)!.agentId = null;
-    });
+  it('shows the project’s tasks in its workflow’s columns, which name no agent', async () => {
+    await mountBoard();
 
     expect(heads()).toEqual([
-      'To do, 1, Build works it',
-      'In progress, 0, Build works it',
-      'Review, 1, Build works it',
+      'To do, 1',
+      'In progress, 0',
+      'Review, 1',
       'Done, 0',
     ]);
     expect(cardsIn('To do')).toEqual([AUTH]);
@@ -92,7 +96,7 @@ describe('BoardScreen', () => {
     await expect.poll(count).toBe('2');
   });
 
-  it('starts a task by moving it to In progress, with no Start button', async () => {
+  it('starts a task by moving it to In progress, with no Start button: Build is told to do its work items', async () => {
     const {backend, taskId, column: ids} = await mountBoard();
     expect(page.getByRole('button', {name: 'Start'}).elements()).toEqual([]);
 
@@ -100,7 +104,24 @@ describe('BoardScreen', () => {
 
     await expect.poll(() => cardsIn('In progress')).toEqual([AUTH]);
     expect(moves(backend)).toEqual([{taskId, to: ids.doing}]);
-    expect(backend.workItems[0]!.status).toBe('active');
+    expect(told(backend)).toEqual(['Do the work items of TUK-1.']);
+    // None is on until Build turns it on.
+    expect(backend.workItems[0]!.status).toBe('todo');
+  });
+
+  it('starts a task with no work items and an unanswered question too: nothing checks that it is ready', async () => {
+    const {backend} = await mountBoard(async (b, seeded) => {
+      b.workItems.splice(0, 1);
+      await b.api.tasks.questions.askQuestion({
+        taskId: seeded.taskId,
+        text: 'Which scopes?',
+      });
+    });
+
+    await moveByKeys(AUTH, 'ArrowRight');
+
+    await expect.poll(() => cardsIn('In progress')).toEqual([AUTH]);
+    expect(told(backend)).toEqual(['Do the work items of TUK-1.']);
   });
 
   it('stops a task by dragging it back to To do', async () => {
@@ -132,14 +153,12 @@ describe('BoardScreen', () => {
   });
 
   it('asks which columns would refuse a card as it is picked up, and dims those with why, only while it is up', async () => {
-    const {backend, taskId} = await mountBoard(b => {
-      b.workItems.splice(0, 1);
-    });
+    const {backend, taskId} = await mountBoard();
 
     (card(AUTH).getByRole('link').element() as HTMLElement).focus();
     await userEvent.keyboard(' ');
-    const chip = column('In progress').getByText(
-      'Won’t take TUK-1: It has no work items yet. Add one first.',
+    const chip = column('Review').getByText(
+      'Won’t take TUK-1: Finish first: W1 Google OAuth client',
     );
 
     await expect.element(chip).toBeVisible();
@@ -148,42 +167,33 @@ describe('BoardScreen', () => {
       ['To do', 'In progress', 'Review', 'Done'].filter(name =>
         column(name).element().hasAttribute('data-refuses'),
       ),
-    ).toEqual(['In progress']);
+    ).toEqual(['Review', 'Done']);
     await userEvent.keyboard('{Escape}');
 
     await expect.element(chip).not.toBeInTheDocument();
     expect(moves(backend)).toEqual([]);
   });
 
-  it('keeps a task that can’t start where it is, with why on its line and in a toast that says who refused it', async () => {
-    const {
-      backend,
-      taskId,
-      column: ids,
-    } = await mountBoard(async (b, seeded) => {
-      await b.api.tasks.questions.askQuestion({
-        taskId: seeded.taskId,
-        text: 'Which scopes?',
-      });
-    });
+  it('keeps a task with work left out of Review, with what is left on its line and in a toast that says who refused it', async () => {
+    const {backend, taskId, column: ids} = await mountBoard();
 
-    await moveByKeys(AUTH, 'ArrowRight');
+    await moveByKeys(AUTH, 'ArrowRight', 'ArrowRight');
 
     await expect
       .element(page.getByRole('status').filter({hasText: 'refused by'}))
       .toHaveTextContent(
-        "TUK-1 can’t move to In progress: Q1 isn't answered yet.refused by Default",
+        'TUK-1 can’t move to Review: Finish first: W1 Google OAuth client.refused by Default',
       );
     await expect.poll(() => cardsIn('To do')).toEqual([AUTH]);
     await expect
       .element(
         card(AUTH).getByText(
-          "Move to In progress refused: Q1 isn't answered yet.",
+          'Move to Review refused: Finish first: W1 Google OAuth client',
         ),
       )
       .toBeVisible();
     await expect.element(card(AUTH)).toHaveAttribute('data-refused', '');
-    expect(moves(backend)).toEqual([{taskId, to: ids.doing}]);
+    expect(moves(backend)).toEqual([{taskId, to: ids.review}]);
   });
 
   it('drops the refusal from its card once the card moves on', async () => {
@@ -297,7 +307,7 @@ describe('BoardScreen', () => {
     await page.getByRole('option', {name: /^Review/}).click();
     await userEvent.keyboard('{Escape}');
 
-    await expect.poll(heads).toEqual(['Review, 1, Build works it']);
+    await expect.poll(heads).toEqual(['Review, 1']);
     expect(cardsIn('Review')).toEqual([SIGN_OUT]);
     await expect.poll(count).toBe('1');
   });
@@ -356,12 +366,7 @@ describe('BoardScreen', () => {
     // Review has no namesake, so its card goes to the first started column.
     await expect
       .poll(heads)
-      .toEqual([
-        'To do, 1, Build works it',
-        'In progress, 1, Build works it',
-        'Checking, 0, Build works it',
-        'Done, 0, Build works it',
-      ]);
+      .toEqual(['To do, 1', 'In progress, 1', 'Checking, 0', 'Done, 0']);
     expect(cardsIn('In progress')).toEqual([SIGN_OUT]);
     await expect.element(picker()).toHaveTextContent('Two agents');
     expect(callsTo(backend, 'tasks.board.useWorkflow')).toEqual([

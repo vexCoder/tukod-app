@@ -29,6 +29,7 @@ import type {
 import {TaskNotFoundError} from '../tasks/task.errors';
 import type {TaskService, TaskState} from '../tasks/task.service';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
+import type {WorkItemService} from '../tasks/work-item.service';
 import {WorkflowNotFoundError} from '../workflows/workflow.errors';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import type {BoardEvents} from './board-events';
@@ -39,7 +40,6 @@ import {
   ProjectBusyError,
   TaskClosedError,
   UnknownColumnError,
-  WhichWorkItemError,
 } from './board.errors';
 import {
   actsAlone,
@@ -48,6 +48,7 @@ import {
   mentionsIn,
 } from './board.service';
 import type {GraphRunner, MoveOutcome} from './graph-runner';
+import type {WorkItemTurns} from './work-item-turns';
 
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
 
@@ -75,7 +76,7 @@ const task = (number: number, changes: Partial<TaskState> = {}): TaskState => ({
   approvedAt: null,
   fromBranch: 'dev',
   columnId: 'todo',
-  runningNodeId: null,
+  lastAgentId: null,
   sendCounts: {},
   heldSend: null,
   key: `TUK-${number}`,
@@ -96,7 +97,6 @@ const column = (
   position: 1,
   category,
   color: 'gray',
-  agentId: null,
   ...stamped,
 });
 
@@ -174,6 +174,7 @@ const session = (
   agent: 'claude-code',
   agentSessionId: null,
   clearedAt: null,
+  told: null,
   mode: null,
   model: null,
   effort: null,
@@ -276,7 +277,6 @@ function setup({
   facts = [],
   workflows = [],
   hasBoard = true,
-  turnItems = {},
   turnCauses = {},
   mode,
 }: {
@@ -290,8 +290,6 @@ function setup({
   /** The other workflows there are. */
   workflows?: Workflow[];
   hasBoard?: boolean;
-  /** The work item each session's running turn does, by session id. */
-  turnItems?: Record<string, string>;
   /** What set each session's running turn off, by session id. */
   turnCauses?: Record<string, TurnCause>;
   /** The coding agent's own default mode. */
@@ -413,9 +411,6 @@ function setup({
   };
   const statusListeners = new Set<StatusListener>();
   const sessionService = {
-    currentItem: vi
-      .fn<SessionService['currentItem']>()
-      .mockImplementation(id => turnItems[id] ?? null),
     currentCause: vi
       .fn<SessionService['currentCause']>()
       .mockImplementation(id => turnCauses[id] ?? null),
@@ -486,15 +481,35 @@ function setup({
       .fn<GraphRunner['refusals']>()
       .mockResolvedValue({todo: null, doing: 'Not yet.'}),
     fire: vi.fn<GraphRunner['fire']>().mockResolvedValue(),
-    commentReaders: vi
-      .fn<GraphRunner['commentReaders']>()
-      .mockResolvedValue(agents.slice(0, 2)),
+    answererOf: vi
+      .fn<GraphRunner['answererOf']>()
+      .mockResolvedValue(agents[0] ?? null),
     startWork: vi.fn<GraphRunner['startWork']>().mockResolvedValue(started),
     keepGoing: vi.fn<GraphRunner['keepGoing']>().mockResolvedValue(null),
     stopHere: vi.fn<GraphRunner['stopHere']>().mockResolvedValue(),
     approveAnyway: vi
       .fn<GraphRunner['approveAnyway']>()
       .mockResolvedValue(true),
+  };
+  const workItemService = {
+    addWorkItem: vi
+      .fn<WorkItemService['addWorkItem']>()
+      .mockImplementation((taskId, {title, description = ''}) => {
+        const added = item(items.length + 1, {taskId, title, description});
+        items.push(added);
+        return Promise.resolve(added);
+      }),
+  };
+  const workItemTurns = {
+    start: vi
+      .fn<WorkItemTurns['start']>()
+      .mockImplementation((_sessionId, number) =>
+        Promise.resolve(item(number, {status: 'active'})),
+      ),
+    finish: vi
+      .fn<WorkItemTurns['finish']>()
+      .mockResolvedValue({item: item(1, {status: 'active'}), asked: null}),
+    gotFurther: vi.fn<WorkItemTurns['gotFurther']>(),
   };
   const boardWatchers = new Set<(taskId: string) => void>();
   const boardEvents = {
@@ -520,7 +535,9 @@ function setup({
     workflowService: workflowService as unknown as WorkflowService,
     sessionService: sessionService as unknown as SessionService,
     codingAgentService,
+    workItemService,
     graphRunner: graphRunner as unknown as GraphRunner,
+    workItemTurns: workItemTurns as unknown as WorkItemTurns,
     boardEvents: boardEvents as unknown as BoardEvents,
   });
   return {
@@ -531,7 +548,9 @@ function setup({
     workItemRepository,
     sessionService,
     codingAgentService,
+    workItemService,
     graphRunner,
+    workItemTurns,
     boardEvents,
     logged,
     itemNow: (number: number) =>
@@ -681,13 +700,6 @@ describe('a card', () => {
         "Not moved to In progress. Q1 isn't answered yet.",
       ],
       [
-        'work that could not start',
-        'work_refused',
-        {message: 'It has no work items yet.'},
-        'refused',
-        'Not started. It has no work items yet.',
-      ],
-      [
         'an agent that got stuck',
         'turn_stuck',
         {agent: 'Build', message: 'You hit your usage limit.'},
@@ -745,30 +757,19 @@ describe('a card', () => {
       }
     });
 
-    it('is no longer a refusal for want of work once there is some to do', async () => {
-      const refused = (type: string, data: object, items: WorkItemRecord[]) =>
-        attention({items, events: [event(1, type, data)]});
-      const unready = {
-        to: 'In progress',
-        message: 'It has no work items yet. Add one first.',
-        unready: true,
-      };
-
-      expect((await refused('move_refused', unready, []))?.kind).toBe(
-        'refused',
-      );
+    it('is nothing for a refusal the agent that asked was told: it sees to it itself', async () => {
       expect(
-        (await refused('move_refused', unready, [item(1, {status: 'done'})]))
-          ?.kind,
-      ).toBe('refused');
-      expect(await refused('move_refused', unready, [item(1)])).toBeNull();
-      expect(await refused('work_refused', unready, [item(1)])).toBeNull();
-      // One the workflow gives stands until the task moves.
-      expect(
-        await refused('move_refused', {to: 'Done', message: 'Tests first.'}, [
-          item(1),
-        ]),
-      ).toMatchObject({kind: 'refused'});
+        await attention({
+          events: [
+            event(1, 'turn_stuck', {message: 'It crashed.'}),
+            event(2, 'move_refused', {
+              to: 'Review',
+              message: 'Not all done.',
+              told: true,
+            }),
+          ],
+        }),
+      ).toBeNull();
     });
 
     it('is nothing while its agents work, or have something queued', async () => {
@@ -800,24 +801,16 @@ describe('a card', () => {
     });
   });
 
-  it('says whether something stopped that can go on: what was held back, or work with no work item being done', async () => {
-    const stopped = async (
-      changes: Partial<TaskState>,
-      items: WorkItemRecord[] = [item(1)],
-    ) =>
-      (await setup({tasks: [task(1, changes)], items}).service.getTask('t1'))
-        .stopped;
+  it('says whether something stopped that can go on: what was held back, unless it waits on an answer', async () => {
+    const stopped = async (changes: Partial<TaskState>) =>
+      (await setup({tasks: [task(1, changes)]}).service.getTask('t1')).stopped;
 
     expect(await stopped({})).toBe(false);
     expect(await stopped({heldSend: held})).toBe(true);
-    expect(await stopped({runningNodeId: 'do-items'})).toBe(true);
-    expect(
-      await stopped({runningNodeId: 'do-items'}, [item(1, {status: 'active'})]),
-    ).toBe(false);
+    // It goes on by itself once the question is answered.
+    expect(await stopped({heldSend: {...held, waits: true}})).toBe(false);
     expect(await stopped({heldSend: held, approvedAt: at(1)})).toBe(false);
-    expect(await stopped({runningNodeId: 'do-items', cancelledAt: at(1)})).toBe(
-      false,
-    );
+    expect(await stopped({heldSend: held, cancelledAt: at(1)})).toBe(false);
   });
 });
 
@@ -1053,7 +1046,7 @@ describe('moveForAgent', () => {
     chat,
   ];
   const byPerson = {event: 'comment_added', byPerson: true};
-  const byWorkflow = {event: 'do_work_items', byPerson: false};
+  const byWorkflow = {event: 'task_moved', byPerson: false};
 
   it('takes the move of an agent that acts on its own, for once its turn ends, and moves nothing yet', async () => {
     const {service, graphRunner} = setup({sessions});
@@ -1174,20 +1167,58 @@ describe('moveForAgent', () => {
     ]);
   });
 
-  it('says so when it is there already, or when the workflow would refuse it', async () => {
-    const {service, graphRunner} = setup({sessions});
-    graphRunner.checkMove.mockResolvedValue('Tests first.');
+  it('says so when it is there already', async () => {
+    const {service, graphRunner, logged} = setup({sessions});
 
     expect(await service.moveForAgent('s-build', 'to do')).toEqual({
       taken: false,
       message: 'TUK-1 is in "To do" already.',
     });
     expect(graphRunner.checkMove).not.toHaveBeenCalled();
+    expect(graphRunner.moveAfterTurn).not.toHaveBeenCalled();
+    expect(logged).toEqual([]);
+  });
+
+  it("tells it why the workflow refuses, and keeps that in the task's story as told", async () => {
+    const {service, graphRunner, logged, boardEvents} = setup({sessions});
+    graphRunner.checkMove.mockResolvedValue('Tests first.');
+
     expect(await service.moveForAgent('s-build', 'Review')).toEqual({
       taken: false,
       message: "It can't move there: Tests first.",
     });
+
+    expect(logged).toEqual([
+      [
+        'story-t1',
+        'move_refused',
+        {
+          from: 'To do',
+          to: 'Review',
+          by: 'agent',
+          agent: 'Build',
+          message: 'Tests first.',
+          told: true,
+        },
+        undefined,
+      ],
+    ]);
+    expect(boardEvents.changed.mock.calls).toEqual([['t1']]);
     expect(graphRunner.moveAfterTurn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the refusal of a task that is in no column too', async () => {
+    const {service, graphRunner, logged} = setup({
+      sessions,
+      tasks: [task(1, {columnId: null})],
+    });
+    graphRunner.checkMove.mockResolvedValue('Tests first.');
+
+    await service.moveForAgent('s-build', 'Review');
+
+    expect(logged.map(([, type, data]) => [type, data])).toEqual([
+      ['move_refused', expect.objectContaining({from: null, to: 'Review'})],
+    ]);
   });
 
   it("refuses a session that is no named agent's, and a column the board doesn't have", async () => {
@@ -1331,20 +1362,31 @@ describe('commentOnTask', () => {
   });
 });
 
-describe('commentReaders', () => {
-  it('names the agents a comment would go to now', async () => {
+describe('answererOf', () => {
+  it('names the agent that would answer a comment that names none, if any would', async () => {
     const {service, graphRunner} = setup();
 
-    expect(await service.commentReaders('t1')).toEqual(['Build', 'Reviewer']);
-    expect(graphRunner.commentReaders.mock.calls).toEqual([[task(1)]]);
+    expect(await service.answererOf('t1')).toBe('Build');
+    graphRunner.answererOf.mockResolvedValueOnce(null);
+    expect(await service.answererOf('t1')).toBeNull();
+    expect(graphRunner.answererOf.mock.calls).toEqual([[task(1)], [task(1)]]);
+  });
+
+  it('refuses a task that does not exist', async () => {
+    const {service} = setup();
+
+    await expect(service.answererOf('nope')).rejects.toStrictEqual(
+      new TaskNotFoundError('nope'),
+    );
   });
 });
 
 describe('requestChanges', () => {
   it("has the work items named done again, told what to change, a change to the whole task done as a new one, and the task's work start again", async () => {
-    const {service, graphRunner, itemNow, logged, boardEvents} = setup({
-      items: [item(1, {status: 'done'}), item(2, {status: 'done'})],
-    });
+    const {service, graphRunner, workItemTurns, itemNow, logged, boardEvents} =
+      setup({
+        items: [item(1, {status: 'done'}), item(2, {status: 'done'})],
+      });
 
     expect(
       await service.requestChanges('t1', {
@@ -1379,6 +1421,8 @@ describe('requestChanges', () => {
     expect(cameBefore(graphRunner.personActed, graphRunner.startWork)).toBe(
       true,
     );
+    // Only an agent gets it further.
+    expect(workItemTurns.gotFurther).not.toHaveBeenCalled();
   });
 
   it('says why the work could not start, keeping what was asked', async () => {
@@ -1447,8 +1491,8 @@ describe('requestChanges', () => {
     ]);
   });
 
-  it('only leaves them to do when an agent asks: the task stays where it is', async () => {
-    const {service, graphRunner, itemNow, logged} = setup({
+  it('only leaves them to do when an agent asks, which got it further: the task stays where it is', async () => {
+    const {service, graphRunner, workItemTurns, itemNow, logged} = setup({
       tasks: [task(1, {columnId: 'review'})],
       items: [item(1, {status: 'done'})],
       sessions: [session('s-review', 'reviewer')],
@@ -1473,6 +1517,7 @@ describe('requestChanges', () => {
         },
       ],
     ]);
+    expect(workItemTurns.gotFurther.mock.calls).toEqual([['s-review']]);
     expect(graphRunner.personActed).not.toHaveBeenCalled();
     expect(graphRunner.startWork).not.toHaveBeenCalled();
   });
@@ -1529,62 +1574,92 @@ describe('requestChanges', () => {
   });
 });
 
-describe('finishWorkItem', () => {
+describe('addWorkItem', () => {
   const sessions = [session('s-build', 'build'), chat];
 
-  it("saves the agent's note as the outcome of the work item its turn does, and logs it tagged with it, without finishing it", async () => {
-    const {service, itemNow, logged, boardEvents} = setup({
+  it("adds a work item to the agent's own task, which got it further", async () => {
+    const {service, workItemService, workItemTurns, itemNow} = setup({
       sessions,
-      items: [item(1), item(2, {status: 'active'})],
-      turnItems: {'s-build': 'w2'},
     });
 
-    const finished = await service.finishWorkItem(
-      's-build',
-      '  Saved the token.  ',
-    );
+    const added = await service.addWorkItem('s-build', {
+      title: 'Add an index',
+      description: 'On the key.',
+    });
+    await service.addWorkItem('s-build', {title: 'Test it'});
 
-    expect(finished.number).toBe(2);
-    // Ending its turn is what finishes it.
-    expect(itemNow(2)).toEqual(
-      item(2, {status: 'active', outcome: 'Saved the token.'}),
-    );
-    expect(itemNow(1).outcome).toBeNull();
-    expect(logged).toEqual([
-      ['s-build', 'finished', {outcome: 'Saved the token.'}, 'w2'],
+    expect(added).toEqual(itemNow(3));
+    expect(workItemService.addWorkItem.mock.calls).toEqual([
+      ['t1', {title: 'Add an index', description: 'On the key.'}],
+      ['t1', {title: 'Test it'}],
     ]);
-    expect(boardEvents.changed).toHaveBeenCalledWith('t1');
-  });
-
-  it('is about the work item it names, whatever its turn does', async () => {
-    const {service, itemNow, logged} = setup({
-      sessions,
-      turnItems: {'s-build': 'w2'},
-    });
-
-    await service.finishWorkItem('s-build', 'Fixed it.', 1);
-
-    expect(itemNow(1).outcome).toBe('Fixed it.');
-    expect(itemNow(2).outcome).toBeNull();
-    expect(logged).toEqual([
-      ['s-build', 'finished', {outcome: 'Fixed it.'}, 'w1'],
+    expect(workItemTurns.gotFurther.mock.calls).toEqual([
+      ['s-build'],
+      ['s-build'],
     ]);
   });
 
-  it("refuses a project's chat, one that names none while its turn does none, and a work item the task lacks", async () => {
-    const {service, workItemRepository, logged} = setup({sessions});
+  it("refuses a project's chat, and got nothing further when it could not be added", async () => {
+    const {service, workItemService, workItemTurns} = setup({sessions});
 
-    await expect(service.finishWorkItem('chat', 'Done')).rejects.toStrictEqual(
+    await expect(
+      service.addWorkItem('chat', {title: 'More'}),
+    ).rejects.toStrictEqual(new NotAnAgentSessionError('chat'));
+    expect(workItemService.addWorkItem).not.toHaveBeenCalled();
+    workItemService.addWorkItem.mockRejectedValueOnce(
+      new TaskNotFoundError('t1'),
+    );
+    await expect(
+      service.addWorkItem('s-build', {title: 'More'}),
+    ).rejects.toStrictEqual(new TaskNotFoundError('t1'));
+    expect(workItemTurns.gotFurther).not.toHaveBeenCalled();
+  });
+});
+
+describe('startWorkItem and finishWorkItem', () => {
+  const sessions = [
+    session('s-build', 'build'),
+    // Its agent is no longer in the workflow.
+    session('s-old', 'ghost'),
+    chat,
+  ];
+
+  it("turn one of the task's work items on in the agent's name, and off with its note", async () => {
+    const {service, workItemTurns} = setup({sessions});
+    const off = {item: item(2, {status: 'active'}), asked: 'Name it users'};
+    workItemTurns.finish.mockResolvedValueOnce(off);
+
+    expect(await service.startWorkItem('s-build', 2)).toEqual(
+      item(2, {status: 'active'}),
+    );
+    await service.startWorkItem('s-old', 1);
+    expect(await service.finishWorkItem('s-build', 'Saved it.', 2)).toEqual(
+      off,
+    );
+    await service.finishWorkItem('s-build', 'Saved it.');
+
+    expect(workItemTurns.start.mock.calls).toEqual([
+      ['s-build', 2, 'Build'],
+      ['s-old', 1, 'An agent'],
+    ]);
+    expect(workItemTurns.finish.mock.calls).toEqual([
+      ['s-build', 'Saved it.', 2],
+      ['s-build', 'Saved it.', undefined],
+    ]);
+  });
+
+  it("don't turn one on for a project's chat, or a task that is gone", async () => {
+    const {service, workItemTurns} = setup({
+      sessions: [...sessions, session('s-gone', 'build', {taskId: 't9'})],
+    });
+
+    await expect(service.startWorkItem('chat', 1)).rejects.toStrictEqual(
       new NotAnAgentSessionError('chat'),
     );
-    await expect(
-      service.finishWorkItem('s-build', 'Done'),
-    ).rejects.toStrictEqual(new WhichWorkItemError());
-    await expect(
-      service.finishWorkItem('s-build', 'Done', 9),
-    ).rejects.toStrictEqual(new WorkItemNotFoundError(9));
-    expect(workItemRepository.updateWorkItem).not.toHaveBeenCalled();
-    expect(logged).toEqual([]);
+    await expect(service.startWorkItem('s-gone', 1)).rejects.toStrictEqual(
+      new TaskNotFoundError('t9'),
+    );
+    expect(workItemTurns.start).not.toHaveBeenCalled();
   });
 });
 
@@ -1638,7 +1713,7 @@ describe('useWorkflow', () => {
           task(1, {columnId: 'todo'}),
           task(2, {
             columnId: 'doing',
-            runningNodeId: 'do-items',
+            lastAgentId: 'build',
             heldSend: held,
             sendCounts: {fix: 5},
           }),
@@ -1662,7 +1737,7 @@ describe('useWorkflow', () => {
       't2',
       {
         columnId: 'o-doing',
-        runningNodeId: null,
+        lastAgentId: null,
         heldSend: null,
         sendCounts: {},
       },

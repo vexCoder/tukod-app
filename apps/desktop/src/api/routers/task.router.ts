@@ -340,16 +340,16 @@ export const taskRouter = router({
     moveChecks: procedure
       .input(byTask)
       .query(({ctx, input}) => ctx.boardService.moveChecks(input.taskId)),
-    /** In its activity; the workflow's On comment added chains get it. */
+    /** In its activity; the agents it names answer it, or the last one on the task. */
     commentOnTask: procedure
       .input(z.object({taskId: z.string(), text: z.string(), images}))
       .mutation(({ctx, input}) =>
         ctx.boardService.commentOnTask(input.taskId, input.text, input.images),
       ),
-    /** The names of the agents a comment that names none goes to now. */
-    commentReaders: procedure
+    /** The name of the agent that would answer a comment that names none; `null` if none can. */
+    answererOf: procedure
       .input(byTask)
-      .query(({ctx, input}) => ctx.boardService.commentReaders(input.taskId)),
+      .query(({ctx, input}) => ctx.boardService.answererOf(input.taskId)),
     /**
      * The person asks for changes: work items to do again, each with what to
      * change, or a change to the whole task, which becomes a new one.

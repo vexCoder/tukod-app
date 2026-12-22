@@ -32,7 +32,6 @@ export function column(id: string, fields: Partial<Column> = {}): Column {
     position: 1,
     category: 'started',
     color: 'gray',
-    agentId: null,
     ...stamped,
     ...fields,
   };

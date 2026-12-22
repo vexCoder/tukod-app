@@ -50,6 +50,7 @@ describe('the chat dock', () => {
         model: null,
         effort: null,
         autoCompact: null,
+        told: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
@@ -421,6 +422,7 @@ describe('the chat dock', () => {
         model: null,
         effort: null,
         autoCompact: null,
+        told: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });

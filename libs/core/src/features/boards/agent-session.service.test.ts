@@ -1,17 +1,20 @@
 import type {
   ColumnCategory,
   ColumnRecord,
+  NodeKind,
+  NodePort,
   ProjectRecord,
   SessionEventRecord,
   SessionRecord,
   TestCaseRecord,
+  WireRecord,
   WorkflowAgentRecord,
   WorkflowNodeRecord,
   WorkItemRecord,
   WorkItemRepository,
 } from '@tukod/infra-db';
 import {describe, expect, it, vi} from 'vite-plus/test';
-import {agentInstructions} from '../prompts/built-in';
+import {agentInstructions, type AgentScopeText} from '../prompts/built-in';
 import {ProjectNotFoundError} from '../projects/project.errors';
 import type {CodingAgentService} from '../agents/coding-agent.service';
 import type {ProjectService} from '../projects/project.service';
@@ -21,15 +24,12 @@ import type {GoalService} from '../tasks/goal.service';
 import type {MilestoneService} from '../tasks/milestone.service';
 import type {QuestionService} from '../tasks/question.service';
 import {NoWorktreeError, TaskNotFoundError} from '../tasks/task.errors';
+import {describeTask, type TaskTextServices} from '../tasks/task.tools';
 import type {TaskService, TaskState} from '../tasks/task.service';
 import type {TestCaseService} from '../tasks/test-case.service';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
 import type {WorkItemService} from '../tasks/work-item.service';
-import {
-  AgentNotFoundError,
-  NodeNotFoundError,
-  WorkflowNotFoundError,
-} from '../workflows/workflow.errors';
+import {AgentNotFoundError} from '../workflows/workflow.errors';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import {AgentSessionService, sessionScopes} from './agent-session.service';
 import {NotAnAgentSessionError} from './board.errors';
@@ -61,7 +61,7 @@ const task: TaskState = {
   approvedAt: null,
   fromBranch: 'dev',
   columnId: 'doing',
-  runningNodeId: null,
+  lastAgentId: null,
   sendCounts: {},
   heldSend: null,
   key: 'TUK-12',
@@ -73,7 +73,6 @@ const column = (
   id: string,
   name: string,
   category: ColumnCategory,
-  agentId: string | null,
 ): ColumnRecord => ({
   id,
   workflowId: 'flow',
@@ -81,16 +80,14 @@ const column = (
   position: 1,
   category,
   color: 'gray',
-  agentId,
   ...stamped,
 });
 
-/** Comments go to Build in progress, to the Reviewer in review, else to none. */
 const columns = [
-  column('todo', 'To do', 'unstarted', null),
-  column('doing', 'In progress', 'started', 'build'),
-  column('review', 'Review', 'started', 'reviewer'),
-  column('done', 'Done', 'done', null),
+  column('todo', 'To do', 'unstarted'),
+  column('doing', 'In progress', 'started'),
+  column('review', 'Review', 'started'),
+  column('done', 'Done', 'done'),
 ];
 
 const agent = (
@@ -116,19 +113,21 @@ const build = agent('build', 'Build', {
   mode: 'auto',
   model: 'opus',
   effort: 'high',
-  instructions: 'You build work items.',
+  instructions:
+    '{tukod}\n\n{project}\n\n{rules}\n\n{task}\n\nYou build {task.key}.',
 });
-/** One with no role of its own, on another coding agent. */
+/** One told nothing, on another coding agent. */
 const reviewer = agent('reviewer', 'Reviewer', {agent: 'antigravity'});
 
 const node = (
   id: string,
+  kind: NodeKind,
   type: string,
   config: Record<string, unknown> = {},
 ): WorkflowNodeRecord => ({
   id,
   workflowId: 'flow',
-  kind: type === 'comment_added' ? 'event' : 'action',
+  kind,
   type,
   config,
   x: 0,
@@ -136,33 +135,52 @@ const node = (
   ...stamped,
 });
 
+const wire = (
+  fromNodeId: string,
+  fromPort: NodePort,
+  toNodeId: string,
+): WireRecord => ({
+  id: `${fromNodeId}-${fromPort}-${toNodeId}`,
+  workflowId: 'flow',
+  fromNodeId,
+  fromPort,
+  toNodeId,
+  ...stamped,
+});
+
+/**
+ * Build is told to do the work of a task that comes into In progress, and one
+ * with work items left can't go to Review or Done.
+ */
 const board: Workflow = {
   workflow: {id: 'flow', name: 'Default', ...stamped},
   columns,
   agents: [build, reviewer],
   nodes: [
-    node('commented', 'comment_added'),
-    node('do-items', 'do_work_items', {
+    node('moved', 'event', 'task_moved'),
+    node('is-doing', 'condition', 'column_is', {
+      which: 'to',
+      columnIds: ['doing'],
+    }),
+    node('do-items', 'action', 'send', {
       agentId: 'build',
-      text: 'Do W{item.number}, "{item.title}", for {task.key}. {comment}',
+      text: 'Do the work items of {task.key}. {reply}',
     }),
-    node('do-with-context', 'do_work_items', {
-      agentId: 'build',
-      text: '{project}\n\n{rules}\n\n{task}\n\n{item}\n\nDo W{item.number}.',
+    node('before', 'event', 'before_task_moved'),
+    node('is-over', 'condition', 'column_is', {
+      which: 'to',
+      columnIds: ['review', 'done'],
     }),
-    node('review-it', 'send', {
-      to: 'agent',
-      agentId: 'reviewer',
-      text: 'Review {task.key} on {project.name}.',
-    }),
-    node('pass-comment', 'send', {
-      to: 'column',
-      agentId: null,
-      text: 'They said on {task.key}: {comment}',
-    }),
-    node('nobody', 'send', {to: 'agent', agentId: 'ghost'}),
+    node('all-done', 'condition', 'work_items_done'),
+    node('refuse', 'action', 'refuse', {reason: 'Not all done.'}),
   ],
-  wires: [],
+  wires: [
+    wire('moved', 'out', 'is-doing'),
+    wire('is-doing', 'yes', 'do-items'),
+    wire('before', 'out', 'is-over'),
+    wire('is-over', 'yes', 'all-done'),
+    wire('all-done', 'no', 'refuse'),
+  ],
 };
 
 const item = (
@@ -198,6 +216,7 @@ const record = (
   agent: 'claude-code',
   agentSessionId: null,
   clearedAt: null,
+  told: null,
   mode: null,
   model: null,
   effort: null,
@@ -242,8 +261,9 @@ const event = (
 
 /**
  * Mocks that answer the way the real ones do: TUK-12 has `items`, its
- * project's board is `board`, and it has `sessions` with `events`. Making a
- * session saves it. Sending to a session starts a turn that never ends.
+ * project's board is `board` with `rules`, and it has `sessions` with
+ * `events`. Making a session saves it. Sending to a session starts its agent,
+ * and a turn that never ends.
  */
 function setup({
   items = [item(1), item(2), item(3)],
@@ -251,6 +271,7 @@ function setup({
   events = [],
   testCases = [],
   taskChanges = {},
+  rules = {'rule.xero': 'The rule Xero: never call it'},
   hasBoard = true,
 }: {
   items?: WorkItemRecord[];
@@ -258,6 +279,7 @@ function setup({
   events?: SessionEventRecord[];
   testCases?: TestCaseRecord[];
   taskChanges?: Partial<TaskState>;
+  rules?: Record<string, string>;
   hasBoard?: boolean;
 } = {}) {
   let sessions = [...initialSessions];
@@ -271,7 +293,8 @@ function setup({
         id === 'p1'
           ? Promise.resolve({
               project: '# Project: tukod',
-              rules: '# Rules of tukod\n- Never call Xero',
+              rules: '# Rules of tukod\n- Xero: never call it',
+              eachRule: {...rules},
             })
           : Promise.reject(new ProjectNotFoundError(id)),
       ),
@@ -346,10 +369,19 @@ function setup({
         sessions.push(created);
         return Promise.resolve(created);
       }),
+    keepTold: vi
+      .fn<SessionService['keepTold']>()
+      .mockImplementation((id, told) => {
+        sessions = sessions.map(s => (s.id === id ? {...s, told} : s));
+        return Promise.resolve();
+      }),
     // A turn that never ends: nothing may wait for it.
-    send: vi
-      .fn<SessionService['send']>()
-      .mockImplementation(() => new Promise(() => {})),
+    send: vi.fn<SessionService['send']>().mockImplementation(id => {
+      sessions = sessions.map(s =>
+        s.id === id ? {...s, agentSessionId: `acp-${id}`} : s,
+      );
+      return new Promise(() => {});
+    }),
     listTaskSessions: vi
       .fn<SessionService['listTaskSessions']>()
       .mockImplementation(taskId =>
@@ -383,13 +415,6 @@ function setup({
         ),
     },
     workflowService: {
-      getWorkflow: vi
-        .fn<WorkflowService['getWorkflow']>()
-        .mockImplementation(id =>
-          id === 'flow'
-            ? Promise.resolve(board)
-            : Promise.reject(new WorkflowNotFoundError(id)),
-        ),
       boardOf: vi
         .fn<WorkflowService['boardOf']>()
         .mockImplementation(id =>
@@ -429,7 +454,12 @@ function setup({
     testCaseService: textServices.testCaseService as unknown as TestCaseService,
     tagService: textServices.tagService as unknown as TagService,
   });
-  return {service, projectService, sessionService};
+  return {
+    service,
+    projectService,
+    sessionService,
+    textServices: textServices as unknown as TaskTextServices,
+  };
 }
 
 describe('sessionFor', () => {
@@ -476,7 +506,7 @@ describe('send', () => {
     const options = {
       source: {from: 'Workflow', nodeId: 'do-items'},
       workItemId: 'w1',
-      cause: {event: 'do_work_items', byPerson: false},
+      cause: {event: 'task_moved', byPerson: false},
       images: [{mimeType: 'image/png', data: 'iVBORw0KGgo='}],
     };
 
@@ -486,6 +516,133 @@ describe('send', () => {
     expect(sessionService.send.mock.calls).toEqual([
       ['s-build', 'Do it.', options],
     ]);
+  });
+
+  it('keeps what its instructions tell it now of the rules and the task, line by line', async () => {
+    const {service, sessionService} = setup({
+      sessions: [session('s-build', 'build')],
+      items: [item(1)],
+    });
+
+    await service.send(task, build, 'Do it.', {});
+
+    expect(sessionService.keepTold.mock.calls).toEqual([
+      [
+        's-build',
+        {
+          column: 'The task is in "In progress" now.',
+          'rule.xero': 'The rule Xero: never call it',
+          'task.title': 'Title: Sessions',
+          'task.goal': 'Goal: Not set.',
+          'task.scope': 'Scope: Not set.',
+          W1: 'W1: Item 1',
+        },
+      ],
+    ]);
+  });
+
+  it('notes with a later message what changed since the last one, and nothing when nothing did', async () => {
+    const taskChanges: Partial<TaskState> = {};
+    const rules: Record<string, string> = {
+      'rule.xero': 'The rule Xero: never call it',
+    };
+    const {service, sessionService} = setup({taskChanges, rules});
+
+    // It starts with it all as it is now.
+    await service.send(task, build, 'First.', {});
+    await service.send(task, build, 'Second.', {});
+    taskChanges.columnId = 'review';
+    taskChanges.goal = 'Keep them';
+    rules['rule.tests'] = 'The rule Tests: run them';
+    delete rules['rule.xero'];
+    const options = {source: {from: 'Workflow'}};
+    await service.send(task, build, 'Third.', options);
+    await service.send(task, build, 'Fourth.', options);
+
+    const note = [
+      'Changed since last time:',
+      '- The task is in "Review" now.',
+      '- The rule Tests: run them',
+      '- Goal: Keep them',
+      '- No longer so: The rule Xero: never call it',
+    ].join('\n');
+    expect(sessionService.send.mock.calls).toEqual([
+      ['made-1', 'First.', {}],
+      ['made-1', 'Second.', {}],
+      ['made-1', 'Third.', {...options, note}],
+      ['made-1', 'Fourth.', options],
+    ]);
+  });
+
+  it('notes only what changed in the blocks its instructions have', async () => {
+    const saidWith = async (instructions: string) => {
+      const taskChanges: Partial<TaskState> = {};
+      const rules: Record<string, string> = {};
+      const {service, sessionService} = setup({taskChanges, rules});
+      const one = agent('build', 'Build', {instructions});
+      await service.send(task, one, 'First.', {});
+      taskChanges.columnId = 'review';
+      taskChanges.goal = 'Keep them';
+      rules['rule.tests'] = 'The rule Tests: run them';
+      await service.send(task, one, 'Second.', {});
+      return sessionService.send.mock.lastCall?.[2];
+    };
+    const noted = (...lines: string[]) => ({
+      note: ['Changed since last time:', ...lines].join('\n'),
+    });
+
+    expect(await saidWith('{tukod}')).toEqual(
+      noted('- The task is in "Review" now.'),
+    );
+    expect(await saidWith('{task}')).toEqual(
+      noted('- The task is in "Review" now.', '- Goal: Keep them'),
+    );
+    expect(await saidWith('{rules}')).toEqual(
+      noted('- The rule Tests: run them'),
+    );
+    expect(await saidWith('{project} You build {task.key}.')).toEqual({});
+    expect(await saidWith('')).toEqual({});
+  });
+
+  it("notes nothing to one that hasn't started yet, or when what it was told isn't known", async () => {
+    const notStarted = setup({
+      sessions: [
+        session('s-build', 'build', {told: {'task.goal': 'Goal: Older'}}),
+      ],
+    });
+    const notKnown = setup({
+      sessions: [session('s-build', 'build', {agentSessionId: 'acp-1'})],
+    });
+
+    for (const {service, sessionService} of [notStarted, notKnown]) {
+      await service.send(task, build, 'Do it.', {});
+
+      expect(sessionService.send.mock.calls).toEqual([
+        ['s-build', 'Do it.', {}],
+      ]);
+      // The next message can say what changed since this one.
+      expect(sessionService.keepTold.mock.calls[0]?.[1]).toMatchObject({
+        'task.goal': 'Goal: Not set.',
+      });
+    }
+  });
+
+  it('says nothing of the column of a task that is in none', async () => {
+    const {service, sessionService} = setup({taskChanges: {columnId: null}});
+    const one = agent('build', 'Build', {instructions: '{tukod}'});
+
+    await service.send(task, one, 'Do it.', {});
+
+    expect(sessionService.keepTold.mock.calls).toEqual([['made-1', {}]]);
+  });
+
+  it('refuses a task that is gone', async () => {
+    const {service, sessionService} = setup();
+
+    await expect(
+      service.send({id: 't9', projectId: 'p1'}, build, 'Do it.', {}),
+    ).rejects.toStrictEqual(new TaskNotFoundError('t9'));
+    expect(sessionService.send).not.toHaveBeenCalled();
   });
 
   it('makes the session first when the agent has none yet', async () => {
@@ -591,16 +748,97 @@ describe('scope', () => {
   });
 });
 
-/** What tukod tells the named agent first, about TUK-12. */
-const toldFirst = (agentName: string) =>
+/** What the `{tukod}` block says to Build, about TUK-12 in progress. */
+const tukodBlock = (changes: Partial<AgentScopeText> = {}) =>
   agentInstructions({
-    agentName,
+    agentName: 'Build',
     project,
     task: {key: 'TUK-12', title: 'Sessions', folder: '/wt/TUK-12'},
+    columns: [
+      {name: 'To do', category: 'unstarted', sends: [], needsAllDone: false},
+      {
+        name: 'In progress',
+        category: 'started',
+        // What only the event says stays a blank.
+        sends: [{agent: 'Build', text: 'Do the work items of TUK-12. {reply}'}],
+        needsAllDone: false,
+      },
+      {name: 'Review', category: 'started', sends: [], needsAllDone: true},
+      {name: 'Done', category: 'done', sends: [], needsAllDone: true},
+    ],
+    column: 'In progress',
+    workColumn: 'In progress',
+    ...changes,
   });
 
+describe('instructionsFor', () => {
+  const told = (instructions: string) =>
+    agent('build', 'Build', {instructions});
+
+  it('fills in each block as it is now, and the blanks', async () => {
+    const {service, textServices} = setup();
+
+    expect(await service.instructionsFor(build, task)).toBe(
+      [
+        tukodBlock(),
+        '# Project: tukod',
+        '# Rules of tukod\n- Xero: never call it',
+        await describeTask(textServices, task),
+        'You build TUK-12.',
+      ].join('\n\n'),
+    );
+  });
+
+  it('is only what is written: a block left out is not added, and a blank with no value stays', async () => {
+    const {service} = setup();
+
+    expect(
+      await service.instructionsFor(
+        told('  Review {task.key}, "{task.title}", for {project.name}. {by}\n'),
+        task,
+      ),
+    ).toBe('Review TUK-12, "Sessions", for tukod. {by}');
+    expect(await service.instructionsFor(told('{rules}'), task)).toBe(
+      '# Rules of tukod\n- Xero: never call it',
+    );
+    expect(await service.instructionsFor(told('{project}'), task)).toBe(
+      '# Project: tukod',
+    );
+    expect(await service.instructionsFor(told(' \n'), task)).toBe('');
+  });
+
+  it('works for a task with no folder or column, and a project with no board', async () => {
+    const {service} = setup();
+    const noBoard = setup({hasBoard: false});
+
+    expect(
+      await service.instructionsFor(told('{tukod}'), {
+        ...task,
+        worktreePath: null,
+        columnId: null,
+      }),
+    ).toBe(
+      tukodBlock({
+        task: {key: 'TUK-12', title: 'Sessions', folder: ''},
+        column: null,
+      }),
+    );
+    expect(await noBoard.service.instructionsFor(told('{tukod}'), task)).toBe(
+      tukodBlock({columns: [], column: null, workColumn: null}),
+    );
+  });
+
+  it('refuses a task whose project is gone', async () => {
+    const {service} = setup();
+
+    await expect(
+      service.instructionsFor(build, {...task, projectId: 'p9'}),
+    ).rejects.toStrictEqual(new ProjectNotFoundError('p9'));
+  });
+});
+
 describe('sessionOptions', () => {
-  it("starts in the task's folder, reaching the project's, told tukod's part and then its role only", async () => {
+  it("starts in the task's folder, reaching the project's, told its instructions and nothing else", async () => {
     const {service} = setup();
 
     const options = await service.sessionOptions(record('s1', 'build'));
@@ -614,19 +852,19 @@ describe('sessionOptions', () => {
     // asks is the person's to answer.
     expect('mode' in options).toBe(false);
     expect(options.canUseTool).toBeUndefined();
-    // The project, the task and the work item come only with what it is sent.
     expect(options.systemPrompt).toEqual({
       mode: 'append',
-      text: `${toldFirst('Build')}\n\n## Your role as Build\nYou build work items.`,
+      text: await service.instructionsFor(build, task),
     });
   });
 
-  it("is told only tukod's part when it has no role", async () => {
+  it('is told nothing at all when its instructions are blank', async () => {
     const {service} = setup();
 
     const options = await service.sessionOptions(record('s1', 'reviewer'));
 
-    expect(options.systemPrompt?.text).toBe(toldFirst('Reviewer'));
+    expect(options.cwd).toBe('/wt/TUK-12');
+    expect('systemPrompt' in options).toBe(false);
   });
 
   it('gives it the tools to work on its task', async () => {
@@ -637,6 +875,8 @@ describe('sessionOptions', () => {
     expect(tools?.map(t => t.name)).toEqual([
       'get_task',
       'get_work_item',
+      'add_work_item',
+      'start_work_item',
       'finish_work_item',
       'set_test_result',
       'ask_question',
@@ -654,161 +894,6 @@ describe('sessionOptions', () => {
     ).rejects.toStrictEqual(new NoWorktreeError('TUK-12'));
     await expect(service.sessionOptions(chat())).rejects.toStrictEqual(
       new NotAnAgentSessionError('chat'),
-    );
-  });
-});
-
-describe('previewSend', () => {
-  it("shows a Do work items as its next unfinished work item gets it: tukod's part and its agent's as its session starts with them, and the message with its blanks filled", async () => {
-    const {service} = setup({items: [item(1, {status: 'done'}), item(2)]});
-
-    const preview = await service.previewSend('flow', 'do-items', 't1');
-    const started = await service.sessionOptions(record('s1', 'build'));
-
-    expect(preview).toEqual({
-      tukod: toldFirst('Build'),
-      agent: '## Your role as Build\nYou build work items.',
-      // What only its event says stays a blank.
-      message: 'Do W2, "Item 2", for TUK-12. {comment}',
-    });
-    expect(`${preview.tukod}\n\n${preview.agent}`).toBe(
-      started.systemPrompt?.text,
-    );
-  });
-
-  it('shows the one being done now, the last once all are done, and leaves its blanks with none', async () => {
-    const message = async (items: WorkItemRecord[]) => {
-      const {service} = setup({items});
-      return (await service.previewSend('flow', 'do-items', 't1')).message;
-    };
-
-    expect(
-      await message([
-        item(1, {status: 'done'}),
-        item(2, {status: 'active'}),
-        item(3),
-      ]),
-    ).toBe('Do W2, "Item 2", for TUK-12. {comment}');
-    expect(
-      await message([item(1, {status: 'done'}), item(2, {status: 'done'})]),
-    ).toBe('Do W2, "Item 2", for TUK-12. {comment}');
-    expect(await message([])).toBe(
-      'Do W{item.number}, "{item.title}", for TUK-12. {comment}',
-    );
-  });
-
-  it("fills a message's project, rules, task and item blocks with their text as it is now", async () => {
-    const {service} = setup();
-    const blocks = await service.contextBlocks('t1', item(1));
-
-    const preview = await service.previewSend('flow', 'do-with-context', 't1');
-
-    expect(preview.message).toBe(
-      [blocks.project, blocks.rules, blocks.task, blocks.item, 'Do W1.'].join(
-        '\n\n',
-      ),
-    );
-  });
-
-  it("shows a Send to the agent it picks, or to the agent of the task's column", async () => {
-    const inReview = setup({taskChanges: {columnId: 'review'}});
-    const inProgress = setup();
-    const inTodo = setup({taskChanges: {columnId: 'todo'}});
-
-    expect(
-      await inProgress.service.previewSend('flow', 'review-it', 't1'),
-    ).toEqual({
-      tukod: toldFirst('Reviewer'),
-      agent: '',
-      message: 'Review TUK-12 on tukod.',
-    });
-    const comment = 'They said on TUK-12: {comment}';
-    expect(
-      await inProgress.service.previewSend('flow', 'pass-comment', 't1'),
-    ).toEqual({
-      tukod: toldFirst('Build'),
-      agent: '## Your role as Build\nYou build work items.',
-      message: comment,
-    });
-    expect(
-      await inReview.service.previewSend('flow', 'pass-comment', 't1'),
-    ).toEqual({tukod: toldFirst('Reviewer'), agent: '', message: comment});
-    // A column with no agent: nobody would get it.
-    expect(
-      await inTodo.service.previewSend('flow', 'pass-comment', 't1'),
-    ).toEqual({tukod: null, agent: '', message: comment});
-  });
-
-  it("shows only the agent's role and the message as written without a task", async () => {
-    const {service} = setup();
-
-    expect(await service.previewSend('flow', 'do-items')).toEqual({
-      tukod: null,
-      agent: '## Your role as Build\nYou build work items.',
-      message: 'Do W{item.number}, "{item.title}", for {task.key}. {comment}',
-    });
-    expect(await service.previewSend('flow', 'pass-comment')).toEqual({
-      tukod: null,
-      agent: '',
-      message: 'They said on {task.key}: {comment}',
-    });
-  });
-
-  it('shows nothing for a Send with no text yet to an agent that is gone', async () => {
-    const {service} = setup();
-
-    expect(await service.previewSend('flow', 'nobody', 't1')).toEqual({
-      tukod: null,
-      agent: '',
-      message: '',
-    });
-  });
-
-  it('refuses a node that sends nothing or is gone, a task that is gone, and a workflow that does not exist', async () => {
-    const {service} = setup();
-
-    await expect(
-      service.previewSend('flow', 'commented', 't1'),
-    ).rejects.toStrictEqual(new NodeNotFoundError('commented'));
-    await expect(
-      service.previewSend('flow', 'gone', 't1'),
-    ).rejects.toStrictEqual(new NodeNotFoundError('gone'));
-    await expect(
-      service.previewSend('flow', 'do-items', 't9'),
-    ).rejects.toStrictEqual(new TaskNotFoundError('t9'));
-    await expect(service.previewSend('nope', 'do-items')).rejects.toStrictEqual(
-      new WorkflowNotFoundError('nope'),
-    );
-  });
-});
-
-describe('contextBlocks', () => {
-  it('are the project, its rules, the task and the work item, each as it is now', async () => {
-    const {service, projectService} = setup();
-
-    const blocks = await service.contextBlocks('t1', item(2));
-
-    expect(blocks).toEqual({
-      project: '# Project: tukod',
-      rules: '# Rules of tukod\n- Never call Xero',
-      task: expect.stringMatching(/^# Task TUK-12: Sessions\n/) as string,
-      item: await service.describeWorkItem('t1', 2),
-    });
-    expect(blocks.task).toContain('W3: Item 3');
-    expect(projectService.describeProjectParts).toHaveBeenCalledWith('p1');
-  });
-
-  it('have no item block without a work item', async () => {
-    const {service} = setup();
-
-    expect((await service.contextBlocks('t1', null)).item).toBe('');
-  });
-
-  it('refuse a task that is gone', async () => {
-    const {service} = setup();
-
-    await expect(service.contextBlocks('t9', null)).rejects.toStrictEqual(
-      new TaskNotFoundError('t9'),
     );
   });
 });
@@ -900,22 +985,24 @@ describe('getWorkItemEvents', () => {
         event('s-build', 3, 4, 'message', {text: 'Done.'}),
         event('s-build', 4, 5, 'message', {text: 'Of W1.'}, 'w1'),
         event('story', 2, 6, 'item_finished', {number: 2, title: 'Item 2'}),
-        event('s-review', 1, 7, 'finished', {outcome: 'Looks right.'}),
-        event('s-old', 1, 8, 'message', {text: 'From long ago.'}),
-        event('s-gone', 1, 9, 'message', {text: 'From nowhere.'}),
+        event('story', 3, 7, 'item_finished', {outcome: 'Saved it.'}),
+        event('s-review', 1, 8, 'message', {text: 'Seen.'}),
+        event('s-old', 1, 9, 'message', {text: 'From long ago.'}),
+        event('s-gone', 1, 10, 'message', {text: 'From nowhere.'}),
       ],
     });
 
     expect(await service.getWorkItemEvents('t1', 2)).toBe(
       [
-        'Events 1–7 of 7 of W2:',
+        'Events 1–8 of 8 of W2:',
         '1. 2026-12-02 09:00:01Z [tukod] Build started on it',
         '2. 2026-12-02 09:00:02Z [Build] told: Do W2.',
         '3. 2026-12-02 09:00:04Z [Build] said: Done.',
         '4. 2026-12-02 09:00:06Z [tukod] done',
-        '5. 2026-12-02 09:00:07Z [Reviewer] finished: Looks right.',
-        '6. 2026-12-02 09:00:08Z [tukod] said: From long ago.',
-        '7. 2026-12-02 09:00:09Z [tukod] said: From nowhere.',
+        '5. 2026-12-02 09:00:07Z [tukod] done: Saved it.',
+        '6. 2026-12-02 09:00:08Z [Reviewer] said: Seen.',
+        '7. 2026-12-02 09:00:09Z [tukod] said: From long ago.',
+        '8. 2026-12-02 09:00:10Z [tukod] said: From nowhere.',
       ].join('\n'),
     );
   });

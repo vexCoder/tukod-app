@@ -52,6 +52,7 @@ async function seedGoogleAuth(b: FakeBackend): Promise<Seeded> {
   });
   await addItem(b, at, 'Callback route and state check', inFirst);
   await b.api.tasks.board.moveTask({taskId, to: 'In progress'});
+  b.startItem(taskId, 3);
   const tests: Array<
     [string, string, 'passed' | 'failed' | 'untested', string | null]
   > = [

@@ -24,21 +24,21 @@ export type StoryEvent =
   | {type: 'stuck'; agent: string; message: string}
   /** The workflow stopped a loop, waiting for you. */
   | {type: 'loop'; agent: string; rounds: number}
-  /** The workflow ended a named agent's conversation: its next Send starts a new one. */
+  /** The workflow ended a named agent's conversation: the next message starts a new one. */
   | {type: 'cleared'; agent: string}
   /** An agent started on a work item. */
   | {type: 'item_started'; number: number; title: string; agent: string}
-  /** A work item is done. */
-  | {type: 'item_finished'; number: number; title: string}
+  /** A work item is done, and what its agent says it did. */
+  | {type: 'item_finished'; number: number; title: string; outcome: string}
   /** Anything else, in words. */
   | {type: 'note'; tone: 'failed' | 'needs-you' | 'quiet'; text: string};
 
 export type ActivityEntry =
-  /** Something said to its agents: your comment, or what the workflow sent. */
+  /** Something said to its agents: your comment, or changes asked for. */
   | {
       kind: 'said';
       id: string;
-      /** `You`, `Workflow`, or whoever the prompt says it's from. */
+      /** `You`, or whoever the prompt says it's from. */
       author: string;
       /** Yours, boxed as yours are. */
       mine: boolean;
@@ -46,10 +46,19 @@ export type ActivityEntry =
       at: Date;
       /** It asks for changes to what was done. */
       asks?: boolean;
-      /** What a Send of the workflow sent: the named agent it went to, like `Reviewer`. */
-      to?: string;
-      /** It is the first Send to that agent since the workflow cleared its session: a new conversation. */
-      fresh?: boolean;
+      /** The pictures that went with it, if any. */
+      images?: Picture[];
+    }
+  /** What the workflow sent a named agent: a line on the rail that opens to all of it. */
+  | {
+      kind: 'sent';
+      id: string;
+      at: Date;
+      /** The agent it went to, like `Reviewer`. */
+      to: string;
+      text: string;
+      /** It is the first message to that agent since the workflow ended its conversation. */
+      fresh: boolean;
       /** The pictures that went with it, if any. */
       images?: Picture[];
     }
@@ -193,12 +202,7 @@ function storyEventOf(event: SessionEvent): StoryEvent | null {
         type: 'item_finished',
         number: numberOf(data, 'number'),
         title: textOf(data, 'title'),
-      };
-    case 'work_refused':
-      return {
-        type: 'note',
-        tone: 'failed',
-        text: `Its work didn’t start: ${textOf(data, 'message')}`,
+        outcome: textOf(data, 'outcome'),
       };
     case 'work_stopped':
       return {
@@ -241,8 +245,23 @@ function requestText(data: Data): string {
 }
 
 /**
- * The task's activity from its events, oldest first: comments and what
- * the workflow sent as messages, its moves on the rail, and each stretch of
+ * Your comment as it was passed on to the agent that answers it: it shows
+ * already, as you said it. One a Send of the workflow made from it is the
+ * workflow's own.
+ */
+function passedOn(data: Data): boolean {
+  const source = (data['source'] ?? {}) as Data;
+  const cause = (data['cause'] ?? {}) as Data;
+  return (
+    source['from'] === WORKFLOW &&
+    source['nodeId'] === undefined &&
+    cause['event'] === 'comment_added'
+  );
+}
+
+/**
+ * The task's activity from its events, oldest first: comments as messages,
+ * what the workflow sent, its moves on the rail, and each stretch of
  * a named agent's session between them, named with its coding agent (like
  * `Build · Claude Code`). What an agent says now streams in at the end of
  * its stretch.
@@ -264,8 +283,10 @@ export function activityOf(
     const profile = profileOf(sessionId);
     return profile === null ? author : `${author} · ${profile}`;
   };
-  /** The named agents the workflow cleared, whose next Send starts a new conversation. */
+  /** The named agents whose conversation the workflow ended: the next message starts a new one. */
   const cleared = new Set<string>();
+  /** The stretch each tool call is in, by its session and its id. */
+  const calls = new Map<string, SessionEvent[]>();
   for (const event of events) {
     const data = dataOf(event);
     if (event.author === STORY) {
@@ -307,33 +328,52 @@ export function activityOf(
     }
     if (event.type === 'prompt') {
       const from = textOf((data['source'] ?? {}) as Data, 'from');
-      const sent = from === WORKFLOW;
-      entries.push({
-        kind: 'said',
+      const said = {
         id: event.id,
-        author: from || 'You',
-        mine: from === '',
         text: textOf(data, 'text'),
         at: event.createdAt,
         ...withPictures(data),
-        ...(sent && {to: event.author, fresh: cleared.has(event.author)}),
-      });
-      if (sent) cleared.delete(event.author);
+      };
+      const fresh = from === WORKFLOW && cleared.delete(event.author);
+      if (passedOn(data)) continue;
+      entries.push(
+        from === WORKFLOW
+          ? {kind: 'sent', to: event.author, fresh, ...said}
+          : {
+              kind: 'said',
+              author: from || 'You',
+              mine: from === '',
+              ...said,
+            },
+      );
+      continue;
+    }
+    // What became of a tool call goes with the call, wherever that is: a
+    // tool of tukod's puts something on the rail before it is done.
+    const callId = textOf(data, 'toolCallId');
+    const call = `${event.sessionId} ${callId}`;
+    const inCall = callId === '' ? undefined : calls.get(call);
+    if (inCall) {
+      inCall.push(event);
       continue;
     }
     const last = entries.at(-1);
+    let run: SessionEvent[];
     if (last?.kind === 'agent' && last.sessionId === event.sessionId) {
-      last.events.push(event);
-      continue;
+      run = last.events;
+      run.push(event);
+    } else {
+      run = [event];
+      entries.push({
+        kind: 'agent',
+        id: `run-${event.id}`,
+        author: named(event.author, event.sessionId),
+        sessionId: event.sessionId,
+        events: run,
+        draft: null,
+      });
     }
-    entries.push({
-      kind: 'agent',
-      id: `run-${event.id}`,
-      author: named(event.author, event.sessionId),
-      sessionId: event.sessionId,
-      events: [event],
-      draft: null,
-    });
+    if (callId !== '') calls.set(call, run);
   }
   if (draft) {
     const last = entries.at(-1);

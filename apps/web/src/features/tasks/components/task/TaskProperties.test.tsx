@@ -57,16 +57,19 @@ const moveTo = (column: string) =>
   property('Move to').getByRole('button', {name: column, exact: true});
 const moves = (backend: FakeBackend) =>
   callsTo(backend, 'tasks.board.moveTask');
+/** What the task's agents were told, in order. */
+const told = (backend: FakeBackend) =>
+  backend.events
+    .filter(e => e.type === 'prompt')
+    .map(e => (e.data as {text: string}).text);
 const approval = () => page.getByRole('alertdialog', {name: 'Approve TUK-1?'});
 
 describe('TaskProperties', () => {
   describe('Status', () => {
-    it('says its column, that nothing runs, and who gets comments there', async () => {
+    it('says its column, and that nothing runs', async () => {
       await openProperties();
 
-      expect(says('Status')()).toBe(
-        'To do· Nothing runs nowComments here go to Build',
-      );
+      expect(says('Status')()).toBe('To do· Nothing runs now');
       expect(
         property('Status')
           .element()
@@ -97,14 +100,6 @@ describe('TaskProperties', () => {
         .toBeVisible();
     });
 
-    it('says nothing of comments in a column with no agent', async () => {
-      await openProperties((b, {column}) => {
-        b.columns.find(c => c.id === column.todo)!.agentId = null;
-      });
-
-      expect(says('Status')()).toBe('To do· Nothing runs now');
-    });
-
     it('says when it is in no column', async () => {
       await openProperties((b, {taskId}) =>
         b.changeTask(taskId, {columnId: null}),
@@ -125,7 +120,9 @@ describe('TaskProperties', () => {
     });
 
     it('moves it at once, and says where it is now', async () => {
-      const {backend, taskId, column} = await openProperties();
+      const {backend, taskId, column} = await openProperties((b, seeded) =>
+        addItem(b, seeded, 'Users table', {status: 'done'}),
+      );
 
       await moveTo('Review').click();
 
@@ -137,61 +134,82 @@ describe('TaskProperties', () => {
       expect(page.getByRole('alertdialog').elements()).toEqual([]);
     });
 
-    it('starts it by moving it to In progress', async () => {
+    it('starts it by moving it to In progress: Build is told to do its work items', async () => {
       const {backend, taskId, column} = await openProperties((b, seeded) =>
         addItem(b, seeded, 'Users table'),
       );
 
       await moveTo('In progress').click();
 
-      await expect.poll(() => backend.workItems[0]!.status).toBe('active');
+      await expect
+        .poll(() => told(backend))
+        .toEqual(['Do the work items of TUK-1.']);
+      // None is on until Build turns it on.
+      expect(backend.workItems[0]!.status).toBe('todo');
       expect(moves(backend)).toEqual([{taskId, to: column.doing}]);
       await expect
         .element(property('Status').getByText('In progress'))
         .toBeVisible();
     });
 
-    it('stays, and says why, when it has no work items to start on', async () => {
-      const {backend, taskId, column} = await openProperties();
+    it('starts it with no work items and a question unanswered too: nothing checks that it is ready', async () => {
+      const {backend, taskId, column} = await openProperties((b, seeded) =>
+        b.api.tasks.questions.askQuestion({
+          taskId: seeded.taskId,
+          text: 'Which port?',
+        }),
+      );
 
       await moveTo('In progress').click();
+
+      await expect.poll(ways).toEqual(['To do', 'Review', 'Done']);
+      expect(moves(backend)).toEqual([{taskId, to: column.doing}]);
+      expect(told(backend)).toEqual(['Do the work items of TUK-1.']);
+      expect(property('Move to').getByRole('alert').elements()).toEqual([]);
+    });
+
+    it('stays out of Review while work items are left, and says which', async () => {
+      const {backend, taskId, column} = await openProperties(
+        async (b, seeded) => {
+          await addItem(b, seeded, 'Users table', {status: 'done'});
+          await addItem(b, seeded, 'Mobile layout');
+          await addItem(b, seeded, 'Login');
+        },
+      );
+
+      await moveTo('Review').click();
 
       await expect
         .element(property('Move to').getByRole('alert'))
         .toHaveTextContent(
-          'Move to In progress refused: It has no work items yet. Add one first.',
+          'Move to Review refused: Finish first: W2 Mobile layout, W3 Login',
         );
-      expect(moves(backend)).toEqual([{taskId, to: column.doing}]);
+      expect(moves(backend)).toEqual([{taskId, to: column.review}]);
       expect(ways()).toEqual(['In progress', 'Review', 'Done']);
       await expect.element(property('Status').getByText('To do')).toBeVisible();
     });
 
-    it('stays, and says why, while a question isn’t answered', async () => {
-      await openProperties(async (b, seeded) => {
-        await addItem(b, seeded, 'Users table');
-        await b.api.tasks.questions.askQuestion({
-          taskId: seeded.taskId,
-          text: 'Which port?',
-        });
-      });
+    it('stays out of Review with no work items at all', async () => {
+      await openProperties();
 
-      await moveTo('In progress').click();
+      await moveTo('Review').click();
 
       await expect
         .element(property('Move to').getByRole('alert'))
         .toHaveTextContent(
-          "Move to In progress refused: Q1 isn't answered yet.",
+          'Move to Review refused: Finish first: its work items (it has none yet)',
         );
+      expect(ways()).toEqual(['In progress', 'Review', 'Done']);
     });
 
     it('forgets why it was refused at the next move', async () => {
       await openProperties();
-      await moveTo('In progress').click();
+      await moveTo('Review').click();
       await expect
         .element(property('Move to').getByRole('alert'))
         .toBeVisible();
 
-      await moveTo('Review').click();
+      await moveTo('In progress').click();
 
       await expect
         .element(property('Move to').getByRole('alert'))
@@ -235,7 +253,9 @@ describe('TaskProperties', () => {
     });
 
     it('moves it once you agree', async () => {
-      const {backend, taskId, column} = await openProperties();
+      const {backend, taskId, column} = await openProperties((b, seeded) =>
+        addItem(b, seeded, 'Users table', {status: 'done'}),
+      );
 
       await moveTo('Done').click();
       await approval().getByRole('button', {name: 'Approve'}).click();
@@ -243,6 +263,22 @@ describe('TaskProperties', () => {
       await expect.element(approval()).not.toBeInTheDocument();
       expect(moves(backend)).toEqual([{taskId, to: column.done}]);
       expect(ways()).toEqual(['To do', 'In progress', 'Review']);
+    });
+
+    it('isn’t approved while work items are left: the dialog says which', async () => {
+      const {backend, column} = await openProperties((b, seeded) =>
+        addItem(b, seeded, 'Users table'),
+      );
+
+      await moveTo('Done').click();
+      await approval().getByRole('button', {name: 'Approve'}).click();
+
+      await expect
+        .element(approval().getByRole('alert'))
+        .toHaveTextContent(
+          'Move to Done refused: Finish first: W1 Users table',
+        );
+      expect(backend.tasks[0]!.columnId).toBe(column.todo);
     });
 
     it('says why the workflow refused it, in the dialog, which stays', async () => {
@@ -304,6 +340,34 @@ describe('TaskProperties', () => {
           .map(entry => entry.getAttribute('aria-label')),
       ).toEqual(['Reviewer · Claude Code', 'Build · Claude Code']);
     });
+
+    it('shows each agent’s coding agent’s logo, also once its session was cleared', async () => {
+      await openProperties(async (b, {projectId, taskId}) => {
+        const board = (await b.api.tasks.board.getBoard({projectId}))!;
+        await b.api.workflows.agents.addAgent({
+          workflowId: board.workflow.id,
+          name: 'Reviewer',
+          agent: 'antigravity',
+        });
+        b.addAgentSession(taskId);
+        b.addAgentSession(taskId, 'Reviewer');
+        b.clearSession(taskId, 'Reviewer');
+      });
+
+      const list = property('Agents').getByRole('listitem');
+      await expect.element(list.first()).toBeVisible();
+      expect(
+        list
+          .elements()
+          .map(row => [
+            row.getAttribute('aria-label'),
+            row.querySelector('img')?.dataset['agent'],
+          ]),
+      ).toEqual([
+        ['Build', 'claude-code'],
+        ['Reviewer', 'antigravity'],
+      ]);
+    });
   });
 
   describe('Folder', () => {
@@ -322,7 +386,7 @@ describe('TaskProperties', () => {
     });
   });
 
-  it('moves nothing while the task is cancelled, and says no one reads comments', async () => {
+  it('moves nothing while the task is cancelled', async () => {
     await openProperties((b, {taskId}) => b.api.tasks.cancelTask({id: taskId}));
 
     expect(says('Status')()).toBe('To do· Cancelled');

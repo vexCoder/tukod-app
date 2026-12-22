@@ -1,4 +1,5 @@
 import {join} from 'node:path';
+import type {AgentTool} from '@tukod/infra-agent';
 import {FakeAgent} from '@tukod/infra-agent/testing';
 import {openDatabase, type Database} from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
@@ -86,7 +87,7 @@ describe('running sessions', () => {
     expect(heard[0]).toEqual([]);
   });
 
-  it('names the task, the agent and the work item being done, as it goes from one to the next', async () => {
+  it('names the task, the agent and the work item it has on, as it turns one off and the next on', async () => {
     const {
       workflowService,
       projectService,
@@ -110,12 +111,25 @@ describe('running sessions', () => {
     await workItemService.addWorkItem(task.id, {title: 'Table'});
     await workItemService.addWorkItem(task.id, {title: 'Login'});
     const running: RunningSession[][] = [];
-    agent.work = async () => {
+    const look = async () => {
       running.push(await runningSessionService.listRunning());
+    };
+    agent.work = async (_text, {tools = []}) => {
+      const use = (name: string, input: Record<string, unknown>) => {
+        const tool = tools.find(t => t.name === name) as AgentTool;
+        return tool.run(tool.input.parse(input));
+      };
+      await look();
+      for (const number of [1, 2]) {
+        await use('start_work_item', {number});
+        await look();
+        await use('finish_work_item', {outcome: 'Done.'});
+      }
+      await look();
     };
 
     await boardService.moveTask(task.id, 'In progress');
-    await vi.waitFor(() => expect(running).toHaveLength(2), {timeout: 40_000});
+    await vi.waitFor(() => expect(running).toHaveLength(4), {timeout: 40_000});
     await graphRunner.settle();
 
     const sessions = await services.sessionService.listTaskSessions(task.id);
@@ -127,8 +141,10 @@ describe('running sessions', () => {
       agent: 'Build',
     };
     expect(running).toEqual([
+      [{...working, workItem: null}],
       [{...working, workItem: 1}],
       [{...working, workItem: 2}],
+      [{...working, workItem: null}],
     ]);
     expect(await runningSessionService.listRunning()).toEqual([]);
   });

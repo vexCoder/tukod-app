@@ -21,10 +21,10 @@ const whole = workflow({
   agents: [agent('build'), agent('review')],
   nodes: [
     node('a', 'task_moved'),
-    node('b', 'column_is', {columnId: 'todo'}),
+    node('b', 'column_is', {columnIds: ['todo']}),
     node('c', 'send'),
   ],
-  wires: [wire('w1', 'a', 'b'), wire('w2', 'b', 'c', 'true')],
+  wires: [wire('w1', 'a', 'b'), wire('w2', 'b', 'c', 'yes')],
 });
 
 describe('the workflow', () => {
@@ -89,14 +89,62 @@ describe('columns', () => {
     expect(edited.columns[1]).toBe(whole.columns[1]);
   });
 
-  it('changes who gets one’s comments, or that no one does', () => {
-    const to = (agentId: string | null) => ({color: 'blue' as const, agentId});
-    const picked = withColumnEdit(whole, 'todo', to('build'));
+  it.each(['unstarted', 'done'] as const)(
+    'hands %s to the column that takes it, starting the one that had it and no other',
+    category => {
+      const {columns} = workflow({
+        columns: [
+          column('todo', {category: 'unstarted'}),
+          column('doing'),
+          column('done', {category: 'done'}),
+        ],
+      });
+      const before = workflow({columns});
+      const had = columns.find(c => c.category === category)!.id;
+      const categories = (after: typeof before) =>
+        Object.fromEntries(after.columns.map(c => [c.id, c.category]));
+      const now = {
+        todo: 'unstarted',
+        doing: 'started',
+        done: 'done',
+        [had]: 'started',
+      };
 
-    expect(picked.columns[0]!.agentId).toBe('build');
+      expect(categories(withColumnEdit(before, 'doing', {category}))).toEqual({
+        ...now,
+        doing: category,
+      });
+      expect(categories(withColumn(before, column('new', {category})))).toEqual(
+        {...now, new: category},
+      );
+    },
+  );
+
+  it('leaves the one for new tasks and the done one when a started one is edited or added', () => {
+    const before = workflow({
+      columns: [
+        column('todo', {category: 'unstarted'}),
+        column('done', {category: 'done'}),
+        column('doing'),
+      ],
+    });
+    const categories = (after: typeof before) =>
+      after.columns.map(c => c.category);
+
     expect(
-      withColumnEdit(picked, 'todo', to(null)).columns[0]!.agentId,
-    ).toBeNull();
+      categories(withColumnEdit(before, 'doing', {category: 'started'})),
+    ).toEqual(['unstarted', 'done', 'started']);
+    expect(categories(withColumnEdit(before, 'todo', {name: 'Next'}))).toEqual([
+      'unstarted',
+      'done',
+      'started',
+    ]);
+    expect(categories(withColumn(before, column('new')))).toEqual([
+      'unstarted',
+      'done',
+      'started',
+      'started',
+    ]);
   });
 
   it('removes one', () => {
@@ -132,27 +180,6 @@ describe('agents', () => {
 
     expect(left.agents.map(a => a.id)).toEqual(['review']);
   });
-
-  it('takes a removed one off the columns whose comments it got, and leaves the others’', () => {
-    const read = workflow({
-      columns: [
-        column('todo'),
-        column('doing', {agentId: 'build'}),
-        column('review', {agentId: 'review'}),
-        column('done', {agentId: 'build'}),
-      ],
-      agents: [agent('build'), agent('review')],
-    });
-
-    expect(
-      withoutAgent(read, 'build').columns.map(c => [c.id, c.agentId]),
-    ).toEqual([
-      ['todo', null],
-      ['doing', null],
-      ['review', 'review'],
-      ['done', null],
-    ]);
-  });
 });
 
 describe('nodes', () => {
@@ -170,14 +197,14 @@ describe('nodes', () => {
     expect(moved.nodes[1]).toMatchObject({
       x: 24,
       y: 36,
-      config: {columnId: 'todo', which: 'in'},
+      config: {columnIds: ['todo'], which: 'in'},
     });
 
     const set = withNodeEdit(whole, 'b', {config: {which: 'to'}, x: undefined});
     expect(set.nodes[1]).toMatchObject({
       x: 0,
       y: 0,
-      config: {columnId: 'todo', which: 'to'},
+      config: {columnIds: ['todo'], which: 'to'},
     });
   });
 

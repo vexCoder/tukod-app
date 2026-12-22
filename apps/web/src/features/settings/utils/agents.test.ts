@@ -3,7 +3,6 @@ import type {CodingAgent} from '@/lib/api';
 import {codingAgents} from '@/testing/fake-backend';
 import {
   aboutText,
-  badgeOf,
   cliOf,
   defaultsLine,
   optionsNote,
@@ -23,15 +22,6 @@ function agents(
 }
 
 const none = {mode: null, model: null, effort: null};
-
-describe('badgeOf', () => {
-  it('gives the design’s letters, or the first two of an unknown agent’s name', () => {
-    const {claude, antigravity} = agents();
-    expect(
-      [claude, antigravity, {id: 'codex', name: 'Codex'}].map(badgeOf),
-    ).toEqual(['CC', 'AG', 'CO']);
-  });
-});
 
 describe('cliOf', () => {
   it('names the tool each agent runs through, and none for an unknown one', () => {

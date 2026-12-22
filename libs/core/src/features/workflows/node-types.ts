@@ -11,7 +11,7 @@ export const EVENT_TYPES = [
   'comment_added',
 ] as const;
 
-/** Every condition: the task in, and out on true or false. */
+/** Every check: the task in, and out on yes or no. */
 export const CONDITION_TYPES = [
   'column_is',
   'moved_by',
@@ -26,7 +26,6 @@ export const CONDITION_TYPES = [
 
 /** Every action: it does its one thing, and passes the task on. */
 export const ACTION_TYPES = [
-  'do_work_items',
   'send',
   'move',
   'refuse',
@@ -42,11 +41,11 @@ export type NodeType = EventType | ConditionType | ActionType;
 export interface NodeTypeInfo {
   type: NodeType;
   kind: NodeKind;
-  /** Its name in the editor, like "On task moved". */
+  /** Its name in the editor, like "Task moved". */
   label: string;
   /** What it does, in a line. */
   description: string;
-  /** Its ways out. Refuse has none: it ends the chain. */
+  /** Its ways out. Block the move has none: it ends the chain. */
   ports: NodePort[];
   /** What a new one is set to. */
   defaults: Record<string, unknown>;
@@ -80,7 +79,7 @@ const condition = (
   kind: 'condition',
   label,
   description,
-  ports: ['true', 'false'],
+  ports: ['yes', 'no'],
   defaults,
   blanks: [],
 });
@@ -103,112 +102,106 @@ const action = (
 
 /** Every node a workflow can have, by type. */
 export const NODE_TYPES: Readonly<Record<NodeType, NodeTypeInfo>> = {
-  task_created: event('task_created', 'On task created', 'A task is made.'),
+  task_created: event('task_created', 'Task created', 'A task is made.'),
   before_task_moved: event(
     'before_task_moved',
     'Before task moved',
-    'A task is about to move, by a drag, an agent or a Move. Its chain may only check conditions and refuse.',
-    ['from', 'to', 'by'],
+    'A task is about to move, by a drag, an agent or a Move. Its chain may only check things and block the move.',
+    ['from', 'to', 'by', 'left'],
   ),
   task_moved: event(
     'task_moved',
-    'On task moved',
+    'Task moved',
     'A task moved to another column.',
     ['from', 'to', 'by'],
   ),
   session_finished: event(
     'session_finished',
-    'On session finished',
-    "A named agent did what a Send told it, with nothing waiting on the person. Answering a comment doesn't count, nor do work items: Do work items goes on by itself.",
+    'Agent finished',
+    "An agent is through with what a Send told it, or finished a work item, and isn't waiting on you. Only answering a comment doesn't count.",
     ['reply', 'agent'],
     {agentId: null},
   ),
   session_stuck: event(
     'session_stuck',
-    'On session stuck',
-    "A named agent's turn ended with an error, a refusal or a limit.",
+    'Agent failed',
+    "An agent's turn ended with an error, a refusal or a limit.",
     ['reason', 'agent'],
     {agentId: null},
   ),
   question_asked: event(
     'question_asked',
-    'On question asked',
-    'A named agent asked the person something.',
+    'Agent asked you something',
+    'An agent asked you a question about a task.',
     ['question', 'agent'],
     {agentId: null},
   ),
   comment_added: event(
     'comment_added',
-    'On comment added',
-    'The person commented on a task.',
+    'Comment added',
+    'You commented on a task. An agent answers it anyway: this is for anything more.',
     ['comment'],
   ),
 
   column_is: condition(
     'column_is',
-    'Column is',
-    'Where the task is, or is moving from or to.',
-    {columnId: null, which: 'in'},
+    'Is it in…?',
+    'Where the task is, or is moving from or to: one of the columns you pick.',
+    {columnIds: [], which: 'in'},
   ),
   moved_by: condition(
     'moved_by',
-    'Moved by',
-    'Who moved it: the person, the workflow, or an agent.',
+    'Moved by…?',
+    'Who moved it: you, the workflow, or an agent.',
     {by: 'person'},
   ),
   agent_is: condition(
     'agent_is',
-    'Agent is',
-    'Which named agent the event came from.',
-    {agentId: null},
+    'Was it this agent?',
+    'The agent it came from is one of those you pick.',
+    {agentIds: []},
   ),
   task_is: condition(
     'task_is',
-    'Task is',
-    'What its agents are doing: working, idle, waiting on the person, or stuck.',
+    'Are its agents…?',
+    'What its agents are doing: working, idle, waiting on you, or stuck.',
     {state: 'idle'},
   ),
   work_items_done: condition(
     'work_items_done',
-    'Work items done',
+    'All work items done?',
     'All of its work items are done, with none asked to change since.',
   ),
   test_cases_pass: condition(
     'test_cases_pass',
-    'Test cases pass',
+    'Test cases passed?',
     "Its work items' test cases are marked passed: all of them, or at least some.",
     {atLeast: null},
   ),
   has_tag: condition(
     'has_tag',
-    'Has tag',
-    'One of its work items is about this tag.',
-    {tag: ''},
+    'Has the tag…?',
+    'One of its work items has one of these tags.',
+    {tags: []},
   ),
   touches_files: condition(
     'touches_files',
-    'Touches files',
-    'Its changes touch files like this, such as src/db/**.',
-    {pattern: ''},
+    'Touches files…?',
+    'Its changes touch files like one of these, such as src/db/**.',
+    {patterns: []},
   ),
   column_has_room: condition(
     'column_has_room',
-    'Column has room',
+    'Room in the column?',
     'Fewer tasks than this are in a column: a cap on how many run at once.',
     {columnId: null, max: 3},
   ),
 
-  do_work_items: action(
-    'do_work_items',
-    'Do work items',
-    "Has a named agent do the task's unfinished work items, one after another, then goes on once all are done.",
-    {agentId: null, text: ''},
-  ),
   send: action(
     'send',
     'Send',
-    "Tells a named agent something about the task: one you pick, or the agent of the column it's in.",
-    {to: 'agent', agentId: null, text: ''},
+    'Tells an agent something about the task, as if you typed it to them.',
+    {agentId: null, text: ''},
   ),
   move: action(
     'move',
@@ -218,15 +211,15 @@ export const NODE_TYPES: Readonly<Record<NodeType, NodeTypeInfo>> = {
   ),
   refuse: action(
     'refuse',
-    'Refuse',
+    'Block the move',
     'Stops the move about to happen, saying why. Only after Before task moved.',
-    {reason: ''},
+    {reason: 'Finish first: {left}'},
     [],
   ),
   clear_session: action(
     'clear_session',
-    'Clear session',
-    "Ends a named agent's conversation for the task, so the next message to it starts a new one.",
+    'Start a new conversation',
+    "Ends an agent's conversation on the task, so the next message to it starts a new one.",
     {agentId: null},
   ),
 };
@@ -237,13 +230,23 @@ export function isNodeType(type: string): type is NodeType {
 }
 
 /**
- * The blocks of context a message can carry, each read as it is when it's
- * sent: the project's details, its rules, the task, and the work item being
- * done.
+ * The blocks an agent's instructions can have, each read as it is when the
+ * agent starts on a task: what tukod tells it, the project's details, its
+ * rules, and the task.
  */
-export const CONTEXT_BLANKS = ['project', 'rules', 'task', 'item'] as const;
+export const INSTRUCTION_BLOCKS = [
+  'tukod',
+  'project',
+  'rules',
+  'task',
+] as const;
 
-/** The blanks a message can always fill in, from the task and its project. */
+/** What a new agent's instructions are: every block. */
+export const NEW_AGENT_INSTRUCTIONS = INSTRUCTION_BLOCKS.map(
+  name => `{${name}}`,
+).join('\n\n');
+
+/** The blanks instructions and messages can always fill in, from the task and its project. */
 export const TASK_BLANKS = [
   'task.key',
   'task.title',
@@ -251,12 +254,4 @@ export const TASK_BLANKS = [
   'task.slug',
   'project.key',
   'project.name',
-] as const;
-
-/** The blanks only Do work items fills in, from the work item being done. */
-export const ITEM_BLANKS = [
-  'item.number',
-  'item.title',
-  'item.description',
-  'item.slug',
 ] as const;

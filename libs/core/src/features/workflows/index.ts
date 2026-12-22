@@ -1,3 +1,4 @@
+export {type ColumnSteps, columnSteps, workColumn} from './column-steps';
 export {
   DEFAULT_WORKFLOW,
   READY_MADE_WORKFLOWS,
@@ -10,9 +11,9 @@ export {
   type ConditionType,
   EVENT_TYPES,
   type EventType,
-  CONTEXT_BLANKS,
+  INSTRUCTION_BLOCKS,
   isNodeType,
-  ITEM_BLANKS,
+  NEW_AGENT_INSTRUCTIONS,
   NODE_TYPES,
   TASK_BLANKS,
   type NodeType,
@@ -28,6 +29,7 @@ export {
   ColumnNotFoundError,
   LastWorkflowError,
   NodeNotFoundError,
+  OnlyColumnError,
   UnknownNodeTypeError,
   WireNotFoundError,
   WorkflowInUseError,

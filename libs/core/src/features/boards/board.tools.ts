@@ -74,7 +74,7 @@ export function boardTools(
     defineTool({
       name: 'request_changes',
       description:
-        "Asks for changes to what a task's agents did, for the person: its work goes on until they are made. A change to a work item has it done again; one that belongs to none is a new work item.",
+        "Asks for changes to what a task's agents did, for the person: if the task has started, its work goes on until they are made. A change to a work item has it done again; one that belongs to none is a new work item.",
       input: z.object({
         task: taskKey,
         text: z.string().describe('What to change.'),
@@ -92,14 +92,14 @@ export function boardTools(
           item === undefined ? {text} : {items: [{number: item, text}]},
         );
         return result.refusal === null
-          ? 'Asked for: it is worked on now.'
+          ? 'Asked for: it is done with the rest of its work.'
           : `Added, but its work can't start: ${result.refusal}`;
       },
     }),
     defineTool({
       name: 'comment_on_task',
       description:
-        "Adds the person's comment to a task. The agent of the column it's in answers it, or the ones it names, like @Reviewer.",
+        "Adds the person's comment to a task. The agents it names answer it, like @Reviewer, or else the last one that worked on the task.",
       input: z.object({task: taskKey, text: z.string()}),
       run: async ({task, text}) => {
         const found = await ownTask(task);
@@ -131,8 +131,6 @@ const CATEGORIES: Record<ColumnRecord['category'], string> = {
 /** A project's board and its workflow as text for an agent. */
 export function boardText(board: Workflow | null, tasks: BoardTask[]): string {
   if (board === null) return 'The project has no board.';
-  const agentName = (id: string | null) =>
-    board.agents.find(a => a.id === id)?.name;
   const columns = board.columns.flatMap(column => {
     // An approved task is over: naming them all would only be long.
     const here = tasks.filter(
@@ -141,18 +139,21 @@ export function boardText(board: Workflow | null, tasks: BoardTask[]): string {
         t.approvedAt === null &&
         t.cancelledAt === null,
     );
-    const reader = agentName(column.agentId);
     return [
-      `- ${column.name} (${CATEGORIES[column.category]}${reader ? `, comments go to ${reader}` : ''})${here.length > 0 ? '' : ': empty'}`,
+      `- ${column.name} (${CATEGORIES[column.category]})${here.length > 0 ? '' : ': empty'}`,
       ...here.map(t => {
         const done = t.workItems.filter(i => i.status === 'done').length;
         return `  - ${t.key}: ${t.title} (${done} of ${t.workItems.length} work items done)${t.attention ? ` Waits on the person: ${t.attention.message}` : ''}`;
       }),
     ];
   });
-  const agents = board.agents.map(
-    a =>
-      `- ${a.name}: ${a.agent}${a.mode ? `, ${a.mode}` : ''}${a.instructions ? `. ${a.instructions}` : ''}`,
+  const agents = board.agents.map(a =>
+    [
+      `- ${a.name}: ${a.agent}${a.mode ? `, ${a.mode}` : ''}${a.instructions ? '. Its instructions:' : ''}`,
+      ...(a.instructions ? a.instructions.split('\n') : []).map(line =>
+        `  ${line}`.trimEnd(),
+      ),
+    ].join('\n'),
   );
   const none = (lines: string[]) => (lines.length > 0 ? lines : ['None yet.']);
   return [
@@ -178,7 +179,7 @@ export function graphText(board: Workflow): string[] {
     indent: string,
     seen: Set<string>,
   ) => {
-    for (const port of ['out', 'true', 'false'] as const) {
+    for (const port of ['out', 'yes', 'no'] as const) {
       const next = board.wires
         .filter(w => w.fromNodeId === node.id && w.fromPort === port)
         .flatMap(w => board.nodes.filter(n => n.id === w.toNodeId));
@@ -200,20 +201,26 @@ export function graphText(board: Workflow): string[] {
   return lines;
 }
 
-/** One node as text, with its settings, like `Column is: moving to "Done"`. */
+/** One node as text, with its settings, like `Is it in…? moving to "Done"`. */
 function nodeText(board: Workflow, node: WorkflowNodeRecord): string {
   const label = isNodeType(node.type) ? NODE_TYPES[node.type].label : node.type;
+  // A check's name is a question already.
+  const named = label.endsWith('?') ? label : `${label}:`;
   const c = node.config;
   const column = (id: unknown) =>
     `"${board.columns.find(col => col.id === id)?.name ?? '?'}"`;
   const agent = (id: unknown) =>
     board.agents.find(a => a.id === id)?.name ?? 'any agent';
+  const each = (value: unknown, name: (id: unknown) => string) =>
+    Array.isArray(value) && value.length > 0
+      ? value.map(name).join(' or ')
+      : '?';
   switch (node.type) {
     case 'session_finished':
     case 'session_stuck':
     case 'question_asked':
     case 'clear_session':
-      return `${label}: ${agent(c.agentId)}`;
+      return `${named} ${agent(c.agentId)}`;
     case 'column_is': {
       const which =
         c.which === 'from'
@@ -221,26 +228,24 @@ function nodeText(board: Workflow, node: WorkflowNodeRecord): string {
           : c.which === 'to'
             ? 'moving to'
             : 'in';
-      return `${label}: ${which} ${column(c.columnId)}`;
+      return `${named} ${which} ${each(c.columnIds, column)}`;
     }
     case 'moved_by':
-      return `${label}: ${String(c.by)}`;
+      return `${named} ${String(c.by)}`;
     case 'agent_is':
-      return `${label}: ${agent(c.agentId)}`;
+      return `${named} ${each(c.agentIds, agent)}`;
     case 'task_is':
-      return `${label}: ${String(c.state)}`;
+      return `${named} ${String(c.state)}`;
     case 'test_cases_pass':
-      return `${label}: ${typeof c.atLeast === 'number' ? `at least ${c.atLeast}` : 'all'}`;
+      return `${named} ${typeof c.atLeast === 'number' ? `at least ${c.atLeast}` : 'all'}`;
     case 'has_tag':
-      return `${label}: ${String(c.tag)}`;
+      return `${named} ${each(c.tags, String)}`;
     case 'touches_files':
-      return `${label}: ${String(c.pattern)}`;
+      return `${named} ${each(c.patterns, String)}`;
     case 'column_has_room':
-      return `${label}: fewer than ${String(c.max)} in ${column(c.columnId)}`;
+      return `${named} fewer than ${String(c.max)} in ${column(c.columnId)}`;
     case 'send':
-      return `${label} to ${c.to === 'column' ? "the column's agent" : agent(c.agentId)}: "${String(c.text)}"`;
-    case 'do_work_items':
-      return `${label} with ${agent(c.agentId)}: "${String(c.text)}"`;
+      return `${label} to ${agent(c.agentId)}: "${String(c.text)}"`;
     case 'move': {
       const which =
         c.target === 'next'
@@ -251,7 +256,7 @@ function nodeText(board: Workflow, node: WorkflowNodeRecord): string {
       return `${label} ${which} to ${column(c.columnId)}`;
     }
     case 'refuse':
-      return `${label}: "${String(c.reason)}"`;
+      return `${named} "${String(c.reason)}"`;
     default:
       return label;
   }

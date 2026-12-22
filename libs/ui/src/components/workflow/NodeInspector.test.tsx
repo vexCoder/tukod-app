@@ -5,16 +5,10 @@ import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
 import type {ColumnColor} from '../marks/ColumnMark';
-import {
-  ColorSwatches,
-  MessageField,
-  NodeInspector,
-  PromptPreview,
-} from './NodeInspector';
+import {ColorSwatches, MessageField, NodeInspector} from './NodeInspector';
 
 const PURPLE = '#a784e0';
 const TEXT = '#e6e6e8';
-const FAINT = '#5a5b61';
 const CHIP = '#1e1f23'; // bg/chip
 
 describe('NodeInspector', () => {
@@ -185,56 +179,6 @@ describe('MessageField', () => {
 
     await expect.element(box()).toHaveValue('Do it.{item}');
     expect(onCommit.mock.calls).toEqual([['Do it.{item}']]);
-  });
-});
-
-describe('PromptPreview', () => {
-  it('shows what the agent gets, part by part, and folds away', async () => {
-    await render(
-      <PromptPreview
-        title="Preview · as W2 gets it"
-        parts={[
-          {label: 'tukod · always', text: 'Your folders.'},
-          {label: 'This message', text: 'Do W2.'},
-        ]}
-      />,
-    );
-    const preview = page.getByRole('group', {name: 'Preview · as W2 gets it'});
-
-    await expect
-      .element(preview)
-      .toHaveTextContent('tukod · alwaysYour folders.This messageDo W2.');
-    expect(styleOf(preview.getByText('Do W2.').element()).fontFamily).toContain(
-      'Iosevka',
-    );
-    await page.getByRole('button', {name: 'Preview · as W2 gets it'}).click();
-
-    await expect.element(preview).not.toBeInTheDocument();
-  });
-
-  it('says in faint words why a part is empty, apart from the agent’s own text', async () => {
-    await render(
-      <PromptPreview
-        title="Preview · as written"
-        parts={[
-          {
-            label: 'tukod · always',
-            text: 'Added for a work item.',
-            empty: true,
-          },
-          {label: 'This message', text: 'Do it.'},
-        ]}
-      />,
-    );
-    const preview = page.getByRole('group', {name: 'Preview · as written'});
-    const empty = styleOf(
-      preview.getByText('Added for a work item.').element(),
-    );
-    const text = styleOf(preview.getByText('Do it.').element());
-
-    expect(empty.fontFamily).not.toContain('Iosevka');
-    expect(empty.color).toBe(rgb(FAINT));
-    expect(text.fontFamily).toContain('Iosevka');
   });
 });
 

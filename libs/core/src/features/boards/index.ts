@@ -1,7 +1,6 @@
 export {
   AgentSessionService,
   type AgentSessionServiceDeps,
-  type SendPreview,
   type AgentScope,
   type EventRange,
   sessionScopes,
@@ -16,10 +15,12 @@ export {
   BlankCommentError,
   BlankRequestError,
   NotAnAgentSessionError,
+  OtherWorkItemOnError,
   ProjectBusyError,
   TaskClosedError,
   UnknownColumnError,
   WhichWorkItemError,
+  WorkItemOffError,
 } from './board.errors';
 export {
   type AgentMoveResult,
@@ -37,7 +38,7 @@ export {
   boardTools,
   graphText,
 } from './board.tools';
-export {fillTemplate, itemValues, slug} from './fill-ins';
+export {fillTemplate, slug, taskValues} from './fill-ins';
 export {
   type EventInput,
   GraphRunner,
@@ -48,3 +49,10 @@ export {
 } from './graph-runner';
 export {globOf} from './glob';
 export {Locks} from './locks';
+export {changedSince, type Told} from './told';
+export {
+  type TurnedOff,
+  type WorkItemOn,
+  WorkItemTurns,
+  type WorkItemTurnsDeps,
+} from './work-item-turns';

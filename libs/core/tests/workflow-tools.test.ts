@@ -9,6 +9,7 @@ import {
   ColumnNotFoundError,
   EVENT_TYPES,
   LastWorkflowError,
+  OnlyColumnError,
   type Workflow,
   WorkflowInUseError,
   workflowTools,
@@ -82,21 +83,10 @@ describe("a chat's workflow tools", () => {
     expect(got).toMatchObject({
       name: 'Default',
       columns: [
-        {
-          id: todo.id,
-          name: 'To do',
-          category: 'unstarted',
-          color: 'gray',
-          agent: 'Build',
-        },
-        {
-          name: 'In progress',
-          category: 'started',
-          color: 'amber',
-          agent: 'Build',
-        },
-        {name: 'Review', category: 'started', color: 'blue', agent: 'Build'},
-        {name: 'Done', category: 'done', color: 'green', agent: 'Build'},
+        {id: todo.id, name: 'To do', category: 'unstarted', color: 'gray'},
+        {name: 'In progress', category: 'started', color: 'amber'},
+        {name: 'Review', category: 'started', color: 'blue'},
+        {name: 'Done', category: 'done', color: 'green'},
       ],
       agents: [{name: 'Build', agent: 'claude-code', mode: 'auto'}],
       problems: [],
@@ -125,8 +115,8 @@ describe("a chat's workflow tools", () => {
       ways: string[];
     }>;
     expect(types.find(t => t.type === 'column_is')?.ways).toEqual([
-      'true',
-      'false',
+      'yes',
+      'no',
     ]);
     expect(types.filter(t => t.kind === 'event').map(t => t.type)).toEqual([
       ...EVENT_TYPES,
@@ -147,7 +137,6 @@ describe("a chat's workflow tools", () => {
       workflow: 'Default',
       name: 'Checking',
       color: 'purple',
-      agent: 'reviewer',
       position: 3,
     });
     await call('add_column', {workflow: 'Default', name: 'Later'});
@@ -166,15 +155,11 @@ describe("a chat's workflow tools", () => {
       category: 'started',
       position: 2,
     });
+    // The new one is Done from now on, and the one that was can go.
     await call('update_column', {
       workflow: 'Default',
-      column: 'Review',
-      agent: 'Reviewer',
-    });
-    await call('update_column', {
-      workflow: 'Default',
-      column: 'In progress',
-      agent: null,
+      column: 'Later',
+      category: 'done',
     });
     await call('update_named_agent', {
       workflow: 'Default',
@@ -184,17 +169,12 @@ describe("a chat's workflow tools", () => {
     await call('remove_column', {workflow: 'Default', column: 'Done'});
 
     const after = await defaultWorkflow();
-    const agentOf = (id: string | null) =>
-      after.agents.find(a => a.id === id)?.name ?? null;
-    expect(
-      after.columns.map(c => [c.name, c.category, c.color, agentOf(c.agentId)]),
-    ).toEqual([
-      ['To do', 'unstarted', 'gray', 'Build'],
-      // Moving and renaming it left its agent as it was.
-      ['Code review', 'started', 'purple', 'Reviewer'],
-      ['In progress', 'started', 'amber', null],
-      ['Review', 'started', 'blue', 'Reviewer'],
-      ['Later', 'started', 'gray', null],
+    expect(after.columns.map(c => [c.name, c.category, c.color])).toEqual([
+      ['To do', 'unstarted', 'gray'],
+      ['Code review', 'started', 'purple'],
+      ['In progress', 'started', 'amber'],
+      ['Review', 'started', 'blue'],
+      ['Later', 'done', 'gray'],
     ]);
     expect(after.agents.map(a => [a.name, a.model, a.autoCompact])).toEqual([
       ['Build', 'opus', null],
@@ -207,46 +187,71 @@ describe("a chat's workflow tools", () => {
     expect((await defaultWorkflow()).agents.map(a => a.name)).toEqual([
       'Build',
     ]);
-    expect(workflowsTold).toEqual(Array(9).fill(workflow.id));
+    expect(workflowsTold).toEqual(Array(8).fill(workflow.id));
   });
 
-  it('refuse a column or named agent the workflow lacks, or to remove a column with tasks in it, telling no one', async () => {
-    await services.taskService.createTask(projectId, {
+  it('refuse a column or named agent the workflow lacks, to remove a column with tasks in it, and to leave it with no To do or Done, telling no one', async () => {
+    const task = await services.taskService.createTask(projectId, {
       type: 'feat',
       title: 'Sessions',
     });
-    const [todo] = (await defaultWorkflow()).columns;
+    const {columns} = await defaultWorkflow();
+    const review = columns.find(c => c.name === 'Review')!;
+    await db.tasks.updateTask(task.id, {columnId: review.id});
+    const on = (name: string, input: Record<string, unknown>) =>
+      call(name, {workflow: 'Default', ...input});
 
+    await expect(on('remove_column', {column: 'Review'})).rejects.toStrictEqual(
+      new ColumnInUseError(review.id),
+    );
     await expect(
-      call('remove_column', {workflow: 'Default', column: 'To do'}),
-    ).rejects.toStrictEqual(new ColumnInUseError(todo!.id));
-    await expect(
-      call('remove_column', {workflow: 'Default', column: 'Nowhere'}),
+      on('remove_column', {column: 'Nowhere'}),
     ).rejects.toStrictEqual(new ColumnNotFoundError('Nowhere'));
+    await expect(on('remove_column', {column: 'To do'})).rejects.toStrictEqual(
+      new OnlyColumnError('unstarted'),
+    );
+    await expect(on('remove_column', {column: 'Done'})).rejects.toStrictEqual(
+      new OnlyColumnError('done'),
+    );
     await expect(
-      call('add_column', {workflow: 'Default', name: 'x', agent: 'No one'}),
-    ).rejects.toStrictEqual(new AgentNotFoundError('No one'));
+      on('update_column', {column: 'Done', category: 'started'}),
+    ).rejects.toStrictEqual(new OnlyColumnError('done'));
     await expect(
-      call('update_column', {
-        workflow: 'Default',
-        column: 'To do',
-        agent: 'No one',
-      }),
+      on('update_named_agent', {agent_name: 'No one', model: 'opus'}),
     ).rejects.toStrictEqual(new AgentNotFoundError('No one'));
 
-    expect((await defaultWorkflow()).columns).toHaveLength(4);
+    expect((await defaultWorkflow()).columns).toEqual(columns);
     expect(workflowsTold).toEqual([]);
+  });
+
+  it('start a named agent on every block, or on what is said, blank too', async () => {
+    const add = (name: string, instructions?: string) =>
+      call('add_named_agent', {workflow: 'Default', name, instructions});
+
+    await add('Tester');
+    await add('Reviewer', '{task}\n\nYou review.');
+    await add('Blank', '');
+
+    expect(
+      (await defaultWorkflow()).agents
+        .slice(1)
+        .map(a => [a.name, a.instructions]),
+    ).toEqual([
+      ['Tester', '{tukod}\n\n{project}\n\n{rules}\n\n{task}'],
+      ['Reviewer', '{task}\n\nYou review.'],
+      ['Blank', ''],
+    ]);
   });
 
   it('add nodes with columns and agents named, change and wire them, and remove them', async () => {
     const before = await defaultWorkflow();
-    const doing = before.columns.find(c => c.name === 'In progress')!;
+    const [, doing, review] = before.columns;
     const build = before.agents[0]!;
 
     const said = (await call('add_node', {
       workflow: 'Default',
       type: 'column_is',
-      config: {columnId: 'In progress'},
+      config: {columnIds: ['in progress', review!.id]},
     })) as string;
     const id = /as (\S+) at/.exec(said)![1]!;
     const send = (await call('add_node', {
@@ -263,17 +268,16 @@ describe("a chat's workflow tools", () => {
     await call('add_wire', {
       workflow: 'Default',
       from: id,
-      way: 'true',
+      way: 'yes',
       to: sendId,
     });
 
     let now = await defaultWorkflow();
     expect(now.nodes.find(n => n.id === id)?.config).toEqual({
-      columnId: doing.id,
+      columnIds: [doing!.id, review!.id],
       which: 'to',
     });
     expect(now.nodes.find(n => n.id === sendId)?.config).toEqual({
-      to: 'agent',
       agentId: build.id,
       text: 'Check {task.title}.',
     });
@@ -287,33 +291,33 @@ describe("a chat's workflow tools", () => {
       now.wires
         .filter(w => w.toNodeId === sendId)
         .map(w => [w.fromNodeId, w.fromPort]),
-    ).toEqual([[id, 'true']]);
+    ).toEqual([[id, 'yes']]);
 
     await expect(
       call('add_wire', {
         workflow: 'Default',
         from: sendId,
-        way: 'true',
+        way: 'yes',
         to: id,
       }),
     ).rejects.toBeInstanceOf(BadWireError);
     await call('add_wire', {
       workflow: 'Default',
       from: id,
-      way: 'false',
+      way: 'no',
       to: sendId,
     });
     await call('remove_wire', {
       workflow: 'Default',
       from: id,
-      way: 'false',
+      way: 'no',
       to: sendId,
     });
     expect(
       (await defaultWorkflow()).wires
         .filter(w => w.toNodeId === sendId)
         .map(w => [w.fromNodeId, w.fromPort]),
-    ).toEqual([[id, 'true']]);
+    ).toEqual([[id, 'yes']]);
     await call('remove_node', {workflow: 'Default', node: id});
 
     now = await defaultWorkflow();
@@ -326,6 +330,47 @@ describe("a chat's workflow tools", () => {
         config: {columnId: 'Nowhere'},
       }),
     ).rejects.toStrictEqual(new ColumnNotFoundError('Nowhere'));
+  });
+
+  it('name several columns or agents in a check, each by name or id, and refuse one the workflow lacks', async () => {
+    await call('add_named_agent', {workflow: 'Default', name: 'Reviewer'});
+    const {agents, nodes} = await defaultWorkflow();
+    const [build, reviewer] = agents;
+    const add = (type: string, config: Record<string, unknown>) =>
+      call('add_node', {workflow: 'Default', type, config});
+
+    await add('agent_is', {agentIds: [' reviewer ', build!.id]});
+    await add('has_tag', {tags: ['Review', 'Build']});
+    await expect(
+      add('agent_is', {agentIds: ['Build', 'No one']}),
+    ).rejects.toStrictEqual(new AgentNotFoundError('No one'));
+    await expect(
+      add('column_is', {columnIds: ['Review', 'Nowhere']}),
+    ).rejects.toStrictEqual(new ColumnNotFoundError('Nowhere'));
+
+    const had = new Set(nodes.map(n => n.id));
+    const added = (await defaultWorkflow()).nodes.filter(n => !had.has(n.id));
+    expect(added.map(n => [n.type, n.config])).toEqual([
+      ['agent_is', {agentIds: [reviewer!.id, build!.id]}],
+      // Only settings for columns and agents are taken for their names.
+      ['has_tag', {tags: ['Review', 'Build']}],
+    ]);
+  });
+
+  it('start a new Send with the first agent', async () => {
+    const {agents} = await defaultWorkflow();
+
+    const said = (await call('add_node', {
+      workflow: 'Default',
+      type: 'send',
+    })) as string;
+
+    const id = /as (\S+) at/.exec(said)![1]!;
+    const {nodes} = await defaultWorkflow();
+    expect(nodes.find(n => n.id === id)?.config).toEqual({
+      agentId: agents[0]!.id,
+      text: '',
+    });
   });
 
   it('make, copy, rename and remove workflows, but not one in use nor the last one', async () => {
@@ -357,7 +402,7 @@ describe("a chat's workflow tools", () => {
   it('place a node where they say, and move one, telling the spacing', async () => {
     const {workflow} = await defaultWorkflow();
     const event = (await defaultWorkflow()).nodes.find(
-      n => n.type === 'comment_added',
+      n => n.type === 'session_finished',
     )!;
 
     const said = (await call('add_node', {

@@ -14,11 +14,13 @@ import type {
 } from '../types';
 import type {RepositoryContext} from './context';
 
-/** The keys of a node's config that hold the ids of its workflow's things. */
+/** The keys of a node's config that hold an id, or a list of them, of its workflow's things. */
 const REF_KEYS = {
   columnId: 'column',
+  columnIds: 'column',
   fromColumnId: 'column',
   agentId: 'agent',
+  agentIds: 'agent',
 } as const;
 
 export class DrizzleWorkflowRepository implements WorkflowRepository {
@@ -105,7 +107,6 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
           name: column.name,
           category: column.category,
           color: column.color,
-          agentId: column.agentId,
         })),
         agents: agents.map(agent => ({
           ref: agent.id,
@@ -186,9 +187,8 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
     }
 
     const madeColumns: ColumnRecord[] = shape.columns.map(
-      ({ref, agentId, ...column}, index) => ({
+      ({ref, ...column}, index) => ({
         ...column,
-        agentId: agentId === null ? null : idOf(ids.agent, agentId, 'agent'),
         id: idOf(ids.column, ref, 'column'),
         workflowId: record.id,
         position: index + 1,
@@ -269,7 +269,10 @@ function remap(
   const out: Record<string, unknown> = {...config};
   for (const [key, kind] of Object.entries(REF_KEYS)) {
     const value = out[key];
-    if (typeof value === 'string') out[key] = ids[kind].get(value) ?? value;
+    const given = (id: unknown) =>
+      typeof id === 'string' ? (ids[kind].get(id) ?? id) : id;
+    if (Array.isArray(value)) out[key] = value.map(given);
+    else if (value !== undefined) out[key] = given(value);
   }
   return out;
 }

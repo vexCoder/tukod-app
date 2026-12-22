@@ -69,12 +69,30 @@ const rail = () =>
     .filter(time => time.closest('article') === null)
     .map(time => time.parentElement!.textContent.replace(/\d\d:\d\d$/, ''));
 
-/** The board's second agent. */
-async function addReviewer(b: FakeBackend, {projectId}: Seeded) {
+/** The line that says what the workflow sent an agent, which opens to all of it. */
+const sent = (to: string) =>
+  thread().getByRole('button', {name: new RegExp(`^Workflow → ${to}`)});
+/** Who said each message in the thread, by the workflow's name for them, with the coding agent whose logo is beside it. */
+const logos = () =>
+  thread()
+    .getByRole('article')
+    .elements()
+    .map(a => [
+      a.getAttribute('aria-label')!.split(/ (?:·|at) /)[0],
+      a.querySelector('img')?.dataset['agent'] ?? null,
+    ]);
+
+/** The board's second agent, on Claude Code unless another is given. */
+async function addReviewer(
+  b: FakeBackend,
+  {projectId}: Seeded,
+  agent = 'claude-code',
+) {
   const board = (await b.api.tasks.board.getBoard({projectId}))!;
   await b.api.workflows.agents.addAgent({
     workflowId: board.workflow.id,
     name: 'Reviewer',
+    agent,
   });
 }
 
@@ -91,7 +109,7 @@ describe('TaskActivity', () => {
       .toBeVisible();
   });
 
-  it('says who each part is from: the workflow’s message, Build · Claude Code, and your comment', async () => {
+  it('says who each part is from: Build · Claude Code and you, and what the workflow sent on a line', async () => {
     await openActivity(async (b, {taskId}) => {
       // As the default workflow does on a move into In progress.
       await b.api.tasks.board.moveTask({taskId, to: 'In progress'});
@@ -106,13 +124,96 @@ describe('TaskActivity', () => {
     await expect
       .element(thread().getByText('Keep the old provider.'))
       .toBeVisible();
-    expect(authors()).toEqual(['Workflow', 'Build · Claude Code', 'You']);
-    await expect
-      .element(thread().getByText('Do W1, "Google OAuth client".'))
-      .toBeVisible();
+    expect(authors()).toEqual(['Build · Claude Code', 'You']);
+    expect(rail()).toEqual([
+      'You moved itTo doIn progress',
+      'Workflow → BuildDo the work items of TUK-1.',
+    ]);
     await expect
       .element(thread().getByText('The client is built.'))
       .toBeVisible();
+  });
+
+  it('shows what the workflow sent as one line, which opens to all of it, with its pictures', async () => {
+    await openActivity((b, {taskId}) => {
+      b.agentDoes(b.addAgentSession(taskId).id, {
+        type: 'event',
+        event: 'prompt',
+        data: {
+          text: 'Look at the redirect.\n\nIt drops the state on the way back.',
+          images: [{mimeType: 'image/png', data: DOT}],
+          source: {from: 'Workflow', nodeId: 'n1'},
+          cause: {event: 'task_moved', byPerson: false},
+        },
+      });
+    });
+    const rest = thread().getByText('It drops the state on the way back.');
+    const picture = thread().getByRole('img', {name: 'Picture 1'});
+
+    await expect.element(sent('Build')).toBeVisible();
+    expect(rail()).toEqual(['Workflow → BuildLook at the redirect.']);
+    expect(authors()).toEqual([]);
+    expect(rest.elements()).toEqual([]);
+    expect(picture.elements()).toEqual([]);
+
+    await sent('Build').click();
+
+    await expect.element(rest).toBeVisible();
+    await expect.element(picture).toBeVisible();
+    await sent('Build').click();
+    await expect.element(rest).not.toBeInTheDocument();
+  });
+
+  it('shows your comment once, not again as it was passed on to the agent that answers it', async () => {
+    await openActivity(async (b, {taskId}) => {
+      await b.api.tasks.board.commentOnTask({
+        taskId,
+        text: 'Why a new table?',
+      });
+      const build = b.workflowSent(
+        taskId,
+        null,
+        'The person commented on TUK-1: Why a new table?',
+        {event: 'comment_added'},
+      );
+      b.agentDoes(build.id, {type: 'message', text: 'It holds the tokens.'});
+    });
+
+    await expect
+      .element(thread().getByText('It holds the tokens.'))
+      .toBeVisible();
+    expect(authors()).toEqual(['You', 'Build · Claude Code']);
+    expect(
+      thread()
+        .getByText(/Why a new table\?/)
+        .elements(),
+    ).toHaveLength(1);
+    expect(rail()).toEqual([]);
+  });
+
+  it('shows each agent’s coding agent’s logo beside what it said, also once its session was cleared, and none beside you', async () => {
+    await openActivity(async (b, seeded) => {
+      const {taskId} = seeded;
+      await addReviewer(b, seeded, 'antigravity');
+      const build = b.addAgentSession(taskId);
+      const reviewer = b.addAgentSession(taskId, 'Reviewer');
+      b.sessions.find(s => s.id === reviewer.id)!.agent = 'antigravity';
+      b.agentDoes(reviewer.id, {type: 'message', text: 'Fix the redirect.'});
+      b.clearSession(taskId, 'Reviewer');
+      const again = b.addAgentSession(taskId, 'Reviewer');
+      b.sessions.find(s => s.id === again.id)!.agent = 'antigravity';
+      b.agentDoes(build.id, {type: 'message', text: 'Fixed.'});
+      b.agentDoes(again.id, {type: 'message', text: 'Looks fine.'});
+      await b.api.tasks.board.commentOnTask({taskId, text: 'Thanks.'});
+    });
+
+    await expect.element(thread().getByText('Thanks.')).toBeVisible();
+    expect(logos()).toEqual([
+      ['Reviewer', 'antigravity'],
+      ['Build', 'claude-code'],
+      ['Reviewer', 'antigravity'],
+      ['You', null],
+    ]);
   });
 
   it('keeps every agent’s part in the one activity, each under its own name', async () => {
@@ -181,6 +282,31 @@ describe('TaskActivity', () => {
     ]);
   });
 
+  it('opens a finished work item to what its agent says it did', async () => {
+    await openActivity((b, {taskId}) => {
+      b.startItem(taskId, 1);
+      b.finishItem(taskId, 1, 'The client refreshes its own tokens.');
+    });
+    const outcome = thread().getByText('The client refreshes its own tokens.');
+    const done = thread().getByRole('button', {name: /^Done with/});
+    await expect.element(done).toBeVisible();
+    expect(outcome.elements()).toEqual([]);
+
+    await done.click();
+
+    await expect.element(outcome).toBeVisible();
+  });
+
+  it('has nothing to open on a finished work item with no word of what was done', async () => {
+    await openActivity((b, {taskId}) => {
+      b.startItem(taskId, 1);
+      b.finishItem(taskId, 1, '');
+    });
+
+    await expect.element(thread().getByText('Done with')).toBeVisible();
+    expect(thread().getByRole('button').elements()).toEqual([]);
+  });
+
   it('says what was refused, stopped or held back, and what you did about it', async () => {
     await openActivity((b, {taskId}) => {
       b.taskSays(taskId, 'move_refused', {
@@ -189,7 +315,6 @@ describe('TaskActivity', () => {
         by: 'person',
         message: '3 at a time',
       });
-      b.taskSays(taskId, 'work_refused', {message: "Q1 isn't answered yet."});
       b.taskSays(taskId, 'turn_stuck', {
         agent: 'Build',
         message: 'it ran out of tokens',
@@ -210,8 +335,7 @@ describe('TaskActivity', () => {
       .toBeVisible();
     expect(rail()).toEqual([
       'Move to Done refused: 3 at a time',
-      "Its work didn’t start: Q1 isn't answered yet.",
-      'Build got stuck: it ran out of tokens',
+      'Build failed: it ran out of tokens',
       'Stopped after 5 rounds',
       'You told it to keep going',
       'Build was stopped.',
@@ -238,7 +362,7 @@ describe('TaskActivity', () => {
     );
   });
 
-  it('says the workflow cleared Build’s session on the rail, keeps its old conversation, and marks the next Send a new conversation', async () => {
+  it('says the workflow ended Build’s conversation on the rail, keeps what was said in it, and marks the next Send a new conversation', async () => {
     await openActivity((b, {taskId}) => {
       const first = b.workflowSent(taskId, 'n1', 'Review it.');
       b.agentDoes(first.id, {type: 'message', text: 'Fix the redirect.'});
@@ -246,31 +370,26 @@ describe('TaskActivity', () => {
       b.workflowSent(taskId, 'n1', 'Review it again.');
     });
 
-    const cleared = thread().getByText("Workflow cleared Build's session", {
+    const cleared = thread().getByText("Workflow ended Build's conversation", {
       exact: true,
     });
     await expect.element(cleared).toBeVisible();
-    const rest = thread().getByText(
-      'the next Send to it starts a new conversation',
-      {exact: true},
-    );
+    const rest = thread().getByText('the next message to it starts a new one', {
+      exact: true,
+    });
     expect(getComputedStyle(rest.element()).color).toBe('rgb(90, 91, 97)');
     expect(
       cleared.element().closest('.min-h-22')?.querySelector('svg')?.classList,
     ).toContain('lucide-eraser');
     await expect.element(thread().getByText('Fix the redirect.')).toBeVisible();
-    expect(authors()).toEqual(['Workflow', 'Build · Claude Code', 'Workflow']);
-    const sends = thread().getByRole('article', {name: /^Workflow at /});
-    await expect
-      .element(sends.first())
-      .toMatchTextContent(/^WorkflowSend → Build\d\d:\d\dReview it\.$/);
-    await expect
-      .element(sends.last())
-      .toMatchTextContent(
-        /^WorkflowSend → Buildnew conversation\d\d:\d\dReview it again\.$/,
-      );
+    expect(authors()).toEqual(['Build · Claude Code']);
+    expect(rail()).toEqual([
+      'Workflow → BuildReview it.',
+      "Workflow ended Build's conversationthe next message to it starts a new one",
+      'Workflow → BuildReview it again.new conversation',
+    ]);
     expect(
-      sends
+      sent('Build')
         .last()
         .getByText('new conversation', {exact: true})
         .element()
@@ -316,80 +435,66 @@ describe('TaskActivity', () => {
     ).toEqual(['First.', 'Second.']);
   });
 
-  describe('who reads a comment', () => {
-    it.each(['todo', 'doing', 'review', 'done'] as const)(
-      'has a comment box in every column, saying Build reads it (%s)',
-      async at => {
-        await openActivity((b, {taskId, column}) =>
-          b.changeTask(taskId, {columnId: column[at]}),
-        );
+  describe('who answers a comment', () => {
+    const BUILD =
+      'Leave a comment: Build will answer. @name another agent to ask them…';
+    const REVIEWER =
+      'Leave a comment: Reviewer will answer. @name another agent to ask them…';
 
-        await expect
-          .element(composer())
-          .toHaveAttribute(
-            'placeholder',
-            'Leave a comment for Build, or @name another agent…',
-          );
+    it.each(['todo', 'doing', 'review', 'done'] as const)(
+      'has a comment box in every column, saying the first agent will while none was told anything (%s)',
+      async at => {
+        await openActivity(async (b, seeded) => {
+          await addReviewer(b, seeded);
+          b.changeTask(seeded.taskId, {columnId: seeded.column[at]});
+        });
+
+        await expect.element(composer()).toHaveAttribute('placeholder', BUILD);
       },
     );
 
-    it('says no agent reads it, and how to ask one, in a column with none', async () => {
-      await openActivity((b, {column}) => {
-        b.columns.find(c => c.id === column.todo)!.agentId = null;
+    it('says the last agent that was told something will, once it was', async () => {
+      const {backend, taskId} = await openActivity(addReviewer);
+      await expect.element(composer()).toHaveAttribute('placeholder', BUILD);
+
+      backend.workflowSent(taskId, 'n1', 'Review it.', {agentName: 'Reviewer'});
+      backend.changeTask(taskId, {});
+
+      await expect.element(composer()).toHaveAttribute('placeholder', REVIEWER);
+    });
+
+    it('says the one working now will, though another was told last', async () => {
+      await openActivity(async (b, seeded) => {
+        await addReviewer(b, seeded);
+        const {taskId} = seeded;
+        b.setStatus(b.addAgentSession(taskId).id, 'working');
+        b.workflowSent(taskId, 'n1', 'Review it.', {agentName: 'Reviewer'});
+      });
+
+      await expect.element(composer()).toHaveAttribute('placeholder', BUILD);
+    });
+
+    it('says no agent can when the workflow has none', async () => {
+      await openActivity(b => {
+        b.agents.splice(0);
       });
 
       await expect
         .element(composer())
         .toHaveAttribute(
           'placeholder',
-          'Leave a comment… No agent reads it here: @name one to ask it',
+          'Leave a comment… The workflow has no agent to answer it',
         );
     });
 
-    it('names each agent the workflow gives it to', async () => {
+    it('names no one until it is known who will', async () => {
       await openActivity(b => {
-        b.api.tasks.board.commentReaders = async () => ['Build', 'Reviewer'];
-      });
-
-      await expect
-        .element(composer())
-        .toHaveAttribute(
-          'placeholder',
-          'Leave a comment for Build and Reviewer, or @name another agent…',
-        );
-    });
-
-    it('names no one until it is known who reads it', async () => {
-      await openActivity(b => {
-        b.api.tasks.board.commentReaders = () => new Promise(() => {});
+        b.api.tasks.board.answererOf = () => new Promise(() => {});
       });
 
       await expect
         .element(composer())
         .toHaveAttribute('placeholder', 'Leave a comment…');
-    });
-
-    it('names the new column’s agent once the task moves', async () => {
-      const {backend, taskId} = await openActivity(async (b, seeded) => {
-        await addReviewer(b, seeded);
-        b.columns.find(c => c.id === seeded.column.review)!.agentId =
-          b.agents.find(a => a.name === 'Reviewer')!.id;
-      });
-      await expect
-        .element(composer())
-        .toHaveAttribute(
-          'placeholder',
-          'Leave a comment for Build, or @name another agent…',
-        );
-
-      await backend.api.tasks.board.moveTask({taskId, to: 'Review'});
-
-      await expect
-        .element(composer())
-        .toHaveAttribute(
-          'placeholder',
-          'Leave a comment for Reviewer, or @name another agent…',
-        );
     });
   });
 
@@ -409,7 +514,7 @@ describe('TaskActivity', () => {
     expect(authors()).toEqual(['You']);
   });
 
-  it('sends an agent’s @Name as it was typed, for the workflow to read, and shows it', async () => {
+  it('sends an agent’s @Name as it was typed, for that agent to answer, and shows it', async () => {
     const {backend, taskId} = await openActivity(addReviewer);
 
     await composer().fill('@Reviewer is the redirect safe?');
@@ -514,7 +619,9 @@ describe('TaskActivity', () => {
 
     await expect
       .element(
-        activity().getByText('it goes in at once; the workflow passes it on'),
+        activity().getByText(
+          'it goes in at once; a busy agent answers after its turn',
+        ),
       )
       .toBeVisible();
   });

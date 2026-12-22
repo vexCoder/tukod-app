@@ -41,7 +41,7 @@ export class DrizzleCodingAgentRepository implements CodingAgentRepository {
           model: null,
           effort: null,
           autoCompact: null,
-          signedIn: false,
+          signedOut: false,
           ...changes,
           updatedAt,
         })

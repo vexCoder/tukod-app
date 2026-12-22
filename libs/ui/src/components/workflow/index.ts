@@ -29,9 +29,6 @@ export {
   type MessageFieldProps,
   NodeInspector,
   type NodeInspectorProps,
-  type PromptPart,
-  PromptPreview,
-  type PromptPreviewProps,
 } from './NodeInspector';
 export {
   NODE_DRAG_TYPE,

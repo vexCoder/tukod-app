@@ -21,6 +21,7 @@ function chatWith(fields: Partial<Chat> = {}): Chat {
     model: null,
     effort: null,
     autoCompact: null,
+    told: null,
     status: 'idle',
     queued: [],
     title: null,
@@ -150,6 +151,23 @@ describe('ChatOptions', () => {
       .getByRole('menuitemradio', {name: /^Antigravity/})
       .click({force: true});
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('shows each coding agent’s own logo beside its name in the menu', async () => {
+    await show(chatWith());
+
+    await chip('Coding agent: Claude Code').click();
+
+    await expect.element(menu('Coding agent')).toBeVisible();
+    expect(
+      menu('Coding agent')
+        .getByRole('menuitemradio')
+        .elements()
+        .map(e => [e.textContent, e.querySelector('img')?.dataset['agent']]),
+    ).toEqual([
+      ['Claude Code', 'claude-code'],
+      ['Antigravity', 'antigravity'],
+    ]);
   });
 
   it('picks when the chat auto-compacts: Default from Settings, Auto, the token counts, then Off', async () => {

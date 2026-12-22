@@ -6,7 +6,6 @@ import {
   ArrowRightLeft,
   Ban,
   Eraser,
-  ListChecks,
   type LucideIcon,
   Send,
   Split,
@@ -23,14 +22,13 @@ export const KINDS: ReadonlyArray<{
   {kind: 'event', name: 'Events', note: 'start a run, send out the task'},
   {
     kind: 'condition',
-    name: 'Conditions',
-    note: 'task in, out on true or false',
+    name: 'Checks',
+    note: 'task in, out on yes or no',
   },
-  {kind: 'action', name: 'Actions', note: 'tell an agent, move, refuse, clear'},
+  {kind: 'action', name: 'Actions', note: 'tell an agent, move, block'},
 ];
 
 const ACTION_ICONS: Record<string, LucideIcon> = {
-  do_work_items: ListChecks,
   send: Send,
   move: ArrowRightLeft,
   refuse: Ban,
@@ -38,9 +36,8 @@ const ACTION_ICONS: Record<string, LucideIcon> = {
 };
 
 /**
- * A node's icon (handover §6): events zap; conditions split; Do work items
- * list-checks, Send send, Move arrow-right-left, Refuse ban, Clear session
- * eraser.
+ * A node's icon (handover §6): events zap; checks split; Send send, Move
+ * arrow-right-left, Block the move ban, Start a new conversation eraser.
  */
 export function iconOf(type: string, kind: NodeKind): LucideIcon {
   if (kind === 'event') return Zap;
@@ -59,7 +56,7 @@ export function infoOf(
 /** What the inspector says a type does, where the design words it its own way. */
 const DESCRIPTIONS: Record<string, string> = {
   clear_session:
-    "Ends an agent's conversation, so the next Send to it starts a new one. What it said stays in the task's activity.",
+    "Ends an agent's conversation, so the next message to it starts a new one. What it said stays in the task's activity.",
 };
 
 /** What a node does, under its name in the inspector: the design's words, else the catalog's. */
@@ -70,7 +67,7 @@ export function descriptionOf(
   return DESCRIPTIONS[type] ?? infoOf(types, type)?.description ?? '';
 }
 
-/** A node's name in the editor, like `On task moved`: its type's label. */
+/** A node's name in the editor, like `Task moved`: its type's label. */
 export function labelOf(
   node: Pick<WorkflowNode, 'type'>,
   types: readonly NodeTypeInfo[],

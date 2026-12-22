@@ -484,6 +484,66 @@ export function taskText({
   ].join('\n');
 }
 
+/**
+ * What is planned for a task, line by line: each under a key that stays the
+ * same when what it says changes. How far its work is isn't in it.
+ */
+export async function taskPlan(
+  services: TaskTextServices,
+  task: TaskState,
+): Promise<Record<string, string>> {
+  const [questions, milestones, goals, workItems] = await Promise.all([
+    services.questionService.listQuestions(task.id),
+    services.milestoneService.listMilestones(task.id),
+    services.goalService.listGoals(task.id),
+    services.workItemService.listWorkItems(task.id),
+  ]);
+  const testCases = await Promise.all(
+    workItems.map(item =>
+      services.testCaseService.listTestCases(task.id, item.number),
+    ),
+  );
+  const more = (description: string) => (description ? `. ${description}` : '');
+  return Object.fromEntries([
+    ['task.title', `Title: ${task.title}`],
+    ['task.goal', `Goal: ${task.goal || 'Not set.'}`],
+    ['task.scope', `Scope: ${task.scope || 'Not set.'}`],
+    ...questions.flatMap(q => [
+      [`Q${q.number}`, `Q${q.number}: ${q.text}`],
+      ...(q.answeredAt === null
+        ? []
+        : [
+            [`Q${q.number}.answer`, `Answer to Q${q.number}: ${answerText(q)}`],
+          ]),
+    ]),
+    ...milestones.map(m => [
+      `M${m.number}`,
+      `M${m.number}: ${m.title}${more(m.description)}`,
+    ]),
+    ...goals.map(g => [
+      `G${g.number}`,
+      `G${g.number}: ${g.text}${more(g.description)}`,
+    ]),
+    ...workItems.flatMap((item, at) => {
+      const name = `W${item.number}`;
+      return [
+        [
+          name,
+          // One made from a short comment says the same twice.
+          `${name}: ${item.title}${item.description === item.title ? '' : more(item.description)}`,
+        ],
+        ...(item.request === null
+          ? []
+          : [[`${name}.request`, `${name}, to change: ${item.request}`]]),
+        ...(testCases[at] ?? []).map(t => [
+          `${name}.T${t.number}`,
+          `${name}'s test case T${t.number}: ${t.text}${t.expected ? ` Expected: ${t.expected}` : ''}`,
+        ]),
+      ];
+    }),
+  ]);
+}
+
 /** How far a work item is, in words. */
 export const STATUS_TEXT: Record<WorkItemRecord['status'], string> = {
   todo: 'to do',

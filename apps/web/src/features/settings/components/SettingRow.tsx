@@ -1,12 +1,11 @@
-import {cn, Icon} from '@tukod/ui';
+import {AgentLogo, cn, Icon} from '@tukod/ui';
 import type {LucideIcon} from 'lucide-react';
 import {type ReactNode, useId} from 'react';
 import type {CodingAgent} from '@/lib/api';
-import {AgentBadge} from './AgentMarks';
 
 export interface SettingRowProps {
-  /** Its mark, 14; or a coding agent, whose badge stands in for it. */
-  icon: LucideIcon | Pick<CodingAgent, 'id' | 'name'>;
+  /** Its mark, 14; or a coding agent, whose logo stands in for it. */
+  icon: LucideIcon | Pick<CodingAgent, 'id'>;
   name: string;
   /** Its value and actions, from 208 along the page. */
   children: ReactNode;
@@ -29,7 +28,7 @@ export function SettingRow({
   tall,
 }: SettingRowProps) {
   const id = useId();
-  const badge = typeof icon === 'object' && 'id' in icon;
+  const agent = typeof icon === 'object' && 'id' in icon;
   return (
     <section aria-labelledby={id} className="flex flex-col">
       <div
@@ -39,8 +38,8 @@ export function SettingRow({
         )}
       >
         <span className="flex h-20 shrink-0 items-center gap-12">
-          {badge ? (
-            <AgentBadge agent={icon} />
+          {agent ? (
+            <AgentLogo agent={icon.id} size={16} />
           ) : (
             <Icon icon={icon} size={14} className="text-muted" />
           )}
@@ -48,7 +47,7 @@ export function SettingRow({
             id={id}
             className={cn(
               'truncate text-body text-fg',
-              badge ? 'w-148' : 'w-150',
+              agent ? 'w-148' : 'w-150',
             )}
           >
             {name}

@@ -54,6 +54,7 @@ const session = (
   agent: 'fake',
   agentSessionId: null,
   clearedAt: null,
+  told: null,
   mode: null,
   model: null,
   effort: null,
@@ -75,6 +76,8 @@ function liveMock(status: StatusUpdate = {status: 'idle', queued: []}) {
     status,
     currentItem: null as string | null,
     currentCause: null as TurnCause | null,
+    causes: [] as TurnCause[],
+    workOn: vi.fn<LiveSession['workOn']>(),
     send: vi.fn<LiveSession['send']>().mockResolvedValue('end_turn'),
     stop: vi.fn<LiveSession['stop']>().mockResolvedValue(),
     answerPermission: vi.fn<LiveSession['answerPermission']>(),
@@ -133,6 +136,7 @@ function setup(stored: SessionRecord[] = [session()]) {
           agentId: record.agentId ?? null,
           agentSessionId: null,
           clearedAt: null,
+          told: null,
           mode: record.mode ?? null,
           model: record.model ?? null,
           effort: record.effort ?? null,
@@ -621,6 +625,45 @@ describe("tasks' sessions", () => {
     expect(service.currentItem('s2')).toBeNull();
     expect(service.currentCause('s2')).toBeNull();
   });
+
+  it('says what set off the turn running now and those queued, and nothing when nothing runs', () => {
+    const {service, lives} = setup();
+    const live = liveMock({status: 'working', queued: ['Hm?']});
+    live.causes = [
+      {event: 'task_moved', byPerson: false},
+      {event: 'comment_added', byPerson: true},
+    ];
+    lives.set('s1', live);
+
+    expect(service.causes('s1')).toEqual([
+      {event: 'task_moved', byPerson: false},
+      {event: 'comment_added', byPerson: true},
+    ]);
+    expect(service.causes('s2')).toEqual([]);
+  });
+
+  it("tells a session's live session which work item is on from now on, and does nothing when nothing runs", () => {
+    const {service, lives, agentHost} = setup();
+    const live = liveMock({status: 'working', queued: []});
+    lives.set('s1', live);
+
+    service.workOn('s1', 'w2');
+    service.workOn('s1', null);
+    service.workOn('s2', 'w2');
+
+    expect(live.workOn.mock.calls).toEqual([['w2'], [null]]);
+    expect(agentHost.liveSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps what a named agent was told last, in place of what it was told before', async () => {
+    const {service} = setup([taskSession('s1'), taskSession('s2', 'review')]);
+
+    await service.keepTold('s1', {W1: 'W1: Table', W2: 'W2: Index'});
+    await service.keepTold('s1', {W1: 'W1: Tables'});
+
+    expect((await service.getSession('s1')).told).toEqual({W1: 'W1: Tables'});
+    expect((await service.getSession('s2')).told).toBeNull();
+  });
 });
 
 describe("a task's story", () => {
@@ -767,7 +810,7 @@ describe('turn hooks', () => {
     const {service, agentHost} = setup([taskSession('s1')]);
     void service.send('s1', 'hello');
     const live = liveFor(agentHost, 's1');
-    const cause = {event: 'do_work_items', byPerson: false};
+    const cause = {event: 'task_moved', byPerson: false};
     const ends: unknown[] = [];
     const stop = service.onTurnEnd((record, workItemId, end) =>
       ends.push([record, workItemId, end]),
@@ -786,6 +829,8 @@ describe('turn hooks', () => {
               message: 'No agent runs in these tests.',
             },
             cause,
+            prompt: {text: 'Hi', images: [], cause},
+            startedAt: expect.any(Date) as Date,
           },
         ],
       ]),
@@ -1174,7 +1219,18 @@ describe('stop', () => {
 
     await service.stop('s1');
 
-    expect(live.stop).toHaveBeenCalledOnce();
+    expect(live.stop.mock.calls).toEqual([[undefined]]);
+  });
+
+  it('stops only the turns it is told to', async () => {
+    const {service, lives} = setup();
+    const live = liveMock();
+    lives.set('s1', live);
+    const only = {running: false, queued: () => true};
+
+    await service.stop('s1', only);
+
+    expect(live.stop.mock.calls).toEqual([[only]]);
   });
 
   it('does nothing for a session with nothing running', async () => {

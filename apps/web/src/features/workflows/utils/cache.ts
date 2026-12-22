@@ -10,9 +10,7 @@ import type {
   WorkflowNode,
 } from '@/lib/api';
 
-type ColumnEdit = Partial<
-  Pick<Column, 'name' | 'category' | 'color' | 'agentId'>
->;
+type ColumnEdit = Partial<Pick<Column, 'name' | 'category' | 'color'>>;
 type AgentEdit = Partial<
   Omit<
     WorkflowAgent,
@@ -32,9 +30,27 @@ export function renamed(workflow: Workflow, name: string): Workflow {
   return {...workflow, workflow: {...workflow.workflow, name: name.trim()}};
 }
 
+/**
+ * There is one column for new tasks and one done one: a column that becomes
+ * either takes it over, and the one that was is started.
+ */
+function takenOver(
+  columns: readonly Column[],
+  category: Column['category'] | undefined,
+): Column[] {
+  return columns.map(c =>
+    category !== undefined && category !== 'started' && c.category === category
+      ? {...c, category: 'started' as const}
+      : c,
+  );
+}
+
 /** With the new column at the right end. */
 export function withColumn(workflow: Workflow, column: Column): Workflow {
-  return {...workflow, columns: [...workflow.columns, column]};
+  return {
+    ...workflow,
+    columns: [...takenOver(workflow.columns, column.category), column],
+  };
 }
 
 export function withColumnEdit(
@@ -46,7 +62,9 @@ export function withColumnEdit(
   if (changes.name !== undefined) changes.name = changes.name.trim();
   return {
     ...workflow,
-    columns: workflow.columns.map(c => (c.id === id ? {...c, ...changes} : c)),
+    columns: takenOver(workflow.columns, changes.category).map(c =>
+      c.id === id ? {...c, ...changes} : c,
+    ),
   };
 }
 
@@ -98,14 +116,7 @@ export function withAgentEdit(
 
 /** Without the agent. */
 export function withoutAgent(workflow: Workflow, id: string): Workflow {
-  return {
-    ...workflow,
-    agents: workflow.agents.filter(a => a.id !== id),
-    // A column that gave it its comments gives them to no one.
-    columns: workflow.columns.map(c =>
-      c.agentId === id ? {...c, agentId: null} : c,
-    ),
-  };
+  return {...workflow, agents: workflow.agents.filter(a => a.id !== id)};
 }
 
 export function withNode(workflow: Workflow, node: WorkflowNode): Workflow {

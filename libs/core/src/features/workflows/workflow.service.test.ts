@@ -29,6 +29,7 @@ import {
   ColumnNotFoundError,
   LastWorkflowError,
   NodeNotFoundError,
+  OnlyColumnError,
   UnknownNodeTypeError,
   WireNotFoundError,
   WorkflowInUseError,
@@ -54,7 +55,6 @@ const column = (
   workflowId: string,
   position: number,
   category: ColumnCategory = 'started',
-  agentId: string | null = null,
 ): ColumnRecord => ({
   id,
   workflowId,
@@ -62,7 +62,6 @@ const column = (
   position,
   category,
   color: 'gray',
-  agentId,
   ...stamped,
 });
 
@@ -119,11 +118,11 @@ const wire = (
 });
 
 /**
- * Mocks that answer the way the real repositories do. `wf1` has columns a
- * and b, agents build and review, and On task moved wired through Column is
- * to a Send, with a Refuse on its own. Projects p1 and p2 run on `wf2`: it
- * has column c, where task t1 is, and agent theirs. Project bare runs on
- * none.
+ * Mocks that answer the way the real repositories do. `wf1` has columns a,
+ * for new tasks, b, and z, the done one, agents build and review, and Task
+ * moved wired through a check of the column to a Send, with a Block the move
+ * on its own. Projects p1 and p2 run on `wf2`: it has columns new, c, where
+ * task t1 is, and end, and agent theirs. Project bare runs on none.
  */
 function setup() {
   let workflows = [workflow('wf1'), workflow('wf2')];
@@ -136,7 +135,10 @@ function setup() {
   let columns = [
     column('a', 'wf1', 1, 'unstarted'),
     column('b', 'wf1', 2),
-    column('c', 'wf2', 1),
+    column('z', 'wf1', 3, 'done'),
+    column('new', 'wf2', 1, 'unstarted'),
+    column('c', 'wf2', 2),
+    column('end', 'wf2', 3, 'done'),
   ];
   let agents = [
     agent('build', 'wf1', 1),
@@ -145,14 +147,14 @@ function setup() {
   ];
   let nodes = [
     node('moved', 'event', 'task_moved'),
-    node('into', 'condition', 'column_is', {columnId: 'b', which: 'to'}),
+    node('into', 'condition', 'column_is', {columnIds: ['b'], which: 'to'}),
     node('send', 'action', 'send', {agentId: 'build', text: 'Do it.'}),
     node('refuse', 'action', 'refuse', {reason: ''}),
     node('other', 'event', 'task_moved', {}, 'wf2'),
   ];
   let wires = [
     wire('w-moved', 'moved', 'out', 'into'),
-    wire('w-into', 'into', 'true', 'send'),
+    wire('w-into', 'into', 'yes', 'send'),
   ];
   const workflowRepository = {
     createWorkflow: vi
@@ -203,7 +205,7 @@ function setup() {
     createColumn: vi
       .fn<ColumnRepository['createColumn']>()
       .mockImplementation(input => {
-        const made = {...column('new', input.workflowId, 9), ...input};
+        const made = {...column('added', input.workflowId, 9), ...input};
         columns.push(made);
         return Promise.resolve(made);
       }),
@@ -219,9 +221,11 @@ function setup() {
       ),
     updateColumn: vi
       .fn<ColumnRepository['updateColumn']>()
-      .mockImplementation(id =>
-        Promise.resolve(columns.some(c => c.id === id)),
-      ),
+      .mockImplementation((id, changes) => {
+        const found = columns.some(c => c.id === id);
+        columns = columns.map(c => (c.id === id ? {...c, ...changes} : c));
+        return Promise.resolve(found);
+      }),
     moveColumn: vi
       .fn<ColumnRepository['moveColumn']>()
       .mockImplementation(id =>
@@ -384,17 +388,21 @@ describe('workflows', () => {
 
     expect(await service.getWorkflow('wf1')).toEqual({
       workflow: workflow('wf1'),
-      columns: [column('a', 'wf1', 1, 'unstarted'), column('b', 'wf1', 2)],
+      columns: [
+        column('a', 'wf1', 1, 'unstarted'),
+        column('b', 'wf1', 2),
+        column('z', 'wf1', 3, 'done'),
+      ],
       agents: [agent('build', 'wf1', 1), agent('review', 'wf1', 2)],
       nodes: [
         node('moved', 'event', 'task_moved'),
-        node('into', 'condition', 'column_is', {columnId: 'b', which: 'to'}),
+        node('into', 'condition', 'column_is', {columnIds: ['b'], which: 'to'}),
         node('send', 'action', 'send', {agentId: 'build', text: 'Do it.'}),
         node('refuse', 'action', 'refuse', {reason: ''}),
       ],
       wires: [
         wire('w-moved', 'moved', 'out', 'into'),
-        wire('w-into', 'into', 'true', 'send'),
+        wire('w-into', 'into', 'yes', 'send'),
       ],
     });
     await expect(service.getWorkflow('nope')).rejects.toStrictEqual(
@@ -424,7 +432,6 @@ describe('workflows', () => {
           name: 'To do',
           category: 'unstarted',
           color: 'gray',
-          agentId: null,
         },
       ],
       [
@@ -433,7 +440,6 @@ describe('workflows', () => {
           name: 'Done',
           category: 'done',
           color: 'green',
-          agentId: null,
         },
       ],
     ]);
@@ -504,15 +510,20 @@ describe('workflows', () => {
 describe("a project's board", () => {
   it('is the workflow it runs on, whole, and its columns', async () => {
     const {service} = setup();
+    const columns = [
+      column('new', 'wf2', 1, 'unstarted'),
+      column('c', 'wf2', 2),
+      column('end', 'wf2', 3, 'done'),
+    ];
 
     expect(await service.boardOf('p1')).toEqual({
       workflow: workflow('wf2'),
-      columns: [column('c', 'wf2', 1)],
+      columns,
       agents: [agent('theirs', 'wf2', 1)],
       nodes: [node('other', 'event', 'task_moved', {}, 'wf2')],
       wires: [],
     });
-    expect(await service.columnsOf('p1')).toEqual([column('c', 'wf2', 1)]);
+    expect(await service.columnsOf('p1')).toEqual(columns);
   });
 
   it('is nothing for a project on no workflow, or one that does not exist', async () => {
@@ -533,16 +544,21 @@ describe("a project's board", () => {
   });
 });
 
+/** What kind each of the workflow's columns is, by its id. */
+const kinds = async (service: WorkflowService, id = 'wf1') =>
+  Object.fromEntries(
+    (await service.getWorkflow(id)).columns.map(c => [c.id, c.category]),
+  );
+
 describe('columns', () => {
-  it('adds a started, gray column no agent answers in unless told otherwise, its name trimmed', async () => {
+  it('adds a started, gray column unless told otherwise, its name trimmed', async () => {
     const {service, columnRepository} = setup();
 
     await service.addColumn('wf1', {name: ' Review '});
     await service.addColumn('wf1', {
-      name: 'Shipped',
-      category: 'done',
+      name: 'Checking',
+      category: 'started',
       color: 'teal',
-      agentId: 'build',
     });
 
     expect(columnRepository.createColumn.mock.calls).toEqual([
@@ -552,73 +568,138 @@ describe('columns', () => {
           name: 'Review',
           category: 'started',
           color: 'gray',
-          agentId: null,
         },
       ],
       [
         {
           workflowId: 'wf1',
-          name: 'Shipped',
-          category: 'done',
+          name: 'Checking',
+          category: 'started',
           color: 'teal',
-          agentId: 'build',
         },
       ],
     ]);
+    // The one for new tasks and the done one stay what they are.
+    expect(columnRepository.updateColumn).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['unstarted', 'a'],
+    ['done', 'z'],
+  ] as const)(
+    'adds one that takes over being the %s one from the column that was, which is then a started one',
+    async (category, was) => {
+      const {service, columnRepository} = setup();
+
+      const added = await service.addColumn('wf1', {name: 'Mine', category});
+
+      expect(added.category).toBe(category);
+      expect(columnRepository.updateColumn.mock.calls).toEqual([
+        [was, {category: 'started'}],
+      ]);
+      expect(await kinds(service)).toEqual({
+        a: 'unstarted',
+        b: 'started',
+        z: 'done',
+        [was]: 'started',
+        added: category,
+      });
+      // Another workflow's columns are left alone.
+      expect(await kinds(service, 'wf2')).toEqual({
+        new: 'unstarted',
+        c: 'started',
+        end: 'done',
+      });
+    },
+  );
 
   it('refuses a blank name, or a workflow that does not exist', async () => {
     const {service, columnRepository} = setup();
 
-    await expect(service.addColumn('wf1', {name: ' '})).rejects.toStrictEqual(
-      new BlankColumnNameError(),
-    );
-    await expect(service.addColumn('nope', {name: 'x'})).rejects.toStrictEqual(
-      new WorkflowNotFoundError('nope'),
-    );
+    await expect(
+      service.addColumn('wf1', {name: ' ', category: 'done'}),
+    ).rejects.toStrictEqual(new BlankColumnNameError());
+    await expect(
+      service.addColumn('nope', {name: 'x', category: 'done'}),
+    ).rejects.toStrictEqual(new WorkflowNotFoundError('nope'));
     expect(columnRepository.createColumn).not.toHaveBeenCalled();
+    // Nothing was taken over for a column that isn't made.
+    expect(columnRepository.updateColumn).not.toHaveBeenCalled();
   });
 
   it('changes what is given, the name trimmed, and refuses a blank name or a missing column', async () => {
     const {service, columnRepository} = setup();
 
-    await service.updateColumn('a', {name: ' Todo ', category: 'done'});
-    await service.updateColumn('a', {color: 'pink'});
-    await expect(service.updateColumn('a', {name: ''})).rejects.toStrictEqual(
-      new BlankColumnNameError(),
-    );
+    await service.updateColumn('b', {name: ' Doing '});
+    await service.updateColumn('b', {color: 'pink'});
+    await expect(
+      service.updateColumn('b', {name: '', category: 'done'}),
+    ).rejects.toStrictEqual(new BlankColumnNameError());
     await expect(
       service.updateColumn('nope', {color: 'red'}),
     ).rejects.toStrictEqual(new ColumnNotFoundError('nope'));
 
-    expect(columnRepository.updateColumn.mock.calls.slice(0, 2)).toEqual([
-      ['a', {name: 'Todo', category: 'done'}],
-      ['a', {color: 'pink'}],
+    expect(columnRepository.updateColumn.mock.calls).toEqual([
+      ['b', {name: 'Doing'}],
+      ['b', {color: 'pink'}],
     ]);
   });
 
-  it("sets which of the workflow's agents gets a column's comments, or none, and refuses any other", async () => {
+  it.each([
+    ['unstarted', 'a'],
+    ['done', 'z'],
+  ] as const)(
+    'makes a column the %s one, taking it over from the one that was, which is then a started one',
+    async (category, was) => {
+      const {service, columnRepository} = setup();
+
+      await service.updateColumn('b', {name: 'Mine', category});
+
+      expect(columnRepository.updateColumn.mock.calls).toEqual([
+        [was, {category: 'started'}],
+        ['b', {name: 'Mine', category}],
+      ]);
+      expect(await kinds(service)).toEqual({
+        a: 'unstarted',
+        z: 'done',
+        [was]: 'started',
+        b: category,
+      });
+    },
+  );
+
+  it("won't have the column for new tasks, or the done one, just stop being it", async () => {
     const {service, columnRepository} = setup();
 
-    await service.updateColumn('a', {agentId: 'review'});
-    await service.updateColumn('a', {agentId: null});
-    for (const agentId of ['theirs', 'nope']) {
-      await expect(service.updateColumn('a', {agentId})).rejects.toStrictEqual(
-        new AgentNotFoundError(agentId),
-      );
-      await expect(
-        service.addColumn('wf1', {name: 'Review', agentId}),
-      ).rejects.toStrictEqual(new AgentNotFoundError(agentId));
+    for (const [id, category, others] of [
+      ['a', 'unstarted', ['started', 'done']],
+      ['z', 'done', ['started', 'unstarted']],
+    ] as const) {
+      for (const other of others) {
+        await expect(
+          service.updateColumn(id, {category: other}),
+        ).rejects.toStrictEqual(new OnlyColumnError(category));
+      }
     }
-    await expect(
-      service.updateColumn('nope', {agentId: 'build'}),
-    ).rejects.toStrictEqual(new ColumnNotFoundError('nope'));
+    expect(columnRepository.updateColumn).not.toHaveBeenCalled();
 
-    expect(columnRepository.updateColumn.mock.calls).toEqual([
-      ['a', {agentId: 'review'}],
-      ['a', {agentId: null}],
-    ]);
-    expect(columnRepository.createColumn).not.toHaveBeenCalled();
+    // Saying again what it is changes nothing about it.
+    await service.updateColumn('a', {name: 'Ideas', category: 'unstarted'});
+    await service.updateColumn('b', {category: 'started'});
+    expect(await kinds(service)).toEqual({
+      a: 'unstarted',
+      b: 'started',
+      z: 'done',
+    });
+  });
+
+  it('says to make another column the one first', () => {
+    expect(new OnlyColumnError('unstarted').message).toBe(
+      'A workflow always has one column new tasks start in. Make another column that one first.',
+    );
+    expect(new OnlyColumnError('done').message).toBe(
+      'A workflow always has one Done column. Make another column that one first.',
+    );
   });
 
   it('moves a column to another place, or refuses a missing one', async () => {
@@ -638,7 +719,7 @@ describe('columns', () => {
   it('removes a column, but not one with tasks in it, nor one that does not exist', async () => {
     const {service, columnRepository, taskRepository} = setup();
 
-    await service.removeColumn('a');
+    await service.removeColumn('b');
     await expect(service.removeColumn('c')).rejects.toStrictEqual(
       new ColumnInUseError('c'),
     );
@@ -646,13 +727,29 @@ describe('columns', () => {
       new ColumnNotFoundError('nope'),
     );
 
-    expect(taskRepository.listTasksByColumn.mock.calls).toEqual([['a'], ['c']]);
-    expect(columnRepository.deleteColumn.mock.calls).toEqual([['a']]);
+    expect(taskRepository.listTasksByColumn.mock.calls).toEqual([['b'], ['c']]);
+    expect(columnRepository.deleteColumn.mock.calls).toEqual([['b']]);
+  });
+
+  it('never removes the column for new tasks, nor the done one, until another is it', async () => {
+    const {service, columnRepository} = setup();
+
+    await expect(service.removeColumn('a')).rejects.toStrictEqual(
+      new OnlyColumnError('unstarted'),
+    );
+    await expect(service.removeColumn('z')).rejects.toStrictEqual(
+      new OnlyColumnError('done'),
+    );
+    expect(columnRepository.deleteColumn).not.toHaveBeenCalled();
+
+    await service.updateColumn('b', {category: 'done'});
+    await service.removeColumn('z');
+    expect(columnRepository.deleteColumn.mock.calls).toEqual([['z']]);
   });
 });
 
 describe('named agents', () => {
-  it('adds Claude Code in auto, with no role, unless told otherwise', async () => {
+  it('adds Claude Code in auto, told every block, unless told otherwise', async () => {
     const {service, workflowAgentRepository} = setup();
 
     await service.addAgent('wf1', {name: ' Build '});
@@ -665,7 +762,12 @@ describe('named agents', () => {
       instructions: ' Review the diff. ',
       autoCompact: 'off',
     });
-    await service.addAgent('wf1', {name: 'Quiet', mode: ' ', model: ''});
+    await service.addAgent('wf1', {
+      name: 'Quiet',
+      mode: ' ',
+      model: '',
+      instructions: '',
+    });
 
     expect(workflowAgentRepository.createAgent.mock.calls).toEqual([
       [
@@ -676,7 +778,7 @@ describe('named agents', () => {
           mode: 'auto',
           model: null,
           effort: null,
-          instructions: '',
+          instructions: '{tukod}\n\n{project}\n\n{rules}\n\n{task}',
           autoCompact: null,
         },
       ],
@@ -746,6 +848,16 @@ describe('named agents', () => {
     ]);
   });
 
+  it('makes one blank when all of its instructions are deleted', async () => {
+    const {service, workflowAgentRepository} = setup();
+
+    await service.updateAgent('review', {instructions: ' '});
+
+    expect(workflowAgentRepository.updateAgent.mock.calls).toEqual([
+      ['review', {instructions: ''}],
+    ]);
+  });
+
   it('refuses a blank name, or an agent that does not exist', async () => {
     const {service, workflowAgentRepository} = setup();
 
@@ -781,9 +893,9 @@ describe('nodes', () => {
       type: 'column_is',
       x: 10,
       y: 20,
-      config: {columnId: 'b'},
+      config: {columnIds: ['b']},
     });
-    await service.addNode('wf1', {type: 'send', x: 30, y: 40});
+    await service.addNode('wf1', {type: 'move', x: 30, y: 40});
     await service.addNode('wf1', {type: 'session_finished', x: 0, y: 0});
 
     expect(workflowNodeRepository.createNode.mock.calls).toEqual([
@@ -792,7 +904,7 @@ describe('nodes', () => {
           workflowId: 'wf1',
           kind: 'condition',
           type: 'column_is',
-          config: {columnId: 'b', which: 'in'},
+          config: {columnIds: ['b'], which: 'in'},
           x: 10,
           y: 20,
         },
@@ -801,8 +913,13 @@ describe('nodes', () => {
         {
           workflowId: 'wf1',
           kind: 'action',
-          type: 'send',
-          config: {to: 'agent', agentId: null, text: ''},
+          type: 'move',
+          config: {
+            columnId: null,
+            target: 'this',
+            fromColumnId: null,
+            number: null,
+          },
           x: 30,
           y: 40,
         },
@@ -818,6 +935,50 @@ describe('nodes', () => {
         },
       ],
     ]);
+  });
+
+  it('starts a Send and a Start a new conversation with the first agent, unless told otherwise', async () => {
+    const {service, workflowNodeRepository, workflowAgentRepository} = setup();
+    const configs = () =>
+      workflowNodeRepository.createNode.mock.calls.map(([made]) => made.config);
+    const at = {x: 0, y: 0};
+
+    await service.addNode('wf1', {type: 'send', ...at, config: {text: 'Hi.'}});
+    await service.addNode('wf1', {type: 'clear_session', ...at});
+    await service.addNode('wf1', {
+      type: 'send',
+      ...at,
+      config: {agentId: 'review'},
+    });
+    await service.addNode('wf1', {
+      type: 'clear_session',
+      ...at,
+      config: {agentId: null},
+    });
+
+    expect(configs()).toEqual([
+      {agentId: 'build', text: 'Hi.'},
+      {agentId: 'build'},
+      {agentId: 'review', text: ''},
+      {agentId: null},
+    ]);
+
+    // With no agent yet, there is none to start with.
+    workflowAgentRepository.listAgentsByWorkflow.mockResolvedValue([]);
+    await service.addNode('wf1', {type: 'send', ...at});
+    expect(configs().at(-1)).toEqual({agentId: null, text: ''});
+  });
+
+  it("leaves an event for any agent, and a check of the agent for none, until they're picked", async () => {
+    const {service, workflowNodeRepository} = setup();
+
+    for (const type of ['session_stuck', 'question_asked', 'agent_is']) {
+      await service.addNode('wf1', {type, x: 0, y: 0});
+    }
+
+    expect(
+      workflowNodeRepository.createNode.mock.calls.map(([made]) => made.config),
+    ).toEqual([{agentId: null}, {agentId: null}, {agentIds: []}]);
   });
 
   it('refuses a type there is none of, or a workflow that does not exist', async () => {
@@ -843,7 +1004,7 @@ describe('nodes', () => {
 
     expect(workflowNodeRepository.updateNode.mock.calls).toEqual([
       ['into', {x: 5, y: 6}],
-      ['into', {config: {columnId: 'b', which: 'in'}}],
+      ['into', {config: {columnIds: ['b'], which: 'in'}}],
     ]);
   });
 
@@ -866,7 +1027,7 @@ describe('wires', () => {
 
     const made = await service.addWire('wf1', {
       fromNodeId: 'into',
-      fromPort: 'false',
+      fromPort: 'no',
       toNodeId: 'send',
     });
     await service.addWire('wf1', {
@@ -878,7 +1039,7 @@ describe('wires', () => {
     expect(made).toMatchObject({
       workflowId: 'wf1',
       fromNodeId: 'into',
-      fromPort: 'false',
+      fromPort: 'no',
       toNodeId: 'send',
     });
     expect(wireRepository.createWire.mock.calls).toEqual([
@@ -886,7 +1047,7 @@ describe('wires', () => {
         {
           workflowId: 'wf1',
           fromNodeId: 'into',
-          fromPort: 'false',
+          fromPort: 'no',
           toNodeId: 'send',
         },
       ],
@@ -907,10 +1068,10 @@ describe('wires', () => {
     expect(
       await service.addWire('wf1', {
         fromNodeId: 'into',
-        fromPort: 'true',
+        fromPort: 'yes',
         toNodeId: 'send',
       }),
-    ).toEqual(wire('w-into', 'into', 'true', 'send'));
+    ).toEqual(wire('w-into', 'into', 'yes', 'send'));
     expect(wireRepository.createWire).not.toHaveBeenCalled();
   });
 
@@ -919,17 +1080,17 @@ describe('wires', () => {
     const add = (fromNodeId: string, fromPort: NodePort, toNodeId: string) =>
       service.addWire('wf1', {fromNodeId, fromPort, toNodeId});
 
-    await expect(add('into', 'true', 'moved')).rejects.toStrictEqual(
+    await expect(add('into', 'yes', 'moved')).rejects.toStrictEqual(
       new BadWireError('Nothing is wired into an event: it starts a chain.'),
     );
-    await expect(add('moved', 'true', 'into')).rejects.toStrictEqual(
-      new BadWireError('On task moved has no way out called "true".'),
+    await expect(add('moved', 'yes', 'into')).rejects.toStrictEqual(
+      new BadWireError('Task moved has no way out called "yes".'),
     );
     await expect(add('into', 'out', 'send')).rejects.toStrictEqual(
-      new BadWireError('Column is has no way out called "out".'),
+      new BadWireError('Is it in…? has no way out called "out".'),
     );
     await expect(add('refuse', 'out', 'send')).rejects.toStrictEqual(
-      new BadWireError('Refuse has no way out called "out".'),
+      new BadWireError('Block the move has no way out called "out".'),
     );
     await expect(add('send', 'out', 'send')).rejects.toStrictEqual(
       new BadWireError("A node can't be wired to itself."),
@@ -993,17 +1154,20 @@ function working(): Workflow {
     agents: [agent('build', 'wf', 1)],
     nodes: [
       node('moved', 'event', 'task_moved'),
-      node('into', 'condition', 'column_is', {columnId: 'done', which: 'to'}),
+      node('into', 'condition', 'column_is', {
+        columnIds: ['done'],
+        which: 'to',
+      }),
       node('send', 'action', 'send', {agentId: 'build', text: 'Hand it over.'}),
     ],
     wires: [
       wire('w1', 'moved', 'out', 'into'),
-      wire('w2', 'into', 'true', 'send'),
+      wire('w2', 'into', 'yes', 'send'),
     ],
   };
 }
 
-/** `working()` with these nodes added, each wired after On task moved. */
+/** `working()` with these nodes added, each wired after Task moved. */
 function withNodes(...added: WorkflowNodeRecord[]): Workflow {
   const base = working();
   return {
@@ -1033,29 +1197,7 @@ describe('problemsOf', () => {
     expect(problemsOf(working())).toEqual([]);
   });
 
-  it('needs a column new tasks land in, and a done column', () => {
-    const base = working();
-
-    expect(
-      problemsOf({
-        ...base,
-        columns: [column('todo', 'wf', 1), column('done', 'wf', 2)],
-      }),
-    ).toEqual([
-      problem(
-        'error',
-        'No column for new tasks.',
-        'Mark a column "Not started": new tasks land in the first one.',
-      ),
-      problem(
-        'error',
-        'No done column.',
-        'Mark a column "Done", so tasks can finish.',
-      ),
-    ]);
-  });
-
-  it('needs a Send or a Do work items that an event other than Before task moved reaches', () => {
+  it('needs a Send that an event other than Before task moved reaches', () => {
     const base = working();
     const unwired = {...base, wires: [wire('w1', 'moved', 'out', 'into')]};
 
@@ -1063,7 +1205,7 @@ describe('problemsOf', () => {
       problem(
         'error',
         'No agent is ever told anything, so nothing happens to tasks.',
-        'Wire an event, like On task moved, through to Do work items.',
+        'Wire an event, like Task moved, through to a Send.',
       ),
       problem(
         'warning',
@@ -1074,24 +1216,7 @@ describe('problemsOf', () => {
     ]);
   });
 
-  it('counts a Do work items an event reaches, with no Send', () => {
-    const base = working();
-    const doing: Workflow = {
-      ...base,
-      nodes: base.nodes.map(n =>
-        n.id === 'send'
-          ? node('send', 'action', 'do_work_items', {
-              agentId: 'build',
-              text: 'Do it.',
-            })
-          : n,
-      ),
-    };
-
-    expect(problemsOf(doing)).toEqual([]);
-  });
-
-  it('counts a Send reached through a loop, or a condition false', () => {
+  it("counts a Send reached through a loop, or a check's no", () => {
     const base = working();
     const looped: Workflow = {
       ...base,
@@ -1101,9 +1226,9 @@ describe('problemsOf', () => {
       ],
       wires: [
         wire('w1', 'moved', 'out', 'into'),
-        wire('w2', 'into', 'false', 'again'),
-        wire('w3', 'again', 'true', 'into'),
-        wire('w4', 'again', 'false', 'send'),
+        wire('w2', 'into', 'no', 'again'),
+        wire('w3', 'again', 'yes', 'into'),
+        wire('w4', 'again', 'no', 'send'),
       ],
     };
 
@@ -1123,11 +1248,20 @@ describe('problemsOf', () => {
     );
   });
 
-  it('needs the column a Column is or Column has room checks, which the workflow has', () => {
+  it('needs the column an Is it in…? or a Room in the column? checks, which the workflow has', () => {
     expect(
       problemsOf(
         withNodes(
-          node('is', 'condition', 'column_is', {columnId: null, which: 'in'}),
+          node('none', 'condition', 'column_is', {columnIds: [], which: 'in'}),
+          node('gone', 'condition', 'column_is', {
+            columnIds: ['gone', null],
+            which: 'in',
+          }),
+          node('unset', 'condition', 'column_is', {which: 'in'}),
+          node('one', 'condition', 'column_is', {
+            columnIds: ['gone', 'done'],
+            which: 'in',
+          }),
           node('room', 'condition', 'column_has_room', {
             columnId: 'gone',
             max: 3,
@@ -1135,10 +1269,12 @@ describe('problemsOf', () => {
         ),
       ),
     ).toEqual([
-      problem('error', 'Column is has no column.', 'Pick its column.', 'is'),
+      ...['none', 'gone', 'unset'].map(id =>
+        problem('error', 'Is it in…? has no column.', 'Pick its column.', id),
+      ),
       problem(
         'error',
-        'Column has room has no column.',
+        'Room in the column? has no column.',
         'Pick its column.',
         'room',
       ),
@@ -1178,118 +1314,68 @@ describe('problemsOf', () => {
     ]);
   });
 
-  it("needs a Send's, a Do work items', an Agent is's and a Clear session's named agent, which the workflow has, and something to say to it", () => {
+  it("needs a Send's, a Was it this agent?'s and a Start a new conversation's agent, which the workflow has, and something to say to it", () => {
+    const fix = 'Pick one of the agents.';
+
     expect(
       problemsOf(
         withNodes(
-          node('who', 'condition', 'agent_is', {agentId: null}),
+          node('who', 'condition', 'agent_is', {agentIds: []}),
+          node('who-gone', 'condition', 'agent_is', {agentIds: ['gone']}),
+          node('who-one', 'condition', 'agent_is', {
+            agentIds: ['gone', 'build'],
+          }),
           node('wipe', 'action', 'clear_session', {agentId: 'gone'}),
           node('lost', 'action', 'send', {agentId: 'gone', text: 'Hi.'}),
+          node('unset', 'action', 'send', {agentId: null, text: 'Hi.'}),
           node('mute', 'action', 'send', {agentId: 'build', text: '  '}),
-          node('idle', 'action', 'do_work_items', {
-            agentId: 'gone',
-            text: '',
-          }),
         ),
       ),
     ).toEqual([
-      problem(
-        'error',
-        'Agent is has no agent.',
-        'Pick one of the named agents.',
-        'who',
-      ),
-      problem(
-        'error',
-        'Clear session has no agent.',
-        'Pick one of the named agents.',
-        'wipe',
-      ),
-      problem(
-        'error',
-        'Send has no agent.',
-        'Pick one of the named agents.',
-        'lost',
-      ),
+      problem('error', 'Was it this agent? has no agent.', fix, 'who'),
+      problem('error', 'Was it this agent? has no agent.', fix, 'who-gone'),
+      problem('error', 'Start a new conversation has no agent.', fix, 'wipe'),
+      problem('error', 'Send has no agent.', fix, 'lost'),
+      problem('error', 'Send has no agent.', fix, 'unset'),
       problem(
         'error',
         'Send has nothing to say to its agent.',
         'Write the message.',
         'mute',
       ),
-      problem(
-        'error',
-        'Do work items has no agent.',
-        'Pick one of the named agents.',
-        'idle',
-      ),
-      problem(
-        'error',
-        'Do work items has nothing to say to its agent.',
-        'Write the message.',
-        'idle',
-      ),
     ]);
   });
 
-  it("needs no agent on a Send to the column's agent, and warns of the columns with none", () => {
-    const passing = (...agentIds: Array<string | null>): Workflow => ({
-      ...withNodes(
-        node('pass', 'action', 'send', {
-          to: 'column',
-          agentId: null,
-          text: '{comment}',
-        }),
-      ),
-      columns: [
-        column('To do', 'wf', 1, 'unstarted', agentIds[0]),
-        column('Doing', 'wf', 2, 'started', agentIds[1]),
-        // Its id is the one Column is names.
-        {...column('done', 'wf', 3, 'done', agentIds[2]), name: 'Done'},
-      ],
-    });
-    const fix =
-      'Pick an agent for each column, or comments there are read by no one.';
-
-    expect(problemsOf(passing('build', 'build', 'build'))).toEqual([]);
-    expect(problemsOf(passing('build', null, 'build'))).toEqual([
-      problem(
-        'warning',
-        'Send goes to the column\'s agent, and "Doing" has none.',
-        fix,
-        'pass',
-      ),
-    ]);
-    expect(problemsOf(passing(null, 'build', null))).toEqual([
-      problem(
-        'warning',
-        'Send goes to the column\'s agent, and "To do", "Done" have none.',
-        fix,
-        'pass',
-      ),
-    ]);
-  });
-
-  it("needs a Has tag's tag and a Touches files' files", () => {
+  it("needs a Has the tag…?'s tag and a Touches files…?'s files, one that isn't blank", () => {
     expect(
       problemsOf(
         withNodes(
-          node('tag', 'condition', 'has_tag', {tag: ' '}),
-          node('files', 'condition', 'touches_files', {pattern: ''}),
+          node('tag', 'condition', 'has_tag', {tags: []}),
+          node('tag-blank', 'condition', 'has_tag', {tags: [' ']}),
+          node('tag-one', 'condition', 'has_tag', {tags: ['', 'ui']}),
+          node('files', 'condition', 'touches_files', {patterns: []}),
+          node('files-blank', 'condition', 'touches_files', {patterns: ['']}),
+          node('files-one', 'condition', 'touches_files', {
+            patterns: ['', 'src/**'],
+          }),
         ),
       ),
     ).toEqual([
-      problem('error', 'Has tag has no tag.', 'Name the tag.', 'tag'),
-      problem(
-        'error',
-        'Touches files has no files.',
-        'Give a path like src/db/**.',
-        'files',
+      ...['tag', 'tag-blank'].map(id =>
+        problem('error', 'Has the tag…? has no tag.', 'Name the tag.', id),
+      ),
+      ...['files', 'files-blank'].map(id =>
+        problem(
+          'error',
+          'Touches files…? has no files.',
+          'Give a path like src/db/**.',
+          id,
+        ),
       ),
     ]);
   });
 
-  it('lets a Before task moved chain only check and refuse, and a Refuse be only in one', () => {
+  it('lets a Before task moved chain only check and block the move, and a Block the move be only in one', () => {
     const base = working();
     const guarded: Workflow = {
       ...base,
@@ -1304,22 +1390,22 @@ describe('problemsOf', () => {
       wires: [
         ...base.wires,
         wire('w3', 'before', 'out', 'check'),
-        wire('w4', 'check', 'false', 'no'),
-        wire('w5', 'check', 'true', 'tell'),
-        wire('w6', 'into', 'false', 'stray'),
+        wire('w4', 'check', 'no', 'no'),
+        wire('w5', 'check', 'yes', 'tell'),
+        wire('w6', 'into', 'no', 'stray'),
       ],
     };
 
     expect(problemsOf(guarded)).toEqual([
       problem(
         'error',
-        'Send comes after Before task moved, which can only check and refuse.',
-        'Move it after On task moved instead.',
+        'Send comes after Before task moved, which can only check and block.',
+        'Move it after Task moved instead.',
         'tell',
       ),
       problem(
         'error',
-        'Refuse only works after Before task moved.',
+        'Block the move only works after Before task moved.',
         'Wire it after Before task moved.',
         'stray',
       ),
@@ -1341,18 +1427,18 @@ describe('problemsOf', () => {
       problem(
         'error',
         'No agent is ever told anything, so nothing happens to tasks.',
-        'Wire an event, like On task moved, through to Do work items.',
+        'Wire an event, like Task moved, through to a Send.',
       ),
       problem(
         'error',
-        'Send comes after Before task moved, which can only check and refuse.',
-        'Move it after On task moved instead.',
+        'Send comes after Before task moved, which can only check and block.',
+        'Move it after Task moved instead.',
         'send',
       ),
     ]);
   });
 
-  it('warns of a Refuse with no reason, after the errors', () => {
+  it('warns of a Block the move with no reason, after the errors', () => {
     const base = working();
     const guarded: Workflow = {
       ...base,
@@ -1360,7 +1446,7 @@ describe('problemsOf', () => {
         ...base.nodes,
         node('before', 'event', 'before_task_moved'),
         node('no', 'action', 'refuse', {reason: ' '}),
-        node('who', 'condition', 'agent_is', {agentId: null}),
+        node('who', 'condition', 'agent_is', {agentIds: []}),
       ],
       wires: [
         ...base.wires,
@@ -1372,20 +1458,20 @@ describe('problemsOf', () => {
     expect(problemsOf(guarded)).toEqual([
       problem(
         'error',
-        'Agent is has no agent.',
-        'Pick one of the named agents.',
+        'Was it this agent? has no agent.',
+        'Pick one of the agents.',
         'who',
       ),
       problem(
         'warning',
-        'Refuse gives no reason.',
+        'Block the move gives no reason.',
         'Say why, so the person knows.',
         'no',
       ),
     ]);
   });
 
-  it('warns of a condition or action nothing is wired into, but never of an event', () => {
+  it('warns of a check or action nothing is wired into, but never of an event', () => {
     const base = working();
     const loose: Workflow = {
       ...base,
@@ -1399,7 +1485,7 @@ describe('problemsOf', () => {
     expect(problemsOf(loose)).toEqual([
       problem(
         'warning',
-        "Moved by isn't wired to anything before it, so it never runs.",
+        "Moved by…? isn't wired to anything before it, so it never runs.",
         'Wire it after an event, or remove it.',
         'lonely',
       ),
@@ -1414,24 +1500,19 @@ describe('problems', () => {
     expect(await service.problems('wf1')).toEqual([
       problem(
         'error',
-        'No done column.',
-        'Mark a column "Done", so tasks can finish.',
-      ),
-      problem(
-        'error',
-        'Refuse only works after Before task moved.',
+        'Block the move only works after Before task moved.',
         'Wire it after Before task moved.',
         'refuse',
       ),
       problem(
         'warning',
-        'Refuse gives no reason.',
+        'Block the move gives no reason.',
         'Say why, so the person knows.',
         'refuse',
       ),
       problem(
         'warning',
-        "Refuse isn't wired to anything before it, so it never runs.",
+        "Block the move isn't wired to anything before it, so it never runs.",
         'Wire it after an event, or remove it.',
         'refuse',
       ),

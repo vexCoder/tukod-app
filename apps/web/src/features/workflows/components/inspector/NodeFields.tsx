@@ -1,6 +1,8 @@
 import {
+  Checkbox,
   ColumnMark,
   InspectorField,
+  MessageField,
   Segmented,
   Select,
   type SelectOption,
@@ -13,8 +15,9 @@ import {
   type Workflow,
   type WorkflowNode,
 } from '@/lib/api';
+import {blanksFor} from '../../utils/blanks';
 import {infoOf} from '../../utils/catalog';
-import {landingColumn, numberIn, textIn} from '../../utils/summary';
+import {landingColumn, numberIn, textIn, textsIn} from '../../utils/summary';
 import {ClearSessionFields} from './ClearSessionFields';
 import {SendFields} from './SendFields';
 
@@ -39,7 +42,6 @@ export function NodeFields(props: NodeFieldsProps) {
   const agents = agentOptions(whole);
   switch (node.type) {
     case 'send':
-    case 'do_work_items':
       // Another node starts with its own message.
       return <SendFields key={node.id} {...props} />;
     case 'clear_session':
@@ -62,12 +64,12 @@ export function NodeFields(props: NodeFieldsProps) {
     case 'column_is':
       return (
         <>
-          <Select
-            label="Column"
+          <PickSome
+            label="Columns"
             options={columns}
-            value={textIn(config, 'columnId')}
-            onValueChange={set('columnId')}
-            placeholder="Pick a column"
+            value={textsIn(config, 'columnIds')}
+            onValueChange={set('columnIds')}
+            hint="Yes when it is any of these."
           />
           <Segmented
             label="Where"
@@ -96,12 +98,12 @@ export function NodeFields(props: NodeFieldsProps) {
       );
     case 'agent_is':
       return (
-        <Select
-          label="Agent"
+        <PickSome
+          label="Agents"
           options={agents}
-          value={textIn(config, 'agentId')}
-          onValueChange={set('agentId')}
-          placeholder="Pick an agent"
+          value={textsIn(config, 'agentIds')}
+          onValueChange={set('agentIds')}
+          hint="Yes when it was any of these."
         />
       );
     case 'task_is':
@@ -129,10 +131,11 @@ export function NodeFields(props: NodeFieldsProps) {
       return (
         <WordField
           key={node.id}
-          label="Tag"
-          value={textIn(config, 'tag') ?? ''}
-          placeholder="auth"
-          onCommit={set('tag')}
+          label="Tags"
+          value={textsIn(config, 'tags').join(', ')}
+          placeholder="auth, database"
+          hint="Commas between them. Yes when it has any of these."
+          onCommit={value => set('tags')(partsOf(value, ','))}
         />
       );
     case 'touches_files':
@@ -140,11 +143,12 @@ export function NodeFields(props: NodeFieldsProps) {
         <WordField
           key={node.id}
           label="Files"
-          value={textIn(config, 'pattern') ?? ''}
+          value={textsIn(config, 'patterns').join('\n')}
           placeholder="src/db/**"
-          hint="A path pattern: ** is any folders, * anything but a slash."
+          hint="One path pattern a line: ** is any folders, * anything but a slash. Yes when any of them match."
           mono
-          onCommit={set('pattern')}
+          multiline
+          onCommit={value => set('patterns')(partsOf(value, '\n'))}
         />
       );
     case 'column_has_room':
@@ -169,20 +173,76 @@ export function NodeFields(props: NodeFieldsProps) {
     case 'move':
       return <MoveFields {...props} />;
     case 'refuse':
-      return (
-        <WordField
-          key={node.id}
-          label="Reason"
-          value={textIn(config, 'reason') ?? ''}
-          placeholder="In progress takes 3 tasks at a time"
-          hint="The card snaps back, and this says why."
-          multiline
-          onCommit={set('reason')}
-        />
-      );
+      return <ReasonField key={node.id} {...props} />;
     default:
       return <Blanks info={infoOf(types, node.type)} />;
   }
+}
+
+/** What was typed, split into its parts, blank ones left out. */
+function partsOf(value: string, between: string): string[] {
+  return value
+    .split(between)
+    .map(part => part.trim())
+    .filter(part => part !== '');
+}
+
+interface PickSomeProps {
+  label: string;
+  options: readonly SelectOption[];
+  value: readonly string[];
+  onValueChange: (value: string[]) => void;
+  hint: string;
+}
+
+/** Any number of the options, each ticked on its own, kept in their order. */
+function PickSome({label, options, value, onValueChange, hint}: PickSomeProps) {
+  return (
+    <InspectorField label={label} hint={hint}>
+      <div className="flex flex-col gap-8">
+        {options.map(option => (
+          <Checkbox
+            key={option.value}
+            checked={value.includes(option.value)}
+            onCheckedChange={checked =>
+              onValueChange(
+                options
+                  .map(o => o.value)
+                  .filter(v =>
+                    v === option.value ? checked : value.includes(v),
+                  ),
+              )
+            }
+          >
+            <span className="flex items-center gap-8">
+              {option.before}
+              {option.label}
+            </span>
+          </Checkbox>
+        ))}
+      </div>
+    </InspectorField>
+  );
+}
+
+/** Block the move: what it says, with the blanks it can fill in. */
+function ReasonField({node, whole, types, onConfig}: NodeFieldsProps) {
+  const saved = textIn(node.config, 'reason') ?? '';
+  const [text, setText] = useState(saved);
+  return (
+    <MessageField
+      label="Why"
+      value={text}
+      onValueChange={setText}
+      onCommit={value => {
+        if (value.trim() !== saved.trim())
+          void onConfig({reason: value.trim()});
+      }}
+      blanks={blanksFor(node.id, whole, types)}
+      note="The card snaps back and says this. An agent that tried is told the same. {left} is the work items left."
+      placeholder="Finish first: {left}"
+    />
+  );
 }
 
 /** The workflow's columns, each with its colour, to pick from. */
@@ -356,8 +416,8 @@ function MoveFields({node, whole, onConfig}: NodeFieldsProps) {
           {
             value: NONE,
             label: landing
-              ? `The first not started: ${landing.name}`
-              : 'The first not started',
+              ? `Where new tasks start: ${landing.name}`
+              : 'Where new tasks start',
           },
           ...columnOptions(whole),
         ]}

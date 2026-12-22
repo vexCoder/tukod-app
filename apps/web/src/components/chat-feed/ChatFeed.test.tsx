@@ -125,6 +125,32 @@ describe('ChatFeed', () => {
     expect(second!.textContent).toBe('Yourule.no-xero14:07Why is this a rule?');
   });
 
+  it('shows the agent’s words beside its coding agent’s logo, and what others said without one', async () => {
+    await render(
+      <ChatFeed
+        agent="Antigravity"
+        agentId="antigravity"
+        items={[
+          {kind: 'you', id: 'y1', text: 'Hi', where: null, at: AT},
+          {kind: 'agent', id: 'g1', text: 'Hello', at: AT, streaming: false},
+        ]}
+      />,
+    );
+
+    expect(
+      page
+        .getByRole('article')
+        .elements()
+        .map(said => [
+          said.getAttribute('aria-label'),
+          said.querySelector('img')?.dataset['agent'] ?? null,
+        ]),
+    ).toEqual([
+      ['You at 14:07', null],
+      ['Antigravity at 14:07', 'antigravity'],
+    ]);
+  });
+
   it('shows the agent’s words by its name, with its fenced code as code', async () => {
     await render(
       <ChatFeed

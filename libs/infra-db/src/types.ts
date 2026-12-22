@@ -163,8 +163,6 @@ export interface ColumnRecord extends Timestamps {
   category: ColumnCategory;
   /** How it shows: on the board, in the workflow editor, and on its tickets. */
   color: ColumnColor;
-  /** The named agent a comment on a ticket in it goes to. `null` for none. */
-  agentId: string | null;
 }
 
 export type NewColumn = Omit<
@@ -246,17 +244,14 @@ export interface WorkflowAgentRepository {
 /** What a node of a workflow's graph is: an event, a condition or an action. */
 export type NodeKind = 'event' | 'condition' | 'action';
 
-/**
- * A node's way out: a condition has `true` and `false`; everything else has
- * `out`.
- */
-export type NodePort = 'out' | 'true' | 'false';
+/** A node's way out: a check has `yes` and `no`; everything else has `out`. */
+export type NodePort = 'out' | 'yes' | 'no';
 
 /**
  * One small panel of a workflow's graph. Its `type` says which event,
  * condition or action it is, and `config` holds its settings; ids of the
- * workflow's columns and agents in it are kept under `columnId` and
- * `agentId`.
+ * workflow's columns and agents in it are kept under `columnId`, `columnIds`,
+ * `agentId` and `agentIds`.
  */
 export interface WorkflowNodeRecord extends Timestamps {
   id: string;
@@ -308,9 +303,8 @@ export interface WireRepository {
 
 /**
  * A workflow's columns, agents, nodes and wires, to make one whole. They
- * name each other by `ref`, since none has an id yet: a wire its nodes, a
- * column the agent its comments go to, and a node's `config` its columns and
- * agents under `columnId` and `agentId`.
+ * name each other by `ref`, since none has an id yet: a wire its nodes, and a
+ * node's `config` its columns and agents.
  */
 export interface WorkflowShape {
   columns: Array<Omit<NewColumn, 'workflowId'> & {ref: string}>;
@@ -374,10 +368,10 @@ export interface TaskRecord extends Timestamps {
   /** The board column it is in. `null` while its project has no board. */
   columnId: string | null;
   /**
-   * The Do work items node working through its work items now. `null` when
-   * none is.
+   * The named agent that was last told something about it, which answers a
+   * comment that names none. `null` before any was.
    */
-  runningNodeId: string | null;
+  lastAgentId: string | null;
   /**
    * How many times each node of the workflow sent for it since the person
    * last stepped in, by node. Past five, a loop is stopped.
@@ -404,7 +398,7 @@ export type TaskChanges = Partial<
     | 'worktreePath'
     | 'approvedAt'
     | 'columnId'
-    | 'runningNodeId'
+    | 'lastAgentId'
     | 'sendCounts'
     | 'heldSend'
   >
@@ -580,15 +574,21 @@ export interface WorkItemRecord extends Timestamps {
   outcome: string | null;
 }
 
-/** A send the workflow held back: a loop went round too often on its own. */
+/**
+ * What an agent was told that didn't come through: a loop went round too
+ * often on its own, its turn failed or was stopped, or it waits on an answer.
+ */
 export interface HeldSend {
-  nodeId: string;
+  /** The workflow's node that sent it. `null` when none did, like a comment. */
+  nodeId: string | null;
   agentId: string;
   text: string;
   /** Pictures it sends with the text, in base64. */
   images?: Array<{mimeType: string; data: string}>;
   /** The workflow's event that led to it, like `comment_added`. */
   event?: string;
+  /** It goes on by itself once the task's questions are answered. */
+  waits?: true;
   /** When it was held. */
   at: string;
 }
@@ -683,6 +683,12 @@ export interface SessionRecord extends Timestamps {
    * session, and the agent starts a new one. `null` while it isn't.
    */
   clearedAt: Date | null;
+  /**
+   * What its agent was last told of the project's rules and its ticket, line
+   * by line, so the next message can say what changed. `null` before it was
+   * told anything.
+   */
+  told: Record<string, string> | null;
   /** A chat's own mode. `null` takes its coding agent's default. */
   mode: string | null;
   /** A chat's own model. `null` takes its coding agent's default. */
@@ -726,7 +732,7 @@ export interface AppSettingsRepository {
 
 /**
  * What a coding agent does unless a chat or a named agent says otherwise,
- * and whether tukod saw it signed in.
+ * and whether tukod saw it signed out.
  */
 export interface CodingAgentDefaults {
   /** The coding agent, like `claude-code`. */
@@ -735,8 +741,8 @@ export interface CodingAgentDefaults {
   model: string | null;
   effort: string | null;
   autoCompact: AutoCompact | null;
-  /** A login from tukod worked, and no turn was refused for want of one since. */
-  signedIn: boolean;
+  /** It was logged out of from tukod, or refused a turn for want of a login, and nothing said otherwise since. */
+  signedOut: boolean;
   updatedAt: Date;
 }
 
@@ -772,6 +778,7 @@ export type SessionChanges = Partial<
     SessionRecord,
     | 'agentSessionId'
     | 'clearedAt'
+    | 'told'
     | 'agent'
     | 'mode'
     | 'model'

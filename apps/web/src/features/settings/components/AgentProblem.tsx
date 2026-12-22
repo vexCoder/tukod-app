@@ -28,7 +28,7 @@ export function AgentProblem({
     login: {
       icon: <Icon icon={LogInIcon} className="text-needs-you" />,
       title: `Log in to ${name} first`,
-      text: `tukod hasn't seen a login to ${name} work, or ${name} refused a turn because its login expired. Until you log in here, chats and agents can't use ${name}.`,
+      text: `${name} isn't logged in on this computer, or its login expired. Until you log in, chats and agents can't use ${name}.`,
     },
     missing: {
       icon: <Icon icon={CircleDashed} className="text-faint" />,

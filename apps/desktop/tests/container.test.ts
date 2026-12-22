@@ -216,6 +216,16 @@ describe('the app container', () => {
       title: 'Sessions',
     });
     await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
+    // It does W1: turns it on, then off as done.
+    agent.work = async (text, {tools = []}) => {
+      if (!text.startsWith('Do the work items')) return;
+      const use = (name: string, input: Record<string, unknown>) => {
+        const tool = tools.find(t => t.name === name);
+        return tool?.run(tool.input.parse(input));
+      };
+      await use('start_work_item', {number: 1});
+      await use('finish_work_item', {outcome: 'Did it.'});
+    };
 
     await api.tasks.board.moveTask({taskId, to: 'In progress'});
 

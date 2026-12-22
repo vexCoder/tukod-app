@@ -3,7 +3,7 @@ import {page, userEvent} from 'vite-plus/test/browser';
 import {cleanup} from 'vitest-browser-react';
 import {addItem, callsTo, seedTask} from '@/features/tasks/testing/seed';
 import type {FakeBackend} from '@/testing/fake-backend';
-import {renderApp, renderAppAfter, withProject} from '@/testing/render-app';
+import {renderAppAfter, withProject} from '@/testing/render-app';
 
 // The window as the design draws it.
 beforeEach(async () => {
@@ -77,7 +77,7 @@ async function openWorld(more?: (b: FakeBackend, world: World) => void) {
     more?.(b, world);
     return `/projects/${seeded.projectId}/tasks`;
   });
-  await expect.element(sessions()).toBeVisible();
+  await expect.element(chatToggle()).toBeVisible();
   return {...app, ...world};
 }
 
@@ -94,26 +94,29 @@ function barCells(): string[] {
 }
 
 describe('the sessions button', () => {
-  it('sits left of the Chat toggle, with no badge while nothing runs', async () => {
-    await openWorld();
+  it('is hidden while nothing runs, and shows left of the Chat toggle once an agent does', async () => {
+    const {backend, build} = await openWorld();
+    const windowCells = ['Minimise', 'Maximise', 'Close'];
+    expect(sessions().elements()).toEqual([]);
 
-    expect(barCells()).toEqual([
-      'Sessions',
-      'Chat',
-      'Minimise',
-      'Maximise',
-      'Close',
-    ]);
-    expect(badge()).toBeNull();
+    backend.setStatus(build, 'working');
+
+    await expect.element(sessions()).toBeVisible();
+    expect(barCells()).toEqual(['Sessions, 1 running', 'Chat', ...windowCells]);
   });
 
-  it('sits just left of Minimise where there is no chat', async () => {
+  it('shows while an agent only waits on you, just left of Minimise where there is no chat', async () => {
     // Settings has no chat.
-    await renderApp('/settings');
+    await renderAppAfter(async b => {
+      const {projectId} = withProject(b);
+      const {id} = await b.api.sessions.createProjectSession({projectId});
+      b.setStatus(id, 'waiting');
+      return '/settings';
+    });
 
     await expect.element(sessions()).toBeVisible();
     expect(barCells().slice(-4)).toEqual([
-      'Sessions',
+      'Sessions, 1 running, 1 waiting on you',
       'Minimise',
       'Maximise',
       'Close',
@@ -139,8 +142,7 @@ describe('the sessions button', () => {
 
     backend.setStatus(deploy, 'idle');
     backend.setStatus(build, 'idle');
-    await expect.element(sessions()).toHaveAccessibleName('Sessions');
-    expect(badge()).toBeNull();
+    await expect.element(sessions()).not.toBeInTheDocument();
   });
 });
 
@@ -189,7 +191,7 @@ describe('the sessions list', () => {
     });
   });
 
-  it('stops every session from Stop all, with no confirm, then says nothing runs', async () => {
+  it('stops every session from Stop all, with no confirm, and goes', async () => {
     const {backend} = await openWorld((b, w) => {
       b.setStatus(w.build, 'working');
       b.setStatus(w.deploy, 'waiting');
@@ -200,15 +202,9 @@ describe('the sessions list', () => {
       .getByRole('button', {name: /^Stop all/})
       .click();
 
-    await expect.element(list().getByText('Nothing running')).toBeVisible();
+    await expect.element(sessions()).not.toBeInTheDocument();
+    await expect.element(list()).not.toBeInTheDocument();
     expect(callsTo(backend, 'sessions.stopAllSessions')).toEqual([undefined]);
-    expect(
-      list()
-        .getByRole('button', {name: /^Stop all/})
-        .elements(),
-    ).toEqual([]);
-    await expect.element(sessions()).toHaveAccessibleName('Sessions');
-    expect(badge()).toBeNull();
   });
 
   it('opens a task’s agent on its task’s page, and closes', async () => {
@@ -252,10 +248,12 @@ describe('the sessions list', () => {
   });
 
   it('closes on Esc, a click outside, or the button again', async () => {
-    await openWorld();
+    await openWorld((b, w) => {
+      b.setStatus(w.build, 'working');
+    });
 
     await sessions().click();
-    await expect.element(list().getByText('Nothing running')).toBeVisible();
+    await expect.element(list()).toBeVisible();
     await userEvent.keyboard('{Escape}');
     await expect.element(list()).not.toBeInTheDocument();
 

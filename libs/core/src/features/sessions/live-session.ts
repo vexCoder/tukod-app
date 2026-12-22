@@ -47,6 +47,28 @@ export interface TurnEnd {
   failure: TurnFailure | null;
   /** What set it off. */
   cause: TurnCause;
+  /** What the agent was sent, to send it again. */
+  prompt: SentPrompt;
+  /** When it started. */
+  startedAt: Date;
+}
+
+/** What an agent was sent, without the note that went with it. */
+export interface SentPrompt {
+  text: string;
+  images: PromptImage[];
+  /** Where it came from, if the person didn't write it. */
+  source?: PromptSource;
+  /** What set it off, if that was given. */
+  cause?: TurnCause;
+}
+
+/** Which of a session's turns to stop. */
+export interface StopOnly {
+  /** The one running now. */
+  running: boolean;
+  /** Those queued after it, by what set them off. */
+  queued: (cause: TurnCause) => boolean;
 }
 
 /** What runs around each turn. */
@@ -106,13 +128,21 @@ export interface SendOptions {
    * where they were said the same.
    */
   view?: string;
-  /** The work item the turn does. Everything the turn logs is tagged with it. */
+  /**
+   * The work item that is on as the turn starts. Everything the turn logs is
+   * tagged with it, until `workOn` says another.
+   */
   workItemId?: string | null;
   /**
    * What set it off, kept in the log with the prompt. Left out, the person
    * did, or the workflow when it has a `source`.
    */
   cause?: TurnCause;
+  /**
+   * Told after the text, and only true now, like what changed since last
+   * time: sent again, it would be out of date.
+   */
+  note?: string;
   /** Pictures sent with the text, like a pasted screenshot. */
   images?: PromptImage[];
 }
@@ -139,6 +169,7 @@ type Queued =
       workItemId: string | null;
       cause: TurnCause;
       logCause: boolean;
+      note: string | undefined;
       resolve: (stopReason: StopReason) => void;
       reject: (error: unknown) => void;
     }
@@ -161,12 +192,14 @@ export class LiveSession {
   private readonly sessionEventRepository: SessionEventRepository;
   private readonly onStatus: (status: StatusUpdate) => void;
   private readonly turnHooks: TurnHooks;
-  /** The work item the turn running now does. */
+  /** The work item that is on in the turn running now. */
   private turnItem: string | null = null;
   /** What set off the turn running now. */
   private turnCause: TurnCause | null = null;
   /** The running turn's cause was given, so the log keeps it. */
   private logCause = false;
+  /** What the running turn's prompt was told after its text. */
+  private turnNote: string | undefined;
 
   /** Its conversation with the agent, and the program run it is in. */
   private conversation: {session: Session; run: AgentRun} | null = null;
@@ -225,14 +258,30 @@ export class LiveSession {
     this.turnHooks = turnHooks;
   }
 
-  /** The work item the turn running now does, if any. */
+  /** The work item that is on in the turn running now, if any. */
   get currentItem(): string | null {
     return this.turnRunning ? this.turnItem : null;
+  }
+
+  /** From now on, what the running turn logs is about this work item, or none. */
+  workOn(workItemId: string | null): void {
+    if (this.turnRunning) this.turnItem = workItemId;
   }
 
   /** What set off the turn running now. `null` when none is. */
   get currentCause(): TurnCause | null {
     return this.turnRunning ? this.turnCause : null;
+  }
+
+  /** What set off the turn running now and those queued after it, in order. */
+  get causes(): TurnCause[] {
+    const running = this.currentCause;
+    return [
+      ...(running === null ? [] : [running]),
+      ...this.queue.flatMap(item =>
+        item.kind === 'prompt' ? [item.cause] : [],
+      ),
+    ];
   }
 
   get status(): StatusUpdate {
@@ -263,6 +312,7 @@ export class LiveSession {
       source,
       workItemId = null,
       cause,
+      note,
       images = [],
     }: SendOptions = {},
   ): Promise<StopReason> {
@@ -279,6 +329,7 @@ export class LiveSession {
         workItemId,
         cause: cause ?? {event: null, byPerson: source === undefined},
         logCause: cause !== undefined,
+        note,
         resolve,
         reject,
       };
@@ -312,10 +363,10 @@ export class LiveSession {
     return done;
   }
 
-  /** Stops the agent's turn, and drops the prompts queued after it. */
-  async stop(): Promise<void> {
-    this.dropQueued();
-    await this.stopTurn();
+  /** Stops the agent's turn, and drops the prompts queued after it, or `only` some. */
+  async stop(only?: StopOnly): Promise<void> {
+    this.dropQueued(only?.queued);
+    if (only?.running ?? true) await this.stopTurn();
     this.publishStatus();
   }
 
@@ -412,10 +463,15 @@ export class LiveSession {
     this.dropQueued();
   }
 
-  /** What was waiting won't run: a prompt ends cancelled, a read with nothing. */
-  private dropQueued(): void {
+  /**
+   * What was waiting won't run: a prompt ends cancelled, a read with nothing.
+   * With `which`, only the prompts set off by what it says.
+   */
+  private dropQueued(which?: (cause: TurnCause) => boolean): void {
     for (const item of this.queue.splice(0)) {
-      if (item.kind === 'prompt') item.resolve('cancelled');
+      if (which && !(item.kind === 'prompt' && which(item.cause))) {
+        this.queue.push(item);
+      } else if (item.kind === 'prompt') item.resolve('cancelled');
       else item.resolve(null);
     }
   }
@@ -431,35 +487,50 @@ export class LiveSession {
       this.prompted = false;
       this.stopWanted = false;
       this.readingContext = next.kind === 'context';
+      this.turnCause = next.kind === 'prompt' ? next.cause : null;
+      this.turnItem = null;
       this.publishStatus();
       try {
         if (next.kind === 'prompt') {
           const {workItemId: item, cause} = next;
+          const startedAt = new Date();
           this.turnItem = item;
-          this.turnCause = cause;
           this.logCause = next.logCause;
+          this.turnNote = next.note;
+          const prompt: SentPrompt = {
+            text: next.text,
+            images: next.images,
+            ...(next.source !== undefined && {source: next.source}),
+            ...(next.logCause && {cause}),
+          };
           await this.turnHooks.before(this.sessionId, item).catch(() => {});
           this.lastFailure = null;
           try {
             const stopReason = await this.runTurn(
-              next.text,
+              next.note === undefined
+                ? next.text
+                : `${next.text}\n\n${next.note}`,
               next.images,
               next.view,
               next.source,
             );
-            this.turnHooks.after(this.sessionId, item, {
+            this.turnHooks.after(this.sessionId, this.turnItem, {
               stopReason,
               failure: null,
               cause,
+              prompt,
+              startedAt,
             });
             next.resolve(stopReason);
           } catch (error) {
-            this.turnHooks.after(this.sessionId, item, {
+            this.turnHooks.after(this.sessionId, this.turnItem, {
               stopReason: null,
               failure: this.closing
                 ? null
                 : (this.lastFailure ?? failureOf(error, null)),
               cause,
+              prompt,
+              startedAt,
             });
             throw error;
           }
@@ -607,20 +678,27 @@ export class LiveSession {
 
   /**
    * The event as the log keeps it: a prompt the person didn't write says
-   * where it comes from, and what set it off if that was given. A turn has
-   * one prompt, its own.
+   * where it comes from, what set it off if that was given, and what of it
+   * is a note. A turn has one prompt, its own.
    */
   private sourced(
     event: SessionEvent,
   ): SessionEvent | {type: string; at: Date; data: unknown} {
     if (event.type !== 'prompt') return event;
-    if (this.turnSource === undefined && !this.logCause) return event;
+    if (
+      this.turnSource === undefined &&
+      !this.logCause &&
+      this.turnNote === undefined
+    ) {
+      return event;
+    }
     return {
       ...event,
       data: {
         ...event.data,
         ...(this.turnSource !== undefined && {source: this.turnSource}),
         ...(this.logCause && {cause: this.turnCause}),
+        ...(this.turnNote !== undefined && {note: this.turnNote}),
       },
     };
   }
@@ -724,6 +802,27 @@ export class LiveSession {
   private tell(update: SessionUpdate): void {
     for (const watcher of this.watchers) watcher(update);
   }
+}
+
+/** What an agent was sent, from the prompt its log keeps. */
+export function sentPrompt(data: unknown): SentPrompt {
+  const {text, note, images, source, cause} = (data ?? {}) as {
+    text?: unknown;
+    note?: unknown;
+    images?: PromptImage[];
+    source?: PromptSource;
+    cause?: TurnCause;
+  };
+  const whole = typeof text === 'string' ? text : '';
+  const end = typeof note === 'string' ? `\n\n${note}` : '';
+  return {
+    text: whole.endsWith(end)
+      ? whole.slice(0, whole.length - end.length)
+      : whole,
+    images: images ?? [],
+    ...(source !== undefined && {source}),
+    ...(cause !== undefined && {cause}),
+  };
 }
 
 /** The context the latest prompt among `events` carried. `null` if none did. */

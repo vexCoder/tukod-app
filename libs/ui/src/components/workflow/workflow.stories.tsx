@@ -19,12 +19,7 @@ import {
 } from './CanvasBars';
 import {EditorTabs} from './EditorBar';
 import {GraphNode, NodeCode} from './GraphNode';
-import {
-  InspectorField,
-  MessageField,
-  NodeInspector,
-  PromptPreview,
-} from './NodeInspector';
+import {InspectorField, MessageField, NodeInspector} from './NodeInspector';
 import {NodePalette} from './NodePalette';
 import {ProblemsPanel} from './SidePanels';
 
@@ -41,7 +36,7 @@ const GROUPS: PaletteGroup[] = [
   {
     kind: 'condition',
     name: 'Conditions',
-    note: 'item in, out on true or false',
+    note: 'item in, out on yes or no',
     nodes: [{type: 'column_is', label: 'Column is', icon: Split}],
   },
   {
@@ -63,7 +58,7 @@ const meta = {
     kind: 'condition',
     icon: Split,
     name: 'Column is',
-    ways: ['true', 'false'],
+    ways: ['yes', 'no'],
     input: true,
   },
   decorators: Story => (
@@ -193,16 +188,6 @@ export const SendInspector: Story = {
             value={text}
             onValueChange={setText}
             blanks={['item.title', 'item.description', 'from', 'to']}
-          />
-          <PromptPreview
-            title="Preview · as W2 gets it"
-            parts={[
-              {
-                label: 'tukod · always',
-                text: 'Its folder, your tools.',
-              },
-              {label: 'This message', text: 'Do this item: Users table.'},
-            ]}
           />
           <InspectorField label="Then">
             The item goes on along its arrow.

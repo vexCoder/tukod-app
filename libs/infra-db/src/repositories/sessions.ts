@@ -22,6 +22,7 @@ export class DrizzleSessionRepository implements SessionRepository {
       agentId: session.agentId ?? null,
       agentSessionId: null,
       clearedAt: null,
+      told: null,
       mode: session.mode ?? null,
       model: session.model ?? null,
       effort: session.effort ?? null,

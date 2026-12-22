@@ -1,5 +1,5 @@
 import {Checking} from './Checking';
-import {Icon, IconButton, MoreMenu, TextAction} from '@tukod/ui';
+import {AgentLogo, Icon, IconButton, MoreMenu, TextAction} from '@tukod/ui';
 import {CircleX, LogOut, Pencil, RefreshCw} from 'lucide-react';
 import {useState} from 'react';
 import {useCodingAgents, useReadAgentsAgain} from '@/api/coding-agents';
@@ -8,7 +8,7 @@ import {type CodingAgent, messageOf} from '@/lib/api';
 import {ageOf} from '@/utils/age';
 import {offersLogOut, useAgentLogout} from '../hooks/use-log-out';
 import {cliOf, defaultsLine} from '../utils/agents';
-import {AgentBadge, SignInState} from './AgentMarks';
+import {SignInState} from './AgentMarks';
 import {AgentDefaults} from './AgentDefaults';
 import {AgentProblem} from './AgentProblem';
 
@@ -50,7 +50,7 @@ export function AgentsPage() {
   );
 }
 
-/** A coding agent, closed: its badge, name, defaults, and whether it can run. */
+/** A coding agent, closed: its logo, name, defaults, and whether it can run. */
 function AgentRow({
   agent,
   onOpen,
@@ -63,7 +63,7 @@ function AgentRow({
   const readAgain = useReadAgentsAgain();
   return (
     <div className="group relative flex h-row items-center gap-12 px-20 transition-colors duration-120 hover:bg-hover">
-      <AgentBadge agent={agent} />
+      <AgentLogo agent={agent.id} size={16} />
       <button
         type="button"
         onClick={onOpen}
@@ -136,7 +136,7 @@ function OpenAgent({
       className="flex flex-col gap-14 bg-raised px-20 pt-12 pb-14 transition duration-180 starting:opacity-0"
     >
       <div className="flex items-center gap-12">
-        <AgentBadge agent={agent} />
+        <AgentLogo agent={agent.id} size={16} />
         <button
           type="button"
           onClick={onClose}

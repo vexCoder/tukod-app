@@ -4,8 +4,8 @@ import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {KIND_FILL, KIND_TEXT, type NodeKind} from './kinds';
 
-/** A node's way out: `out`, or `true` and `false` on a condition. */
-export type NodeWay = 'out' | 'true' | 'false';
+/** A node's way out: `out`, or `yes` and `no` on a check. */
+export type NodeWay = 'out' | 'yes' | 'no';
 
 /** Where a port sits on a node: its way in, or one of its ways out. */
 export type NodePortSlot = 'in' | NodeWay;
@@ -41,7 +41,7 @@ export interface GraphNodeProps {
   locked?: boolean;
   /** Its line of what it does, cut short after two; `NodeCode` for a column's or agent's name. */
   children?: ReactNode;
-  /** Its ways out: `out`, `true` and `false`, or none. */
+  /** Its ways out: `out`, `yes` and `no`, or none. */
   ways: readonly NodeWay[];
   /** It takes the work item in: every node but an event. */
   input?: boolean;
@@ -80,11 +80,6 @@ const TONE_EDGE: Record<NodeTagTone, string> = {
   working: 'border-working',
   'needs-you': 'border-needs-you',
   failed: 'border-failed',
-};
-
-const WAY_LABEL: Record<'true' | 'false', string> = {
-  true: 'true',
-  false: 'false',
 };
 
 /** A column's, agent's or value's name in a node's line: mono and bright. */
@@ -140,7 +135,7 @@ function NodeTag({icon, text, tone, spin}: NodeTagProps) {
  * One small panel of a workflow's graph (handover §6, A node): a stripe in
  * its kind's colour, its icon and name, one line of what it does, and its
  * ports: one in on the left (not on an event), one out on the right, or a
- * row each for a condition's true and false.
+ * row each for a check's yes and no.
  */
 export function GraphNode({
   kind,
@@ -160,7 +155,7 @@ export function GraphNode({
   overlay,
   className,
 }: GraphNodeProps) {
-  const rows = ways.filter((w): w is 'true' | 'false' => w !== 'out');
+  const rows = ways.filter((w): w is 'yes' | 'no' => w !== 'out');
   const single = ways.includes('out');
   return (
     <div
@@ -218,10 +213,10 @@ export function GraphNode({
               data-way={way}
               className={cn(
                 'relative flex h-18 items-center justify-end px-10 text-caption',
-                way === 'true' ? 'text-muted' : 'text-faint',
+                way === 'yes' ? 'text-muted' : 'text-faint',
               )}
             >
-              {WAY_LABEL[way]}
+              {way}
               <Port slot={way} className="top-5 -right-5">
                 {ports[way]}
               </Port>

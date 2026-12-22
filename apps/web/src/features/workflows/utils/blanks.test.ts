@@ -2,11 +2,10 @@ import {describe, expect, it} from 'vite-plus/test';
 import {agent, node, TYPES, wire, workflow} from '../testing/fixtures';
 import {
   blanksFor,
-  blocksFor,
-  blocksIn,
-  CONTEXT_BLANKS,
   eventsBefore,
   firstWords,
+  INSTRUCTION_BLOCKS,
+  NEW_AGENT_INSTRUCTIONS,
   TASK_BLANKS,
   thenOf,
 } from './blanks';
@@ -20,28 +19,30 @@ const whole = workflow({
     node('test', 'test_cases_pass'),
     node('do', 'send', {agentId: 'build'}),
     node('lone', 'send', {agentId: 'build'}),
-    node('column', 'send', {to: 'column', agentId: 'build'}),
     node('nobody', 'send'),
-    node('items', 'do_work_items', {agentId: 'build'}),
-    node('last', 'do_work_items', {agentId: 'build'}),
+    node('both', 'send', {agentId: 'build'}),
     node('then', 'move'),
+    node('moving', 'before_task_moved'),
+    node('left', 'work_items_done'),
+    node('block', 'refuse'),
   ],
   wires: [
     wire('w1', 'moved', 'into'),
-    wire('w2', 'into', 'test', 'true'),
-    wire('w3', 'test', 'do', 'true'),
+    wire('w2', 'into', 'test', 'yes'),
+    wire('w3', 'test', 'do', 'no'),
     wire('w4', 'finished', 'do'),
     wire('w5', 'do', 'then'),
-    wire('w6', 'moved', 'items'),
-    wire('w7', 'items', 'then'),
-    wire('w8', 'items', 'column'),
+    wire('w6', 'both', 'then'),
+    wire('w7', 'both', 'lone'),
+    wire('w8', 'moving', 'left'),
+    wire('w9', 'left', 'block', 'no'),
   ],
 });
 
 describe('eventsBefore', () => {
-  it('finds the events whose chains reach the node, through its conditions', () => {
+  it('finds the events whose chains reach the node, through its checks', () => {
     expect(eventsBefore('do', whole)).toEqual(['finished', 'moved']);
-    expect(eventsBefore('lone', whole)).toEqual([]);
+    expect(eventsBefore('nobody', whole)).toEqual([]);
   });
 });
 
@@ -60,29 +61,17 @@ describe('blanksFor', () => {
       'to',
       'by',
     ]);
-    expect(blanksFor('lone', whole, TYPES)).toEqual([...TASK_BLANKS]);
+    expect(blanksFor('nobody', whole, TYPES)).toEqual([...TASK_BLANKS]);
   });
 
-  it('offers Do work items the work item’s and the task’s, and no event’s', () => {
-    expect(blanksFor('items', whole, TYPES)).toEqual([
-      'item.number',
-      'item.title',
-      'item.description',
-      'item.slug',
+  it('offers a Block the move which work items are left', () => {
+    expect(blanksFor('block', whole, TYPES)).toEqual([
       ...TASK_BLANKS,
+      'from',
+      'to',
+      'by',
+      'left',
     ]);
-  });
-});
-
-describe('blocksFor', () => {
-  it('offers {item} only on Do work items, the one with a work item', () => {
-    expect(blocksFor({type: 'do_work_items'})).toEqual([
-      'project',
-      'rules',
-      'task',
-      'item',
-    ]);
-    expect(blocksFor({type: 'send'})).toEqual(['project', 'rules', 'task']);
   });
 });
 
@@ -91,59 +80,39 @@ describe('thenOf', () => {
     expect(thenOf('lone', whole, TYPES)).toBe(
       'Nothing is wired after this Send: the task stays where it is while Build works.',
     );
+    expect(thenOf('nobody', whole, TYPES)).toBe(
+      'Nothing is wired after this Send: the task stays where it is while its agent works.',
+    );
   });
 
   it('says where it goes on to when something is wired after', () => {
     expect(thenOf('do', whole, TYPES)).toBe(
       'The task goes on along its arrow to Move, while Build works.',
     );
-  });
-
-  it('says the column’s agent works for a Send to it, and its agent for one with none', () => {
-    expect(thenOf('column', whole, TYPES)).toBe(
-      "Nothing is wired after this Send: the task stays where it is while the column's agent works.",
-    );
-    expect(thenOf('nobody', whole, TYPES)).toBe(
-      'Nothing is wired after this Send: the task stays where it is while its agent works.',
-    );
-  });
-
-  it('says the task goes on from Do work items only once they are all done', () => {
-    expect(thenOf('items', whole, TYPES)).toBe(
-      'Once all its work items are done, the task goes on along its arrow to Move and Send.',
-    );
-    expect(thenOf('last', whole, TYPES)).toBe(
-      'Nothing is wired after it: once its work items are done, the task stays where it is.',
+    expect(thenOf('both', whole, TYPES)).toBe(
+      'The task goes on along its arrow to Move and Send, while Build works.',
     );
   });
 });
 
-describe('CONTEXT_BLANKS', () => {
-  it('names the four blocks, as the runner fills them', () => {
-    expect(CONTEXT_BLANKS).toEqual(['project', 'rules', 'task', 'item']);
-  });
-});
-
-describe('blocksIn', () => {
-  it('finds the blocks a message carries, in the blocks’ order, and no blanks', () => {
-    expect(blocksIn('{item} then {project}, {item.title}')).toEqual([
-      'project',
-      'item',
-    ]);
-    expect(blocksIn('Do {item.number}.')).toEqual([]);
+describe('an agent’s instructions', () => {
+  it('can have four blocks, and a new agent’s start with all of them', () => {
+    expect(INSTRUCTION_BLOCKS).toEqual(['tukod', 'project', 'rules', 'task']);
+    expect(NEW_AGENT_INSTRUCTIONS).toBe(
+      '{tukod}\n\n{project}\n\n{rules}\n\n{task}',
+    );
   });
 });
 
 describe('firstWords', () => {
-  it('skips the lines that are only blocks', () => {
-    expect(
-      firstWords('{project}\n\n{rules} {task}\n{item}\n\nDo it.\nThen stop.'),
-    ).toBe('Do it.');
+  it('is the first line with anything in it, trimmed', () => {
+    expect(firstWords('\n  \n  Look at {task.key}. \nThen stop.')).toBe(
+      'Look at {task.key}.',
+    );
   });
 
-  it('keeps a block that is part of a line, and has nothing for blocks alone', () => {
-    expect(firstWords('Look at {item} now.')).toBe('Look at {item} now.');
-    expect(firstWords('{project}\n\n{item}')).toBeNull();
+  it('is none for a blank message', () => {
     expect(firstWords('')).toBeNull();
+    expect(firstWords(' \n ')).toBeNull();
   });
 });

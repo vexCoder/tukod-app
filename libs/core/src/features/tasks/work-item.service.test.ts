@@ -39,7 +39,7 @@ const task: TaskRecord = {
   approvedAt: null,
   fromBranch: 'dev',
   columnId: 'todo',
-  runningNodeId: null,
+  lastAgentId: null,
   sendCounts: {},
   heldSend: null,
   ...stamped,

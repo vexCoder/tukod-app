@@ -106,6 +106,25 @@ async function use(
   return tool.run(tool.input.parse(input));
 }
 
+/**
+ * An agent that does what it is told: the work items left, each turned on,
+ * worked on by `each`, and finished; and nothing else.
+ */
+function doing(
+  taskId: string,
+  each: (number: number, options: SessionOptions) => unknown = () => {},
+) {
+  return async (text: string, options: SessionOptions) => {
+    if (!/work items/.test(text)) return;
+    for (const {number, status} of (await card(taskId)).workItems) {
+      if (status === 'done') continue;
+      await use(options, 'start_work_item', {number});
+      await each(number, options);
+      await use(options, 'finish_work_item', {outcome: `Did W${number}.`});
+    }
+  };
+}
+
 /** Puts the project on the ready-made workflow with a Reviewer. */
 async function reviewed() {
   const all = await services.workflowService.listWorkflows();
@@ -114,14 +133,13 @@ async function reviewed() {
 }
 
 describe('starting a task', () => {
-  it('does its work items one at a time, in order, when it moves to In progress, then waits in Review', async () => {
+  it('has Build do its work items when it moves to In progress, then waits in Review', async () => {
     const id = await taskWith('Table', 'Login', 'Tests');
     const seen: string[][] = [];
-    agent.work = async (_text, {cwd}) => {
-      const now = await items(id);
-      seen.push(now);
-      writeFileSync(join(cwd, `${now.indexOf('active') + 1}.ts`), 'x\n');
-    };
+    agent.work = doing(id, async (number, {cwd}) => {
+      seen.push(await items(id));
+      writeFileSync(join(cwd, `${number}.ts`), 'x\n');
+    });
 
     expect((await move(id, 'In progress')).moved).toBe(true);
     await until(async () => expect((await card(id)).column).toBe('Review'));
@@ -137,7 +155,8 @@ describe('starting a task', () => {
       ['2.ts', [2]],
       ['3.ts', [3]],
     ]);
-    // One agent, one conversation, all in the task's folder.
+    // One message, one conversation, all in the task's folder.
+    expect(await prompts(id)).toEqual(['Do the work items of TUK-1.']);
     expect(agent.started).toHaveLength(1);
     expect(agent.started[0]?.options.cwd).toBe((await card(id)).worktreePath);
     expect(await card(id)).toMatchObject({
@@ -145,54 +164,97 @@ describe('starting a task', () => {
       attention: null,
       stopped: false,
     });
+    const one = await services.workItemService.getWorkItem(id, 1);
+    expect(one.outcome).toBe('Did W1.');
   });
 
-  it('stays in To do, saying why, with no work items or a question not answered', async () => {
-    const id = await taskWith();
-    expect(await move(id, 'In progress')).toMatchObject({
-      moved: false,
-      refusal: 'It has no work items yet. Add one first.',
+  it('starts its agent with all its instructions say, and nothing else', async () => {
+    const board = await services.workflowService.boardOf(projectId);
+    const [first] = board?.agents ?? [];
+    await services.factService.setFact(projectId, {
+      key: 'rule.commits',
+      label: 'Commits',
+      value: 'One line each.',
     });
+    const id = await taskWith('Table');
+    const start = async (instructions: string) => {
+      await services.workflowService.updateAgent(first?.id ?? '', {
+        instructions,
+      });
+      const task = await services.taskService.getTask(id);
+      await services.agentSessionService.clearSession(
+        task as BoardTask,
+        first as NonNullable<typeof first>,
+      );
+      const before = agent.started.length;
+      await services.boardService.commentOnTask(id, 'Hello');
+      await until(() => expect(agent.started).toHaveLength(before + 1));
+      return agent.started.at(-1)?.options.systemPrompt?.text;
+    };
 
-    expect((await card(id)).attention).toMatchObject({
-      kind: 'refused',
-      message:
-        'Not moved to In progress. It has no work items yet. Add one first.',
-    });
+    const whole = await start(first?.instructions ?? '');
+    expect(whole).toContain('You are Build, an agent in tukod');
+    expect(whole).toContain('1. What the person says');
+    expect(whole).toContain(
+      '- In progress: A task moved here has Build told: "Do the work items of TUK-1."',
+    );
+    expect(whole).toContain('The task is in "To do" now.');
+    expect(whole).toContain('# Project: app');
+    expect(whole).toContain('- Commits: One line each.');
+    expect(whole).toContain('- W1: Table (to do)');
+    expect(whole).toContain("You do the task's work items.");
 
-    await services.workItemService.addWorkItem(id, {title: 'Table'});
-    expect((await card(id)).attention).toBeNull();
-    await services.questionService.askQuestion(id, {text: 'Which database?'});
-    expect(await move(id, 'In progress')).toMatchObject({
-      moved: false,
-      refusal: "Q1 isn't answered yet.",
-    });
-    const {column, attention} = await card(id);
-    expect(column).toBe('To do');
-    expect(attention).toMatchObject({
-      kind: 'question',
-      message: 'Which database?',
-    });
-    expect(await prompts(id)).toEqual([]);
+    expect(await start('Only say hi about {task.key} of {project.name}.')).toBe(
+      'Only say hi about TUK-1 of app.',
+    );
+    expect(await start('')).toBeUndefined();
+  });
 
-    await services.questionService.answerQuestion(id, 1, {text: 'SQLite'});
-    expect((await card(id)).attention).toBeNull();
-    expect((await move(id, 'In progress')).moved).toBe(true);
+  it('goes on with what is left while its agent has not finished it all', async () => {
+    const id = await taskWith('Table', 'Login');
+    agent.work = async (text, options) => {
+      const number = text.startsWith('Carry on') ? 2 : 1;
+      await use(options, 'start_work_item', {number});
+      await use(options, 'finish_work_item', {outcome: 'Done.'});
+    };
+
+    await move(id, 'In progress');
+    await until(async () => expect((await card(id)).column).toBe('Review'));
+
+    expect(await prompts(id)).toEqual([
+      'Do the work items of TUK-1.',
+      'Carry on with the rest of the work items.',
+    ]);
+  });
+
+  it('stops after telling it five times to carry on, for the person to say', async () => {
+    const id = await taskWith('Table');
+
+    await move(id, 'In progress');
+    await until(async () =>
+      expect(await card(id)).toMatchObject({
+        column: 'In progress',
+        stopped: true,
+        attention: {kind: 'stopped'},
+      }),
+    );
+
+    expect(await prompts(id)).toHaveLength(6);
+    await services.boardService.stopHere(id);
+    expect(await card(id)).toMatchObject({stopped: false, attention: null});
   });
 
   it('stops when it goes back to To do, keeping its changes, and goes on with what is left', async () => {
     const id = await taskWith('Table', 'Login');
     let hold = true;
-    agent.work = async (_text, {cwd}) => {
-      const at = (await items(id)).indexOf('active') + 1;
-      writeFileSync(join(cwd, `${at}.ts`), 'x\n');
-      if (at === 2 && hold) await new Promise(() => {});
-    };
+    agent.work = doing(id, async (number, {cwd}) => {
+      writeFileSync(join(cwd, `${number}.ts`), 'x\n');
+      if (number === 2 && hold) await new Promise(() => {});
+    });
     await move(id, 'In progress');
     await until(async () =>
       expect(await items(id)).toEqual(['done', 'active']),
     );
-    await until(async () => expect(await prompts(id)).toHaveLength(2));
 
     await move(id, 'To do');
 
@@ -209,21 +271,84 @@ describe('starting a task', () => {
     hold = false;
     await move(id, 'In progress');
     await until(async () => expect((await card(id)).column).toBe('Review'));
-    expect(await prompts(id)).toHaveLength(3);
-    expect((await prompts(id))[2]).toContain('Do W2, "Login"');
+  });
+});
+
+describe('work items', () => {
+  it('are on one at a time, and one left on is to do again', async () => {
+    const id = await taskWith('Table', 'Login');
+    const said: unknown[] = [];
+    agent.work = async (text, options) => {
+      if (!text.startsWith('Do the work items')) return;
+      const attempt = (name: string, input: Record<string, unknown>) =>
+        use(options, name, input).catch((error: Error) => error.message);
+      said.push(await attempt('finish_work_item', {outcome: 'None on'}));
+      await attempt('start_work_item', {number: 1});
+      said.push(await attempt('start_work_item', {number: 2}));
+      said.push(await attempt('finish_work_item', {outcome: 'x', number: 2}));
+    };
+    await move(id, 'In progress');
+    await until(async () => expect(await prompts(id)).toHaveLength(6));
+
+    expect(said).toEqual([
+      'No work item is on. Say which one, by number.',
+      'W1 is on. Finish it first: only one can be on at a time.',
+      "W2 isn't on. Turn it on with start_work_item first.",
+    ]);
+    expect(await items(id)).toEqual(['todo', 'todo']);
+  });
+
+  it('left to do keep the task out of Review and Done, for the person and for agents', async () => {
+    const id = await taskWith('Table', 'Mobile layout');
+    const first = await services.workItemService.getWorkItem(id, 1);
+    await db.workItems.updateWorkItem(first.id, {status: 'done'});
+
+    expect(await move(id, 'Review')).toMatchObject({
+      moved: false,
+      refusal: 'Finish first: W2 Mobile layout',
+    });
+    expect((await card(id)).attention).toMatchObject({
+      kind: 'refused',
+      message: 'Not moved to Review. Finish first: W2 Mobile layout',
+    });
+    expect((await move(id, 'Done')).moved).toBe(false);
+
+    let said: unknown;
+    agent.work = async (text, options) => {
+      if (!text.includes('commented')) return;
+      said = await use(options, 'move_task', {to: 'Review'});
+    };
+    await services.boardService.commentOnTask(id, 'Hi');
+    await until(() =>
+      expect(said).toBe("It can't move there: Finish first: W2 Mobile layout"),
+    );
+    await services.graphRunner.settle();
+    // Kept in its story, but the agent sees to it: nothing waits on the person.
+    expect((await story(id, 'move_refused')).at(-1)).toMatchObject({
+      by: 'agent',
+      agent: 'Build',
+      to: 'Review',
+      message: 'Finish first: W2 Mobile layout',
+    });
+    expect((await card(id)).attention).toBeNull();
   });
 });
 
 describe('questions', () => {
-  it('keep the work item going until they are answered, and its changes stay its own', async () => {
+  it('keep the work item on until they are answered, and its changes stay its own', async () => {
     const id = await taskWith('Table', 'Login');
+    const rest = doing(id);
     agent.work = async (text, options) => {
-      if (text.includes('Do W1')) {
+      if (text.startsWith('Do the work items')) {
+        await use(options, 'start_work_item', {number: 1});
         await use(options, 'ask_question', {text: 'Which name?'});
+        return;
       }
       if (text.includes('answered Q1')) {
         writeFileSync(join(options.cwd, 'users.ts'), 'x\n');
+        await use(options, 'finish_work_item', {outcome: 'Done.'});
       }
+      await rest(text, options);
     };
     await move(id, 'In progress');
     await until(async () =>
@@ -241,14 +366,44 @@ describe('questions', () => {
     const {files} = await services.worktreeService.taskDiff(id);
     expect(files.map(f => [f.path, f.owners])).toEqual([['users.ts', [1]]]);
   });
+
+  it('left open have an agent that can not go on wait, told the answer once it comes', async () => {
+    const id = await taskWith('Table');
+    await services.questionService.askQuestion(id, {text: 'Which database?'});
+    let answered = false;
+    const work = doing(id);
+    agent.work = (text, options) =>
+      answered ? work(text, options) : undefined;
+
+    await move(id, 'In progress');
+    await until(async () =>
+      expect((await services.taskService.getTask(id))?.heldSend).not.toBeNull(),
+    );
+    expect(await prompts(id)).toHaveLength(1);
+    expect(await card(id)).toMatchObject({
+      stopped: false,
+      attention: {kind: 'question', message: 'Which database?'},
+    });
+
+    answered = true;
+    await services.questionService.answerQuestion(id, 1, {text: 'SQLite'});
+
+    await until(async () => expect((await card(id)).column).toBe('Review'));
+    expect((await prompts(id))[1]).toBe(
+      'Do the work items of TUK-1.\n\nChanged since last time:\n- Answer to Q1: SQLite',
+    );
+  });
 });
 
 describe('when an agent stops', () => {
-  it('says so on the card, and does the work item again when told to go on', async () => {
+  it('says so on the card, and tells it again when told to go on', async () => {
     const id = await taskWith('Table');
     let broken = true;
-    agent.work = () => {
-      if (broken) throw new Error('You hit your usage limit.');
+    const work = doing(id);
+    agent.work = async (text, options) => {
+      if (!broken) return work(text, options);
+      await use(options, 'start_work_item', {number: 1});
+      throw new Error('You hit your usage limit.');
     };
     await move(id, 'In progress');
     await until(async () =>
@@ -272,16 +427,17 @@ describe('when an agent stops', () => {
     );
   });
 
-  it('puts back a work item that was going when tukod closed', async () => {
+  it('puts back a work item that was on when tukod closed, to go on with', async () => {
     const id = await taskWith('Table');
-    // As it was saved while an agent worked, and no agent is there now.
-    const board = await services.workflowService.boardOf(projectId);
-    const [one] = await services.workItemService.listWorkItems(id);
-    await db.workItems.updateWorkItem(one?.id ?? '', {status: 'active'});
-    await db.tasks.updateTask(id, {
-      columnId: board?.columns[1]?.id ?? null,
-      runningNodeId: board?.nodes.find(n => n.type === 'do_work_items')?.id,
-    });
+    agent.work = doing(id, () => new Promise(() => {}));
+    await move(id, 'In progress');
+    await until(async () => expect(await items(id)).toEqual(['active']));
+    // tukod closes in the middle of it, and starts again.
+    services.stopListening();
+    await services.agentHost.close();
+    agent = new FakeAgent();
+    services = servicesFor(db, {agent, worktreeRoot: repo.worktreeRoot});
+    agent.work = doing(id);
 
     await services.graphRunner.recover();
 
@@ -301,52 +457,106 @@ describe('when an agent stops', () => {
 });
 
 describe('comments', () => {
-  it("go to the column's agent in every column, or to whoever they name, and never move the task", async () => {
+  /** Whose each prompt was, and what it said. */
+  const told = async (id: string) => {
+    const board = await services.workflowService.boardOf(projectId);
+    const sessions = await services.sessionService.listTaskSessions(id);
+    const events = await services.sessionService.listTaskEvents(id);
+    return events
+      .filter(e => e.type === 'prompt')
+      .map(e => {
+        const {agentId} = sessions.find(s => s.id === e.sessionId) ?? {};
+        return [
+          board?.agents.find(a => a.id === agentId)?.name,
+          (e.data as {text: string}).text,
+        ];
+      });
+  };
+
+  it('are answered by whoever they name, or else the last agent on the task, or else the first', async () => {
     await reviewed();
     const id = await taskWith('Table');
-    expect(await services.boardService.commentReaders(id)).toEqual(['Build']);
+    const {boardService} = services;
+    const comment = async (text: string) => {
+      const before = (await prompts(id)).length;
+      await boardService.commentOnTask(id, text);
+      await until(async () =>
+        expect(await prompts(id)).toHaveLength(before + 1),
+      );
+      await services.graphRunner.settle();
+    };
+    expect(await boardService.answererOf(id)).toBe('Build');
 
-    await services.boardService.commentOnTask(id, 'How will you do this?');
-    await services.boardService.commentOnTask(id, '@reviewer what about you?');
-    await until(async () => expect(await prompts(id)).toHaveLength(2));
-    await services.graphRunner.settle();
+    await comment('How will you do this?');
+    await comment('@reviewer what about you?');
+    expect(await boardService.answererOf(id)).toBe('Reviewer');
+    await comment('Sure?');
+    await comment('@build and you?');
+    expect(await boardService.answererOf(id)).toBe('Build');
 
-    const sessions = (await card(id)).sessions;
-    const board = await services.workflowService.boardOf(projectId);
-    const names = sessions.map(
-      s => board?.agents.find(a => a.id === s.agentId)?.name,
-    );
-    expect(names).toEqual(['Build', 'Reviewer']);
-    const [first, second] = await prompts(id);
-    expect(first).toContain('How will you do this?');
-    expect(first).toContain("only answer: don't change any files");
-    expect(second).toContain('what about you?');
+    expect(await told(id)).toEqual([
+      ['Build', 'The person commented on TUK-1: How will you do this?'],
+      [
+        'Reviewer',
+        'The person commented on TUK-1, to you: @reviewer what about you?',
+      ],
+      ['Reviewer', 'The person commented on TUK-1: Sure?'],
+      ['Build', 'The person commented on TUK-1, to you: @build and you?'],
+    ]);
     expect((await card(id)).column).toBe('To do');
     expect(await items(id)).toEqual(['todo']);
   });
 
-  it('while work goes on are answered between work items, and finish none', async () => {
+  it('while work goes on are answered after the turn, and the work goes on', async () => {
     const id = await taskWith('Table', 'Login');
     let let1Go = () => {};
     const gate = new Promise<void>(resolve => {
       let1Go = resolve;
     });
-    agent.work = text => (text.includes('Do W1') ? gate : undefined);
+    agent.work = async (text, options) => {
+      if (text.includes('commented')) return;
+      const number = text.startsWith('Do the work items') ? 1 : 2;
+      await use(options, 'start_work_item', {number});
+      if (number === 1) await gate;
+      await use(options, 'finish_work_item', {outcome: 'Done.'});
+    };
     await move(id, 'In progress');
-    await until(async () => expect(await prompts(id)).toHaveLength(1));
+    await until(async () =>
+      expect(await items(id)).toEqual(['active', 'todo']),
+    );
 
     await services.boardService.commentOnTask(id, 'Use plural names');
     let1Go();
 
     await until(async () => expect((await card(id)).column).toBe('Review'));
-    const told = await prompts(id);
-    expect(told).toHaveLength(3);
-    expect(told[1]).toContain('Use plural names');
-    expect(told[1]).not.toContain('only answer');
-    expect(told[2]).toContain('Do W2');
-    expect(await story(id, 'item_finished')).toEqual([
-      {number: 1, title: 'Table'},
-      {number: 2, title: 'Login'},
+    expect(await prompts(id)).toEqual([
+      'Do the work items of TUK-1.',
+      'The person commented on TUK-1: Use plural names',
+      'Carry on with the rest of the work items.',
+    ]);
+  });
+
+  it('that ask for a change have it done where work gets done, once the agent moves it there', async () => {
+    const id = await taskWith('Table');
+    const work = doing(id);
+    agent.work = async (text, options) => {
+      if (!text.includes('commented')) return work(text, options);
+      await use(options, 'request_changes', {text: 'Bigger button'});
+      await use(options, 'move_task', {
+        to: 'In progress',
+        told_by_person: true,
+      });
+    };
+    await move(id, 'In progress');
+    await until(async () => expect((await card(id)).column).toBe('Review'));
+
+    await services.boardService.commentOnTask(id, 'Make the button bigger');
+
+    await until(async () => expect(await items(id)).toEqual(['done', 'done']));
+    await until(async () => expect((await card(id)).column).toBe('Review'));
+    expect((await prompts(id)).slice(1)).toEqual([
+      'The person commented on TUK-1: Make the button bigger\n\nChanged since last time:\n- The task is in "Review" now.',
+      'Do the work items of TUK-1.\n\nChanged since last time:\n- The task is in "In progress" now.\n- W2: Bigger button',
     ]);
   });
 });
@@ -354,6 +564,7 @@ describe('comments', () => {
 describe('asking for changes', () => {
   it('has the work item done again, told what to change, and a change to the whole task done as a new one', async () => {
     const id = await taskWith('Table', 'Login');
+    agent.work = doing(id);
     await move(id, 'In progress');
     await until(async () => expect((await card(id)).column).toBe('Review'));
 
@@ -364,22 +575,37 @@ describe('asking for changes', () => {
 
     expect(moved).toBe(true);
     await until(async () => expect((await card(id)).column).toBe('Review'));
-    const told = (await prompts(id)).slice(2);
-    expect(told).toHaveLength(2);
-    expect(told[0]).toContain('Do W1');
-    expect(told[0]).toContain('The person asked to change: Name it users');
-    expect(told[1]).toContain('Do W3, "Update the readme too"');
+    const [told] = (await prompts(id)).slice(1);
+    expect(told).toContain('- W1, to change: Name it users');
+    expect(told).toContain('- W3: Update the readme too');
     expect(await items(id)).toEqual(['done', 'done', 'done']);
     const one = await services.workItemService.getWorkItem(id, 1);
     expect(one.request).toBeNull();
+  });
+
+  it('leaves a task that has not started where it is', async () => {
+    const id = await taskWith('Table');
+
+    const asked = await services.boardService.requestChanges(id, {
+      text: 'A readme too',
+    });
+
+    expect(asked).toMatchObject({moved: false, refusal: null});
+    expect((await card(id)).column).toBe('To do');
+    expect(await items(id)).toEqual(['todo', 'todo']);
+    expect(await prompts(id)).toEqual([]);
   });
 });
 
 describe('moving to Done', () => {
   it('has the work handed over, then approves the task and removes its folder', async () => {
     const id = await taskWith('Table');
-    agent.work = (text, {cwd}) => {
-      if (text.includes('Do W1')) writeFileSync(join(cwd, 'a.ts'), 'x\n');
+    const work = doing(id, (_, {cwd}) =>
+      writeFileSync(join(cwd, 'a.ts'), 'x\n'),
+    );
+    agent.work = async (text, options) => {
+      const {cwd} = options;
+      await work(text, options);
       if (text.includes('The person approved')) {
         git(cwd, 'switch', '--quiet', '-c', 'feat/add-sessions');
         git(cwd, 'add', '--all');
@@ -410,9 +636,9 @@ describe('moving to Done', () => {
 
   it('keeps the folder when something would be lost, until the person says anyway', async () => {
     const id = await taskWith('Table');
-    agent.work = (text, {cwd}) => {
-      if (text.includes('Do W1')) writeFileSync(join(cwd, 'a.ts'), 'x\n');
-    };
+    agent.work = doing(id, (_, {cwd}) =>
+      writeFileSync(join(cwd, 'a.ts'), 'x\n'),
+    );
     await move(id, 'In progress');
     await until(async () => expect((await card(id)).column).toBe('Review'));
 
@@ -438,6 +664,8 @@ describe('moving to Done', () => {
 describe('agents moving a task', () => {
   it('move it once their turn ends, when the person told them to, and only they or a rule can finish it', async () => {
     const id = await taskWith('Table');
+    const only = await services.workItemService.getWorkItem(id, 1);
+    await db.workItems.updateWorkItem(only.id, {status: 'done'});
     const said: unknown[] = [];
     let during = '';
     agent.work = async (text, options) => {
@@ -468,6 +696,8 @@ describe('agents moving a task', () => {
 
   it('must ask first in a mode that asks, unless a rule of the project lets them', async () => {
     const id = await taskWith('Table');
+    const only = await services.workItemService.getWorkItem(id, 1);
+    await db.workItems.updateWorkItem(only.id, {status: 'done'});
     const board = await services.workflowService.boardOf(projectId);
     await services.workflowService.updateAgent(board?.agents[0]?.id ?? '', {
       mode: 'default',
@@ -506,9 +736,12 @@ describe('the ready-made Build and review', () => {
     const id = await taskWith('Table');
     let round = 0;
     const columns: string[] = [];
+    const work = doing(id);
     agent.work = async (text, options) => {
       columns.push((await card(id)).column);
-      if (!text.includes('Review what TUK-1 changed')) return;
+      if (!text.includes('Review what TUK-1 changed')) {
+        return work(text, options);
+      }
       round += 1;
       if (round === 1) {
         await use(options, 'request_changes', {number: 1, text: 'No test'});
@@ -539,8 +772,11 @@ describe('the ready-made Build and review', () => {
     await reviewed();
     const id = await taskWith('Table');
     let rounds = 0;
+    const work = doing(id);
     agent.work = async (text, options) => {
-      if (!text.includes('Review what TUK-1 changed')) return;
+      if (!text.includes('Review what TUK-1 changed')) {
+        return work(text, options);
+      }
       rounds += 1;
       await use(options, 'request_changes', {number: 1, text: 'Again'});
     };
@@ -571,6 +807,7 @@ describe("the project's board", () => {
     );
     await until(() => expect(seen).toEqual([[]]));
     const id = await taskWith('Table', 'Login');
+    agent.work = doing(id);
     await until(() =>
       expect(seen.at(-1)?.[0]).toMatchObject({
         key: 'TUK-1',
@@ -596,21 +833,23 @@ describe("the project's board", () => {
 
   it('keeps its tasks where they were on another workflow, by name or else by kind', async () => {
     const todo = await taskWith('Table');
-    const doing = await taskWith('Table');
+    const inProgress = await taskWith('Table');
     agent.work = () => new Promise(() => {});
-    await move(doing, 'In progress');
-    await until(async () => expect(await prompts(doing)).toHaveLength(1));
+    await move(inProgress, 'In progress');
+    await until(async () => expect(await prompts(inProgress)).toHaveLength(1));
     await expect(reviewed()).rejects.toThrow(ProjectBusyError);
 
     await services.sessionService.stopAll();
-    await until(async () => expect(await items(doing)).toEqual(['todo']));
+    await until(async () =>
+      expect((await card(inProgress)).stopped).toBe(true),
+    );
     await reviewed();
 
     expect(
       (await services.workflowService.columnsOf(projectId)).map(c => c.name),
     ).toEqual(REVIEW_WORKFLOW.columns.map(c => c.name));
     expect((await card(todo)).column).toBe('To do');
-    expect((await card(doing)).column).toBe('In progress');
+    expect((await card(inProgress)).column).toBe('In progress');
   });
 
   it('names its columns when asked for one it lacks', async () => {

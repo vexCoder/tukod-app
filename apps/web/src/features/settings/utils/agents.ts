@@ -1,4 +1,4 @@
-// How Settings shows a coding agent (handover §8): its badge and command-line
+// How Settings shows a coding agent (handover §8): its command-line
 // tool, its defaults in one line, the note under its fields, and its
 // version, as Agents and About read them.
 import type {About, CodingAgent} from '@/lib/api';
@@ -14,12 +14,6 @@ import {
   settingsOf,
 } from '@/utils/coding-agents';
 
-/** The letters on each agent's badge, as the design gives them. */
-const BADGES: Record<string, string> = {
-  'claude-code': 'CC',
-  antigravity: 'AG',
-};
-
 /** The command-line tool tukod runs each agent through. */
 const CLIS: Record<string, string> = {
   'claude-code': 'claude-agent-acp',
@@ -30,11 +24,6 @@ const CLIS: Record<string, string> = {
 const NAMES: Record<string, Partial<Record<Setting, string>>> = {
   antigravity: {effort: 'Thinking level'},
 };
-
-/** Its letters on its badge: `CC`, `AG`, or the first two of its name. */
-export function badgeOf(agent: Pick<CodingAgent, 'id' | 'name'>): string {
-  return BADGES[agent.id] ?? agent.name.slice(0, 2).toUpperCase();
-}
 
 /** The command-line tool tukod runs it through, like `agy`; `null` when unknown. */
 export function cliOf(agent: Pick<CodingAgent, 'id'>): string | null {

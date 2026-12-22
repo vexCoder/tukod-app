@@ -119,8 +119,7 @@ describe('WorkItemScreen', () => {
 
     backend.startItem(taskId, 1);
     await expect.element(status()).toHaveTextContent('StatusBeing done now');
-    backend.changeWorkItem(taskId, 1, {outcome: 'It signs in.'});
-    backend.finishItem(taskId, 1);
+    backend.finishItem(taskId, 1, 'It signs in.');
 
     await expect.element(status()).toHaveTextContent('StatusDone');
     await expect.element(item().getByText('It signs in.')).toBeVisible();

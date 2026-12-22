@@ -40,7 +40,7 @@ describe('GraphNode', () => {
           icon={Split}
           name="Column is"
           label="Column is"
-          ways={['true', 'false']}
+          ways={['yes', 'no']}
           input
         />
         <GraphNode
@@ -152,7 +152,7 @@ describe('GraphNode', () => {
     expect(portOf('End', 'out')).toBeNull();
   });
 
-  it('gives a condition a row each for true and false, each with its way out level with its middle', async () => {
+  it('gives a check a row each for yes and no, each with its way out level with its middle', async () => {
     await render(
       <div className="p-40">
         <GraphNode
@@ -160,7 +160,7 @@ describe('GraphNode', () => {
           icon={Split}
           name="Column is"
           label="Column is"
-          ways={['true', 'false']}
+          ways={['yes', 'no']}
           input
         >
           moved to <NodeCode>Done</NodeCode>
@@ -171,7 +171,7 @@ describe('GraphNode', () => {
     const rows = [
       ...node('Column is').element().querySelectorAll('[data-way]'),
     ];
-    expect(rows.map(r => r.textContent)).toEqual(['true', 'false']);
+    expect(rows.map(r => r.textContent)).toEqual(['yes', 'no']);
     for (const row of rows) {
       const middle = row.getBoundingClientRect();
       const port = row.querySelector('[data-port]')!.getBoundingClientRect();
@@ -189,16 +189,16 @@ describe('GraphNode', () => {
           icon={Split}
           name="Column is"
           label="Column is"
-          ways={['true', 'false']}
+          ways={['yes', 'no']}
           input
-          ports={{in: <i>into</i>, true: <i>yes</i>, false: <i>no</i>}}
+          ports={{in: <i>into</i>, yes: <i>on</i>, no: <i>off</i>}}
         />
       </div>,
     );
 
     expect(portOf('Column is', 'in').textContent).toBe('into');
-    expect(portOf('Column is', 'true').textContent).toBe('yes');
-    expect(portOf('Column is', 'false').textContent).toBe('no');
+    expect(portOf('Column is', 'yes').textContent).toBe('on');
+    expect(portOf('Column is', 'no').textContent).toBe('off');
   });
 
   it('takes its edge from what it shows: picked, on a path, here, stopped or at fault', async () => {

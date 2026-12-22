@@ -37,8 +37,8 @@ describe('AboutPage', () => {
       .toEqual([
         'tukod0.1.0',
         `Database${DATABASE}Show in folder`,
-        'CCClaude Codeclaude-agent-acp 0.113.0',
-        'AGAntigravityAntigravity ACP Server 1.5.22',
+        'Claude Codeclaude-agent-acp 0.113.0',
+        'AntigravityAntigravity ACP Server 1.5.22',
       ]);
   });
 
@@ -55,7 +55,7 @@ describe('AboutPage', () => {
 
     await expect
       .element(row('Antigravity'))
-      .toHaveTextContent('AGAntigravitynot installed');
+      .toHaveTextContent('Antigravitynot installed');
   });
 
   it('shows the database in its folder', async () => {

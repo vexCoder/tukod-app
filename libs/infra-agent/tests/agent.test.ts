@@ -3,6 +3,8 @@ import {
   RequestError,
   type AgentApp,
   type AnyMessage,
+  type AuthStatusResponse,
+  type AuthStatusUpdateNotification,
   type SessionUpdate,
   type Stream,
 } from '@agentclientprotocol/sdk/unstable';
@@ -148,6 +150,8 @@ interface Seen {
   authenticated: string[];
   /** How many times the agent was asked to log out. */
   loggedOut: number;
+  /** How many times it was asked whether it is logged in. */
+  askedLogin: number;
   permissionOutcome?: string;
 }
 
@@ -193,6 +197,7 @@ function fakeAgent(
   seen: Seen,
   logout: 'works' | 'refuses' | 'none' = 'works',
   images = true,
+  login: string[] | null = null,
 ): AgentApp {
   let model = 'opus';
   let fast = false;
@@ -215,7 +220,10 @@ function fakeAgent(
           protocolVersion: params.protocolVersion,
           agentInfo: {name: 'fake-agent', version: '1.2.3'},
           agentCapabilities: {
-            ...(logout !== 'none' && {auth: {logout: {}}}),
+            auth: {
+              ...(logout !== 'none' && {logout: {}}),
+              ...(login !== null && {status: {}}),
+            },
             promptCapabilities: {image: images},
           },
           authMethods: [
@@ -236,6 +244,21 @@ function fakeAgent(
             },
           ],
         };
+      })
+      // As Claude Code does: it answers with what it knew, then looks again
+      // and tells only when that changed.
+      .onRequest('auth/status', ({client}) => {
+        seen.askedLogin += 1;
+        const [now = 'unknown', next] = login ?? [];
+        if (next !== undefined) {
+          login?.shift();
+          setTimeout(() => {
+            void client.notify('auth/status_update', {
+              state: next,
+            } as AuthStatusUpdateNotification);
+          }, 5);
+        }
+        return {state: now} as AuthStatusResponse;
       })
       .onRequest('logout', () => {
         if (logout === 'refuses') throw new RequestError(-32603, 'Disk full');
@@ -438,6 +461,8 @@ async function setup(
     contextWay?: ContextWay;
     logout?: 'works' | 'refuses' | 'none';
     images?: boolean;
+    /** What it says about its login, in turn; left out, it can't say. */
+    login?: string[];
   } = {},
 ) {
   const pipes = streamPair();
@@ -451,8 +476,14 @@ async function setup(
     contextRequests: [],
     authenticated: [],
     loggedOut: 0,
+    askedLogin: 0,
   };
-  fakeAgent(seen, options.logout, options.images).connect(pipes.agent);
+  fakeAgent(
+    seen,
+    options.logout,
+    options.images,
+    options.login ?? null,
+  ).connect(pipes.agent);
   const agent = await connectAgent(
     pipes.client,
     new FakeProfile(options.contextWay ?? 'command'),
@@ -1143,6 +1174,34 @@ describe('logging in', () => {
       new UnknownLoginMethodError('nope'),
     );
     expect(seen.authenticated).toEqual([]);
+  });
+});
+
+describe('whether it is logged in', () => {
+  it.each([
+    ['authenticated', true],
+    ['unauthenticated', false],
+    ['unknown', null],
+  ])('is as the agent says: %s', async (state, expected) => {
+    const {agent} = await setup({login: [state]});
+
+    expect(await agent.signedIn()).toBe(expected);
+  });
+
+  it('is not known of an agent that says it can not tell, which is not asked', async () => {
+    const {agent, seen} = await setup();
+
+    expect(await agent.signedIn()).toBeNull();
+    expect(seen.askedLogin).toBe(0);
+  });
+
+  it('hears of a login made elsewhere since it last said it was logged out', async () => {
+    const {agent} = await setup({
+      login: ['unauthenticated', 'unauthenticated', 'authenticated'],
+    });
+
+    expect(await agent.signedIn()).toBe(false);
+    expect(await agent.signedIn()).toBe(true);
   });
 });
 

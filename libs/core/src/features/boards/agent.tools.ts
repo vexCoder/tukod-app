@@ -23,11 +23,11 @@ export interface AgentToolScope {
 
 const number = z.number().int().min(1);
 
-const WHICH = "The work item, by number. Defaults to the one you're doing.";
+const WHICH = 'The work item, by number. Defaults to the one that is on.';
 
 /**
  * The tools a named agent works with. They only reach its own task: the work
- * item its turn is about, and the others by number.
+ * item that is on, and the others by number.
  */
 export function agentTools(
   {
@@ -39,7 +39,7 @@ export function agentTools(
   }: AgentToolServices,
   {sessionId, taskId}: AgentToolScope,
 ): AgentTool[] {
-  /** The number of the work item the turn is about. */
+  /** The number of the work item that is on. */
   const own = async (): Promise<number | null> => {
     const id = sessionService.currentItem(sessionId);
     if (id === null) return null;
@@ -70,16 +70,42 @@ export function agentTools(
       },
     }),
     defineTool({
+      name: 'add_work_item',
+      description:
+        "Adds a work item after the task's last one: one step of its work, for when no work item covers what you're to do.",
+      input: z.object({title: z.string(), description: z.string().optional()}),
+      run: async input => {
+        const item = await boardService.addWorkItem(sessionId, input);
+        return `Added W${item.number}.`;
+      },
+    }),
+    defineTool({
+      name: 'start_work_item',
+      description:
+        "Turns one of the task's work items on, before you change any of the project's code for it. What changes in the folder until you finish it counts as its work. Only one can be on at a time.",
+      input: z.object({number: number.describe('The work item, by number.')}),
+      run: async ({number: n}) => {
+        await boardService.startWorkItem(sessionId, n);
+        return `${await agentSessionService.describeWorkItem(taskId, n)}\n\nIt is on now. Finish it with finish_work_item once it is done.`;
+      },
+    }),
+    defineTool({
       name: 'finish_work_item',
       description:
-        'Leaves a short note of what you did on a work item: the ones after it read it. Then end your turn: ending it is what says you are done.',
+        'Turns the work item that is on off, once it is done, with a short note of what you did: the ones after it read it.',
       input: z.object({
         outcome: z.string().describe('What you did, shortly.'),
         number: number.optional().describe(WHICH),
       }),
       run: async ({outcome, number: n}) => {
-        await boardService.finishWorkItem(sessionId, outcome, n);
-        return 'Noted. End your turn now if you are done.';
+        const {item, asked} = await boardService.finishWorkItem(
+          sessionId,
+          outcome,
+          n,
+        );
+        return asked === null
+          ? `W${item.number} is done.`
+          : `W${item.number} isn't done yet: this was asked to change in it since you started it. Start it again and do that too.\n${asked}`;
       },
     }),
     defineTool({
@@ -135,7 +161,7 @@ export function agentTools(
     defineTool({
       name: 'request_changes',
       description:
-        "Asks for changes to what was done on the task, without making them. A change to a work item has it done again, told what to change; one that belongs to none is a new work item. It doesn't move the task: end your turn and the workflow goes on, or move it with move_task when that is yours to do.",
+        "Asks for changes to what was done on the task, without making them. A change to a work item has it done again, told what to change; one that belongs to none is a new work item. It doesn't move the task.",
       input: z.object({
         text: z.string().describe('What to change, and why.'),
         number: number
@@ -156,7 +182,7 @@ export function agentTools(
     defineTool({
       name: 'move_task',
       description:
-        "Moves your task to another column of the board, once your turn ends. Only when the person told you to, or your role or the project's rules say so: the workflow moves it otherwise. Moving it to a done column approves it, which only the person or a rule can say.",
+        "Moves your task to another column of the board, once your turn ends. Only when the person told you to, or your instructions or the project's rules say so: the workflow moves it otherwise. Moving it to a done column approves it, which only the person or a rule can say.",
       input: z.object({
         to: z.string().describe("The column's name."),
         told_by_person: z

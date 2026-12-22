@@ -30,6 +30,7 @@ import {
   TestCaseService,
   WorkflowService,
   WorkItemService,
+  WorkItemTurns,
   WorktreeService,
 } from '../src/index';
 
@@ -174,6 +175,13 @@ export function servicesFor(
     testCaseService,
     tagService,
   };
+  const workItemTurns = new WorkItemTurns({
+    ...repositories,
+    sessionService,
+    worktreeService,
+    boardEvents,
+    locks,
+  });
   graphRunner = new GraphRunner({
     ...repositories,
     taskService,
@@ -181,6 +189,7 @@ export function servicesFor(
     sessionService,
     agentSessionService: lazy.agentSessionService,
     worktreeService,
+    workItemTurns,
     boardEvents,
     locks,
   });
@@ -190,7 +199,9 @@ export function servicesFor(
     workflowService,
     sessionService,
     codingAgentService,
+    workItemService,
     graphRunner,
+    workItemTurns,
     boardEvents,
   });
   projectService = new ProjectService({
@@ -240,6 +251,7 @@ export function servicesFor(
     boardService,
     agentSessionService,
     graphRunner,
+    workItemTurns,
     worktreeService,
     agentHost,
     codingAgentService,

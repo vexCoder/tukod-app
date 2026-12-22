@@ -1,5 +1,8 @@
 /** The agents tukod knows, by the profile id a session keeps. */
-const AGENTS: Record<string, string> = {'claude-code': 'Claude Code'};
+const AGENTS: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  antigravity: 'Antigravity',
+};
 
 /** An agent's name, from its profile id: its id itself when tukod doesn't know it. */
 export function agentName(agent: string): string {

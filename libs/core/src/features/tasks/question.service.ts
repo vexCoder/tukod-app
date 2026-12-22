@@ -181,13 +181,12 @@ export class QuestionService {
         {number, answer: said},
         question.workItemId,
       );
-      const told = await this.tellAsker(
+      await this.tellAsker(
         question,
         `The person answered Q${number}, "${question.text}": ${said}`,
       );
-      if (told) return answered;
     }
-    await this.graphRunner.approveIfReady(taskId);
+    await this.graphRunner.questionsSettled(taskId);
     return answered;
   }
 
@@ -204,30 +203,33 @@ export class QuestionService {
     await this.questionRepository.deleteQuestion(question.id);
     this.boardEvents.changed(taskId);
     if (question.answeredAt === null && question.sessionId !== bySessionId) {
-      const told = await this.tellAsker(
+      await this.tellAsker(
         question,
         `The person took back Q${number}, "${question.text}", without an answer. Go on as you think best.`,
       );
-      if (told) return;
     }
-    await this.graphRunner.approveIfReady(taskId);
+    await this.graphRunner.questionsSettled(taskId);
   }
 
   /**
    * Sends the agent that asked what came of it, as part of what it was
-   * doing. Resolves with whether one of the task's own agents goes on.
+   * doing: not if the work item it was about was stopped since, to be done
+   * again.
    */
   private async tellAsker(
     {sessionId, workItemId, number}: QuestionRecord,
     text: string,
-  ): Promise<boolean> {
-    if (sessionId === null) return false;
-    if (workItemId !== null) {
-      const item = await this.workItemRepository.getWorkItem(workItemId);
-      if (item?.status !== 'active') return false;
-    }
+  ): Promise<void> {
+    if (sessionId === null) return;
+    const item =
+      workItemId === null
+        ? null
+        : await this.workItemRepository.getWorkItem(workItemId);
+    if (item?.status === 'todo') return;
     const session = await this.sessionService.getSession(sessionId);
-    const options: SendOptions = {workItemId};
+    const options: SendOptions = {
+      workItemId: item?.status === 'active' ? item.id : null,
+    };
     if (session.taskId !== null) {
       const events = await this.sessionService.listEvents(sessionId);
       const asked = events.findLast(
@@ -243,7 +245,6 @@ export class QuestionService {
     }
     // How the turn goes is in the session's log.
     this.sessionService.send(sessionId, text, options).catch(() => {});
-    return session.taskId !== null;
   }
 
   private async question(

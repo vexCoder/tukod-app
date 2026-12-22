@@ -22,6 +22,7 @@ import {
   WorkflowEvents,
   WorkflowService,
   WorkItemService,
+  WorkItemTurns,
   WorktreeService,
   type AgentStarter,
   type CodingAgentCatalog,
@@ -75,6 +76,7 @@ import type {
  */
 export interface Cradle extends ApiContext {
   graphRunner: GraphRunner;
+  workItemTurns: WorkItemTurns;
   database: Database;
   git: Git;
   locks: Locks;
@@ -242,6 +244,7 @@ export async function createAppContainer({
     testCaseService: asClass(TestCaseService).singleton(),
 
     // Boards
+    workItemTurns: asClass(WorkItemTurns).singleton(),
     graphRunner: asClass(GraphRunner)
       .singleton()
       .inject(() => lazily('agentSessionService')),

@@ -56,6 +56,10 @@ function later<T>() {
   return {promise, resolve, reject};
 }
 
+/** Its one work item is done, so no move of it is blocked. */
+const finished = (b: FakeBackend, {taskId}: Seeded) =>
+  b.changeWorkItem(taskId, 1, {status: 'done'});
+
 describe('useMoveTask', () => {
   const useMoving = ({projectId}: Seeded) => ({
     move: useMoveTask(projectId),
@@ -63,7 +67,7 @@ describe('useMoveTask', () => {
   });
 
   it('puts the card in the column at once, before the board answers', async () => {
-    const {backend, result, taskId, column} = await mount(useMoving);
+    const {backend, result, taskId, column} = await mount(useMoving, finished);
     const answer = later<MoveOutcome>();
     const {moveTask} = backend.api.tasks.board;
     backend.api.tasks.board.moveTask = async input => {
@@ -153,8 +157,9 @@ describe('useWatchBoard', () => {
 
 describe('useMoveChecks', () => {
   it('asks afresh each time which columns would refuse the task, and why', async () => {
-    const {backend, result, taskId, column} = await mount(() =>
-      useMoveChecks(),
+    const {backend, result, taskId, column} = await mount(
+      () => useMoveChecks(),
+      finished,
     );
     const goes = {
       [column.todo]: null,

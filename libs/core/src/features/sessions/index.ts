@@ -14,6 +14,8 @@ export {
   type SessionUpdate,
   type StatusUpdate,
   type TurnCause,
+  type SentPrompt,
+  type StopOnly,
   type TurnEnd,
   type TurnFailure,
   type TurnHooks,

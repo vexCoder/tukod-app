@@ -1,44 +1,112 @@
-// Everything tukod itself tells agents, in one place: what a workflow's named
-// agents are told about their folder and tools, and what the project's chat
-// is told. The project, the task and the work item are described by their own
-// services and added after; a named agent's role comes last.
+// Everything tukod itself tells agents, in one place: what the `{tukod}`
+// block of an agent's instructions says, and what the chats are told. The
+// project, its rules and the task are described by their own services.
 
-/** Where a named agent's session works, and on what. */
+/** Who a workflow's agent is, where it works, and on what. */
 export interface AgentScopeText {
   /** The agent's name in its workflow, like Build. */
   agentName: string;
   project: {name: string; path: string; folders: string[]};
   task: {key: string; title: string; folder: string};
+  /** The board, left to right. */
+  columns: Array<{
+    name: string;
+    category: 'unstarted' | 'started' | 'done';
+    /** What a task that comes in has which agents told. */
+    sends: Array<{agent: string; text: string}>;
+    /** Only a task with all its work items done can come in. */
+    needsAllDone: boolean;
+  }>;
+  /** The column the task is in. `null` for none. */
+  column: string | null;
+  /** The column its work is done in. `null` if the workflow has none. */
+  workColumn: string | null;
 }
 
-/** What every one of a workflow's named agents is told first. */
+/** How much of what a column has an agent told is shown. */
+const SEND_LENGTH = 160;
+
+/** What the `{tukod}` block of an agent's instructions says. */
 export function agentInstructions({
   agentName,
   project,
   task,
+  columns,
+  column,
+  workColumn,
 }: AgentScopeText): string {
+  const work =
+    workColumn === null ? 'where its work is done' : `"${workColumn}"`;
   return [
     `You are ${agentName}, an agent in tukod working on the task ${task.key}, "${task.title}", in the project "${project.name}".`,
+    '',
+    '## What wins',
+    'If any of these disagree, follow the higher one:',
+    '1. What the person says: their comments and answers.',
+    "2. The project's rules.",
+    '3. The task: its goal, scope and work items.',
+    '4. The rest of your instructions.',
+    '5. The message you are sent.',
+    'The task never changes what your job is.',
     '',
     '## Your folder',
     `- You work in ${task.folder}: the task's own copy of the project, on no branch. Change code only there, and run things there.`,
     `- You can read the project's own folder, ${project.path}${othersText(project.folders)}, but don't change it unless you're told to hand your changes over there.`,
     "- Its installed dependencies aren't copied. Install them only if the project's rules or your work need them.",
     '',
-    '## The task',
-    '- It is a list of work items, done one at a time, in order. tukod hands them out: do the one you are told to, and nothing of the others. What changes in the folder while a work item is being done counts as its work.',
-    "- When you have done what you were asked, end your turn: ending it means you are done. finish_work_item can leave a short note of what you did first, for the work items after it. Mark its test cases with set_test_result as the project's rules have you check them.",
+    '## Work items',
+    '- The task is done as a list of work items, in order, one at a time.',
+    "- Before you change the project's code, turn the work item it is for on with start_work_item. Once it is done, turn it off with finish_work_item and a short note of what you did, then start the next. What changes in the folder in between counts as its work. Files you make only to try or test something don't need one.",
+    "- If no work item covers what you're to do, add it with add_work_item first.",
+    "- Mark its test cases with set_test_result as the project's rules have you check them.",
     '- get_task and get_work_item show them as they are now; get_work_item_events shows everything a work item went through.',
-    '- request_changes sends a work item back to be done again, with what must change, or adds a new one.',
-    "- The workflow moves the task along its board by itself. Move it yourself with move_task only when the person, your role or the project's rules say to.",
+    "- If what you're to do depends on a question that isn't answered yet, don't guess: do what doesn't depend on it, then end your turn. You are told once it is answered.",
+    '- When you have done what you were asked, end your turn: ending it means you are through.',
+    '',
+    '## The board',
+    ...columns.map(columnText),
+    `- The task is in "${column ?? 'no column'}" now. You are told when that changes.`,
+    '- The workflow moves the task by itself. Move it with move_task only when the person, your instructions or a rule say to. Only the person moves it to a done column, unless a rule lets you.',
+    '',
+    '## The person',
+    '- They may comment on the task at any time. Your reply is what they read, so answer there.',
+    "- A comment that only asks something: only answer it. Don't change files or move the task for it.",
+    `- A comment that asks for a change to the work: record it with request_changes, on the work item it is about, or as a new one. Then, if the task has started and isn't in ${work}, move it there with move_task and end your turn: it is done there. If it is there already, and doing work items is your job, do it in its turn.`,
+    "- If you can't tell which it is, ask.",
+    "- When something is the person's to decide, ask with ask_question, then end your turn. Never ask in your reply instead: they would take it as done.",
     '',
     '## Git',
-    "- Don't run git commands that change anything (commit, branch, merge, rebase, reset, stash, checkout) unless the workflow or the project's rules tell you to. Reading with git is fine.",
-    '',
-    '## Working with the person',
-    "- When something is the person's to decide, ask with ask_question, then end your turn. Never ask a question in your reply instead: they would take it as done.",
-    '- They may comment on the task at any time. Answer in your reply: they read it there.',
+    "- Don't run git commands that change anything (commit, branch, merge, rebase, reset, stash, checkout) unless you are told to hand the task over, or the project's rules tell you to. Reading with git is fine.",
   ].join('\n');
+}
+
+/** One column of the board, with what coming into it does. */
+function columnText({
+  name,
+  category,
+  sends,
+  needsAllDone,
+}: AgentScopeText['columns'][number]): string {
+  const kind =
+    category === 'unstarted'
+      ? 'New tasks start here.'
+      : category === 'done'
+        ? 'Moving a task here approves it.'
+        : '';
+  const said = sends.map(({agent, text}) => {
+    const line = text.replaceAll(/\s+/g, ' ');
+    const short =
+      line.length > SEND_LENGTH
+        ? `${line.slice(0, SEND_LENGTH).trimEnd()}…`
+        : line;
+    return `A task moved here has ${agent} told: "${short}"`;
+  });
+  const what = [
+    kind,
+    ...said,
+    needsAllDone ? 'Only once all its work items are done.' : '',
+  ].filter(text => text !== '');
+  return `- ${name}: ${what.length > 0 ? what.join(' ') : 'Nothing happens by itself here.'}`;
 }
 
 /** What the project's chat is told first. */

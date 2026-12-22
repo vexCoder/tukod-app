@@ -13,6 +13,7 @@ import {
 import {FakeAgent} from '@tukod/infra-agent/testing';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import type {AgentHost, AgentRun} from '../sessions/agent-host';
+import type {TurnFailure} from '../sessions/live-session';
 import type {TurnEndListener} from '../sessions/session.service';
 import {
   CodingAgentService,
@@ -45,7 +46,7 @@ const blank = (agent: string): CodingAgentDefaults => ({
   model: null,
   effort: null,
   autoCompact: null,
-  signedIn: false,
+  signedOut: false,
   updatedAt: new Date(),
 });
 
@@ -53,17 +54,17 @@ const blank = (agent: string): CodingAgentDefaults => ({
  * Mocks that answer the way the real ones do: the repository keeps the
  * defaults it is given, `start` gives each coding agent's program (or fails
  * as a missing program does), and the catalog lists Claude Code and
- * Antigravity. Those in `signedIn` were seen logged in from tukod.
+ * Antigravity. Those in `signedOut` were seen logged out.
  */
 function setup(
   programs: Record<string, Agent | Error> = {
     'claude-code': new FakeAgent(),
     antigravity: new FakeAgent(),
   },
-  signedIn: string[] = ['claude-code', 'antigravity'],
+  signedOut: string[] = [],
 ) {
   const saved = new Map<string, CodingAgentDefaults>(
-    signedIn.map(agent => [agent, {...blank(agent), signedIn: true}]),
+    signedOut.map(agent => [agent, {...blank(agent), signedOut: true}]),
   );
   const codingAgentRepository = {
     getDefaults: vi
@@ -216,49 +217,77 @@ describe('listAgents', () => {
 });
 
 describe('signing in', () => {
-  it('says an agent that offers a login needs one until a login from tukod works, still saying what it offers', async () => {
-    const {service, codingAgentRepository} = setup(undefined, []);
+  /** An agent like Antigravity: it opens sessions, but can't say whether it is logged in. */
+  const silent = () => Object.assign(new FakeAgent(), {saysLogin: false});
+  const statuses = async (service: CodingAgentService, fresh = false) =>
+    (await service.listAgents({fresh})).map(a => a.status);
 
-    expect(
-      (await service.listAgents()).map(a => [a.id, a.status, a.problem]),
-    ).toEqual([
-      ['claude-code', 'login', NOT_SIGNED_IN],
-      ['antigravity', 'login', NOT_SIGNED_IN],
-    ]);
-    await service.login('claude-code', 'fake-login');
-
-    expect(codingAgentRepository.setDefaults).toHaveBeenCalledWith(
+  it('is as each agent says itself, whatever tukod saw before', async () => {
+    const [inside, out] = [new FakeAgent(), new FakeAgent()];
+    vi.spyOn(out, 'signedIn').mockResolvedValue(false);
+    const {service} = setup({'claude-code': inside, antigravity: out}, [
       'claude-code',
-      {signedIn: true},
-    );
+    ]);
+
     expect(
-      (await service.listAgents()).map(a => [
-        a.id,
-        a.status,
-        a.problem,
-        a.options,
-      ]),
+      (await service.listAgents()).map(a => [a.status, a.problem, a.options]),
     ).toEqual([
-      ['claude-code', 'ready', null, offered],
-      ['antigravity', 'login', NOT_SIGNED_IN, offered],
+      ['ready', null, offered],
+      ['login', NOT_SIGNED_IN, offered],
     ]);
   });
 
-  it('keeps an agent signed out when its login fails', async () => {
-    const {service, codingAgentRepository} = setup(undefined, []);
+  it('is done when an agent that can not say opens a session, without a login from tukod', async () => {
+    const closed = silent();
+    closed.needsLogin = true;
+    const {service} = setup({'claude-code': silent(), antigravity: closed});
+
+    expect(await statuses(service)).toEqual(['ready', 'login']);
+  });
+
+  it('is the same when asking the agent fails', async () => {
+    const broken = new FakeAgent();
+    vi.spyOn(broken, 'signedIn').mockRejectedValue(new Error('No method.'));
+    const {service} = setup({'claude-code': broken, antigravity: silent()});
+
+    expect(await statuses(service)).toEqual(['ready', 'ready']);
+  });
+
+  it('is needed once an agent that can not say was seen logged out, until a login works or it is asked afresh', async () => {
+    const {service, saved} = setup(
+      {'claude-code': silent(), antigravity: silent()},
+      ['claude-code', 'antigravity'],
+    );
+    expect(await statuses(service)).toEqual(['login', 'login']);
+
+    await service.login('claude-code', 'fake-login');
+    expect(await statuses(service)).toEqual(['ready', 'login']);
+
+    expect(await statuses(service, true)).toEqual(['ready', 'ready']);
+    expect(saved.get('antigravity')?.signedOut).toBe(false);
+  });
+
+  it('is still needed when it fails', async () => {
+    const {service, codingAgentRepository} = setup(
+      {'claude-code': silent(), antigravity: silent()},
+      ['claude-code'],
+    );
 
     await expect(service.login('claude-code', 'nope')).rejects.toStrictEqual(
       new UnknownLoginMethodError('nope'),
     );
 
     expect(codingAgentRepository.setDefaults).not.toHaveBeenCalled();
-    expect((await service.listAgents())[0]?.status).toBe('login');
+    expect((await statuses(service))[0]).toBe('login');
   });
 
   it('needs no login for an agent that offers none', async () => {
     const plain = new FakeAgent();
     Object.defineProperty(plain, 'logins', {value: []});
-    const {service} = setup({'claude-code': plain, antigravity: plain}, []);
+    const {service} = setup({'claude-code': plain, antigravity: plain}, [
+      'claude-code',
+      'antigravity',
+    ]);
 
     expect((await service.listAgents()).map(a => a.status)).toEqual([
       'ready',
@@ -266,8 +295,11 @@ describe('signing in', () => {
     ]);
   });
 
-  it('signs an agent out when it refuses a turn for want of a login, and not for another failure', async () => {
-    const {service, codingAgentRepository} = setup();
+  it('is needed once an agent refuses a turn for want of one, not for another failure, until a turn works', async () => {
+    const {service, saved} = setup({
+      'claude-code': silent(),
+      antigravity: silent(),
+    });
     let heard: TurnEndListener | null = null;
     const stop = vi.fn<() => void>();
     const onTurnEnd = vi.fn<TurnEnds['onTurnEnd']>(listener => {
@@ -275,28 +307,35 @@ describe('signing in', () => {
       return stop;
     });
     const session = {agent: 'antigravity'} as SessionRecord;
-    const cause = {event: null, byPerson: true};
+    const turn = {
+      cause: {event: null, byPerson: true},
+      startedAt: new Date(0),
+      prompt: {text: 'Do it', images: []},
+    };
 
     const stopWatching = service.watchLogins({onTurnEnd});
-    heard!(session, null, {
-      stopReason: null,
-      failure: {reason: 'error', message: 'Boom.'},
-      cause,
-    });
-    heard!(session, null, {stopReason: 'end_turn', failure: null, cause});
-    heard!(session, null, {
-      stopReason: null,
-      failure: {reason: 'login_required', message: 'Authentication required'},
-      cause,
-    });
-    stopWatching();
+    const ends = (failure: TurnFailure | null) =>
+      heard!(session, null, {
+        stopReason: failure ? null : 'end_turn',
+        failure,
+        ...turn,
+      });
+    const needsLogin = (needed: boolean) =>
+      vi.waitFor(() =>
+        expect(saved.get('antigravity')?.signedOut).toBe(needed),
+      );
 
-    expect(codingAgentRepository.setDefaults.mock.calls).toEqual([
-      ['antigravity', {signedIn: false}],
-    ]);
-    await vi.waitFor(async () =>
-      expect((await service.listAgents())[1]?.status).toBe('login'),
-    );
+    ends({reason: 'login_required', message: 'Authentication required'});
+    await needsLogin(true);
+    expect((await statuses(service))[1]).toBe('login');
+    ends({reason: 'error', message: 'Boom.'});
+    ends(null);
+    await needsLogin(false);
+    expect((await statuses(service))[1]).toBe('ready');
+    ends({reason: 'error', message: 'Boom.'});
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect((await statuses(service))[1]).toBe('ready');
+    stopWatching();
     expect(stop).toHaveBeenCalledOnce();
   });
 });
@@ -360,7 +399,7 @@ describe('logout', () => {
 
     expect([claude.loggedOut, antigravity.loggedOut]).toEqual([1, 0]);
     expect(codingAgentRepository.setDefaults.mock.calls).toEqual([
-      ['claude-code', {signedIn: false}],
+      ['claude-code', {signedOut: true}],
     ]);
     expect(
       (await service.listAgents()).map(a => [a.id, a.status, a.options]),
@@ -371,7 +410,7 @@ describe('logout', () => {
     ]);
   });
 
-  it('keeps an agent signed in when logging out fails', async () => {
+  it('keeps an agent logged in when logging out fails', async () => {
     const claude = new FakeAgent();
     vi.spyOn(claude, 'logout').mockRejectedValue(new Error('Disk full'));
     const {service} = setup({

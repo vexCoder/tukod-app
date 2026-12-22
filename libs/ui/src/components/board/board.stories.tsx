@@ -74,20 +74,18 @@ export const NeedsYou: Story = {
 };
 
 const COLUMNS: BoardColumnInfo[] = [
-  {id: 'todo', name: 'Todo', color: 'gray', worker: {kind: 'you'}},
+  {id: 'todo', name: 'Todo', color: 'gray'},
   {
     id: 'doing',
     name: 'In progress',
     color: 'amber',
-    worker: {kind: 'agent', name: 'Claude Code'},
   },
   {
     id: 'review',
     name: 'Review',
     color: 'indigo',
-    worker: {kind: 'agent', name: 'Claude Code'},
   },
-  {id: 'done', name: 'Done', color: 'green', worker: {kind: 'you'}},
+  {id: 'done', name: 'Done', color: 'green'},
 ];
 const CARDS: Record<string, {title: string; state?: 'working' | 'failed'}> = {
   w1: {title: 'Auth settings screen', state: 'failed'},

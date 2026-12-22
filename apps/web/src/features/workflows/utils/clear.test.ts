@@ -11,12 +11,12 @@ describe('clearsWhat', () => {
 });
 
 describe('clearThen', () => {
-  it('says the next Send starts the agent on a new conversation, with nothing from before', () => {
+  it('says the next message to the agent starts a new conversation, with nothing from before', () => {
     expect(clearThen('Reviewer')).toBe(
-      "The task goes on along its arrow. The Send after it starts the Reviewer on a new conversation: tukod's instructions, its role, and that Send's message, nothing from before.",
+      'The task goes on along its arrow. The next message to Reviewer starts a new conversation: its instructions and that message, nothing from before.',
     );
     expect(clearThen(null)).toBe(
-      "The task goes on along its arrow. The Send after it starts the agent on a new conversation: tukod's instructions, its role, and that Send's message, nothing from before.",
+      'The task goes on along its arrow. The next message to the agent starts a new conversation: its instructions and that message, nothing from before.',
     );
   });
 });

@@ -214,10 +214,6 @@ function Editor({whole, types}: EditorProps) {
       <ProblemsSide
         whole={whole}
         problems={problems}
-        onOpenColumns={() => {
-          setShowProblems(false);
-          setTab('columns');
-        }}
         onShowNode={id => {
           setTab('canvas');
           setPicked({kind: 'node', id});

@@ -9,6 +9,7 @@ const COLUMNS = [
 describe('agentName', () => {
   it('names the agents tukod knows, and keeps any other’s id', () => {
     expect(agentName('claude-code')).toBe('Claude Code');
+    expect(agentName('antigravity')).toBe('Antigravity');
     expect(agentName('codex')).toBe('codex');
   });
 });

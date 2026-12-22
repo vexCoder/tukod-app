@@ -12,6 +12,7 @@ import {
   type SessionConfigOption,
   type Stream,
 } from '@agentclientprotocol/sdk/unstable';
+import type {McpServerAdapter} from '@agentclientprotocol/sdk/experimental/mcp-server';
 import type {AgentProfile} from './profile';
 import {runLogin} from './login';
 import {createSession, type SessionController} from './session';
@@ -66,7 +67,10 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
   };
   // Serves each session's tools over this connection (MCP-over-ACP).
   const mcp = new McpOverAcpProvider();
-  const toolRegistrations: McpServerRegistration[] = [];
+  const toolServers: Array<{
+    server: McpServerAdapter;
+    registration: McpServerRegistration;
+  }> = [];
   const app = client({name: 'tukod'})
     .onRequest('mcp/message', mcp.handleRequest)
     .onRequest('session/request_permission', ({params}) => {
@@ -119,19 +123,20 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
       canUseTool,
     } = options;
     let owner = from.how === 'resume' ? from.id : null;
+    const server = tools.length === 0 ? null : toolServer(tools);
     const registration =
-      tools.length === 0
+      server === null
         ? null
         : mcp.registerServer(peer, {
             name: TOOL_SERVER,
-            handler: toolServer(tools).handler,
+            handler: server.handler,
             // Only this session's work may run its tools.
             admit: request => {
               if (request.method !== 'tools/call') return;
               if (request.requireSession() !== owner) request.rejectSession();
             },
           });
-    if (registration) toolRegistrations.push(registration);
+    if (server && registration) toolServers.push({server, registration});
     const servers = registration
       ? [...mcpServers, registration.declaration]
       : mcpServers;
@@ -210,6 +215,17 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
     description: description ?? null,
   }));
 
+  // ACP's own way for an agent to say who it is logged in as.
+  const saysLogin = Boolean(initialized.agentCapabilities?.auth?.status);
+  let login: LoginState | null = null;
+  const loginChanged = new Set<() => void>();
+  listen('auth/status_update', params => {
+    const {state} = params as {state: LoginState};
+    if (state === login) return;
+    login = state;
+    for (const listener of loginChanged) listener();
+  });
+
   const canLogOut = Boolean(initialized.agentCapabilities?.auth?.logout);
   const canSeeImages = Boolean(
     initialized.agentCapabilities?.promptCapabilities?.image,
@@ -269,6 +285,29 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
       await peer.request('authenticate', {methodId});
     },
 
+    async signedIn() {
+      if (!saysLogin) return null;
+      const known = login !== null;
+      const {state} = (await peer.request('auth/status', {})) as {
+        state: LoginState;
+      };
+      login = state;
+      // One that said so before answers with what it knew, looks again, and
+      // tells when that changed: a login made elsewhere is worth the wait.
+      if (known && state === 'unauthenticated') {
+        await new Promise<void>(resolve => {
+          const done = () => {
+            clearTimeout(waited);
+            loginChanged.delete(done);
+            resolve();
+          };
+          const waited = setTimeout(done, LOGIN_LOOK_MS);
+          loginChanged.add(done);
+        });
+      }
+      return login === 'unknown' ? null : login === 'authenticated';
+    },
+
     canLogOut,
     canSeeImages,
 
@@ -283,12 +322,20 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
     },
 
     async close() {
-      await Promise.all(toolRegistrations.map(r => r.dispose()));
+      await Promise.all(
+        toolServers.map(({registration}) => registration.dispose()),
+      );
       connection.close();
     },
   };
   return {agent, exited};
 }
+
+/** What an agent says about its login; `unknown` when it can't tell. */
+type LoginState = 'authenticated' | 'unauthenticated' | 'unknown';
+
+/** How long an agent gets to look again whether it is logged in. */
+const LOGIN_LOOK_MS = 3000;
 
 /** Connects to an agent over an existing ACP stream. */
 export async function connectAgent(

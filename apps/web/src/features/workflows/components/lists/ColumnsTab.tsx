@@ -10,18 +10,10 @@ import {
   ListRow,
   MoreMenu,
   RowMeta,
-  Select,
   SPRING,
   TextField,
 } from '@tukod/ui';
-import {
-  Columns3,
-  GripVertical,
-  MessageSquare,
-  Pencil,
-  Split,
-  Trash2,
-} from 'lucide-react';
+import {Columns3, GripVertical, Pencil, Split, Trash2} from 'lucide-react';
 import {Reorder, useDragControls} from 'motion/react';
 import {type KeyboardEvent, useRef, useState} from 'react';
 import {type Column, messageOf, type Workflow} from '@/lib/api';
@@ -32,24 +24,19 @@ import {
   useUpdateColumn,
 } from '../../api/workflows';
 import {
-  categoryOf,
   type ColumnDraft,
   columnLine,
   counted,
   draftOf,
   nodesUsing,
-  othersToStart,
 } from '../../utils/lists';
-
-/** What the comment agent's Select offers for none. */
-const NO_AGENT = 'none';
 
 /** What is open in place: a column by id, `new` for a new one, or nothing. */
 type Editing = string | null;
 
 /**
  * The workflow's columns as a list (handover §6, The Columns tab): each with
- * its colour, what it counts as, who gets its comments and what uses it, dragged into order by its
+ * its colour, what it counts as and what uses it, dragged into order by its
  * grip, edited in place, ending in Add column.
  */
 export function ColumnsTab({whole}: {whole: Workflow}) {
@@ -226,31 +213,30 @@ function ColumnRow({
         title={<span className="block w-150 truncate">{column.name}</span>}
         line={
           <span className="truncate text-small text-faint">
-            {columnLine(column, whole.columns)}
+            {columnLine(column)}
           </span>
         }
         meta={
-          <>
-            <RowMeta icon={MessageSquare} width={120}>
-              {whole.agents.find(a => a.id === column.agentId)?.name ??
-                'no agent'}
-            </RowMeta>
-            <RowMeta icon={Split} width={84}>
-              {counted(nodesUsing(column.id, whole.nodes), 'node')}
-            </RowMeta>
-          </>
+          <RowMeta icon={Split} width={84}>
+            {counted(nodesUsing(column.id, whole.nodes), 'node')}
+          </RowMeta>
         }
         actions={
           <MoreMenu
             label={`${column.name}'s actions`}
             actions={[
               {label: 'Edit column', icon: Pencil, onSelect: onEdit},
-              {
-                label: 'Remove column',
-                icon: Trash2,
-                danger: true,
-                onSelect: onRemove,
-              },
+              // There is always one column for new tasks, and one Done.
+              ...(column.category === 'started'
+                ? [
+                    {
+                      label: 'Remove column',
+                      icon: Trash2,
+                      danger: true,
+                      onSelect: onRemove,
+                    },
+                  ]
+                : []),
             ]}
           />
         }
@@ -268,44 +254,21 @@ interface ColumnEditorProps {
 }
 
 /**
- * A column opened in place: its name, colour, the agent that gets its
- * comments, and whether new tasks land in it or moving one in approves it.
- * New tasks land in one column only.
+ * A column opened in place: its name, its colour, and whether new tasks
+ * start in it or moving one in approves it. There is always one of each:
+ * ticking either moves it here, and it can't be unticked, only moved on.
  */
 function ColumnEditor({whole, column, onDone}: ColumnEditorProps) {
-  const [draft, setDraft] = useState<ColumnDraft>(() =>
-    column
-      ? draftOf(column, whole.columns)
-      : {
-          name: '',
-          color: 'gray',
-          agentId: whole.agents[0]?.id ?? null,
-          landing: false,
-          done: false,
-        },
-  );
+  const [draft, setDraft] = useState<ColumnDraft>(() => draftOf(column));
   const [error, setError] = useState<string | null>(null);
   const add = useAddColumn(whole.workflow);
   const update = useUpdateColumn(whole.workflow);
 
   async function save(): Promise<void> {
     setError(null);
-    const fields = {
-      name: draft.name,
-      color: draft.color,
-      agentId: draft.agentId,
-      category: categoryOf(draft),
-    };
     try {
-      if (column) await update.mutateAsync({id: column.id, ...fields});
-      else await add.mutateAsync({workflowId: whole.workflow.id, ...fields});
-      for (const id of othersToStart(
-        column?.id ?? null,
-        draft,
-        whole.columns,
-      )) {
-        await update.mutateAsync({id, category: 'started'});
-      }
+      if (column) await update.mutateAsync({id: column.id, ...draft});
+      else await add.mutateAsync({workflowId: whole.workflow.id, ...draft});
       onDone();
     } catch (e) {
       setError(messageOf(e));
@@ -338,38 +301,58 @@ function ColumnEditor({whole, column, onDone}: ColumnEditorProps) {
           onValueChange={color => setDraft(d => ({...d, color}))}
         />
       </InspectorField>
-      <Select
-        label="Comments go to"
-        options={[
-          {value: NO_AGENT, label: 'No agent'},
-          ...whole.agents.map(a => ({value: a.id, label: a.name})),
-        ]}
-        value={draft.agentId ?? NO_AGENT}
-        onValueChange={next =>
-          setDraft(d => ({...d, agentId: next === NO_AGENT ? null : next}))
-        }
-        hint="Who reads what you say on a task in this column. Name another with an @."
-      />
       <div className="flex flex-col gap-8">
-        <Checkbox
-          checked={draft.landing}
-          onCheckedChange={landing =>
-            setDraft(d => ({...d, landing, done: landing ? false : d.done}))
-          }
-          description="Only one column: the others that took them are started."
+        <OnlyOne
+          category="unstarted"
+          draft={draft}
+          column={column}
+          onDraft={setDraft}
+          description="Always one column. Tick it on another column to move it."
         >
-          New tasks land here
-        </Checkbox>
-        <Checkbox
-          checked={draft.done}
-          onCheckedChange={done =>
-            setDraft(d => ({...d, done, landing: done ? false : d.landing}))
-          }
-          description="Moving a task here approves it."
+          New tasks start here
+        </OnlyOne>
+        <OnlyOne
+          category="done"
+          draft={draft}
+          column={column}
+          onDraft={setDraft}
+          description="Moving a task here approves it. Always one column. Tick it on another to move it."
         >
           Done
-        </Checkbox>
+        </OnlyOne>
       </div>
     </ListEditor>
+  );
+}
+
+/** A tick only one column has: this one can take it, but the one that has it can't let it go. */
+function OnlyOne({
+  category,
+  draft,
+  column,
+  onDraft,
+  description,
+  children,
+}: {
+  category: 'unstarted' | 'done';
+  draft: ColumnDraft;
+  column: Column | null;
+  onDraft: (draft: ColumnDraft) => void;
+  description: string;
+  children: string;
+}) {
+  const kept = column?.category ?? 'started';
+  return (
+    <Checkbox
+      checked={draft.category === category}
+      // The one that has either can't give it up, for the other neither.
+      disabled={kept !== 'started'}
+      onCheckedChange={checked =>
+        onDraft({...draft, category: checked ? category : 'started'})
+      }
+      description={description}
+    >
+      {children}
+    </Checkbox>
   );
 }

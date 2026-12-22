@@ -17,7 +17,7 @@ export interface TurnEnds {
   onTurnEnd(listener: TurnEndListener): () => void;
 }
 
-/** Said of an agent that offers a login while tukod hasn't seen one work. */
+/** Said of an agent that is logged out. */
 export const NOT_SIGNED_IN = 'Log in from tukod to use it.';
 
 /** The coding agents tukod can start, like infra-agent's `listAgents`. */
@@ -95,9 +95,10 @@ export class CodingAgentService {
 
   /**
    * Every coding agent tukod can start, in its order. `fresh` asks each
-   * again what it offers, as after installing one or logging in. One that
-   * offers a login is ready only once tukod saw a login work, and no turn
-   * was refused for want of one since.
+   * again what it offers, as after installing one or logging in. Whether
+   * it is logged in, each says itself. One that can't say is when it opens a
+   * session, unless it was logged out of or refused a turn for want of a
+   * login since.
    */
   async listAgents({fresh = false}: {fresh?: boolean} = {}): Promise<
     CodingAgentInfo[]
@@ -113,13 +114,15 @@ export class CodingAgentService {
         const logins = started?.logins ?? [];
         const canLogOut = started?.canLogOut ?? false;
         const version = started?.info ?? null;
-        const signedIn =
-          logins.length === 0 ||
-          ((await this.codingAgentRepository.getDefaults(summary.id))
-            ?.signedIn ??
-            false);
+        const said = (await started?.signedIn().catch(() => null)) ?? null;
         try {
           const {options, readAt} = await this.optionsOf(summary.id);
+          // It just opened a session: asked afresh, that says it all.
+          if (fresh && said === null)
+            await this.setSignedOut(summary.id, false);
+          const signedIn =
+            logins.length === 0 ||
+            (said ?? !(await this.isSignedOut(summary.id)));
           return {
             ...summary,
             status: signedIn ? 'ready' : 'login',
@@ -165,32 +168,32 @@ export class CodingAgentService {
     const agent = await this.agentHost.run(agentId).agent;
     await agent.login(methodId);
     this.offered.delete(agentId);
-    await this.codingAgentRepository.setDefaults(agentId, {signedIn: true});
+    await this.setSignedOut(agentId, false);
   }
 
   /**
    * Logs out of the coding agent, for tukod and its own program alike. It
    * needs a login before it is used again. One that fails to is still
-   * signed in.
+   * logged in.
    */
   async logout(agentId: string): Promise<void> {
     this.known(agentId);
     const agent = await this.agentHost.run(agentId).agent;
     await agent.logout();
     this.offered.delete(agentId);
-    await this.codingAgentRepository.setDefaults(agentId, {signedIn: false});
+    await this.setSignedOut(agentId, true);
   }
 
   /**
-   * Hears each turn end, and marks the agent signed out when it refused one
-   * for want of a login, as when its login expired. Returns how to stop.
+   * Hears each turn end, and marks the agent logged out when it refused one
+   * for want of a login, as when its login expired, until one works again.
+   * Returns how to stop.
    */
   watchLogins(sessions: TurnEnds): () => void {
     return sessions.onTurnEnd((session, _, {failure}) => {
-      if (failure?.reason !== 'login_required') return;
-      void this.codingAgentRepository
-        .setDefaults(session.agent, {signedIn: false})
-        .catch(() => {});
+      // Another failure says nothing about its login.
+      if (failure !== null && failure.reason !== 'login_required') return;
+      void this.setSignedOut(session.agent, failure !== null).catch(() => {});
     });
   }
 
@@ -225,6 +228,16 @@ export class CodingAgentService {
       ...(effort !== null && {effort}),
       ...(autoCompact !== null && {autoCompact}),
     };
+  }
+
+  private async isSignedOut(agentId: string): Promise<boolean> {
+    const saved = await this.codingAgentRepository.getDefaults(agentId);
+    return saved?.signedOut ?? false;
+  }
+
+  private async setSignedOut(agentId: string, signedOut: boolean) {
+    if ((await this.isSignedOut(agentId)) === signedOut) return;
+    await this.codingAgentRepository.setDefaults(agentId, {signedOut});
   }
 
   private known(agentId: string): void {

@@ -98,6 +98,8 @@ export class FakeAgent implements Agent {
   work: FakeWork | null = null;
   /** As an agent not logged in: it opens no session until `login`. */
   needsLogin = false;
+  /** As an agent that says whether it is logged in, or can't. */
+  saysLogin = true;
   /** Its one login, as an agent names it. */
   readonly logins = [{id: 'fake-login', name: 'Log in', description: null}];
   /** Each login it was asked for, in order. */
@@ -149,6 +151,10 @@ export class FakeAgent implements Agent {
         {id: 'high', name: 'High'},
       ],
     });
+  }
+
+  signedIn(): Promise<boolean | null> {
+    return Promise.resolve(this.saysLogin ? !this.needsLogin : null);
   }
 
   /** Logs in at once, as if the person finished in the browser. */

@@ -15,9 +15,9 @@ import {
   REVIEW_WORKFLOW,
 } from './default-workflow';
 import {
-  CONTEXT_BLANKS,
+  INSTRUCTION_BLOCKS,
   isNodeType,
-  ITEM_BLANKS,
+  NEW_AGENT_INSTRUCTIONS,
   NODE_TYPES,
   TASK_BLANKS,
 } from './node-types';
@@ -62,12 +62,9 @@ function serviceWith(shape: WorkflowShape) {
       getWorkflow: () => Promise.resolve(workflow),
     } as Partial<WorkflowRepository> as WorkflowRepository,
     columnRepository: {
-      getColumn: id => Promise.resolve(columns.find(c => c.id === id) ?? null),
       listColumnsByWorkflow: () => Promise.resolve(columns),
-      updateColumn: id => Promise.resolve(columns.some(c => c.id === id)),
     } as Partial<ColumnRepository> as ColumnRepository,
     workflowAgentRepository: {
-      getAgent: id => Promise.resolve(agents.find(a => a.id === id) ?? null),
       listAgentsByWorkflow: () => Promise.resolve(agents),
     } as Partial<WorkflowAgentRepository> as WorkflowAgentRepository,
     workflowNodeRepository: {
@@ -121,61 +118,88 @@ describe.each(READY_MADE_WORKFLOWS)('$name', ({shape}) => {
     expect(await service.problems('wf')).toEqual([]);
   });
 
-  it('names each column, agent and node once, and an agent of its own for every column', async () => {
-    const {service} = serviceWith(shape);
-
+  it('names each column, agent and node once', () => {
     for (const things of [shape.columns, shape.agents, shape.nodes]) {
       expect(new Set(things.map(t => t.ref)).size).toBe(things.length);
     }
-    expect(shape.columns.filter(c => c.agentId === null)).toEqual([]);
-    // Refused unless the agent is the workflow's.
-    for (const {ref, agentId} of shape.columns) {
-      await service.updateColumn(ref, {agentId});
-    }
+  });
+
+  it('has one column new tasks start in, its first, and one done column, its last', () => {
+    const {length} = shape.columns;
+
+    expect(shape.columns.map(c => c.category)).toEqual([
+      'unstarted',
+      ...Array<string>(length - 2).fill('started'),
+      'done',
+    ]);
   });
 
   it("has nodes of its types' kinds, with no setting the type lacks, naming only its own columns and agents", () => {
-    const columns: unknown[] = [null, ...shape.columns.map(c => c.ref)];
-    const agents: unknown[] = [null, ...shape.agents.map(a => a.ref)];
+    const columns: unknown[] = shape.columns.map(c => c.ref);
+    const agents: unknown[] = shape.agents.map(a => a.ref);
+    /** What a setting names: one, several, or none. */
+    const named = (value: unknown): unknown[] =>
+      [value].flat().filter(id => id !== null && id !== undefined);
     const wrong = shape.nodes.flatMap(({ref, kind, type, config}) => {
       if (!isNodeType(type)) return [`${ref}: no type ${type}`];
       const {kind: right, defaults} = NODE_TYPES[type];
-      const {columnId = null, fromColumnId = null, agentId = null} = config;
       return [
         ...(kind === right ? [] : [`${ref}: is a ${right}`]),
         ...Object.keys(config)
           .filter(key => !Object.hasOwn(defaults, key))
           .map(key => `${ref}: no setting ${key}`),
-        ...[columnId, fromColumnId]
+        ...[config.columnId, config.columnIds, config.fromColumnId]
+          .flatMap(named)
           .filter(id => !columns.includes(id))
           .map(id => `${ref}: no column ${String(id)}`),
-        ...(agents.includes(agentId)
-          ? []
-          : [`${ref}: no agent ${String(agentId)}`]),
+        ...[config.agentId, config.agentIds]
+          .flatMap(named)
+          .filter(id => !agents.includes(id))
+          .map(id => `${ref}: no agent ${String(id)}`),
       ];
     });
 
     expect(wrong).toEqual([]);
   });
 
-  it('tells its agents only what can be filled in there', () => {
-    const told = shape.nodes.filter(n => 'text' in n.config);
-    const unknown = told.flatMap(({ref, type, config}) => {
+  it('tells its agents, and gives as reasons, only what can be filled in there, with no blocks', () => {
+    const said = shape.nodes.flatMap(({ref, config}) =>
+      [config.text, config.reason]
+        .filter(text => text !== undefined)
+        .map(text => ({ref, text})),
+    );
+    const unknown = said.flatMap(({ref, text}) => {
       const known = new Set<string>([
-        ...CONTEXT_BLANKS.filter(blank => blank !== 'item'),
         ...TASK_BLANKS,
-        // Only while a work item is being done is there one to tell of.
-        ...(type === 'do_work_items' ? ['item', ...ITEM_BLANKS] : []),
         ...eventsBefore(shape, ref).flatMap(e =>
           isNodeType(e) ? NODE_TYPES[e].blanks : [],
         ),
       ]);
-      return blanksIn(config.text)
+      return blanksIn(text)
         .filter(blank => !known.has(blank))
         .map(blank => `${ref}: {${blank}}`);
     });
 
-    expect(told.length).toBeGreaterThan(0);
+    expect(said.length).toBeGreaterThan(0);
     expect(unknown).toEqual([]);
+  });
+
+  it('starts each agent on every block and then its job, with only what can be filled in', () => {
+    const known: string[] = [...INSTRUCTION_BLOCKS, ...TASK_BLANKS];
+
+    for (const {instructions} of shape.agents) {
+      expect(instructions.startsWith(`${NEW_AGENT_INSTRUCTIONS}\n\n`)).toBe(
+        true,
+      );
+      const job = instructions.slice(NEW_AGENT_INSTRUCTIONS.length);
+      expect(job.trim()).not.toBe('');
+      expect(blanksIn(instructions).filter(b => !known.includes(b))).toEqual(
+        [],
+      );
+    }
+  });
+
+  it('has no step for comments: an agent answers them anyway', () => {
+    expect(shape.nodes.filter(n => n.type === 'comment_added')).toEqual([]);
   });
 });

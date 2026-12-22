@@ -1,23 +1,19 @@
 // The Columns and Agents tabs' rows (handover §6): what each column counts
-// as, who gets its comments and how many nodes use it; how each named agent
-// is set up and how many nodes tell it something.
+// as and how many nodes use it; how each named agent is set up and how many
+// nodes tell it something.
 import type {
   CodingAgent,
   CodingAgentChoice,
   Column,
-  ColumnColor,
   WorkflowAgent,
   WorkflowNode,
 } from '@/lib/api';
+import {textsIn} from './summary';
 
 /** What a column counts as, faint on its row. */
-export function columnLine(column: Column, columns: readonly Column[]): string {
+export function columnLine(column: Pick<Column, 'category'>): string {
   if (column.category === 'done') return 'done: moving a task here approves it';
-  if (column.category === 'unstarted') {
-    const landing = columns.find(c => c.category === 'unstarted');
-    return landing?.id === column.id ? 'new tasks land here' : 'not started';
-  }
-  return 'started';
+  return column.category === 'unstarted' ? 'new tasks start here' : 'started';
 }
 
 /** The nodes whose settings name the column. */
@@ -26,30 +22,20 @@ export function nodesUsing(
   nodes: readonly WorkflowNode[],
 ): number {
   return nodes.filter(
-    n => n.config.columnId === columnId || n.config.fromColumnId === columnId,
+    ({config}) =>
+      config.columnId === columnId ||
+      config.fromColumnId === columnId ||
+      textsIn(config, 'columnIds').includes(columnId),
   ).length;
 }
 
-/** Whether the node tells the agent something: a Send to it, or its Do work items. */
-const tells = (node: WorkflowNode, agentId: string) =>
-  node.config.agentId === agentId &&
-  (node.type === 'do_work_items' ||
-    (node.type === 'send' && node.config.to !== 'column'));
-
-/** The Sends that go to the agent, and the Do work items it does. */
+/** The Sends that go to the agent. */
 export function sendsTo(
   agentId: string,
   nodes: readonly WorkflowNode[],
 ): number {
-  return nodes.filter(n => tells(n, agentId)).length;
-}
-
-/** The first node that tells the agent something, by its id; none when none does. */
-export function firstSendTo(
-  agentId: string,
-  nodes: readonly WorkflowNode[],
-): string | null {
-  return nodes.find(n => tells(n, agentId))?.id ?? null;
+  return nodes.filter(n => n.type === 'send' && n.config.agentId === agentId)
+    .length;
 }
 
 /** A count and what it counts, like `1 node` or `4 nodes`. */
@@ -83,51 +69,14 @@ export function agentLine(
     .join(' · ');
 }
 
-/** What a column is, as its editor's checks set it. */
-export interface ColumnDraft {
-  name: string;
-  color: ColumnColor;
-  /** The named agent that gets the comments on its tasks. `null` for none. */
-  agentId: string | null;
-  /** New tasks land here. */
-  landing: boolean;
-  /** Tasks here are finished. */
-  done: boolean;
-}
+/** What a column is, as its editor holds it. */
+export type ColumnDraft = Pick<Column, 'name' | 'color' | 'category'>;
 
-/** A column as its editor opens: what it is now, its category as the two checks. */
-export function draftOf(
-  column: Column,
-  columns: readonly Column[],
-): ColumnDraft {
+/** A column as its editor opens; a new one is started. */
+export function draftOf(column: Column | null): ColumnDraft {
   return {
-    name: column.name,
-    color: column.color,
-    agentId: column.agentId,
-    landing: columnLine(column, columns) === 'new tasks land here',
-    done: column.category === 'done',
+    name: column?.name ?? '',
+    color: column?.color ?? 'gray',
+    category: column?.category ?? 'started',
   };
-}
-
-/** The category the checks give: done, not started where new tasks land, or started. */
-export function categoryOf(
-  draft: Pick<ColumnDraft, 'landing' | 'done'>,
-): Column['category'] {
-  if (draft.done) return 'done';
-  return draft.landing ? 'unstarted' : 'started';
-}
-
-/**
- * The other columns to change when this one takes new tasks: new tasks land
- * in only one column, so the others that were not started become started.
- */
-export function othersToStart(
-  columnId: string | null,
-  draft: Pick<ColumnDraft, 'landing' | 'done'>,
-  columns: readonly Column[],
-): string[] {
-  if (categoryOf(draft) !== 'unstarted') return [];
-  return columns
-    .filter(c => c.id !== columnId && c.category === 'unstarted')
-    .map(c => c.id);
 }

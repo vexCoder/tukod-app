@@ -27,7 +27,7 @@ const whole = workflow({
     node(
       'into',
       'column_is',
-      {columnId: 'doing', which: 'to'},
+      {columnIds: ['doing'], which: 'to'},
       {x: 260, y: 140},
     ),
     node('do', 'send', {agentId: 'build', text: 'Do it'}, {x: 520, y: 140}),
@@ -39,7 +39,7 @@ const whole = workflow({
   ],
   wires: [
     wire('w1', 'moved', 'into'),
-    wire('w2', 'into', 'do', 'true'),
+    wire('w2', 'into', 'do', 'yes'),
     wire('w3', 'finished', 'to-done'),
   ],
 });
@@ -53,10 +53,10 @@ describe('nodesFrom', () => {
 
     expect(into.position).toEqual({x: 260, y: 140});
     expect(into.type).toBe('graph');
-    expect(into.data.name).toBe('Column is');
-    expect(into.data.label).toBe('Column is: moved to In progress');
-    expect(into.ariaLabel).toBe('Column is: moved to In progress');
-    expect(into.data.ways).toEqual(['true', 'false']);
+    expect(into.data.name).toBe('Is it in…?');
+    expect(into.data.label).toBe('Is it in…? moved to In progress');
+    expect(into.ariaLabel).toBe('Is it in…? moved to In progress');
+    expect(into.data.ways).toEqual(['yes', 'no']);
     expect(into.data.kind).toBe('condition');
     expect(byId(nodes, 'do').data.ways).toEqual(['out']);
     expect(byId(nodes, 'no').data.ways).toEqual([]);
@@ -102,7 +102,7 @@ describe('nodesFrom', () => {
     expect(byId(nodes, 'into').data.mark).toBeUndefined();
   });
 
-  it('draws a Clear session with one way out, and tags it to pick an agent when it has none', () => {
+  it('draws a Start a new conversation with one way out, and tags it to pick an agent when it has none', () => {
     const clearing = {
       ...whole,
       nodes: [...whole.nodes, node('clear', 'clear_session', {}, {x: 260})],
@@ -110,14 +110,14 @@ describe('nodesFrom', () => {
     const nodes = nodesFrom(clearing, TYPES, [
       {
         level: 'error',
-        message: 'Clear session has no agent.',
-        fix: 'Pick one of the named agents.',
+        message: 'Start a new conversation has no agent.',
+        fix: 'Pick one of the agents.',
         nodeId: 'clear',
       },
     ]);
     const clear = byId(nodes, 'clear');
 
-    expect(clear.ariaLabel).toBe('Clear session: no agent picked');
+    expect(clear.ariaLabel).toBe('Start a new conversation: no agent picked');
     expect(clear.data.ways).toEqual(['out']);
     expect(clear.data.mark).toBe('problem');
     expect(clear.data.tag).toEqual({
@@ -149,7 +149,7 @@ describe('nodesFrom', () => {
 describe('problemsByNode', () => {
   it('keeps each node’s worst problem, and none for the workflow as a whole', () => {
     const problems: WorkflowProblem[] = [
-      {level: 'error', message: 'No done column.', fix: 'Mark one.'},
+      {level: 'error', message: 'No agent is ever told.', fix: 'Wire one.'},
       {level: 'warning', message: 'a', fix: '', nodeId: 'n'},
       {level: 'error', message: 'b', fix: '', nodeId: 'n'},
       {level: 'error', message: 'c', fix: '', nodeId: 'n'},
@@ -178,7 +178,7 @@ describe('wiresFrom', () => {
         id: 'w2',
         type: 'wire',
         source: 'into',
-        sourceHandle: 'true',
+        sourceHandle: 'yes',
         target: 'do',
         targetHandle: 'in',
         ariaLabel: 'Wire',
@@ -216,36 +216,29 @@ describe('firesFrom', () => {
     ]).toEqual(['out', 'drop', false, false]);
   });
 
-  it('runs none from Do work items to its agent finishing, as it goes on by itself', () => {
-    const doing = {
+  it('runs them only to the events that listen to its agent, once another is picked', () => {
+    const other = {
       ...whole,
       nodes: whole.nodes.map(n =>
-        n.id === 'do' ? node('do', 'do_work_items', {agentId: 'review'}) : n,
+        n.id === 'do' ? node('do', 'send', {agentId: 'review'}) : n,
       ),
     };
 
-    expect(ends(firesFrom(doing))).toEqual([['do', 'stuck']]);
+    expect(ends(firesFrom(other))).toEqual([
+      ['do', 'finished'],
+      ['do', 'stuck'],
+    ]);
   });
 
-  it('runs them for every column’s agent from a Send to the column’s agent', () => {
-    const passed = (...agentIds: Array<string | null>) => ({
+  it('runs none from a node that names an agent but tells it nothing', () => {
+    const clearing = {
       ...whole,
-      columns: agentIds.map((agentId, at) => column(`c${at}`, {agentId})),
       nodes: whole.nodes.map(n =>
-        n.id === 'do' ? node('do', 'send', {to: 'column'}) : n,
+        n.id === 'do' ? node('do', 'clear_session', {agentId: 'build'}) : n,
       ),
-    });
+    };
 
-    expect(ends(firesFrom(passed('build', null, 'review')))).toEqual([
-      ['do', 'finished'],
-      ['do', 'stuck'],
-      ['do', 'asked'],
-    ]);
-    expect(ends(firesFrom(passed('review')))).toEqual([
-      ['do', 'finished'],
-      ['do', 'stuck'],
-    ]);
-    expect(firesFrom(passed(null, null))).toEqual([]);
+    expect(firesFrom(clearing)).toEqual([]);
   });
 
   it('draws none from a Send with no agent', () => {

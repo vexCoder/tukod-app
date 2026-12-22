@@ -98,7 +98,7 @@ const task = (changes: Partial<TaskRecord> = {}): TaskRecord => ({
   approvedAt: null,
   fromBranch: 'k8s-dev-deploy',
   columnId: 'doing',
-  runningNodeId: null,
+  lastAgentId: null,
   sendCounts: {},
   heldSend: null,
   ...stamped,

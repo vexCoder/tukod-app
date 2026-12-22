@@ -54,9 +54,7 @@ async function openTask(
     });
     if (asking) {
       await b.api.tasks.board.moveTask({taskId: task.id, to: 'In progress'});
-      const build = b.sessions.find(
-        s => s.taskId === task.id && s.agentId !== null,
-      )!;
+      const build = b.startItem(task.id, 1);
       b.setStatus(build.id, 'working');
       b.agentDoes(build.id, {
         type: 'permission',
@@ -189,9 +187,7 @@ describe('cancelling a task', () => {
       .toBeInTheDocument();
     await expect
       .element(property('Status'))
-      .toHaveTextContent(
-        'StatusTo do· Waits for your answerComments here go to Build',
-      );
+      .toHaveTextContent('StatusTo do· Waits for your answer');
     await expect
       .element(page.getByRole('textbox', {name: 'Message'}))
       .toBeVisible();

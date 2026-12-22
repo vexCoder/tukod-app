@@ -743,7 +743,7 @@ describe('describeProject', () => {
     );
   });
 
-  it('gives the project and its rules apart, for the blanks a Send fills', async () => {
+  it('gives the project and its rules apart, for the blocks an agent is told, and each rule on its own by its key', async () => {
     const {service, projectRepository} = setup(tukodFacts, tukodTags);
     projectRepository.getProject.mockResolvedValue(tukod);
 
@@ -772,12 +772,17 @@ describe('describeProject', () => {
         '- Never call Xero: It is production [db] (key: rule.no-xero)',
         '- Keep tests out of git (key: rule.no-tests-in-git)',
       ].join('\n'),
+      eachRule: {
+        'rule.no-xero': 'The rule Never call Xero: It is production',
+        'rule.no-tests-in-git': 'The rule Keep tests out of git',
+      },
     });
     const bare = setup();
     bare.projectRepository.getProject.mockResolvedValue(tukod);
-    expect((await bare.service.describeProjectParts('p1')).rules).toBe(
-      '# Rules of tukod\nNone yet.',
-    );
+    expect(await bare.service.describeProjectParts('p1')).toMatchObject({
+      rules: '# Rules of tukod\nNone yet.',
+      eachRule: {},
+    });
   });
 });
 

@@ -22,8 +22,8 @@ async function openSidebar(
       path: `/workflows/${open(backend)}`,
     };
   });
-  // The Default workflow's 9 nodes.
-  await expect.element(link('Default, 9')).toBeVisible();
+  // The Default workflow's 15 nodes.
+  await expect.element(link('Default, 15')).toBeVisible();
   return mounted;
 }
 
@@ -45,7 +45,7 @@ describe('WorkflowsSidebar', () => {
 
     // A new one has none: only its two columns.
     await expect.element(link('Review heavy, 0')).toBeVisible();
-    await expect.poll(opened).toEqual(['Default, 9']);
+    await expect.poll(opened).toEqual(['Default, 15']);
   });
 
   it('then offers the node palette, kind by kind', async () => {
@@ -56,22 +56,22 @@ describe('WorkflowsSidebar', () => {
         .getByRole('group')
         .elements()
         .map(g => g.getAttribute('aria-label')),
-    ).toEqual(['Events', 'Conditions', 'Actions']);
+    ).toEqual(['Events', 'Checks', 'Actions']);
     expect(
       palette()
         .getByRole('group', {name: 'Actions'})
         .getByRole('button')
         .elements()
         .map(b => b.textContent),
-    ).toEqual(['Do work items', 'Send', 'Move', 'Refuse', 'Clear session']);
+    ).toEqual(['Send', 'Move', 'Block the move', 'Start a new conversation']);
     expect(
       palette()
-        .getByRole('button', {name: 'Clear session'})
+        .getByRole('button', {name: 'Start a new conversation'})
         .element()
         .querySelector('svg')!.classList,
     ).toContain('lucide-eraser');
     await expect
-      .element(palette().getByText('tell an agent, move, refuse, clear'))
+      .element(palette().getByText('tell an agent, move, block'))
       .toBeVisible();
   });
 
@@ -80,7 +80,7 @@ describe('WorkflowsSidebar', () => {
     const add = vi.fn<(type: string) => void>();
     usePalette.setState({add});
 
-    await palette().getByRole('button', {name: 'Column has room'}).click();
+    await palette().getByRole('button', {name: 'Room in the column?'}).click();
 
     expect(add.mock.calls).toEqual([['column_has_room']]);
   });

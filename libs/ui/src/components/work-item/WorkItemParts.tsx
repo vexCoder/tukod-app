@@ -3,7 +3,7 @@ import {
   CollapsiblePanel,
   CollapsibleTrigger,
 } from '@ui-sdk/react/collapsible';
-import {Bot, ChevronRight, FilePen, Flag, LoaderCircle} from 'lucide-react';
+import {ChevronRight, FilePen, Flag, LoaderCircle} from 'lucide-react';
 import {motion} from 'motion/react';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
 import ShinyText from '../../bits/ShinyText';
@@ -11,6 +11,7 @@ import {cn} from '../../utils/cn';
 import {EASE_OUT} from '../../utils/motion';
 import {useRoleColor} from '../../utils/theme';
 import {Icon} from '../base/Icon';
+import {AgentLogo} from '../marks/AgentLogo';
 import {Count} from '../marks/Count';
 
 /** A work item's properties, one under another; SplitLayout places them beside the page. */
@@ -41,7 +42,9 @@ export function Property({
 export interface ItemAgentProps {
   /** The named agent, like `Reviewer`. */
   name: string;
-  /** It is on a turn now: a turning amber loader instead of its bot. */
+  /** The coding agent it runs on, like `claude-code`. */
+  agent?: string;
+  /** It is on a turn now: a turning amber loader instead of its logo. */
   working: boolean;
   /** Its conversation, faint under it, like `idle · its conversation since 13:40`. */
   line: string;
@@ -49,10 +52,10 @@ export interface ItemAgentProps {
 
 /**
  * One named agent that has talked about a work item, in its Agents
- * property: its bot, or an amber loader while it works, its name, and its
+ * property: its coding agent's logo, or an amber loader while it works, its name, and its
  * current conversation under it.
  */
-export function ItemAgent({name, working, line}: ItemAgentProps) {
+export function ItemAgent({name, agent, working, line}: ItemAgentProps) {
   return (
     <li aria-label={name} className="flex flex-col gap-2">
       <span className="flex items-center gap-8 text-body text-fg">
@@ -63,7 +66,7 @@ export function ItemAgent({name, working, line}: ItemAgentProps) {
             className="animate-spin text-working"
           />
         ) : (
-          <Icon icon={Bot} className="text-muted" />
+          <AgentLogo agent={agent} />
         )}
         {name}
       </span>

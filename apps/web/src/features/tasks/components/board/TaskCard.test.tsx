@@ -43,12 +43,18 @@ const button = (name: string) => card().getByRole('button', {name});
 const nodeOf = (b: FakeBackend, type: string) =>
   b.nodes.find(n => n.type === type)!.id;
 
-/** W1 part-way when Build's turn failed: the work stopped at Do work items. */
+/** W1 part-way when Build's turn failed: what it was told is kept, to tell it again. */
 const stuck = async (b: FakeBackend, seeded: Seeded) => {
   await addItem(b, seeded, 'Google OAuth client');
   b.changeTask(seeded.taskId, {
     columnId: seeded.column.doing,
-    runningNodeId: nodeOf(b, 'do_work_items'),
+    heldSend: {
+      nodeId: nodeOf(b, 'send'),
+      agentId: seeded.buildId,
+      text: 'Do the work items of TUK-1.',
+      event: 'task_moved',
+      at: new Date().toISOString(),
+    },
   });
   b.taskSays(seeded.taskId, 'turn_stuck', {
     agent: 'Build',
@@ -213,7 +219,7 @@ describe('TaskCard', () => {
       .toHaveTextContent('The board is busy.');
   });
 
-  it('says what stopped, and has the work item that stopped done again on Keep going', async () => {
+  it('says what stopped, and tells its agent again on Keep going', async () => {
     const {backend, taskId} = await mountCard(stuck);
     expect(line()).toEqual([
       'needs-you',
@@ -226,7 +232,11 @@ describe('TaskCard', () => {
       .poll(() => callsTo(backend, 'tasks.board.keepGoing'))
       .toEqual([{taskId}]);
     await expect.element(button('Keep going')).not.toBeInTheDocument();
-    expect(backend.workItems[0]!.status).toBe('active');
+    expect(
+      backend.events
+        .filter(e => e.type === 'prompt')
+        .map(e => (e.data as {text: string}).text),
+    ).toEqual(['Do the work items of TUK-1.']);
   });
 
   it('keeps a stopped loop going', async () => {

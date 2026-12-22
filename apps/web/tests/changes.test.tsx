@@ -40,6 +40,7 @@ async function openTask(
     await addItem(b, seeded, 'Google OAuth client', {status: 'done'});
     await addItem(b, seeded, 'Callback route');
     await b.api.tasks.board.moveTask({taskId, to: 'In progress'});
+    b.startItem(taskId, 2);
     b.setDiff(taskId, PATCH, {
       files: [
         {

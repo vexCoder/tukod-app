@@ -1,10 +1,8 @@
 import {describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
-import type {WorkflowNode} from '@/lib/api';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
 import {useNodeTypes, useUpdateNode, useWorkflow} from '../../api/workflows';
-import {NO_MESSAGE, TUKOD_LATER} from '../../utils/preview';
 import {SendFields} from './SendFields';
 
 /** A Send's fields in a workflow, saving each change through the editor's own hook. */
@@ -25,21 +23,12 @@ function Fields({workflowId, nodeId}: {workflowId: string; nodeId: string}) {
   );
 }
 
-/** The nodes of the Default workflow that tell an agent something. */
-const TELLS = {
-  /** Hands an approved task over: to Build. */
-  send: (n: WorkflowNode) => n.type === 'send' && n.config.to === 'agent',
-  /** Passes a comment on: to the column's agent. */
-  column: (n: WorkflowNode) => n.type === 'send' && n.config.to === 'column',
-  work: (n: WorkflowNode) => n.type === 'do_work_items',
-};
-
-/** The fields of one of the saved Default workflow's nodes, its Send to Build unless `which` says. */
+/** The fields of a Send in the saved Default workflow: the one that says `text`. */
 async function onSaved({
-  which = 'send',
+  text = HAND_OVER,
   seed,
 }: {
-  which?: keyof typeof TELLS;
+  text?: string;
   seed?: (backend: FakeBackend) => Promise<unknown>;
 } = {}) {
   let nodeId = '';
@@ -47,32 +36,25 @@ async function onSaved({
     await seed?.(backend);
     const workflowId = backend.workflows[0]!.id;
     nodeId = backend.nodes.find(
-      n => n.workflowId === workflowId && TELLS[which](n),
+      n => n.workflowId === workflowId && n.config.text === text,
     )!.id;
     return <Fields workflowId={workflowId} nodeId={nodeId} />;
   });
   return {...mounted, nodeId};
 }
 
-const preview = (title: string) => page.getByRole('group', {name: title});
-const part = (label: string) => page.getByRole('region', {name: label});
-const inputsOf = (backend: FakeBackend, path: string) =>
-  backend.calls.filter(c => c.path === path).map(c => c.input);
-
-/** Build's role, as the backend gives it to the agent. */
-const BUILD_ROLE =
-  "## Your role as Build\nYou build the task's work items. Follow the project's rules, about testing too: run what they say to run, and nothing they say not to.";
 /** What the Default tells Build once a task is approved. */
 const HAND_OVER =
   "The person approved {task.key}. Commit its changes and hand them over the way the project's rules say. If they don't say how, commit them on a new branch named {task.type}/{task.slug} and leave it there. The task's folder is deleted once you are done, so nothing may be left only in it.";
+/** What it tells Build when work items are left once it finished. */
+const CARRY_ON = 'Carry on with the rest of the work items.';
 
-const blocks = () =>
-  page
-    .getByRole('group', {name: 'Blocks'})
-    .getByRole('button')
-    .elements()
-    .map(b => b.textContent);
+const updates = (backend: FakeBackend) =>
+  backend.calls
+    .filter(c => c.path === 'workflows.nodes.updateNode')
+    .map(c => c.input);
 const agentSelect = () => page.getByRole('combobox', {name: 'Agent'});
+const message = () => page.getByRole('textbox', {name: 'Message'});
 
 describe('a Send’s fields', () => {
   it('picks its agent, saying how that agent is set up in its coding agent’s words', async () => {
@@ -86,179 +68,105 @@ describe('a Send’s fields', () => {
         }),
     });
 
-    await expect
-      .element(page.getByRole('combobox', {name: 'Agent'}))
-      .toHaveTextContent('Build');
+    await expect.element(agentSelect()).toHaveTextContent('Build');
     await expect.element(page.getByText('Claude Code · auto')).toBeVisible();
-    await page.getByRole('combobox', {name: 'Agent'}).click();
+    await agentSelect().click();
     await page.getByRole('option', {name: 'Reviewer'}).click();
 
     await expect
       .element(page.getByText('Claude Code · plan · high'))
       .toBeVisible();
     await expect
-      .element(
-        page.getByText(
-          'Agents are named and set up in the Agents tab. Reviewer starts working on the first message to it.',
-        ),
-      )
+      .element(page.getByText(/^As if you typed it to Reviewer, /))
       .toBeVisible();
-    expect(inputsOf(backend, 'workflows.nodes.updateNode')).toEqual([
-      {
-        id: nodeId,
-        config: {agentId: backend.agents.at(-1)!.id},
-      },
+    expect(updates(backend)).toEqual([
+      {id: nodeId, config: {agentId: backend.agents.at(-1)!.id}},
     ]);
   });
 
-  it('previews a saved workflow’s Send as written: no tukod part yet, the role, and the message unfilled', async () => {
+  it('always goes to one agent picked: no choice of who else', async () => {
     await onSaved();
 
-    const shown = preview('Preview · as written');
-    await expect
-      .element(shown.getByRole('region', {name: 'tukod · always'}))
-      .toHaveTextContent(`tukod · always${TUKOD_LATER}`);
-    await expect
-      .element(shown.getByRole('region', {name: 'Build · Role'}))
-      .toHaveTextContent(`Build · Role${BUILD_ROLE}`, {
-        normalizeWhitespace: false,
-      });
-    await expect
-      .element(shown.getByRole('region', {name: 'This message'}))
-      .toHaveTextContent(`This message${HAND_OVER}`, {
-        normalizeWhitespace: false,
-      });
+    await expect.element(agentSelect()).toBeVisible();
+    await expect.element(page.getByRole('radio')).not.toBeInTheDocument();
   });
 
-  it('offers the project, its rules and the task as blocks, not a work item, and says what a block is', async () => {
+  it('is only its message, with a note of what changed, so it has no blocks', async () => {
     await onSaved();
 
-    expect(blocks()).toEqual(['{project}', '{rules}', '{task}']);
+    await expect.element(message()).toHaveValue(HAND_OVER);
     await expect
       .element(
         page.getByText(
-          'A block is the whole current text, filled in when it runs. The message is exactly what Build gets: leave the blocks out for a clean slate.',
-        ),
-      )
-      .toBeVisible();
-  });
-
-  it('saves its message once you leave it, and previews what was saved', async () => {
-    const {backend, nodeId: id} = await onSaved();
-    const box = page.getByRole('textbox', {name: 'Message'});
-
-    await box.fill('');
-    await userEvent.tab();
-    await expect
-      .element(part('This message'))
-      .toHaveTextContent(`This message${NO_MESSAGE}`);
-    await box.fill('Look at {task.title}');
-    await userEvent.tab();
-
-    await expect
-      .element(part('This message'))
-      .toHaveTextContent('This messageLook at {task.title}');
-    expect(inputsOf(backend, 'workflows.nodes.updateNode')).toEqual([
-      {id, config: {text: ''}},
-      {id, config: {text: 'Look at {task.title}'}},
-    ]);
-  });
-
-  it('goes to the column’s agent instead of one picked, saying where that is set', async () => {
-    const {backend, nodeId} = await onSaved();
-
-    await page.getByRole('radio', {name: 'The column’s agent'}).click();
-
-    await expect.element(agentSelect()).not.toBeInTheDocument();
-    await expect
-      .element(
-        page.getByText(
-          'Each column’s agent is picked in the Columns tab. After On comment added, an agent named with an @ gets it instead.',
+          'As if you typed it to Build, who already has its instructions. If the task or the rules changed since the last message, a short note of what changed is added.',
         ),
       )
       .toBeVisible();
     await expect
-      .element(page.getByRole('region', {name: 'Then'}))
-      .toHaveTextContent(
-        "ThenNothing is wired after this Send: the task stays where it is while the column's agent works.",
-      );
-    expect(inputsOf(backend, 'workflows.nodes.updateNode')).toEqual([
-      {id: nodeId, config: {to: 'column'}},
-    ]);
-  });
-
-  it('previews no role for the column’s agent, which changes with the column, and picks one once it goes to one', async () => {
-    const {backend, nodeId} = await onSaved({which: 'column'});
-
-    await expect
-      .element(page.getByRole('radio', {name: 'The column’s agent'}))
-      .toHaveAttribute('aria-checked', 'true');
-    await expect
-      .poll(() =>
-        preview('Preview · as written')
-          .getByRole('region')
-          .elements()
-          .map(r => r.getAttribute('aria-label')),
-      )
-      .toEqual(['tukod · always', 'This message']);
-    await page.getByRole('radio', {name: 'An agent'}).click();
-    await expect.element(agentSelect()).toHaveTextContent('Pick an agent');
-    await agentSelect().click();
-    await page.getByRole('option', {name: 'Build'}).click();
-
-    await expect.element(agentSelect()).toHaveTextContent('Build');
-    expect(inputsOf(backend, 'workflows.nodes.updateNode')).toEqual([
-      {id: nodeId, config: {to: 'agent'}},
-      {
-        id: nodeId,
-        config: {agentId: backend.agents.find(a => a.name === 'Build')!.id},
-      },
-    ]);
-  });
-
-  it('offers what a comment gives as a blank after On comment added', async () => {
-    await onSaved({which: 'column'});
-
-    await expect
-      .element(page.getByRole('button', {name: 'Put in {comment}'}))
+      .element(page.getByRole('group', {name: 'Blanks'}))
       .toBeVisible();
     await expect
-      .element(page.getByRole('button', {name: 'Put in {item.title}'}))
+      .element(page.getByRole('group', {name: 'Blocks'}))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('group', {name: /^Preview/}))
       .not.toBeInTheDocument();
   });
-});
 
-describe('a Do work items’ fields', () => {
-  it('goes to an agent picked, never the column’s, once for each work item', async () => {
-    await onSaved({which: 'work'});
+  it('saves its message once you leave it, and only if it changed', async () => {
+    const {backend, nodeId: id} = await onSaved();
 
-    await expect.element(agentSelect()).toHaveTextContent('Build');
-    await expect.element(page.getByRole('radio')).not.toBeInTheDocument();
+    await message().click();
+    await userEvent.tab();
+    await message().fill('');
+    await userEvent.tab();
+    await message().fill('Look at {task.title}');
+    await userEvent.tab();
+
     await expect
-      .element(
-        page.getByText(
-          'Said once for each work item, as it is started. A block is the whole current text, filled in when it runs. The message is exactly what Build gets: leave the blocks out for a clean slate.',
-        ),
-      )
-      .toBeVisible();
+      .poll(() => updates(backend))
+      .toEqual([
+        {id, config: {text: ''}},
+        {id, config: {text: 'Look at {task.title}'}},
+      ]);
   });
 
-  it('offers the work item too, as a block and as blanks', async () => {
-    await onSaved({which: 'work'});
+  it('offers what the event before it gives as blanks, and puts one in where the cursor was', async () => {
+    const {backend, nodeId: id} = await onSaved({text: CARRY_ON});
 
-    expect(blocks()).toEqual(['{project}', '{rules}', '{task}', '{item}']);
+    expect(
+      page
+        .getByRole('group', {name: 'Blanks'})
+        .getByRole('button')
+        .elements()
+        .map(b => b.textContent),
+    ).toEqual([
+      '{task.key}',
+      '{task.title}',
+      '{task.type}',
+      '{task.slug}',
+      '{project.key}',
+      '{project.name}',
+      '{reply}',
+      '{agent}',
+    ]);
+    await message().fill('It said: ');
+    await page.getByRole('button', {name: 'Put in {reply}'}).click();
+    await expect.element(message()).toHaveValue('It said: {reply}');
+    await userEvent.tab();
+
     await expect
-      .element(page.getByRole('button', {name: 'Put in {item.title}'}))
-      .toBeVisible();
+      .poll(() => updates(backend).at(-1))
+      .toEqual({id, config: {text: 'It said: {reply}'}});
   });
 
-  it('says the task goes on once they are all done', async () => {
-    await onSaved({which: 'work'});
+  it('says where the task goes after it', async () => {
+    await onSaved();
 
     await expect
       .element(page.getByRole('region', {name: 'Then'}))
       .toHaveTextContent(
-        'ThenOnce all its work items are done, the task goes on along its arrow to Move.',
+        'ThenNothing is wired after this Send: the task stays where it is while Build works.',
       );
   });
 });

@@ -6,9 +6,9 @@ import {textIn} from '../../utils/summary';
 import type {NodeFieldsProps} from './NodeFields';
 
 /**
- * A Clear session's settings (handover §6, The Clear session inspector):
- * the named agent whose conversation it ends, said red until one is picked,
- * and what the Send after it starts that agent on.
+ * Start a new conversation's settings (handover §6): the named agent whose
+ * conversation it ends, said red until one is picked, and what the next
+ * message to it starts with.
  */
 export function ClearSessionFields({node, whole, onConfig}: NodeFieldsProps) {
   const {agents: codingAgents} = useCodingAgents();

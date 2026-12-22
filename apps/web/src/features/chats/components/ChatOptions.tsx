@@ -1,5 +1,5 @@
-import {cn, Icon} from '@tukod/ui';
-import {Bot, LogIn, TriangleAlert} from 'lucide-react';
+import {AgentLogo, cn, Icon} from '@tukod/ui';
+import {LogIn, TriangleAlert} from 'lucide-react';
 import {Fragment} from 'react';
 import type {Chat, CodingAgent} from '@/lib/api';
 import {
@@ -127,7 +127,7 @@ function AgentChip({
                 <Fragment key={a.id}>
                   <MenuChoice
                     label={a.name}
-                    icon={<Icon icon={Bot} className="text-muted" />}
+                    icon={<AgentLogo agent={a.id} />}
                     note={
                       reason === null ? undefined : (
                         <span

@@ -302,7 +302,7 @@ test('says why a tag is refused, and takes a removed tag off its facts', async (
   );
 });
 
-test('plans a new task in a worktree of its own, on the board, which starts no task without work items', async () => {
+test('plans a new task in a worktree of its own, on the board, which lets none into Review with work left', async () => {
   const folder = repo('linkhq');
   const page = await launch();
   await addRepo(page, folder);
@@ -328,17 +328,17 @@ test('plans a new task in a worktree of its own, on the board, which starts no t
     readdirSync(join(dir, 'data', 'worktrees'), {recursive: true}),
   ).toContain(join('LIN', 'LIN-1'));
 
-  await card.dragTo(column('In progress'));
+  await card.dragTo(column('Review'));
   await expect(column('To do')).toContainText(
-    'Move to In progress refused: It has no work items yet. Add one first.',
+    'Move to Review refused: Finish first: its work items (it has none yet)',
   );
-  await expect(column('In progress')).not.toContainText('LIN-1');
+  await expect(column('Review')).not.toContainText('LIN-1');
 
   await card.click();
   const why = page
     .getByRole('main')
     .getByRole('alert')
-    .filter({hasText: 'It has no work items yet. Add one first.'});
+    .filter({hasText: 'Finish first: its work items (it has none yet)'});
   await expect(why).toBeVisible();
   await page.getByRole('button', {name: 'Add work item'}).first().click();
   const adding = page.getByRole('form', {name: 'Add W1'});
@@ -346,8 +346,6 @@ test('plans a new task in a worktree of its own, on the board, which starts no t
   await adding.getByRole('button', {name: 'Add', exact: true}).click();
   await expect(adding).toBeHidden();
   await expect(page.getByRole('main')).toContainText('Callback route');
-  // It could start now.
-  await expect(why).toBeHidden();
   await openPage(page, 'Board');
   await expect(column('To do')).toContainText('0/1');
 });

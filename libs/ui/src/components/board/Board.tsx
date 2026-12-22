@@ -34,8 +34,6 @@ export interface BoardColumnInfo {
   id: string;
   name: string;
   color: ColumnColor;
-  /** Who works its items, when the board knows: you, or an agent, named. */
-  worker?: {kind: 'you'} | {kind: 'agent'; name: string};
 }
 
 export interface BoardProps {
@@ -187,7 +185,6 @@ export function Board({
                 name={column.name}
                 color={column.color}
                 count={cards.length}
-                worker={column.worker}
                 className={dim}
               />
               <BoardList

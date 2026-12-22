@@ -428,16 +428,28 @@ describe('send', () => {
       heard.push(['end', session.id, workItemId, end]);
     });
 
-    const cause = {event: 'do_work_items', byPerson: false};
+    const cause = {event: 'task_moved', byPerson: false};
     await sessions.send(id, 'one', {workItemId: item.id, cause});
     await expect(sessions.send(id, 'fail')).rejects.toThrow(
       'The agent hit an error.',
     );
 
     await vi.waitFor(() => expect(heard).toHaveLength(4));
+    const startedAt = expect.any(Date) as Date;
     expect(heard).toEqual([
       ['start', id, item.id, []],
-      ['end', id, item.id, {stopReason: 'end_turn', failure: null, cause}],
+      [
+        'end',
+        id,
+        item.id,
+        {
+          stopReason: 'end_turn',
+          failure: null,
+          cause,
+          prompt: {text: 'one', images: [], cause},
+          startedAt,
+        },
+      ],
       ['start', id, null, ['prompt', 'message', 'stop']],
       [
         'end',
@@ -447,6 +459,8 @@ describe('send', () => {
           stopReason: null,
           failure: {reason: 'error', message: 'The agent hit an error.'},
           cause: {event: null, byPerson: true},
+          prompt: {text: 'fail', images: []},
+          startedAt,
         },
       ],
     ]);
@@ -563,17 +577,14 @@ describe('queueing, interrupting and stopping', () => {
 });
 
 describe('signing in', () => {
-  it('needs a login from tukod first, and again once a turn is refused for want of one', async () => {
-    const {codingAgentService} = servicesFor(db);
+  it('is needed once an agent that can not say so itself refuses a turn for want of one, until a login works', async () => {
+    const silent = Object.assign(new FakeAgent(), {saysLogin: false});
+    const {codingAgentService} = servicesFor(db, {agent: silent});
     const sessions = service();
     const stop = codingAgentService.watchLogins(sessions);
     const status = async () => (await codingAgentService.listAgents())[0];
 
-    expect(await status()).toMatchObject({
-      status: 'login',
-      problem: NOT_SIGNED_IN,
-    });
-    await codingAgentService.login('fake', 'fake-login');
+    // It opens a session: no login from tukod is asked for.
     expect(await status()).toMatchObject({status: 'ready', problem: null});
 
     const {id} = await sessions.getProjectSession(projectId);
@@ -589,6 +600,8 @@ describe('signing in', () => {
         problem: NOT_SIGNED_IN,
       }),
     );
+    await codingAgentService.login('fake', 'fake-login');
+    expect(await status()).toMatchObject({status: 'ready', problem: null});
     stop();
   });
 

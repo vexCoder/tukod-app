@@ -1,4 +1,4 @@
-import type {ProjectRecord, TaskRecord, WorkItemRecord} from '@tukod/infra-db';
+import type {ProjectRecord, TaskRecord} from '@tukod/infra-db';
 
 /**
  * The text with each `{name}` in it replaced by its value. A name it has no
@@ -23,11 +23,10 @@ export function slug(text: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-/** The blanks the work item, its task and its project fill in. */
-export function itemValues(
+/** The blanks a task and its project fill in. */
+export function taskValues(
   project: ProjectRecord,
   task: TaskRecord,
-  item: WorkItemRecord | null,
 ): Record<string, string> {
   return {
     'project.key': project.key,
@@ -36,11 +35,5 @@ export function itemValues(
     'task.title': task.title,
     'task.type': task.type,
     'task.slug': slug(task.title),
-    ...(item && {
-      'item.number': String(item.number),
-      'item.title': item.title,
-      'item.description': item.description,
-      'item.slug': slug(item.title),
-    }),
   };
 }

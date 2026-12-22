@@ -42,24 +42,60 @@ describe('activityOf', () => {
     ]);
   });
 
-  it('says what the workflow sent a named agent is from Workflow, not you', () => {
+  it('says what the workflow sent a named agent as its own, not as something you said', () => {
     const sent = event('Build', 'prompt', {
-      text: 'Do W3, "Auth settings screen".',
+      text: 'Do the work items of TUK-12.',
       source: {from: 'Workflow', nodeId: 'n1'},
+      cause: {event: 'task_moved', byPerson: false},
     });
 
     expect(activityOf([sent], {profileOf: CLAUDE})).toEqual([
       {
-        kind: 'said',
+        kind: 'sent',
         id: sent.id,
-        author: 'Workflow',
-        mine: false,
-        text: 'Do W3, "Auth settings screen".',
         at: sent.createdAt,
         to: 'Build',
+        text: 'Do the work items of TUK-12.',
         fresh: false,
       },
     ]);
+  });
+
+  it('doesn’t say your comment again as it was passed on to the agent that answers it', () => {
+    const comment = event('tukod', 'comment', {text: 'Why a new table?'});
+    const passed = event('Build', 'prompt', {
+      text: 'The person commented on TUK-12: Why a new table?',
+      source: {from: 'Workflow'},
+      cause: {event: 'comment_added', byPerson: true},
+    });
+    const answer = event('Build', 'message', {text: 'It holds the tokens.'});
+
+    expect(activityOf([comment, passed, answer])).toMatchObject([
+      {kind: 'said', id: comment.id, text: 'Why a new table?'},
+      {kind: 'agent', events: [answer]},
+    ]);
+  });
+
+  it('says what a Send of the workflow made of your comment, as any other Send', () => {
+    const sent = event('Reviewer', 'prompt', {
+      text: 'Look at what the person said.',
+      source: {from: 'Workflow', nodeId: 'n7'},
+      cause: {event: 'comment_added', byPerson: true},
+    });
+
+    expect(activityOf([sent])).toMatchObject([
+      {kind: 'sent', to: 'Reviewer', text: 'Look at what the person said.'},
+    ]);
+  });
+
+  it('says a Send no node is named for, when no comment set it off', () => {
+    const sent = event('Build', 'prompt', {
+      text: 'Carry on.',
+      source: {from: 'Workflow'},
+      cause: {event: 'task_moved', byPerson: false},
+    });
+
+    expect(activityOf([sent])).toMatchObject([{kind: 'sent', to: 'Build'}]);
   });
 
   it('says a prompt that came from nowhere named is yours', () => {
@@ -96,14 +132,14 @@ describe('activityOf', () => {
     const shot = {mimeType: 'image/png', data: 'AQID'};
     const comment = event('tukod', 'comment', {text: '', images: [shot]});
     const sent = event('Build', 'prompt', {
-      text: 'The person commented on TUK-12: ',
+      text: 'Match the picture.',
       images: [shot],
-      source: {from: 'Workflow'},
+      source: {from: 'Workflow', nodeId: 'n1'},
     });
 
     expect(activityOf([comment, sent])).toMatchObject([
       {kind: 'said', mine: true, text: '', images: [shot]},
-      {kind: 'said', mine: false, images: [shot]},
+      {kind: 'sent', to: 'Build', images: [shot]},
     ]);
   });
 
@@ -129,6 +165,37 @@ describe('activityOf', () => {
       'Reviewer · Claude Code: 1',
       'Build · Claude Code: 1',
     ]);
+  });
+
+  it('keeps how a tool call ended with the call, when something of the task’s came between', () => {
+    const call = event('Build', 'tool_call', {
+      toolCallId: 't1',
+      title: 'start_work_item',
+    });
+    const started = event('tukod', 'item_started', {
+      number: 1,
+      title: 'Users table',
+      agent: 'Build',
+    });
+    const other = event('Build', 'tool_call', {
+      toolCallId: 't2',
+      title: 'Read',
+    });
+    const ended = event('Build', 'tool_update', {
+      toolCallId: 't1',
+      status: 'completed',
+    });
+    // Another agent's call may have the same id.
+    const theirs = event('Reviewer', 'tool_update', {
+      toolCallId: 't1',
+      status: 'failed',
+    });
+
+    expect(
+      activityOf([call, started, other, ended, theirs]).map(e =>
+        e.kind === 'agent' ? e.events.map(({id}) => id) : e.kind,
+      ),
+    ).toEqual([[call.id, ended.id], 'event', [other.id], [theirs.id]]);
   });
 
   it('puts moves on the rail, by you when you dragged it and by Workflow when it moved it, with their columns’ colours', () => {
@@ -236,7 +303,7 @@ describe('activityOf', () => {
     ]);
   });
 
-  it('puts each work item’s start and end on the rail, with who does it', () => {
+  it('puts each work item’s start and end on the rail, with who does it and what it did', () => {
     const started = event('tukod', 'item_started', {
       number: 3,
       title: 'Auth settings screen',
@@ -245,6 +312,7 @@ describe('activityOf', () => {
     const finished = event('tukod', 'item_finished', {
       number: 3,
       title: 'Auth settings screen',
+      outcome: 'The screen links to the consent page.',
     });
 
     expect(activityOf([started, finished])).toEqual([
@@ -267,18 +335,13 @@ describe('activityOf', () => {
           type: 'item_finished',
           number: 3,
           title: 'Auth settings screen',
+          outcome: 'The screen links to the consent page.',
         },
       },
     ]);
   });
 
   it.each([
-    [
-      'work_refused',
-      {message: 'It has no work items yet. Add one first.'},
-      'failed',
-      'Its work didn’t start: It has no work items yet. Add one first.',
-    ],
     [
       'work_stopped',
       {agent: 'Build', message: 'Build was stopped.'},
@@ -401,7 +464,7 @@ describe('activityOf', () => {
 
     expect(
       activityOf(events).flatMap(e =>
-        e.kind === 'said' ? [[e.to, e.text, e.fresh]] : [],
+        e.kind === 'sent' ? [[e.to, e.text, e.fresh]] : [],
       ),
     ).toEqual([
       ['Reviewer', 'Review TUK-12.', false],
@@ -411,10 +474,24 @@ describe('activityOf', () => {
     ]);
   });
 
-  it('says nothing of whom a comment of yours went to', () => {
-    const asked = event('Build', 'prompt', {text: 'Try again'});
+  it('marks no Send as a new conversation once a comment passed on had started it', () => {
+    const events = [
+      event('tukod', 'session_cleared', {agent: 'Reviewer'}),
+      event('Reviewer', 'prompt', {
+        text: 'The person commented on TUK-12: Is it safe?',
+        source: {from: 'Workflow'},
+        cause: {event: 'comment_added', byPerson: true},
+      }),
+      event('Reviewer', 'prompt', {
+        text: 'Review TUK-12 again.',
+        source: {from: 'Workflow', nodeId: 'n1'},
+        cause: {event: 'task_moved', byPerson: false},
+      }),
+    ];
 
-    expect(activityOf([asked])[0]).not.toHaveProperty('to');
+    expect(activityOf(events).filter(e => e.kind === 'sent')).toMatchObject([
+      {text: 'Review TUK-12 again.', fresh: false},
+    ]);
   });
 
   it('leaves out what the story keeps only for the workflow editor', () => {

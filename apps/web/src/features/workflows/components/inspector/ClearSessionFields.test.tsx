@@ -5,7 +5,7 @@ import {renderComponent} from '@/testing/render-component';
 import {useNodeTypes, useUpdateNode, useWorkflow} from '../../api/workflows';
 import {ClearSessionFields} from './ClearSessionFields';
 
-/** A Clear session's fields in a workflow, saving each change through the editor's own hook. */
+/** A Start a new conversation's fields in a workflow, saving each change through the editor's own hook. */
 function Fields({workflowId, nodeId}: {workflowId: string; nodeId: string}) {
   const {data: whole} = useWorkflow(workflowId);
   const {data: types} = useNodeTypes();
@@ -24,7 +24,7 @@ function Fields({workflowId, nodeId}: {workflowId: string; nodeId: string}) {
 }
 
 /**
- * A Clear session on the saved Default workflow, which also has the
+ * A Start a new conversation on the saved Default workflow, which also has the
  * Reviewer, in plan mode; set to `agent`'s by name, or none.
  */
 async function openFields(agent: string | null) {
@@ -58,8 +58,8 @@ async function openFields(agent: string | null) {
 const agentSelect = () => page.getByRole('combobox', {name: 'Agent'});
 const RED = 'rgb(229, 83, 75)';
 
-describe('a Clear session’s fields', () => {
-  it('says the agent’s conversation for the task ends, and what the next Send starts it on', async () => {
+describe('a Start a new conversation’s fields', () => {
+  it('says the agent’s conversation for the task ends, and what its next message starts with', async () => {
     await openFields('Reviewer');
 
     await expect.element(agentSelect()).toHaveTextContent('Reviewer');
@@ -74,7 +74,7 @@ describe('a Clear session’s fields', () => {
     await expect
       .element(page.getByRole('region', {name: 'Then'}))
       .toHaveTextContent(
-        "ThenThe task goes on along its arrow. The Send after it starts the Reviewer on a new conversation: tukod's instructions, its role, and that Send's message, nothing from before.",
+        'ThenThe task goes on along its arrow. The next message to Reviewer starts a new conversation: its instructions and that message, nothing from before.',
       );
     expect(
       getComputedStyle(agentSelect().element()).borderBottomColor,

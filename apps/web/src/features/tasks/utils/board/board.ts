@@ -1,5 +1,5 @@
-// The project's board as the person sees it: each column's cards, whose
-// comments each column's agent gets, what a card says and does, what a
+// The project's board as the person sees it: each column's cards,
+// what a card says and does, what a
 // refused move says, and which cards the window bar's filters leave.
 import type {BoardTask, Column, Task, Workflow} from '@/lib/api';
 
@@ -28,14 +28,6 @@ export function doneColumn<C extends Pick<Column, 'category'>>(
   columns: readonly C[],
 ): C | undefined {
   return columns.find(c => c.category === 'done');
-}
-
-/** The agent that gets a column's comments, by name. `null` for none. */
-export function readerOf(
-  column: Pick<Column, 'agentId'> | undefined,
-  agents: Workflow['agents'],
-): string | null {
-  return agents.find(a => a.id === column?.agentId)?.name ?? null;
 }
 
 /** What a refused move says: on the column while dragging, on its card, and in the toast. */

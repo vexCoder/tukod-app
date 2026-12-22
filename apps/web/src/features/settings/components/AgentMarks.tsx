@@ -2,19 +2,6 @@ import {cn, Icon} from '@tukod/ui';
 import {CircleDashed} from 'lucide-react';
 import type {ReactNode} from 'react';
 import type {CodingAgent} from '@/lib/api';
-import {badgeOf} from '../utils/agents';
-
-/** A coding agent's 16 badge: its letters, like `CC`, in a small square. */
-export function AgentBadge({agent}: {agent: Pick<CodingAgent, 'id' | 'name'>}) {
-  return (
-    <span
-      aria-hidden
-      className="flex size-16 shrink-0 items-center justify-center border border-edge bg-raised font-mono text-caption leading-none font-semibold text-muted"
-    >
-      {badgeOf(agent)}
-    </span>
-  );
-}
 
 const STATES: Record<CodingAgent['status'], {label: string; mark: ReactNode}> =
   {
