@@ -21,7 +21,7 @@ describe('ApprovedBanner', () => {
     await expect
       .element(banner())
       .toHaveTextContent(
-        'Approved 2 hours ago.Its folders are gone; its branches stay.',
+        'Approved 2 hours ago.Its folder is gone; its branches stay.',
       );
     expect(banner().element().querySelectorAll('button')).toHaveLength(0);
   });
@@ -46,7 +46,7 @@ describe('ApprovedBanner', () => {
     ).toBe(rgb(FG_SOFT));
     expect(
       styleOf(
-        page.getByText('Its folders are gone; its branches stay.').element(),
+        page.getByText('Its folder is gone; its branches stay.').element(),
       ).color,
     ).toBe(rgb(FAINT));
   });

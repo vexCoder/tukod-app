@@ -170,9 +170,10 @@ export function Composer({
   function keydown(event: KeyboardEvent<HTMLTextAreaElement>): void {
     if (event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
-    void send(
+    // One that couldn't be sent stays in the box; whoever sends it says why.
+    send(
       status !== 'idle' && (interrupts || event.ctrlKey || event.metaKey),
-    );
+    ).catch(() => {});
   }
 
   function add(found: File[]): void {

@@ -57,6 +57,13 @@ describe('Composer', () => {
 
     expect(onSend).toHaveBeenCalledOnce();
     await expect.element(box()).toHaveValue('Hello');
+
+    // By the keyboard too.
+    await box().click();
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => onSend.mock.calls.length).toBe(2);
+    await expect.element(box()).toBeEnabled();
+    await expect.element(box()).toHaveValue('Hello');
   });
 
   it('stops the turn while the agent works and nothing is typed', async () => {

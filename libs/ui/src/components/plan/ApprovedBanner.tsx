@@ -11,7 +11,7 @@ export interface ApprovedBannerProps {
 
 /**
  * Across the top of an approved task's pages, which can only be read: when
- * it was approved, and that its folders are gone while its branches stay.
+ * it was approved, and that its folder is gone while its branches stay.
  * Built like the cancelled banner: 36 high, on the band, over a faint line.
  */
 export function ApprovedBanner({ago, className}: ApprovedBannerProps) {
@@ -28,7 +28,7 @@ export function ApprovedBanner({ago, className}: ApprovedBannerProps) {
         Approved {ago} ago.
       </span>
       <span className="min-w-0 flex-1 truncate text-small leading-16 text-faint">
-        Its folders are gone; its branches stay.
+        Its folder is gone; its branches stay.
       </span>
     </section>
   );
