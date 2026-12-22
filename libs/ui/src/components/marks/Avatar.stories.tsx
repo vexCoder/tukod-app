@@ -11,6 +11,8 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const You: Story = {};
-export const Agent: Story = {args: {kind: 'agent', label: 'Claude Code'}};
+export const Agent: Story = {
+  args: {kind: 'agent', label: 'Claude Code', agent: 'claude-code'},
+};
 export const Board: Story = {args: {kind: 'board', label: 'The board'}};
 export const Other: Story = {args: {kind: 'other', label: 'Claude Code on W1'}};

@@ -7,6 +7,8 @@ export interface MessageProps {
   kind: AvatarKind;
   /** Who said it, like `You`, `Claude Code` or `Claude Code on W1`. */
   author: string;
+  /** The coding agent that said it, like `claude-code`: its logo is its avatar. */
+  agent?: string;
   /** Faint after the name, like `step instructions` or a work item's title. */
   about?: ReactNode;
   /** Where you were when you said it: a WhereTag. */
@@ -27,6 +29,7 @@ export interface MessageProps {
 export function Message({
   kind,
   author,
+  agent,
   about,
   where,
   time,
@@ -60,7 +63,7 @@ export function Message({
         className,
       )}
     >
-      <Avatar kind={kind} label={author} thinking={thinking} />
+      <Avatar kind={kind} label={author} agent={agent} thinking={thinking} />
       <div
         className={cn(
           'flex min-w-0 flex-col gap-6',

@@ -34,6 +34,8 @@ export default defineConfig({
     entry: ['src/index.ts'],
     format: ['esm'],
     platform: 'browser',
+    // A picture goes in as its data: a lib has no page to serve it from.
+    loader: {'.svg': 'dataurl'},
     tsconfig: 'tsconfig.build.json',
     dts: true,
     sourcemap: true,

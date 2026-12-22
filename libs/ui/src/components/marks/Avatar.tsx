@@ -1,6 +1,7 @@
 import {Bot, type LucideIcon, SquareKanban, User} from 'lucide-react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
+import {AgentLogo} from './AgentLogo';
 
 /**
  * Who wrote something: you, the agent of this chat, the board, or another
@@ -20,13 +21,15 @@ export interface AvatarProps {
   kind: AvatarKind;
   /** Who it is, like `You` or `Claude Code`. */
   label: string;
+  /** The coding agent it is, like `claude-code`: its logo instead of the bot. */
+  agent?: string;
   /** Its agent is thinking: it breathes. */
   thinking?: boolean;
   className?: string;
 }
 
 /** A round 26px mark of who wrote something. Only yours is the accent. */
-export function Avatar({kind, label, thinking, className}: AvatarProps) {
+export function Avatar({kind, label, agent, thinking, className}: AvatarProps) {
   const {icon, fill, ink} = LOOK[kind];
   return (
     <span
@@ -41,7 +44,11 @@ export function Avatar({kind, label, thinking, className}: AvatarProps) {
         className,
       )}
     >
-      <Icon icon={icon} />
+      {agent !== undefined && icon === Bot ? (
+        <AgentLogo agent={agent} size={16} />
+      ) : (
+        <Icon icon={icon} />
+      )}
     </span>
   );
 }

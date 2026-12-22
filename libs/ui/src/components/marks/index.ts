@@ -1,3 +1,4 @@
+export {AgentLogo, type AgentLogoProps} from './AgentLogo';
 export {Avatar, type AvatarKind, type AvatarProps} from './Avatar';
 export {
   COLUMN_COLORS,

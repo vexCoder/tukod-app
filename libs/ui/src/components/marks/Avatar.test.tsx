@@ -50,4 +50,27 @@ describe('Avatar', () => {
     const avatar = page.getByRole('img', {name: 'Claude Code on W1'});
     expect(styleOf(avatar.element()).color).toBe(rgb(HUE.purple));
   });
+
+  it('is the coding agent’s logo when it is told which, never for you or the board', async () => {
+    const {container} = await render(
+      <div>
+        <Avatar kind="agent" label="Claude Code" agent="claude-code" />
+        <Avatar kind="other" label="Antigravity on W1" agent="antigravity" />
+        <Avatar kind="you" label="You" agent="claude-code" />
+        <Avatar kind="board" label="The board" agent="claude-code" />
+      </div>,
+    );
+
+    expect(
+      [...container.querySelectorAll('[role=img]')].map(avatar => [
+        avatar.getAttribute('aria-label'),
+        avatar.querySelector('img')?.dataset['agent'] ?? null,
+      ]),
+    ).toEqual([
+      ['Claude Code', 'claude-code'],
+      ['Antigravity on W1', 'antigravity'],
+      ['You', null],
+      ['The board', null],
+    ]);
+  });
 });
