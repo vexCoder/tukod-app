@@ -60,7 +60,7 @@ export function FirstLaunch() {
       <CenteredLayout
         labelledBy="welcome"
         backdrop={
-          // Only on first launch; calmed behind the words.
+          // Only on first launch.
           <ParticleRays {...MOONBEAM} color={rays} lightMode={light} />
         }
       >
@@ -81,7 +81,7 @@ export function FirstLaunch() {
         >
           Add project
         </Button>
-        <p className="text-small text-faint">
+        <p className="text-small text-muted">
           Or pick a folder that isn’t a repo yet, and tukod makes one.
         </p>
       </CenteredLayout>

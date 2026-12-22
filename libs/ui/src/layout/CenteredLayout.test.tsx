@@ -55,13 +55,8 @@ describe('CenteredLayout', () => {
       behind.compareDocumentPosition(welcome.element()) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    // Over the backdrop, a dark scrim calms the middle, on the window's centre.
-    const scrim = behind.querySelector('[data-scrim]')!;
-    expect(styleOf(scrim).backgroundImage).toContain(
-      'radial-gradient(600px 380px at 50% calc(50% - 24px)',
-    );
-    // As dark under the ends of the lines as in the middle: 35% of
-    // 600 is about where the 440 wide block ends.
-    expect(styleOf(scrim).backgroundImage).toMatch(/ 0\.88\) 35%, /);
+    // Dim, as much everywhere: nothing over it darkens only a part.
+    expect(styleOf(behind).opacity).toBe('0.4');
+    expect(behind.childElementCount).toBe(1);
   });
 });
