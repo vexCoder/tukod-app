@@ -54,7 +54,7 @@ describe('defaultsLine', () => {
       autoCompact: 400_000,
     });
     expect(defaultsLine(claude)).toBe(
-      'Auto · Opus · High effort · auto-compact at 400K',
+      'Auto mode · Opus · High effort · auto-compact at 400K',
     );
   });
 
@@ -68,14 +68,14 @@ describe('defaultsLine', () => {
     );
   });
 
-  it('says Default for what is left to the agent, and auto-compact auto until it is set', () => {
+  it('says Auto for what is left to the agent, and auto-compact auto until it is set', () => {
     const {claude} = agents();
     expect(defaultsLine(claude)).toBe(
-      'Default mode · Default model · Default effort · auto-compact auto',
+      'Auto mode · Auto model · Auto effort · auto-compact auto',
     );
     claude.defaults.autoCompact = 'off';
     expect(defaultsLine(claude)).toBe(
-      'Default mode · Default model · Default effort · auto-compact off',
+      'Auto mode · Auto model · Auto effort · auto-compact off',
     );
   });
 
@@ -83,7 +83,7 @@ describe('defaultsLine', () => {
     const {claude} = agents({model: 'claude-fable-4'});
     claude.options!.efforts = [];
     expect(defaultsLine(claude)).toBe(
-      'Default mode · claude-fable-4 · auto-compact auto',
+      'Auto mode · claude-fable-4 · auto-compact auto',
     );
   });
 });
@@ -108,7 +108,7 @@ describe('optionsNote', () => {
   it('says what is used while a value picked is no longer offered', () => {
     const {claude} = agents();
     expect(optionsNote(claude, {...none, model: 'fable-old'})).toEqual({
-      text: "Claude Code doesn't offer fable-old any more. Chats and agents left on Default use Claude Code's own default until you pick another.",
+      text: "Claude Code doesn't offer fable-old any more. Chats and agents left on Default use Auto until you pick another.",
       gone: true,
     });
   });

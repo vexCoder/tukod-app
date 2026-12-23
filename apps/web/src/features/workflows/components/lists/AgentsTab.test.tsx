@@ -114,7 +114,7 @@ describe('AgentsTab', () => {
       .toHaveTextContent('Default');
     await expect.element(page.getByText('Opus, from Settings')).toBeVisible();
     await expect
-      .element(page.getByText("Claude Code's own default").first())
+      .element(page.getByText('Auto', {exact: true}).last())
       .toBeVisible();
     await expect
       .element(page.getByRole('combobox', {name: 'Auto-compact'}))

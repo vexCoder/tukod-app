@@ -32,6 +32,7 @@ import {ChatScroll} from './ChatScroll';
 import {CodeBlock} from './CodeBlock';
 import {Composer} from './Composer';
 import {Message} from './Message';
+import {QueuedMessage} from './QueuedMessage';
 
 function Conversation({status}: {status: ChatStatus}) {
   const [text, setText] = useState('');
@@ -173,6 +174,11 @@ function Conversation({status}: {status: ChatStatus}) {
         {status === 'working' && (
           <Thinking took="4s" thought="W3 is in Build with its own agent…" />
         )}
+        {status === 'working' && (
+          <QueuedMessage onSendNow={() => {}} onRemove={() => {}}>
+            Then add the sign-out route
+          </QueuedMessage>
+        )}
       </ChatScroll>
       <Composer
         status={status}
@@ -181,7 +187,6 @@ function Conversation({status}: {status: ChatStatus}) {
         onSend={() => {}}
         onStop={() => {}}
         placeholder="Message Claude Code…"
-        queued={status === 'working' ? ['Then add the sign-out route'] : []}
       />
     </div>
   );

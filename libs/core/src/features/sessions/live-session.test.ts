@@ -219,6 +219,9 @@ function setup(
   };
 }
 
+/** A prompt in the queue, by its words. */
+const waiting = (text: string): unknown => expect.objectContaining({text});
+
 /** Everything a watcher hears, short enough to compare. */
 function hear(live: LiveSession, afterSeq?: number) {
   const heard: string[] = [];
@@ -228,7 +231,7 @@ function hear(live: LiveSession, afterSeq?: number) {
     } else if (update.type === 'text') {
       heard.push(`text ${update.chunk.text}`);
     } else {
-      heard.push(`status ${update.status} [${update.queued.join(', ')}]`);
+      heard.push(`status ${update.status} [${update.queued.map(q => q.text).join(', ')}]`);
     }
   }, afterSeq);
   return {heard, unwatch};
@@ -500,7 +503,7 @@ describe('queueing and interrupting', () => {
     await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
 
     const second = live.send('two');
-    expect(live.status).toEqual({status: 'working', queued: ['two']});
+    expect(live.status).toEqual({status: 'working', queued: [waiting('two')]});
     agent.sessions[0]?.finish();
 
     expect(await first).toBe('end_turn');
@@ -542,6 +545,90 @@ describe('queueing and interrupting', () => {
     ]);
   });
 
+  it('keeps with each queued prompt its sender’s id, its pictures and when, and the id in the log', async () => {
+    const {live, agent, events} = setup();
+    const shot = {mimeType: 'image/png', data: 'iVBORw0KGgo='};
+    const turns = [live.send('wait', {id: 'm1'})];
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+
+    turns.push(live.send('two', {id: 'm2', images: [shot]}), live.send('two'));
+
+    const {queued} = live.status;
+    expect(queued).toEqual([
+      {id: 'm2', text: 'two', images: [shot], at: expect.any(Date)},
+      {id: expect.any(String), text: 'two', images: [], at: expect.any(Date)},
+    ]);
+    // The same words twice are still two of them.
+    expect(queued[1]!.id).not.toBe('m2');
+    agent.sessions[0]?.finish();
+    await Promise.all(turns);
+    // One its sender gave no id has none in the log.
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'wait', id: 'm1'},
+      {text: 'two', id: 'm2', images: [shot]},
+      {text: 'two'},
+    ]);
+  });
+
+  it('sends one that is queued now: stops the turn, sends it next, and leaves the others queued', async () => {
+    const {live, agent, events} = setup();
+    const turns = [live.send('wait')];
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    turns.push(live.send('one'), live.send('two', {id: 'm2'}));
+    const {heard} = hear(live);
+
+    await live.sendQueuedNow('m2');
+
+    expect(await Promise.all(turns)).toEqual([
+      'cancelled',
+      'end_turn',
+      'end_turn',
+    ]);
+    expect(
+      events
+        .filter(e => e.type === 'prompt')
+        .map(e => (e.data as {text: string}).text),
+    ).toEqual(['wait', 'two', 'one']);
+    // Watchers hear its new place, though as many wait as before.
+    expect(heard).toContain('status working [two, one]');
+  });
+
+  it('drops one that is queued, and leaves the turn and the others alone', async () => {
+    const {live, agent, events, statuses} = setup();
+    const first = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    const dropped = live.send('one', {id: 'm1'});
+    const second = live.send('two');
+
+    live.removeQueued('m1');
+
+    expect(await dropped).toBe('cancelled');
+    expect(live.status).toEqual({status: 'working', queued: [waiting('two')]});
+    await vi.waitFor(() => expect(statuses.at(-1)).toEqual(live.status));
+    agent.sessions[0]?.finish();
+    expect(await Promise.all([first, second])).toEqual([
+      'end_turn',
+      'end_turn',
+    ]);
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'wait'},
+      {text: 'two'},
+    ]);
+  });
+
+  it('leaves the turn alone when the one to send now or drop was already sent', async () => {
+    const {live, agent, log} = setup();
+    const first = live.send('wait', {id: 'm1'});
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+
+    await live.sendQueuedNow('m1');
+    live.removeQueued('m1');
+
+    expect(log()).toEqual(['prompt']);
+    agent.sessions[0]?.finish();
+    expect(await first).toBe('end_turn');
+  });
+
   it('sends an interrupt at once when the agent is not working', async () => {
     const {live} = setup();
 
@@ -572,7 +659,7 @@ describe('reading the context', () => {
 
     const read = live.readContext();
 
-    expect(live.status).toEqual({status: 'working', queued: ['two']});
+    expect(live.status).toEqual({status: 'working', queued: [waiting('two')]});
     agent.sessions[0]?.finish();
     expect(await read).toEqual(SAMPLE_CONTEXT);
     await first;
@@ -709,7 +796,7 @@ describe('stop', () => {
 
       await live.stop({running: false, queued: isWork});
 
-      expect(live.status).toEqual({status: 'working', queued: ['one', 'two']});
+      expect(live.status).toEqual({status: 'working', queued: [waiting('one'), waiting('two')]});
       expect(log()).toEqual(['prompt']);
       agent.sessions[0]?.finish();
       expect(await Promise.all(turns)).toEqual([
@@ -1024,8 +1111,8 @@ describe('watch', () => {
       expect(statuses).toEqual([
         {status: 'working', queued: []},
         {status: 'waiting', queued: []},
-        {status: 'waiting', queued: ['two']},
-        {status: 'working', queued: ['two']},
+        {status: 'waiting', queued: [waiting('two')]},
+        {status: 'working', queued: [waiting('two')]},
         {status: 'working', queued: []},
         {status: 'idle', queued: []},
       ]),

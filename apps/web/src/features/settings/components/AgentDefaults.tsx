@@ -4,11 +4,13 @@ import {type FormEvent, useState} from 'react';
 import {useSetAgentDefaults} from '@/api/coding-agents';
 import {type CodingAgent, messageOf} from '@/lib/api';
 import {
+  AUTO,
   autoCompactChoices,
   autoCompactFromKey,
   autoCompactKey,
   autoCompactName,
   autoCompactOf,
+  autoIdOf,
   choicesOf,
   compactsItself,
   isGone,
@@ -138,9 +140,15 @@ export function AgentDefaults({
 }
 
 /**
+ * What the list holds for Auto where the agent offers none of its own, kept
+ * as none. No coding agent's ids start with a colon.
+ */
+const UNSET = ':auto';
+
+/**
  * A mode, model or effort the agent offers, in its own words. A value it no
  * longer offers stays picked, in orange, and says so. Left to the agent, it
- * reads as the agent's own.
+ * is on Auto: the agent's own Auto, or one put first when it offers none.
  */
 function OptionSelect({
   agent,
@@ -151,13 +159,14 @@ function OptionSelect({
   agent: CodingAgent;
   setting: Setting;
   value: string | null;
-  onValueChange: (value: string) => void;
+  onValueChange: (value: string | null) => void;
 }) {
+  const auto = autoIdOf(agent, setting);
   const gone = isGone(agent, setting, value);
-  const options: SelectOption[] = choicesOf(agent, setting).map(c => ({
-    value: c.id,
-    label: c.name,
-  }));
+  const options: SelectOption[] = [
+    ...(auto === null ? [{value: UNSET, label: AUTO}] : []),
+    ...choicesOf(agent, setting).map(c => ({value: c.id, label: c.name})),
+  ];
   if (gone && value !== null) {
     options.push({
       value,
@@ -171,9 +180,8 @@ function OptionSelect({
     <Select
       label={settingName(agent, setting)}
       options={options}
-      value={value}
-      placeholder={`${agent.name}'s own`}
-      onValueChange={onValueChange}
+      value={value ?? auto ?? UNSET}
+      onValueChange={next => onValueChange(next === UNSET ? null : next)}
       className={cn(
         'min-w-0',
         gone && '[&_button]:border-needs-you [&_button>span]:text-needs-you',

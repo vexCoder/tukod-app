@@ -469,7 +469,7 @@ describe('defaults', () => {
 });
 
 describe('settingsFor', () => {
-  it("takes a session's own settings first, then its coding agent's defaults, leaving out what neither sets", async () => {
+  it("takes a session's own settings first, then its coding agent's defaults, running in Auto and leaving out what neither sets", async () => {
     const {service} = setup();
     await service.setDefaults('claude-code', {
       mode: 'auto',
@@ -492,6 +492,6 @@ describe('settingsFor', () => {
         effort: 'high',
         autoCompact: null,
       }),
-    ).toEqual({effort: 'high'});
+    ).toEqual({mode: 'auto', effort: 'high'});
   });
 });

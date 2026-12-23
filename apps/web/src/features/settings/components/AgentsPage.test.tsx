@@ -58,7 +58,7 @@ describe('AgentsPage', () => {
         .elements()
         .map(r => r.textContent),
     ).toEqual([
-      'Claude CodeAuto · Opus · High effort · auto-compact at 400KSigned in',
+      'Claude CodeAuto mode · Opus · High effort · auto-compact at 400KSigned in',
       'AntigravityAccept edits · Gemini 4 Neon · High thinking · always compactsSigned in',
     ]);
     // Each by its own logo.
@@ -122,9 +122,8 @@ describe('AgentsPage', () => {
 
     await expect.element(select('Mode')).toHaveTextContent('Auto');
     await expect.element(select('Model')).toHaveTextContent('Opus');
-    await expect
-      .element(select('Effort'))
-      .toHaveTextContent("Claude Code's own");
+    // What nobody picked is on Auto, and Auto can be picked again.
+    await expect.element(select('Effort')).toHaveTextContent('Auto');
     await expect.element(select('Auto-compact')).toHaveTextContent('Auto');
     await select('Mode').click();
     expect(
@@ -176,7 +175,7 @@ describe('AgentsPage', () => {
         .getByRole('option')
         .elements()
         .map(e => e.textContent),
-    ).toEqual(['Low', 'Medium', 'High', 'Extra']);
+    ).toEqual(['Auto', 'Low', 'Medium', 'High', 'Extra']);
     await page.getByRole('option', {name: 'High'}).click();
     await expect.element(page.getByRole('listbox')).not.toBeInTheDocument();
     await expect.element(select('Auto-compact')).not.toBeInTheDocument();
@@ -216,7 +215,7 @@ describe('AgentsPage', () => {
     await expect
       .element(row('Claude Code'))
       .toMatchTextContent(
-        /Auto · Sonnet · Default effort · auto-compact at 300K/,
+        /Auto mode · Sonnet · Auto effort · auto-compact at 300K/,
       );
   });
 
@@ -233,9 +232,28 @@ describe('AgentsPage', () => {
     await expect.element(opened('Claude Code')).not.toBeInTheDocument();
     expect(inputsOf(backend, 'codingAgents.setDefaults')).toEqual([]);
     await open('Claude Code');
-    await expect
-      .element(select('Model'))
-      .toHaveTextContent("Claude Code's own");
+    await expect.element(select('Model')).toHaveTextContent('Auto');
+  });
+
+  it('starts every setting on Auto, and goes back to it for an agent with no Auto of its own', async () => {
+    const {backend} = await openPage(b => {
+      b.codingAgents[1]!.defaults.model = 'gemini-4-neon';
+    });
+    await open('Claude Code');
+    for (const name of ['Mode', 'Model', 'Effort', 'Auto-compact']) {
+      await expect.element(select(name)).toHaveTextContent('Auto');
+    }
+    await open('Antigravity');
+    await expect.element(select('Mode')).toHaveTextContent('Auto');
+    await expect.element(select('Thinking level')).toHaveTextContent('Auto');
+
+    await choose('Model', 'Auto');
+    await save().click();
+
+    await expect.element(opened('Antigravity')).not.toBeInTheDocument();
+    expect(inputsOf(backend, 'codingAgents.setDefaults')).toEqual([
+      {agent: 'antigravity', model: null},
+    ]);
   });
 
   it('asks the agent again what it offers', async () => {
@@ -329,7 +347,7 @@ describe('AgentsPage', () => {
     await expect
       .element(
         opened('Claude Code').getByText(
-          "Claude Code doesn't offer claude-fable-4 any more. Chats and agents left on Default use Claude Code's own default until you pick another.",
+          "Claude Code doesn't offer claude-fable-4 any more. Chats and agents left on Default use Auto until you pick another.",
         ),
       )
       .toBeVisible();

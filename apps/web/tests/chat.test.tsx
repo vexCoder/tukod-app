@@ -35,6 +35,32 @@ describe('the chat dock', () => {
     await expect.element(dock()).not.toBeInTheDocument();
   });
 
+  it('leaves the page as it is while the first chat is being made', async () => {
+    let make = () => {};
+    const {backend} = await openDock(
+      b => {
+        const {getProjectSession} = b.api.sessions;
+        b.api.sessions.getProjectSession = async input => {
+          await new Promise<void>(resolve => {
+            make = resolve;
+          });
+          return getProjectSession(input);
+        };
+      },
+      {closed: true},
+    );
+    const board = page.getByRole('main');
+    await expect.element(board.getByText('To do')).toBeVisible();
+
+    await page.getByRole('button', {name: 'Chat'}).click();
+
+    await expect.element(dock()).toBeVisible();
+    await expect.element(board.getByText('To do')).toBeVisible();
+    expect(backend.sessions).toEqual([]);
+    make();
+    await expect.element(composer()).toBeVisible();
+  });
+
   it('sends what you type with where you are, unseen, and shows the agent’s answer', async () => {
     const {backend} = await openDock((b, projectId) => {
       b.sessions.push({
@@ -98,6 +124,7 @@ describe('the chat dock', () => {
       backend.calls.find(c => c.path === 'sessions.sendMessage')?.input,
     ).toEqual({
       sessionId: 'chat-1',
+      id: expect.any(String),
       text: 'How does the board pick a session?',
       whenBusy: 'queue',
       view: "the project's board",
@@ -166,23 +193,57 @@ describe('the chat dock', () => {
     backend.release(backend.sessions[0]!.id);
   });
 
-  it('queues what you send while the agent works, and stops the turn', async () => {
+  it('shows what you send while the agent works under the conversation, sends one now, drops another, and stops', async () => {
     const {backend} = await openDock();
     const [chat] = backend.sessions;
     backend.agentHolds(chat!.id);
+    backend.agentHolds(chat!.id);
+    const say = async (text: string) => {
+      await composer().fill(text);
+      await userEvent.keyboard('{Enter}');
+      await expect.element(log().getByText(text)).toBeVisible();
+    };
+    const queued = () => log().getByRole('article', {name: 'You, queued'});
+    const waiting = () =>
+      queued()
+        .elements()
+        .map(e => e.querySelector('p')?.textContent);
 
-    await composer().fill('First');
-    await userEvent.keyboard('{Enter}');
+    await say('First');
     await expect.element(dock().getByText('working')).toBeVisible();
-    await composer().fill('Then update the docs');
-    await userEvent.keyboard('{Enter}');
+    await say('Then update the docs');
+    await say('And the tests');
+    await say('Use pnpm, not npm');
 
+    // Last in the conversation, in the order they were sent.
     await expect
-      .element(dock().getByText('Then update the docs'))
-      .toBeVisible();
+      .poll(waiting)
+      .toEqual(['Then update the docs', 'And the tests', 'Use pnpm, not npm']);
+    expect(log().getByRole('article').elements().slice(1)).toEqual(
+      queued().elements(),
+    );
+
+    await queued()
+      .nth(1)
+      .getByRole('button', {name: 'Remove from the queue'})
+      .click();
+    await expect.element(log().getByText('And the tests')).not.toBeInTheDocument();
+    await queued().nth(1).getByRole('button', {name: 'Send now'}).click();
+
+    await expect.poll(waiting).toEqual(['Then update the docs']);
+    await expect.element(log().getByText('Stopped')).toBeVisible();
+    expect(
+      backend.events
+        .filter(e => e.type === 'prompt')
+        .map(e => (e.data as {text: string}).text),
+    ).toEqual(['First', 'Use pnpm, not npm']);
+
     await dock().getByRole('button', {name: 'Stop'}).click();
 
-    await expect.element(log().getByText('Stopped')).toBeVisible();
+    // What still waited goes with the turn.
+    await expect
+      .element(log().getByText('Then update the docs'))
+      .not.toBeInTheDocument();
     expect(
       backend.calls.filter(c => c.path === 'sessions.stopSession'),
     ).toHaveLength(1);
@@ -358,9 +419,9 @@ describe('the chat dock', () => {
         .elements()
         .map(e => e.getAttribute('aria-label')),
     ).toEqual([
-      'Mode: Default mode',
-      'Model: Default model',
-      'Effort: Default effort',
+      'Mode: Auto mode',
+      'Model: Auto model',
+      'Effort: Auto effort',
     ]);
   });
 
@@ -378,7 +439,7 @@ describe('the chat dock', () => {
     await page
       .getByRole('menuitemradio', {name: 'Sonnet', exact: true})
       .click();
-    await dock().getByRole('button', {name: 'Mode: Default mode'}).click();
+    await dock().getByRole('button', {name: 'Mode: Auto mode'}).click();
     await page.getByRole('menuitemradio', {name: 'Plan', exact: true}).click();
 
     await expect
@@ -465,9 +526,11 @@ describe('which chats the dock holds', () => {
       .toHaveTextContent('linkhq·W:\\work\\linkhq');
 
     await page.getByRole('link', {name: 'Workflows'}).click();
+    // It is on no project's folder, so it says none.
     await expect
       .element(dock().getByRole('note', {name: 'Where this chat runs'}))
-      .toHaveTextContent('tukod·C:\\Users\\you\\AppData\\Roaming\\tukod');
+      .not.toBeInTheDocument();
+    await expect.element(dock().getByRole('log', {name: 'New chat'})).toBeVisible();
     // An empty chat is opened again rather than another made.
     await composer().fill('Shape a workflow');
     await userEvent.keyboard('{Enter}');
@@ -479,6 +542,84 @@ describe('which chats the dock holds', () => {
       projectId,
       null,
       null,
+    ]);
+  });
+
+  it('has the workflows’ chats before their page shows, so the chat never opens on nothing', async () => {
+    let give = () => {};
+    const {history} = await openDock(
+      b => {
+        const {listProjectSessions} = b.api.sessions;
+        b.api.sessions.listProjectSessions = async input => {
+          if (input.projectId === null) {
+            await new Promise<void>(resolve => {
+              give = resolve;
+            });
+          }
+          return listProjectSessions(input);
+        };
+      },
+      {closed: true},
+    );
+    const board = page.getByRole('main').getByText('To do');
+    await expect.element(board).toBeVisible();
+
+    await page.getByRole('link', {name: 'Workflows'}).click();
+    await expect.poll(() => history.location.pathname).toMatch(/^\/workflows/);
+    // Past the moment a waiting page would give way to nothing.
+    await new Promise(resolve => setTimeout(resolve, 500));
+
+    await expect.element(board).toBeVisible();
+    give();
+    await expect.element(page.getByLabelText('New workflow')).toBeVisible();
+  });
+
+  it('takes the agent and settings you picked along between them, until a chat has started', async () => {
+    await page.viewport(1440, 900);
+    const {backend} = await openDock();
+    const pick = async (chip: string, choice: string) => {
+      await dock().getByRole('button', {name: chip}).click();
+      await page.getByRole('menuitemradio', {name: choice, exact: true}).click();
+    };
+    const chips = () =>
+      dock()
+        .getByRole('group', {name: 'Chat settings'})
+        .getByRole('button')
+        .elements()
+        .map(e => e.getAttribute('aria-label'));
+    await pick('Coding agent: Claude Code', 'Antigravity');
+    await pick('Model: Auto model', 'Gemini 4 Neon');
+
+    await page.getByRole('link', {name: 'Workflows'}).click();
+
+    const picked = [
+      'Coding agent: Antigravity',
+      'Mode: Auto mode',
+      'Model: Gemini 4 Neon',
+      'Effort: Auto effort',
+    ];
+    await expect.poll(chips).toEqual(picked);
+    expect(backend.sessions).toMatchObject([
+      {agent: 'antigravity', model: 'gemini-4-neon'},
+      {projectId: null, agent: 'antigravity', model: 'gemini-4-neon'},
+    ]);
+    // And back, changed there; the one that has started keeps its own.
+    await pick('Model: Gemini 4 Neon', 'Gemini 4 Carbon');
+    await composer().fill('Shape a workflow');
+    await userEvent.keyboard('{Enter}');
+    await expect.element(log().getByText('Shape a workflow')).toBeVisible();
+    await page.getByRole('link', {name: 'linkhq'}).click();
+    await expect
+      .poll(chips)
+      .toEqual(picked.with(2, 'Model: Gemini 4 Carbon'));
+    await pick('Effort: Auto effort', 'High');
+    await page.getByRole('link', {name: 'Workflows'}).click();
+    await expect.element(log().getByText('Shape a workflow')).toBeVisible();
+
+    expect(chips()).toEqual([
+      'Mode: Auto mode',
+      'Model: Gemini 4 Carbon',
+      'Effort: Auto effort',
     ]);
   });
 });

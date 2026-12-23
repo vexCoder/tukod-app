@@ -198,10 +198,12 @@ function AutoCompactChip({
   onChange: (value: AutoCompact | null) => unknown;
 }) {
   const fromSettings = agent?.defaults.autoCompact ?? null;
+  const at = autoCompactOf(agent, value);
   return (
     <ChipMenu
       label="Auto-compact"
-      value={autoCompactName(autoCompactOf(agent, value))}
+      value={autoCompactName(at)}
+      shown={at === 'auto' ? 'Auto-compact' : undefined}
       quiet={value === null}
       className="shrink"
     >

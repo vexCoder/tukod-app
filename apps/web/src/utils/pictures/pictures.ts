@@ -54,7 +54,7 @@ export function picturesOf(data: Record<string, unknown>): Picture[] {
 }
 
 /** The picture as a `data:` URL, to show it. */
-export function sourceOf(picture: Picture): string {
+export function sourceOf(picture: {mimeType: string; data: string}): string {
   return `data:${picture.mimeType};base64,${picture.data}`;
 }
 

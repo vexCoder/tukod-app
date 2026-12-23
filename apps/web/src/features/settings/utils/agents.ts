@@ -3,11 +3,13 @@
 // version, as Agents and About read them.
 import type {About, CodingAgent} from '@/lib/api';
 import {
+  AUTO,
   autoCompactName,
   autoCompactOf,
   compactsItself,
   goneFromSettings,
   isGone,
+  namedValue,
   nameOf,
   type Setting,
   SETTING_NAMES,
@@ -39,17 +41,16 @@ export function settingName(
 }
 
 /**
- * Its defaults in one line, as its closed row shows them: `Auto · Opus ·
+ * Its defaults in one line, as its closed row shows them: `Plan · Opus ·
  * High effort · auto-compact at 400K`. One left to the agent reads
- * `Default mode`.
+ * `Auto model`.
  */
 export function defaultsLine(agent: CodingAgent): string {
   const parts = settingsOf(agent).map(setting => {
     const noun = settingName(agent, setting).split(' ')[0]!.toLowerCase();
     const value = agent.defaults[setting];
-    if (value === null) return `Default ${noun}`;
-    const name = nameOf(agent, setting, value);
-    return setting === 'effort' ? `${name} ${noun}` : name;
+    const name = value === null ? AUTO : nameOf(agent, setting, value);
+    return setting === 'effort' ? `${name} ${noun}` : namedValue(name, noun);
   });
   if (compactsItself(agent.id)) parts.push('always compacts');
   else {

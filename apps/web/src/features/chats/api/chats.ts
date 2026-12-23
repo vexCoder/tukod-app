@@ -59,6 +59,18 @@ export function useSendMessage() {
   return useMutation(trpc.sessions.sendMessage.mutationOptions());
 }
 
+/** Stops the agent's turn, and sends it the queued message next. */
+export function useSendQueuedNow() {
+  const trpc = useTRPC();
+  return useMutation(trpc.sessions.sendQueuedNow.mutationOptions());
+}
+
+/** Drops a queued message: the agent never gets it. */
+export function useRemoveQueued() {
+  const trpc = useTRPC();
+  return useMutation(trpc.sessions.removeQueued.mutationOptions());
+}
+
 /** Deletes a chat, and takes it out of the project's list once it's gone. */
 export function useDeleteChat(projectId: string | null) {
   const trpc = useTRPC();

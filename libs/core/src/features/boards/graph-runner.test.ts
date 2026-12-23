@@ -41,6 +41,9 @@ import {type EventInput, GraphRunner, type Mover} from './graph-runner';
 import type {Locks} from './locks';
 import type {WorkItemTurns} from './work-item-turns';
 
+/** A prompt that waits for the turn to end. */
+const NEXT = {id: 'q1', text: 'Next', images: [], at: new Date(0)};
+
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
 
 const project: ProjectRecord = {
@@ -392,7 +395,14 @@ function setup({
     if (now) states.set(id, {...now, ...changes});
   };
   const showQueue = (id: string) =>
-    change(id, {queued: (waiting.get(id) ?? []).map(p => p.text)});
+    change(id, {
+      queued: (waiting.get(id) ?? []).map(({text, options}, at) => ({
+        id: `q${at}`,
+        text,
+        images: options.images ?? [],
+        at: new Date(0),
+      })),
+    });
   const startNext = (id: string) => {
     const next = waiting.get(id)?.shift();
     showQueue(id);
@@ -1327,7 +1337,7 @@ describe('conditions', () => {
         await stateIn({sessions: [session('build', {status: 'working'})]}),
       ).toEqual(['working']);
       expect(
-        await stateIn({sessions: [session('build', {queued: ['Next']})]}),
+        await stateIn({sessions: [session('build', {queued: [NEXT]})]}),
       ).toEqual(['working']);
     });
 
@@ -1690,7 +1700,7 @@ describe('who answers a comment', () => {
     for (const busy of [
       {status: 'working'},
       {status: 'waiting'},
-      {queued: ['Next']},
+      {queued: [NEXT]},
     ] satisfies Array<Partial<SessionState>>) {
       expect(
         await answerer({...lastReviewer, sessions: [session('build', busy)]}),
@@ -4089,7 +4099,7 @@ describe('approving', () => {
     for (const world of [
       {questions: [question(1, null, null)]},
       {sessions: [session('reviewer', {status: 'working'})]},
-      {sessions: [session('reviewer', {queued: ['Next']})]},
+      {sessions: [session('reviewer', {queued: [NEXT]})]},
       {task: {heldSends: [held]}},
     ] satisfies World[]) {
       const {runner, taskService, story} = setup(world);

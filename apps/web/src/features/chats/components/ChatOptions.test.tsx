@@ -87,31 +87,35 @@ describe('ChatOptions', () => {
     expect(chips()).toEqual([
       'Coding agent: Claude Code',
       'Auto-compact: Auto',
-      'Mode: Auto',
+      'Mode: Auto mode',
       'Model: Sonnet',
-      'Effort: Default effort',
+      'Effort: Auto effort',
     ]);
-    expect(getComputedStyle(chip('Mode: Auto').element()).color).toBe(MUTED);
+    expect(getComputedStyle(chip('Mode: Auto mode').element()).color).toBe(MUTED);
     expect(getComputedStyle(chip('Model: Sonnet').element()).color).toBe(SOFT);
+    // Auto alone wouldn't say what of.
+    await expect
+      .element(chip('Auto-compact: Auto'))
+      .toHaveTextContent('Auto-compact');
   });
 
   it('leaves the coding agent and auto-compact out once the chat has started', async () => {
     await show(chatWith(), agentsWith(), true);
 
     expect(chips()).toEqual([
-      'Mode: Default mode',
-      'Model: Default model',
-      'Effort: Default effort',
+      'Mode: Auto mode',
+      'Model: Auto model',
+      'Effort: Auto effort',
     ]);
   });
 
   it('shows what an Antigravity chat’s agent offers', async () => {
     await show(chatWith({agent: 'antigravity'}));
 
-    await chip('Model: Default model').click();
+    await chip('Model: Auto model').click();
 
     expect(choices('Model')).toEqual([
-      "DefaultAntigravity's own default",
+      'DefaultAuto',
       'Gemini 4 Neon',
       'Gemini 4 Carbon',
       'Gemini 4 Hydrogen',
@@ -294,9 +298,9 @@ describe('ChatOptions', () => {
 
     expect(chips()).toEqual([
       'Coding agent: Antigravity',
-      'Mode: Default mode',
-      'Model: Default model',
-      'Effort: Default effort',
+      'Mode: Auto mode',
+      'Model: Auto model',
+      'Effort: Auto effort',
     ]);
   });
 
@@ -308,7 +312,7 @@ describe('ChatOptions', () => {
     await expect
       .element(menu('Model'))
       .toMatchTextContent(
-        /^Model · read from Claude CodeDefaultOpus, from SettingsDefault \(recommended\)Opus.*Haiku 5Applies from your next message\.$/,
+        /^Model · read from Claude CodeDefaultOpus, from SettingsAutoOpus.*Haiku 5Applies from your next message\.$/,
       );
     expect(choices('Model')[0]).toBe('DefaultOpus, from Settings');
     await expect
@@ -333,7 +337,7 @@ describe('ChatOptions', () => {
       .element(menu('Effort').getByRole('menuitemradio', {name: 'High'}))
       .toHaveAttribute('aria-checked', 'true');
     await menu('Effort')
-      .getByRole('menuitemradio', {name: "Default Claude Code's own default"})
+      .getByRole('menuitemradio', {name: 'Default Auto'})
       .click();
 
     expect(onChange.mock.calls).toEqual([[{effort: null}]]);

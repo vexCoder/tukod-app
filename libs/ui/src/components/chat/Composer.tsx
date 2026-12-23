@@ -50,8 +50,6 @@ export interface ComposerProps {
   /** Stops the turn. Left out, the turn is stopped elsewhere: the button only sends. */
   onStop?: () => unknown;
   placeholder?: string;
-  /** What waits to be sent after this turn. */
-  queued?: readonly string[];
   /** Where you are, said with what you send: a WhereTag. */
   where?: ReactNode;
   /** Files pasted in, to go with it. */
@@ -127,7 +125,6 @@ export function Composer({
   interrupts = false,
   onStop,
   placeholder = 'Message the agent…',
-  queued = [],
   where,
   files = [],
   onRemoveFile,
@@ -212,16 +209,6 @@ export function Composer({
         !boxed && className,
       )}
     >
-      {queued.length > 0 && (
-        <p className="flex items-center gap-8 px-14 pt-8 text-small transition duration-180 starting:opacity-0 motion-safe:starting:translate-y-2">
-          <Icon icon={ListPlus} className="text-working" />
-          <span className="text-working">Queued</span>
-          <span className="truncate text-muted">{queued[0]}</span>
-          {queued.length > 1 && (
-            <span className="text-faint">+{queued.length - 1}</span>
-          )}
-        </p>
-      )}
       <div className="flex flex-col gap-12 pt-12 pr-12 pb-8 pl-14">
         {where}
         {files.length > 0 && (

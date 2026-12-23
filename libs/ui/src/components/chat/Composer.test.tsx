@@ -106,23 +106,18 @@ describe('Composer', () => {
     expect(onStop).toHaveBeenCalledOnce();
   });
 
-  it('shows what is queued, the files pasted in, and drops a file', async () => {
+  it('shows the files pasted in, and drops a file', async () => {
     const onRemoveFile = vi.fn<(id: string) => void>();
     await render(
       <Typed
         status={'working' as ChatStatus}
         onSend={() => {}}
         onStop={() => {}}
-        queued={['Then add the sign-out route', 'And the tests']}
         files={[{id: 'f1', name: 'callback.log', size: '18 KB', kind: 'log'}]}
         onRemoveFile={onRemoveFile}
       />,
     );
 
-    await expect
-      .element(page.getByText('Then add the sign-out route'))
-      .toBeVisible();
-    await expect.element(page.getByText('+1')).toBeVisible();
     await expect.element(page.getByText('18 KB · log')).toBeVisible();
     await page.getByRole('button', {name: 'Remove callback.log'}).click();
     expect(onRemoveFile).toHaveBeenCalledWith('f1');

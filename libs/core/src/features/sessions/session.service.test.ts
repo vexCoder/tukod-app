@@ -70,6 +70,14 @@ const taskSession = (id: string, agentId = 'build') =>
 /** Task t1's story. */
 const story = (id: string) => session(id, {taskId: 't1', story: true});
 
+/** A prompt that waits for the turn to end, by its words. */
+const waiting = (text: string) => ({
+  id: `q-${text}`,
+  text,
+  images: [],
+  at: new Date(0),
+});
+
 /** A live session as SessionService sees it: what it is doing, and its calls. */
 function liveMock(status: StatusUpdate = {status: 'idle', queued: []}) {
   return {
@@ -80,6 +88,8 @@ function liveMock(status: StatusUpdate = {status: 'idle', queued: []}) {
     workOn: vi.fn<LiveSession['workOn']>(),
     send: vi.fn<LiveSession['send']>().mockResolvedValue('end_turn'),
     stop: vi.fn<LiveSession['stop']>().mockResolvedValue(),
+    sendQueuedNow: vi.fn<LiveSession['sendQueuedNow']>().mockResolvedValue(),
+    removeQueued: vi.fn<LiveSession['removeQueued']>(),
     answerPermission: vi.fn<LiveSession['answerPermission']>(),
     watch: vi.fn<LiveSession['watch']>().mockReturnValue(() => {}),
     log: vi
@@ -548,7 +558,7 @@ describe("tasks' sessions", () => {
       taskSession('s2'),
       session('other', {taskId: 't2', agentId: 'build'}),
     ]);
-    lives.set('s2', liveMock({status: 'waiting', queued: ['two']}));
+    lives.set('s2', liveMock({status: 'waiting', queued: [waiting('two')]}));
 
     expect(
       (await service.listTaskSessions('t1')).map(s => [s.id, s.status]),
@@ -628,7 +638,7 @@ describe("tasks' sessions", () => {
 
   it('says what set off the turn running now and those queued, and nothing when nothing runs', () => {
     const {service, lives} = setup();
-    const live = liveMock({status: 'working', queued: ['Hm?']});
+    const live = liveMock({status: 'working', queued: [waiting('Hm?')]});
     live.causes = [
       {event: 'task_moved', byPerson: false},
       {event: 'comment_added', byPerson: true},
@@ -1100,12 +1110,12 @@ describe('afterTurn', () => {
 describe('getSession', () => {
   it('gives what its live session is doing', async () => {
     const {service, lives} = setup();
-    lives.set('s1', liveMock({status: 'working', queued: ['two']}));
+    lives.set('s1', liveMock({status: 'working', queued: [waiting('two')]}));
 
     expect(await service.getSession('s1')).toEqual({
       ...session(),
       status: 'working',
-      queued: ['two'],
+      queued: [waiting('two')],
     });
   });
 
@@ -1233,10 +1243,24 @@ describe('stop', () => {
     expect(live.stop.mock.calls).toEqual([[only]]);
   });
 
+  it('sends a queued prompt now, or drops it, in its live session', async () => {
+    const {service, lives} = setup();
+    const live = liveMock();
+    lives.set('s1', live);
+
+    await service.sendQueuedNow('s1', 'q1');
+    service.removeQueued('s1', 'q2');
+
+    expect(live.sendQueuedNow.mock.calls).toEqual([['q1']]);
+    expect(live.removeQueued.mock.calls).toEqual([['q2']]);
+  });
+
   it('does nothing for a session with nothing running', async () => {
     const {service, agentHost} = setup();
 
     await service.stop('s1');
+    await service.sendQueuedNow('s1', 'q1');
+    service.removeQueued('s1', 'q1');
 
     expect(agentHost.liveSession).not.toHaveBeenCalled();
   });

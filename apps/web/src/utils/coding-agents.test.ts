@@ -8,13 +8,17 @@ import {
   autoCompactKey,
   autoCompactName,
   autoCompactOf,
+  autoIdOf,
+  choicesOf,
   compactsItself,
   defaultNote,
   goneFromAgent,
   goneFromChat,
   goneFromSettings,
   isGone,
+  namedValue,
   nameOf,
+  SETTINGS,
   settingsOf,
   shownValue,
   unusableReason,
@@ -68,19 +72,43 @@ describe('nameOf and isGone', () => {
   });
 });
 
+describe('Auto', () => {
+  it('is the agent’s own mode of that name, and its own pick of a model or effort, where it offers one', () => {
+    const {claude, antigravity} = agents();
+    const idsOf = (agent: typeof claude) =>
+      SETTINGS.map(setting => autoIdOf(agent, setting));
+
+    expect(idsOf(claude)).toEqual(['auto', 'default', 'default']);
+    expect(idsOf(antigravity)).toEqual(['auto', null, null]);
+    expect(choicesOf(claude, 'model').slice(0, 2)).toEqual([
+      {id: 'default', name: 'Auto'},
+      {id: 'opus', name: 'Opus'},
+    ]);
+    // A mode called default is one of its modes, not Auto.
+    expect(choicesOf(claude, 'mode')[0]).toEqual({id: 'default', name: 'Ask'});
+  });
+
+  it('says its setting beside other values, which need no more said', () => {
+    expect([namedValue('Auto', 'Model'), namedValue('Opus', 'Model')]).toEqual([
+      'Auto model',
+      'Opus',
+    ]);
+  });
+});
+
 describe('defaultNote', () => {
-  it('says Settings’ value, or the agent’s own default while Settings leaves it', () => {
+  it('says Settings’ value, or Auto while Settings leaves it to the agent', () => {
     const {claude} = agents({model: 'opus', mode: 'claude-fable-4'});
 
     expect(defaultNote(claude, 'model')).toBe('Opus, from Settings');
-    expect(defaultNote(claude, 'effort')).toBe("Claude Code's own default");
-    // Settings' value no longer offered: the agent's own is used.
-    expect(defaultNote(claude, 'mode')).toBe("Claude Code's own default");
+    expect(defaultNote(claude, 'effort')).toBe('Auto');
+    // Settings' value no longer offered: the agent picks.
+    expect(defaultNote(claude, 'mode')).toBe('Auto');
   });
 });
 
 describe('shownValue', () => {
-  it('shows what was picked, else Settings’ value, else Default and the setting', () => {
+  it('shows what was picked, else Settings’ value, else Auto, which says its setting', () => {
     const {claude} = agents({mode: 'auto'});
 
     expect(shownValue(claude, 'model', 'sonnet')).toEqual({
@@ -89,12 +117,12 @@ describe('shownValue', () => {
       gone: false,
     });
     expect(shownValue(claude, 'mode', null)).toEqual({
-      label: 'Auto',
+      label: 'Auto mode',
       picked: false,
       gone: false,
     });
     expect(shownValue(claude, 'effort', null)).toEqual({
-      label: 'Default effort',
+      label: 'Auto effort',
       picked: false,
       gone: false,
     });
@@ -189,7 +217,7 @@ describe('a value no longer offered', () => {
     const {claude, antigravity} = agents({}, {model: 'gemini-4-neon'});
 
     expect(goneFromSettings(claude, 'model', 'fable')).toBe(
-      "Claude Code doesn't offer Fable any more. Chats and agents left on Default use Claude Code's own default until you pick another.",
+      "Claude Code doesn't offer Fable any more. Chats and agents left on Default use Auto until you pick another.",
     );
     expect(
       goneFromAgent(antigravity, 'model', 'gemini-3-5-flash', 'Reviewer'),
@@ -200,7 +228,7 @@ describe('a value no longer offered', () => {
       'gemini-3-5-flash is no longer offered. This chat uses Default · Gemini 4 Neon until you pick another.',
     );
     expect(goneFromChat(claude, 'effort', 'ultra')).toBe(
-      "ultra is no longer offered. This chat uses Default · Claude Code's own until you pick another.",
+      'ultra is no longer offered. This chat uses Default · Auto until you pick another.',
     );
   });
 });

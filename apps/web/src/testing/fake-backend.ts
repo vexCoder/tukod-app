@@ -146,6 +146,23 @@ export function codingAgents(readAt = new Date()): CodingAgent[] {
 }
 type SessionRecord = Omit<Chat, 'status' | 'queued' | 'title'>;
 
+/** What a message sent to a session carries. */
+interface SentMessage {
+  sessionId: string;
+  text: string;
+  whenBusy?: 'queue' | 'interrupt' | undefined;
+  view?: string | undefined;
+  images?: Array<{mimeType: string; data: string}> | undefined;
+  id?: string | undefined;
+}
+
+/** A message that waits for its session's turn to end. */
+interface WaitingMessage {
+  message: Chat['queued'][number];
+  input: SentMessage;
+  settle: (ended: 'end_turn' | 'cancelled') => void;
+}
+
 /** A session's own settings while it leaves every one to Settings. */
 const UNSET = {
   mode: null,
@@ -743,8 +760,12 @@ export class FakeBackend {
 
   private readonly status = new Map<
     string,
-    {status: SessionStatus; queued: string[]}
+    {status: SessionStatus; queued: Chat['queued']}
   >();
+  /** The messages that wait for their session's turn to end, in order. */
+  private readonly waiting = new Map<string, WaitingMessage[]>();
+  /** Which of its turns each session is on, to tell one that was stopped. */
+  private readonly turnsBegun = new Map<string, number>();
   private readonly turns = new Map<string, Turn[]>();
   private readonly releases = new Map<string, () => void>();
   private readonly toldViews = new Map<string, string>();
@@ -1045,8 +1066,8 @@ export class FakeBackend {
   setStatus(
     sessionId: string,
     status: SessionStatus,
-    queued: string[] = [],
   ): void {
+    const queued = (this.waiting.get(sessionId) ?? []).map(w => w.message);
     this.status.set(sessionId, {status, queued});
     this.emitSession(sessionId, {type: 'status', status, queued});
     this.runningChanged(sessionId, status);
@@ -1473,6 +1494,24 @@ export class FakeBackend {
         stopSession: call('sessions.stopSession', ({sessionId}) => {
           this.stop(sessionId);
         }),
+        sendQueuedNow: call(
+          'sessions.sendQueuedNow',
+          ({sessionId, messageId}) => {
+            const found = this.takeWaiting(sessionId, messageId);
+            if (!found) return;
+            const rest = this.waiting.get(sessionId) ?? [];
+            this.waiting.set(sessionId, [found, ...rest]);
+            this.endTurn(sessionId);
+          },
+        ),
+        removeQueued: call(
+          'sessions.removeQueued',
+          ({sessionId, messageId}) => {
+            const found = this.takeWaiting(sessionId, messageId);
+            this.setStatus(sessionId, this.statusOf(sessionId).status);
+            found?.settle('cancelled');
+          },
+        ),
         stopAllSessions: call('sessions.stopAllSessions', () => {
           for (const session of this.sessions) this.stop(session.id);
         }),
@@ -3336,12 +3375,11 @@ export class FakeBackend {
         this.log(sessionId, step.event, step.data);
         return;
       case 'permission': {
-        const {queued} = this.statusOf(sessionId);
         this.log(sessionId, 'permission_asked', {
           toolCallId: step.toolCallId,
           toolCall: {id: step.toolCallId, title: step.title},
         });
-        this.setStatus(sessionId, 'waiting', queued);
+        this.setStatus(sessionId, 'waiting');
         return new Promise(resolve => {
           this.permissions.set(`${sessionId}:${step.toolCallId}`, decision => {
             this.permissions.delete(`${sessionId}:${step.toolCallId}`);
@@ -3350,11 +3388,7 @@ export class FakeBackend {
               decision,
               request: {},
             });
-            this.setStatus(
-              sessionId,
-              'working',
-              this.statusOf(sessionId).queued,
-            );
+            this.setStatus(sessionId, 'working');
             resolve();
           });
         });
@@ -3362,53 +3396,107 @@ export class FakeBackend {
     }
   }
 
-  private async send(input: {
-    sessionId: string;
-    text: string;
-    whenBusy?: 'queue' | 'interrupt' | undefined;
-    view?: string | undefined;
-    images?: Array<{mimeType: string; data: string}> | undefined;
-  }) {
-    const {sessionId, text, view, images = []} = input;
+  /** As the real one: on a turn, it waits for that to end, or stops it and goes next. */
+  private async send(input: SentMessage): Promise<'end_turn' | 'cancelled'> {
+    const {sessionId, text, images = [], id} = input;
     const session = this.session(sessionId);
     // Its first message starts the agent's conversation.
     session.agentSessionId ??= `agent-${sessionId}`;
-    const {status, queued} = this.statusOf(sessionId);
-    if (status !== 'idle') {
-      if (input.whenBusy === 'interrupt') this.stop(sessionId);
-      else {
-        this.setStatus(sessionId, status, [...queued, text]);
-        return 'end_turn' as const;
-      }
-    }
+    const {status} = this.statusOf(sessionId);
+    if (status === 'idle') return this.turn(input);
+    return new Promise(settle => {
+      const message = {
+        id: id ?? this.id('message'),
+        text,
+        images,
+        at: new Date(),
+      };
+      const waiting = this.waiting.get(sessionId) ?? [];
+      const now = input.whenBusy === 'interrupt';
+      this.waiting.set(
+        sessionId,
+        now
+          ? [{message, input, settle}, ...waiting]
+          : [...waiting, {message, input, settle}],
+      );
+      if (now) this.endTurn(sessionId);
+      else this.setStatus(sessionId, status);
+    });
+  }
+
+  /** One turn on a message, then the next that waits. */
+  private async turn(input: SentMessage): Promise<'end_turn' | 'cancelled'> {
+    const {sessionId, text, view, images = [], id} = input;
+    const at = (this.turnsBegun.get(sessionId) ?? 0) + 1;
+    this.turnsBegun.set(sessionId, at);
+    const over = () =>
+      this.turnsBegun.get(sessionId) !== at ||
+      this.statusOf(sessionId).status === 'idle';
     // As the real one, the agent hears where the person is only when it changed.
     const told = this.toldViews.get(sessionId);
     const tell = view !== undefined && view !== told;
     if (tell) this.toldViews.set(sessionId, view);
+    this.setStatus(sessionId, 'working');
     this.log(sessionId, 'prompt', {
       text,
       ...(tell && {context: `The person is looking at ${view}.`}),
       ...(images.length > 0 && {images}),
+      ...(id !== undefined && {id}),
     });
-    this.setStatus(sessionId, 'working');
     const turn = this.turns.get(sessionId)?.shift() ?? {steps: [], held: false};
-    for (const step of turn.steps) await this.runStep(sessionId, step);
+    for (const step of turn.steps) {
+      await this.runStep(sessionId, step);
+      if (over()) return 'cancelled';
+    }
     if (turn.held) {
       await new Promise<void>(resolve => this.releases.set(sessionId, resolve));
-      this.releases.delete(sessionId);
     }
-    if (this.statusOf(sessionId).status === 'idle') return 'cancelled' as const;
+    if (over()) return 'cancelled';
+    this.releases.delete(sessionId);
     this.log(sessionId, 'stop', {stopReason: 'end_turn'});
-    this.setStatus(sessionId, 'idle');
-    return 'end_turn' as const;
+    this.next(sessionId);
+    return 'end_turn';
+  }
+
+  /** Goes on with the message that waits next, or with nothing. */
+  private next(sessionId: string): void {
+    const [first, ...rest] = this.waiting.get(sessionId) ?? [];
+    this.waiting.set(sessionId, rest);
+    if (first) void this.turn(first.input).then(first.settle);
+    else this.setStatus(sessionId, 'idle');
+  }
+
+  /** Takes a message that waits out of the queue, if it still does. */
+  private takeWaiting(
+    sessionId: string,
+    messageId: string,
+  ): WaitingMessage | undefined {
+    const waiting = this.waiting.get(sessionId) ?? [];
+    const found = waiting.find(w => w.message.id === messageId);
+    this.waiting.set(
+      sessionId,
+      waiting.filter(w => w !== found),
+    );
+    return found;
+  }
+
+  /** Stops the turn; what waits goes next. */
+  private endTurn(sessionId: string): void {
+    this.log(sessionId, 'cancel', {});
+    this.log(sessionId, 'stop', {stopReason: 'cancelled'});
+    const held = this.releases.get(sessionId);
+    this.releases.delete(sessionId);
+    this.next(sessionId);
+    held?.();
   }
 
   private stop(sessionId: string): void {
     if (this.statusOf(sessionId).status === 'idle') return;
-    this.log(sessionId, 'cancel', {});
-    this.log(sessionId, 'stop', {stopReason: 'cancelled'});
-    this.setStatus(sessionId, 'idle');
-    this.release(sessionId);
+    for (const {settle} of this.waiting.get(sessionId) ?? []) {
+      settle('cancelled');
+    }
+    this.waiting.delete(sessionId);
+    this.endTurn(sessionId);
   }
 
   // Ids and times.

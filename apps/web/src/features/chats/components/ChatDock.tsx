@@ -1,6 +1,14 @@
 import {useQueryClient, useSuspenseQuery} from '@tanstack/react-query';
 import {Link, useNavigate} from '@tanstack/react-router';
-import {ChatHeader, ChatScroll, Composer, FactTag, TextAction} from '@tukod/ui';
+import {
+  ChatHeader,
+  ChatScroll,
+  Composer,
+  FactTag,
+  Pictures,
+  QueuedMessage,
+  TextAction,
+} from '@tukod/ui';
 import {Trash2} from 'lucide-react';
 import {useEffect, useState} from 'react';
 import {useCodingAgents} from '@/api/coding-agents';
@@ -14,14 +22,27 @@ import {ChatFeed} from '@/components/chat-feed/ChatFeed';
 import {useNow} from '@/hooks/use-now';
 import {usePictureDraft} from '@/hooks/use-picture-draft';
 import {useReport, useReports} from '@/hooks/use-reports';
-import {type Chat, type CodingAgent, messageOf} from '@/lib/api';
+import {
+  type Chat,
+  type CodingAgent,
+  messageOf,
+  type SessionEvent,
+} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
 import {ownerKey, useChatDock} from '@/stores/chat-dock';
 import {ageOf} from '@/utils/age';
-import type {Picture} from '@/utils/pictures/pictures';
+import {type Picture, sourceOf} from '@/utils/pictures/pictures';
 import {type FeedItem, feedOf} from '@/utils/session-feed/feed';
 import {aboutFact} from '@/utils/session-feed/where';
-import {useCreateChat, useSendMessage, useUpdateChat} from '../api/chats';
+import {
+  type ChatChanges,
+  useCreateChat,
+  useRemoveQueued,
+  useSendMessage,
+  useSendQueuedNow,
+  useUpdateChat,
+} from '../api/chats';
+import {useCarriedSettings} from '../hooks/use-carried-settings';
 import {useChatDeletion} from '../hooks/use-chat-deletion';
 import {useView} from '../hooks/use-view';
 import {activityOf, newestFirst} from '../utils/activity';
@@ -81,6 +102,8 @@ function DockedChat({projectId}: {projectId: string | null}) {
     },
   ];
   const send = useSendMessage();
+  const sendQueuedNow = useSendQueuedNow();
+  const removeQueued = useRemoveQueued();
   const stop = useStopSession();
   const answer = useAnswerPermission();
   const updateChat = useUpdateChat(projectId);
@@ -104,21 +127,30 @@ function DockedChat({projectId}: {projectId: string | null}) {
   const fail = (e: unknown) => setError(messageOf(e));
   const draft = usePictureDraft(chat.id, setError);
 
-  // What was sent shows at once, until the log has it.
+  // What was sent shows at once, until the queue or the log has it.
   const logged = feedOf(feed.events, feed.draft, feed.status === 'working');
-  const said = logged.filter(item => item.kind === 'you').length;
-  const waiting = sending.filter(s => s.chatId === chat.id && s.after >= said);
-  // One queued behind the turn shows in the composer's queue instead.
-  const shownNow = waiting.filter(s => !feed.queued.includes(s.text));
+  const known = new Set([
+    ...feed.queued.map(message => message.id),
+    ...feed.events.map(sentIdOf),
+  ]);
+  const onItsWay = sending.filter(
+    s => s.chatId === chat.id && !known.has(s.id),
+  );
+  const forget = (...ids: string[]) =>
+    setSending(old => old.filter(s => !ids.includes(s.id)));
   // From its first message on, its coding agent is set.
   const started =
     chat.agentSessionId !== null ||
     chat.title !== null ||
-    said > 0 ||
-    waiting.length > 0;
+    feed.queued.length > 0 ||
+    onItsWay.length > 0 ||
+    logged.some(item => item.kind === 'you');
+  const change = (changes: ChatChanges) =>
+    updateChat.mutateAsync({sessionId: chat.id, ...changes}).catch(fail);
+  useCarriedSettings(chat, started, change);
   const items: FeedItem[] = [
     ...logged,
-    ...shownNow.map(s => ({
+    ...onItsWay.map(s => ({
       kind: 'you' as const,
       id: s.id,
       text: s.text,
@@ -187,7 +219,7 @@ function DockedChat({projectId}: {projectId: string | null}) {
           return of ? deleting(of, 'Delete chat…') : [];
         }}
       />
-      <ChatPlace projectId={projectId} />
+      {projectId !== null && <ChatPlace projectId={projectId} />}
       {deletion.dialog}
       {/* Another chat picked, its messages fade in. */}
       <ChatScroll
@@ -205,6 +237,27 @@ function DockedChat({projectId}: {projectId: string | null}) {
               .catch(fail)
           }
         />
+        {feed.queued.map(({id, text: words, images}) => (
+          <QueuedMessage
+            key={id}
+            onSendNow={() =>
+              sendQueuedNow
+                .mutateAsync({sessionId: chat.id, messageId: id})
+                .catch(fail)
+            }
+            onRemove={() => {
+              forget(id);
+              return removeQueued
+                .mutateAsync({sessionId: chat.id, messageId: id})
+                .catch(fail);
+            }}
+          >
+            {words !== '' && <p className="whitespace-pre-wrap">{words}</p>}
+            {images.length > 0 && (
+              <Pictures sources={images.map(sourceOf)} className="mt-6" />
+            )}
+          </QueuedMessage>
+        ))}
       </ChatScroll>
       {error && (
         <p role="alert" className="px-14 pb-6 text-small text-failed">
@@ -224,7 +277,6 @@ function DockedChat({projectId}: {projectId: string | null}) {
           value={text}
           onValueChange={value => setTexts(t => ({...t, [chat.id]: value}))}
           placeholder={`Message ${agentName}…`}
-          queued={feed.queued}
           where={
             <>
               {asking !== undefined && (
@@ -238,11 +290,7 @@ function DockedChat({projectId}: {projectId: string | null}) {
                 agents={agents}
                 started={started}
                 onLogIn={() => navigate({to: '/settings'})}
-                onChange={changes =>
-                  updateChat
-                    .mutateAsync({sessionId: chat.id, ...changes})
-                    .catch(fail)
-                }
+                onChange={change}
               />
             </>
           }
@@ -257,10 +305,9 @@ function DockedChat({projectId}: {projectId: string | null}) {
             setTexts(t => ({...t, [chat.id]: ''}));
             const images = draft.pictures;
             draft.clear();
-            const id = `sending-${Date.now()}-${sending.length}`;
+            const id = crypto.randomUUID();
             setSending(old => [
-              // Those the log has caught up with go.
-              ...old.filter(s => s.chatId !== chat.id || s.after >= said),
+              ...old,
               {
                 id,
                 chatId: chat.id,
@@ -268,26 +315,28 @@ function DockedChat({projectId}: {projectId: string | null}) {
                 where: asking !== undefined && view !== undefined ? view : null,
                 at: new Date(),
                 images,
-                after: said + waiting.length,
               },
             ]);
             // It resolves when the turn ends; the box empties now.
             send
               .mutateAsync({
                 sessionId: chat.id,
+                id,
                 text: words,
                 whenBusy: now ? 'interrupt' : 'queue',
                 ...(view !== undefined && {view}),
                 ...(images.length > 0 && {images}),
               })
-              .catch((e: unknown) => {
-                // Refused, it never reaches the log: it stops showing.
-                setSending(old => old.filter(s => s.id !== id));
-                fail(e);
-              });
+              .catch(fail)
+              // The log has it by now, unless it was dropped or refused.
+              .finally(() => forget(id));
             if (asking !== undefined) stopAsking(projectId);
           }}
-          onStop={() => stop.mutateAsync({sessionId: chat.id}).catch(fail)}
+          onStop={() => {
+            // What waits is dropped with the turn.
+            forget(...feed.queued.map(message => message.id));
+            return stop.mutateAsync({sessionId: chat.id}).catch(fail);
+          }}
         />
       )}
     </>
@@ -326,14 +375,20 @@ function ChatWatch({
   return null;
 }
 
-/** A message sent, shown before the log has it. */
+/** A message sent, shown before the queue or the log has it. */
 interface Sending {
+  /** What the queue and the log know it by. */
   id: string;
   chatId: string;
   text: string;
   where: string | null;
   at: Date;
   images: Picture[];
-  /** How many of your messages the log had before it: it shows until there are more. */
-  after: number;
+}
+
+/** The id a message in the log was sent with, if the event is one. */
+function sentIdOf({type, data}: SessionEvent): string | undefined {
+  if (type !== 'prompt') return undefined;
+  const {id} = (data ?? {}) as {id?: unknown};
+  return typeof id === 'string' ? id : undefined;
 }

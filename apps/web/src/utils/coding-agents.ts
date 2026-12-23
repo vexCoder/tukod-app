@@ -25,12 +25,43 @@ const LISTS = {mode: 'modes', model: 'models', effort: 'efforts'} as const;
  */
 const COMPACTS_ITSELF: ReadonlySet<string> = new Set(['antigravity']);
 
+/** What a setting nobody picked reads as: the agent picks. */
+export const AUTO = 'Auto';
+
+/**
+ * The agents' own word for Auto, by setting: the mode where they decide what
+ * needs asking about, which sessions start in, and the model and effort they
+ * pick themselves. Some offer none for a model or effort.
+ */
+const AUTO_IDS: Record<Setting, string> = {
+  mode: 'auto',
+  model: 'default',
+  effort: 'default',
+};
+
 /** The choices the agent offers for the setting; none while it can't say. */
 export function choicesOf(
   agent: CodingAgent | undefined,
   setting: Setting,
 ): readonly CodingAgentChoice[] {
-  return agent?.options?.[LISTS[setting]] ?? [];
+  const offered = agent?.options?.[LISTS[setting]] ?? [];
+  return offered.map(c =>
+    c.id === AUTO_IDS[setting] ? {...c, name: AUTO} : c,
+  );
+}
+
+/** The agent's own choice that is Auto for the setting; `null` when it offers none. */
+export function autoIdOf(
+  agent: CodingAgent | undefined,
+  setting: Setting,
+): string | null {
+  const id = AUTO_IDS[setting];
+  return choicesOf(agent, setting).some(c => c.id === id) ? id : null;
+}
+
+/** A value beside others, so it needs its setting's name with it: `Auto model`, but `Opus`. */
+export function namedValue(name: string, noun: string): string {
+  return name === AUTO ? `${AUTO} ${noun.toLowerCase()}` : name;
 }
 
 /** The settings the agent offers anything for, in order. */
@@ -75,21 +106,20 @@ export function settingsValue(
 }
 
 /**
- * What Default stands for, beside it: `Opus, from Settings`, or the agent's
- * own default while Settings leaves it to the agent.
+ * What Default stands for, beside it: `Opus, from Settings`, or `Auto` while
+ * Settings leaves it to the agent.
  */
 export function defaultNote(
   agent: CodingAgent | undefined,
   setting: Setting,
 ): string {
   const value = settingsValue(agent, setting);
-  if (value !== null) return `${value}, from Settings`;
-  return `${agent?.name ?? 'The agent'}'s own default`;
+  return value === null ? AUTO : `${value}, from Settings`;
 }
 
-/** What Default stands for after `Default ·`: Settings' value, or the agent's own. */
+/** What Default stands for after `Default ·`: Settings' value, or Auto. */
 function defaultValue(agent: CodingAgent | undefined, setting: Setting) {
-  return settingsValue(agent, setting) ?? `${agent?.name ?? 'the agent'}'s own`;
+  return settingsValue(agent, setting) ?? AUTO;
 }
 
 /** A chip or a select's value: its words, and whether it was picked or follows Settings. */
@@ -103,24 +133,23 @@ export interface ShownValue {
 
 /**
  * What a chat's or named agent's setting shows: what was picked for it, or
- * Settings' value, or `Default model` while both leave it to the agent.
+ * Settings' value, or `Auto model` while both leave it to the agent.
  */
 export function shownValue(
   agent: CodingAgent | undefined,
   setting: Setting,
   value: string | null,
 ): ShownValue {
+  const noun = SETTING_NAMES[setting];
   if (value !== null) {
     return {
-      label: nameOf(agent, setting, value),
+      label: namedValue(nameOf(agent, setting, value), noun),
       picked: true,
       gone: isGone(agent, setting, value),
     };
   }
   return {
-    label:
-      settingsValue(agent, setting) ??
-      `Default ${SETTING_NAMES[setting].toLowerCase()}`,
+    label: namedValue(settingsValue(agent, setting) ?? AUTO, noun),
     picked: false,
     gone: false,
   };
@@ -213,7 +242,7 @@ export function goneFromSettings(
   setting: Setting,
   id: string,
 ): string {
-  return `${agent.name} doesn't offer ${nameOf(agent, setting, id)} any more. Chats and agents left on Default use ${agent.name}'s own default until you pick another.`;
+  return `${agent.name} doesn't offer ${nameOf(agent, setting, id)} any more. Chats and agents left on Default use Auto until you pick another.`;
 }
 
 /** The Agents tab's line when a named agent's value is no longer offered. */

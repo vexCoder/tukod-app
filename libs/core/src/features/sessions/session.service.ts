@@ -434,6 +434,16 @@ export class SessionService {
     await this.agentHost.findLiveSession(sessionId)?.stop(only);
   }
 
+  /** Stops the session's turn, and gives it the queued prompt with this id next. */
+  async sendQueuedNow(sessionId: string, promptId: string): Promise<void> {
+    await this.agentHost.findLiveSession(sessionId)?.sendQueuedNow(promptId);
+  }
+
+  /** Drops the queued prompt with this id: the agent never gets it. */
+  removeQueued(sessionId: string, promptId: string): void {
+    this.agentHost.findLiveSession(sessionId)?.removeQueued(promptId);
+  }
+
   /** Stops every session's turn, and drops everything queued. */
   async stopAll(): Promise<void> {
     await Promise.all(this.agentHost.liveSessions().map(live => live.stop()));

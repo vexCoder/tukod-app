@@ -492,13 +492,46 @@ describe('send', () => {
 });
 
 describe('queueing, interrupting and stopping', () => {
+  it('sends one that is queued now, and drops another, so the agent never gets it', async () => {
+    const sessions = service();
+    const {id} = await sessions.getProjectSession(projectId);
+    const turns = [sessions.send(id, 'wait')];
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    turns.push(
+      sessions.send(id, 'one', {id: 'm1'}),
+      sessions.send(id, 'two', {id: 'm2'}),
+      sessions.send(id, 'three', {id: 'm3'}),
+    );
+
+    sessions.removeQueued(id, 'm1');
+    await sessions.sendQueuedNow(id, 'm3');
+
+    expect(await Promise.all(turns)).toEqual([
+      'cancelled',
+      'cancelled',
+      'end_turn',
+      'end_turn',
+    ]);
+    expect(
+      (await sessions.listEvents(id))
+        .filter(e => e.type === 'prompt')
+        .map(e => e.data),
+    ).toEqual([
+      {text: 'wait'},
+      {text: 'three', id: 'm3'},
+      {text: 'two', id: 'm2'},
+    ]);
+  });
+
   it('queues a prompt sent while the agent works, and interrupts with one that must go now', async () => {
     const sessions = service();
     const {id} = await sessions.getProjectSession(projectId);
     const first = sessions.send(id, 'wait');
     await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
     const later = sessions.send(id, 'later');
-    expect((await sessions.getSession(id)).queued).toEqual(['later']);
+    expect(
+      (await sessions.getSession(id)).queued.map(q => q.text),
+    ).toEqual(['later']);
 
     const now = sessions.send(id, 'now', {whenBusy: 'interrupt'});
 

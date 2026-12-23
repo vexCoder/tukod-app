@@ -9,6 +9,7 @@ import {
 import {useSubscription} from '@trpc/tanstack-react-query';
 import {useRef, useState} from 'react';
 import type {
+  QueuedMessage,
   SessionEvent,
   SessionStatus,
   SessionUpdate,
@@ -39,7 +40,8 @@ export interface SessionFeed {
   /** The message or thought streaming in now. */
   draft: TextChunk | null;
   status: SessionStatus;
-  queued: string[];
+  /** The messages that wait for its turn to end, in order. */
+  queued: QueuedMessage[];
 }
 
 const EMPTY: SessionFeed = {

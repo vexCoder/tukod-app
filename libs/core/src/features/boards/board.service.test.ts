@@ -50,6 +50,9 @@ import {
 import type {GraphRunner, MoveOutcome} from './graph-runner';
 import type {WorkItemTurns} from './work-item-turns';
 
+/** A prompt that waits for the turn to end. */
+const NEXT = {id: 'q1', text: 'Next', images: [], at: new Date(0)};
+
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
 
 const project: ProjectRecord = {
@@ -831,7 +834,7 @@ describe('a card', () => {
       expect(
         await attention({
           tasks,
-          sessions: [session('s-build', 'build', {queued: ['Next']})],
+          sessions: [session('s-build', 'build', {queued: [NEXT]})],
         }),
       ).toBeNull();
     });
@@ -868,7 +871,7 @@ describe('a card', () => {
     it('that it runs, since it was last told something', async () => {
       for (const changes of [
         {status: 'working'},
-        {queued: ['Next']},
+        {queued: [NEXT]},
       ] satisfies Array<Partial<SessionState>>) {
         expect(
           await rowsOf({
@@ -1987,7 +1990,7 @@ describe('useWorkflow', () => {
       items: [item(1, {taskId: 't3', status: 'active'})],
       sessions: [
         session('s1', 'build', {status: 'working'}),
-        session('s2', 'build', {taskId: 't2', queued: ['Next']}),
+        session('s2', 'build', {taskId: 't2', queued: [NEXT]}),
         session('s3', 'build', {taskId: 't3'}),
         session('s4', 'build', {taskId: 't4'}),
       ],

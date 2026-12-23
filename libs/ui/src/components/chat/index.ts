@@ -22,3 +22,4 @@ export {Composer, type ComposerFile, type ComposerProps} from './Composer';
 export {Markdown, type MarkdownProps} from './Markdown';
 export {Message, type MessageProps} from './Message';
 export {Pictures, type PicturesProps} from './Pictures';
+export {QueuedMessage, type QueuedMessageProps} from './QueuedMessage';

@@ -21,6 +21,7 @@ import {
   type WorkflowAgent,
 } from '@/lib/api';
 import {
+  AUTO,
   type AutoCompact,
   autoCompactChoices,
   autoCompactFromKey,
@@ -371,11 +372,10 @@ function OptionSelect({
   );
 }
 
-/** What Default is for Auto-compact: Settings' value, or the coding agent's own. */
+/** What Default is for Auto-compact: Settings' value, or Auto. */
 function autoCompactNote(coding: CodingAgent | undefined): string {
   const set = coding?.defaults.autoCompact ?? null;
-  if (set === null) return `${coding?.name ?? 'The agent'}'s own default`;
-  return `${autoCompactName(set)}, from Settings`;
+  return set === null ? AUTO : `${autoCompactName(set)}, from Settings`;
 }
 
 /** The line under the options: where they come from, or what is no longer offered. */

@@ -58,6 +58,13 @@ export interface CodingAgentInfo extends AgentSummary {
   defaults: CodingAgentSettings;
 }
 
+/**
+ * The mode a session runs in where nobody picked one: the agents' own Auto,
+ * where they decide what needs asking about. One that doesn't offer it keeps
+ * its own.
+ */
+const AUTO_MODE = 'auto';
+
 const NONE: CodingAgentSettings = {
   mode: null,
   model: null,
@@ -208,8 +215,8 @@ export class CodingAgentService {
 
   /**
    * What a session on the coding agent runs with: its own settings first,
-   * then the agent's defaults. What neither sets is left out, so the agent
-   * keeps its own.
+   * then the agent's defaults. A mode neither sets is Auto; what else neither
+   * sets is left out, so the agent picks.
    */
   async settingsFor(
     agentId: string,
@@ -218,12 +225,12 @@ export class CodingAgentService {
     Pick<SessionOptions, 'mode' | 'model' | 'effort' | 'autoCompact'>
   > {
     const defaults = await this.getDefaults(agentId);
-    const mode = own.mode ?? defaults.mode;
+    const mode = own.mode ?? defaults.mode ?? AUTO_MODE;
     const model = own.model ?? defaults.model;
     const effort = own.effort ?? defaults.effort;
     const autoCompact = own.autoCompact ?? defaults.autoCompact;
     return {
-      ...(mode !== null && {mode}),
+      mode,
       ...(model !== null && {model}),
       ...(effort !== null && {effort}),
       ...(autoCompact !== null && {autoCompact}),

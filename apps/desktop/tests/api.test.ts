@@ -2116,7 +2116,7 @@ describe('sessions', () => {
             ? `event ${update.event.seq} ${update.event.type}`
             : update.type === 'text'
               ? `text ${update.chunk.text}`
-              : `status ${update.status} [${update.queued.join(', ')}]`,
+              : `status ${update.status} [${update.queued.map(q => q.text).join(', ')}]`,
         );
         // Stopping reading ends the subscription, as the UI does.
         if (until(heard)) break;
@@ -2454,6 +2454,34 @@ describe('sessions', () => {
     ]);
   });
 
+  it('sends a queued message now, and drops another', async () => {
+    const {session} = await sessionOf(repo('linkhq'));
+    const sessionId = session.id;
+    const say = (text: string, id: string) =>
+      api.sessions.sendMessage({sessionId, text, id});
+    const said = async () =>
+      (await logOf(sessionId))
+        .filter(([type]) => type === 'prompt')
+        .map(([, data]) => data);
+    const first = say('wait', 'm1');
+    await vi.waitFor(async () => expect(await said()).toHaveLength(1));
+    const dropped = say('one', 'm2');
+    const next = say('two', 'm3');
+
+    await api.sessions.removeQueued({sessionId, messageId: 'm2'});
+    await api.sessions.sendQueuedNow({sessionId, messageId: 'm3'});
+
+    expect(await Promise.all([first, dropped, next])).toEqual([
+      'cancelled',
+      'cancelled',
+      'end_turn',
+    ]);
+    expect(await said()).toEqual([
+      {text: 'wait', id: 'm1'},
+      {text: 'two', id: 'm3'},
+    ]);
+  });
+
   it('queues, interrupts, and stops every session', async () => {
     const {session} = await sessionOf(repo('linkhq'));
     const {id, projectId} = session;
@@ -2466,7 +2494,9 @@ describe('sessions', () => {
     const queued = api.sessions.sendMessage({sessionId: id, text: 'later'});
     await vi.waitFor(async () =>
       expect(
-        (await api.sessions.getProjectSession({projectId})).queued,
+        (await api.sessions.getProjectSession({projectId})).queued.map(
+          q => q.text,
+        ),
       ).toEqual(['later']),
     );
 

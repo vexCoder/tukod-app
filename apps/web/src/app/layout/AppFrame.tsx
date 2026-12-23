@@ -8,7 +8,7 @@ import {
   WindowToggle,
 } from '@tukod/ui';
 import {MessageSquare, Minus, Settings, Square, X} from 'lucide-react';
-import {type ReactNode, useEffect} from 'react';
+import {type ReactNode, Suspense, useEffect} from 'react';
 import {
   BarCellsSlot,
   BarSlots,
@@ -74,7 +74,10 @@ export function AppFrame({
         bar={<AppBar projectId={chatProjectId} settings={!rail} />}
         chat={
           chatProjectId !== undefined && dockOpen ? (
-            <ChatDock projectId={chatProjectId} />
+            // It loads on its own: the page stays while its chat is asked for.
+            <Suspense>
+              <ChatDock projectId={chatProjectId} />
+            </Suspense>
           ) : undefined
         }
       >

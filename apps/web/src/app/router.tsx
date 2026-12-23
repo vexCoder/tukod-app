@@ -271,6 +271,10 @@ const workflowsRoute = createRoute({
       queryClient.ensureQueryData(trpc.workflows.listWorkflows.queryOptions()),
       queryClient.ensureQueryData(trpc.workflows.nodeTypes.queryOptions()),
       queryClient.ensureQueryData(trpc.projects.listProjects.queryOptions()),
+      // Its chats, those with no project, so the dock opens on one at once.
+      queryClient.ensureQueryData(
+        trpc.sessions.listProjectSessions.queryOptions({projectId: null}),
+      ),
     ]),
   component: WorkflowsLayout,
 });

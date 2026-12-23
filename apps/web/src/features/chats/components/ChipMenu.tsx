@@ -15,8 +15,10 @@ const ITEMS = '[role^="menuitem"]:not([aria-disabled="true"])';
 export interface ChipMenuProps {
   /** What it sets, like `Model`: with the value, the chip's name for screen readers. */
   label: string;
-  /** What it shows, like `Opus`. */
+  /** What it is set to, like `Opus`. */
   value: string;
+  /** What it shows instead, where the value alone wouldn't say what it is. */
+  shown?: string;
   /** It follows Settings rather than being picked for the chat: it reads quieter. */
   quiet?: boolean;
   /** Its value is no longer offered: an orange warning before it. */
@@ -39,6 +41,7 @@ export interface ChipMenuProps {
 export function ChipMenu({
   label,
   value,
+  shown = value,
   quiet,
   warn,
   whole,
@@ -105,7 +108,7 @@ export function ChipMenu({
         {warn && (
           <Icon icon={TriangleAlert} size={12} className="text-needs-you" />
         )}
-        <span className={cn(!whole && 'max-w-112 truncate')}>{value}</span>
+        <span className={cn(!whole && 'max-w-112 truncate')}>{shown}</span>
         <Icon
           icon={open ? ChevronUp : ChevronDown}
           size={12}

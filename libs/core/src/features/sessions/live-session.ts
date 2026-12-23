@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {
   AgentLoginRequiredError,
   type ContextReport,
@@ -88,7 +89,18 @@ export type SessionStatus = 'idle' | 'working' | 'waiting';
 export interface StatusUpdate {
   status: SessionStatus;
   /** Prompts waiting for the turn in progress to end, in order. */
-  queued: string[];
+  queued: QueuedPrompt[];
+}
+
+/** A prompt waiting for the turn in progress to end. */
+export interface QueuedPrompt {
+  /** The sender's own id for it, or one it was given. */
+  id: string;
+  text: string;
+  /** Pictures sent with it. */
+  images: PromptImage[];
+  /** When it was sent. */
+  at: Date;
 }
 
 /** What a watcher hears, in the order it happened. */
@@ -145,6 +157,11 @@ export interface SendOptions {
   note?: string;
   /** Pictures sent with the text, like a pasted screenshot. */
   images?: PromptImage[];
+  /**
+   * The sender's own id for it, which the queue and then the log keep, so
+   * the sender knows it again in either.
+   */
+  id?: string;
 }
 
 /** Why a turn failed: what a `failed` event in the log says. */
@@ -162,6 +179,10 @@ const DRAFT_ENDS = new Set(['message', 'thought', 'stop', 'failed']);
 type Queued =
   | {
       kind: 'prompt';
+      id: string;
+      /** The id is the sender's own, so the log keeps it. */
+      logId: boolean;
+      at: Date;
       text: string;
       images: PromptImage[];
       view: string | undefined;
@@ -200,6 +221,8 @@ export class LiveSession {
   private logCause = false;
   /** What the running turn's prompt was told after its text. */
   private turnNote: string | undefined;
+  /** The running turn's prompt's id, when its sender gave one. */
+  private turnPromptId: string | undefined;
 
   /** Its conversation with the agent, and the program run it is in. */
   private conversation: {session: Session; run: AgentRun} | null = null;
@@ -294,7 +317,9 @@ export class LiveSession {
     return {
       status,
       queued: this.queue.flatMap(item =>
-        item.kind === 'prompt' ? [item.text] : [],
+        item.kind === 'prompt'
+          ? [{id: item.id, text: item.text, images: item.images, at: item.at}]
+          : [],
       ),
     };
   }
@@ -314,6 +339,7 @@ export class LiveSession {
       cause,
       note,
       images = [],
+      id,
     }: SendOptions = {},
   ): Promise<StopReason> {
     // It joins the queue at once, so prompts and stops keep the order they
@@ -322,6 +348,9 @@ export class LiveSession {
     const done = new Promise<StopReason>((resolve, reject) => {
       item = {
         kind: 'prompt',
+        id: id ?? randomUUID(),
+        logId: id !== undefined,
+        at: new Date(),
         text,
         images,
         view,
@@ -367,6 +396,24 @@ export class LiveSession {
   async stop(only?: StopOnly): Promise<void> {
     this.dropQueued(only?.queued);
     if (only?.running ?? true) await this.stopTurn();
+    this.publishStatus();
+  }
+
+  /**
+   * Stops the agent's turn, and gives it the queued prompt with this id next;
+   * the others stay queued. One already sent is left alone.
+   */
+  async sendQueuedNow(id: string): Promise<void> {
+    const item = this.takeQueued(id);
+    if (!item) return;
+    this.queue.unshift(item);
+    this.publishStatus();
+    await this.stopTurn();
+  }
+
+  /** Drops the queued prompt with this id: it ends `cancelled`. One already sent is left alone. */
+  removeQueued(id: string): void {
+    this.takeQueued(id)?.resolve('cancelled');
     this.publishStatus();
   }
 
@@ -476,6 +523,15 @@ export class LiveSession {
     }
   }
 
+  /** Takes the prompt with this id out of the queue, if it still waits there. */
+  private takeQueued(id: string): Extract<Queued, {kind: 'prompt'}> | null {
+    const at = this.queue.findIndex(
+      item => item.kind === 'prompt' && item.id === id,
+    );
+    const [item] = at === -1 ? [] : this.queue.splice(at, 1);
+    return item?.kind === 'prompt' ? item : null;
+  }
+
   /** Runs the queued prompts one turn at a time. */
   private async drain(): Promise<void> {
     if (this.turnRunning) {
@@ -497,6 +553,7 @@ export class LiveSession {
           this.turnItem = item;
           this.logCause = next.logCause;
           this.turnNote = next.note;
+          this.turnPromptId = next.logId ? next.id : undefined;
           const prompt: SentPrompt = {
             text: next.text,
             images: next.images,
@@ -679,7 +736,7 @@ export class LiveSession {
   /**
    * The event as the log keeps it: a prompt the person didn't write says
    * where it comes from, what set it off if that was given, and what of it
-   * is a note. A turn has one prompt, its own.
+   * is a note. Any keeps the id its sender gave it. A turn has one prompt, its own.
    */
   private sourced(
     event: SessionEvent,
@@ -688,7 +745,8 @@ export class LiveSession {
     if (
       this.turnSource === undefined &&
       !this.logCause &&
-      this.turnNote === undefined
+      this.turnNote === undefined &&
+      this.turnPromptId === undefined
     ) {
       return event;
     }
@@ -699,6 +757,7 @@ export class LiveSession {
         ...(this.turnSource !== undefined && {source: this.turnSource}),
         ...(this.logCause && {cause: this.turnCause}),
         ...(this.turnNote !== undefined && {note: this.turnNote}),
+        ...(this.turnPromptId !== undefined && {id: this.turnPromptId}),
       },
     };
   }
@@ -736,7 +795,7 @@ export class LiveSession {
     this.inOrder(() => {
       if (
         this.heard.status === now.status &&
-        this.heard.queued.join('\0') === now.queued.join('\0')
+        idsOf(this.heard) === idsOf(now)
       ) {
         return;
       }
@@ -823,6 +882,11 @@ export function sentPrompt(data: unknown): SentPrompt {
     ...(source !== undefined && {source}),
     ...(cause !== undefined && {cause}),
   };
+}
+
+/** What is queued, as its ids in order, to tell whether it changed. */
+function idsOf({queued}: StatusUpdate): string {
+  return queued.map(prompt => prompt.id).join('\0');
 }
 
 /** The context the latest prompt among `events` carried. `null` if none did. */

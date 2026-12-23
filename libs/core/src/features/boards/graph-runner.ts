@@ -412,7 +412,12 @@ export class GraphRunner {
     const session = await this.sessionOf(taskId, agentId);
     if (session === null || !isBusy(session)) return;
     // Told to go on, it hears what was still to come too.
-    if (session.queued.length > 0) this.dropped.set(session.id, session.queued);
+    if (session.queued.length > 0) {
+      this.dropped.set(
+        session.id,
+        session.queued.map(prompt => prompt.text),
+      );
+    }
     const over = this.sessionService.afterTurn(session.id);
     await this.sessionService.stop(session.id);
     await over;

@@ -98,16 +98,16 @@ describe('ChatDock', () => {
       .toHaveTextContent('linkhq·W:\\work\\linkhq');
   });
 
-  it('keeps chats with no project in tukod’s own folder, apart from the projects’', async () => {
+  it('keeps chats with no project apart from the projects’, saying no folder', async () => {
     const {backend} = await renderComponent(async b => {
       withProject(b);
       return {ui: <ChatDock projectId={null} />};
     });
     await expect.element(composer()).toBeVisible();
 
-    await expect
-      .element(page.getByRole('note', {name: 'Where this chat runs'}))
-      .toHaveTextContent('tukod·C:\\Users\\you\\AppData\\Roaming\\tukod');
+    expect(
+      page.getByRole('note', {name: 'Where this chat runs'}).elements(),
+    ).toEqual([]);
     // An empty chat is opened again rather than another made.
     await say('Shape a workflow');
     await expect.element(log('Shape a workflow')).toBeVisible();
@@ -155,6 +155,7 @@ describe('ChatDock', () => {
       .toEqual([
         {
           sessionId: backend.sessions[1]!.id,
+          id: expect.any(String),
           text: 'How does the board pick a session?',
           whenBusy: 'queue',
           view: "the project's board",
@@ -241,6 +242,7 @@ describe('ChatDock', () => {
       .toEqual([
         {
           sessionId: backend.sessions[1]!.id,
+          id: expect.any(String),
           text: 'Why is this a rule?',
           whenBusy: 'queue',
           view: "the fact rule.never-call-xero on the project's board",

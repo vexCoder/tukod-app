@@ -85,6 +85,11 @@ export type SessionUpdate =
     : never;
 export type SessionEvent = Extract<SessionUpdate, {type: 'event'}>['event'];
 export type SessionStatus = Extract<SessionUpdate, {type: 'status'}>['status'];
+/** A message that waits for the session's turn to end. */
+export type QueuedMessage = Extract<
+  SessionUpdate,
+  {type: 'status'}
+>['queued'][number];
 export type TextChunk = Extract<SessionUpdate, {type: 'text'}>['chunk'];
 /** What fills a session's context window, as tukod reports it for any agent. */
 export type ContextReport = NonNullable<Outputs['sessions']['readContext']>;

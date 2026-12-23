@@ -9,6 +9,7 @@ export {
   LiveSession,
   type LiveSessionDeps,
   type PromptSource,
+  type QueuedPrompt,
   type SendOptions,
   type SessionStatus,
   type SessionUpdate,

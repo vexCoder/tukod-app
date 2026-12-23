@@ -5,6 +5,8 @@ import {listen} from '../trpc/listen';
 import {procedure, router} from '../trpc/procedure';
 
 const bySession = z.object({sessionId: z.string()});
+/** A message that waits for the session's turn to end. */
+const queuedMessage = bySession.extend({messageId: z.string()});
 
 /** What the UI can ask of sessions with an agent. Each one hands off to SessionService. */
 export const sessionRouter = router({
@@ -57,7 +59,8 @@ export const sessionRouter = router({
    * Resolves when the prompt's turn ends. While the agent is on a turn,
    * `queue` waits for it and `interrupt` stops it and goes next. `view` is
    * where the person is in the app as they send it, like "TUK-3's board":
-   * the agent is told before the text when it changed.
+   * the agent is told before the text when it changed. `id` is the
+   * sender's own, which the queue and then the log keep.
    */
   sendMessage: procedure
     .input(
@@ -67,6 +70,7 @@ export const sessionRouter = router({
         whenBusy: z.enum(['queue', 'interrupt']).optional(),
         view: z.string().optional(),
         images,
+        id: z.string().optional(),
       }),
     )
     .mutation(({ctx, input: {sessionId, text, ...options}}) =>
@@ -85,6 +89,18 @@ export const sessionRouter = router({
   stopSession: procedure
     .input(bySession)
     .mutation(({ctx, input}) => ctx.sessionService.stop(input.sessionId)),
+  /** Stops the agent's turn, and sends it the queued message with this id next. */
+  sendQueuedNow: procedure
+    .input(queuedMessage)
+    .mutation(({ctx, input}) =>
+      ctx.sessionService.sendQueuedNow(input.sessionId, input.messageId),
+    ),
+  /** Drops the queued message with this id: the agent never gets it. */
+  removeQueued: procedure
+    .input(queuedMessage)
+    .mutation(({ctx, input}) =>
+      ctx.sessionService.removeQueued(input.sessionId, input.messageId),
+    ),
   /** Stops every session's turn, and drops everything queued. */
   stopAllSessions: procedure.mutation(({ctx}) => ctx.sessionService.stopAll()),
   /** Every project's sessions that work or wait on their person, newest first. */
