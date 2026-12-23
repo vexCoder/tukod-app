@@ -161,6 +161,26 @@ describe('the project’s list', () => {
       .toBeVisible();
   });
 
+  it('moves a task from its row’s menu', async () => {
+    await openList();
+
+    await main()
+      .getByRole('link', {name: 'Stop runs'})
+      .click({button: 'right'});
+    await page.getByRole('menuitem', {name: 'Move to'}).hover();
+    await page.getByRole('menuitem', {name: 'In progress'}).click();
+
+    await expect
+      .poll(rows)
+      .toEqual([
+        'In progress, 2',
+        'Google auth',
+        'Stop runs',
+        'Done, 1',
+        'Save chats',
+      ]);
+  });
+
   it('is where the project opens again, once it was used last', async () => {
     const {history, projectId} = await openList();
     const at = (page: string) => `/projects/${projectId}/${page}`;

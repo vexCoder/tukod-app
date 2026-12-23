@@ -71,7 +71,9 @@ function TaskList({projectId, board}: {projectId: string; board: Workflow}) {
               <TaskRow
                 key={task.id}
                 task={task}
+                board={board}
                 now={now}
+                onMove={to => void moves.move(task, to)}
                 refused={moves.refusedOf(task)}
                 error={moves.errorOf(task)}
               />

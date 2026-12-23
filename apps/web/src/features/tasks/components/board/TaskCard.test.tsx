@@ -24,7 +24,9 @@ async function mountCard(
     await more(b, seeded);
     return (
       <WithTask taskId={seeded.taskId}>
-        {({card: task}) => <TaskCard task={task} {...props} />}
+        {({card: task, board}) => (
+          <TaskCard task={task} board={board} onMove={() => {}} {...props} />
+        )}
       </WithTask>
     );
   });

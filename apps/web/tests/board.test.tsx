@@ -876,3 +876,80 @@ describe('the New task dialog', () => {
     expect(callsTo(backend, 'tasks.createTask')).toEqual([]);
   });
 });
+
+describe('a card’s menu', () => {
+  const item = (name: string | RegExp) => page.getByRole('menuitem', {name});
+  const openMenu = async (name: string) => {
+    await card(name).click({button: 'right'});
+    await expect.element(page.getByRole('menu')).toBeVisible();
+  };
+  const moveTo = async (name: string, to: string) => {
+    await openMenu(name);
+    await item('Move to').hover();
+    await item(to).click();
+  };
+
+  it('stops the card’s agent, then has it go on', async () => {
+    const {backend, task, buildId} = await openBoard();
+    const which = {taskId: task['TUK-1'], agentId: buildId};
+    backend.setStatus(
+      backend.sessions.find(
+        s => s.taskId === task['TUK-1'] && s.agentId !== null,
+      )!.id,
+      'working',
+    );
+
+    await openMenu(AUTH);
+    await item(/^Build running/).click();
+    await expect
+      .poll(() => callsTo(backend, 'tasks.board.stopAgent'))
+      .toEqual([which]);
+    await expect
+      .element(card(AUTH).getByRole('button', {name: 'Continue Build'}))
+      .toBeVisible();
+    await openMenu(AUTH);
+    await item('Build stopped by you').click();
+
+    await expect
+      .poll(() => callsTo(backend, 'tasks.board.continueAgent'))
+      .toEqual([which]);
+  });
+
+  it('moves the card, saying why when the workflow refuses it', async () => {
+    const {backend, column: columns} = await openBoard();
+    backend.refusals.set(columns.review, 'a plan comes first');
+
+    await moveTo(FIX, 'Review');
+    await expect
+      .element(
+        card(FIX).getByText(/Move to Review refused: a plan comes first/),
+      )
+      .toBeVisible();
+    await moveTo(FIX, 'In progress');
+
+    await expect.poll(() => cardsIn('In progress')).toEqual([AUTH, FIX]);
+  });
+
+  it('asks before it moves the card to a done column', async () => {
+    const {backend} = await openBoard();
+
+    await moveTo(DIFF, 'Done');
+
+    await expect.element(approval('TUK-4')).toBeVisible();
+    expect(movesAsked(backend)).toEqual([]);
+  });
+
+  it('opens the ticket with its editor open', async () => {
+    const {history, projectId, task} = await openBoard();
+
+    await openMenu(FIX);
+    await item('Edit task').click();
+
+    await expect
+      .poll(() => history.location.pathname)
+      .toBe(`/projects/${projectId}/tasks/${task['TUK-2']}`);
+    await expect
+      .element(main().getByRole('textbox', {name: 'Title'}))
+      .toHaveValue('Stop runs outliving the board');
+  });
+});

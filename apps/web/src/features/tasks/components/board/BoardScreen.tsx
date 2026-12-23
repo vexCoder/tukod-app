@@ -149,6 +149,8 @@ function ProjectBoard({
             return (
               <TaskCard
                 task={task}
+                board={board}
+                onMove={to => void moves.move(task, to)}
                 refused={moves.refusedOf(task)}
                 error={moves.errorOf(task)}
               />

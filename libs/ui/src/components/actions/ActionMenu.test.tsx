@@ -1,10 +1,19 @@
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
-import {CircleX, Pencil, Trash2} from 'lucide-react';
+import {ArrowRightLeft, CircleX, Pencil, Square, Trash2} from 'lucide-react';
 import {useState} from 'react';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
-import {ContextMenu, type MenuAction, MoreMenu} from './ActionMenu';
+import {
+  ContextMenu,
+  type MenuAction,
+  MenuEntry,
+  MenuLine,
+  MenuMore,
+  MenuRow,
+  MenuSection,
+  MoreMenu,
+} from './ActionMenu';
 
 // The design's values (design/tukod.figcraft, Components — Task actions).
 const RED = '#e5534b';
@@ -208,5 +217,101 @@ describe('ContextMenu', () => {
     await expect
       .element(page.getByRole('menuitem', {name: 'Cancel task…'}))
       .toBeVisible();
+  });
+});
+
+describe('ContextMenu with its rows drawn by hand', () => {
+  async function openMenu() {
+    const picked = vi.fn<(what: string) => void>();
+    const {list} = actions();
+    await render(
+      <ContextMenu
+        menu={
+          <>
+            <MenuSection title="Agents">
+              <MenuRow
+                icon={<i data-logo />}
+                status="running · 2:14"
+                tone="working"
+                end={Square}
+                does="Stop Build"
+                onSelect={() => picked('Build')}
+              >
+                Build
+              </MenuRow>
+              <MenuRow icon={<i />} status="stopped · finished at 14:04">
+                Reviewer
+              </MenuRow>
+            </MenuSection>
+            <MenuLine />
+            <MenuSection title="Ticket">
+              <MenuMore icon={ArrowRightLeft} label="Move to">
+                <MenuRow icon={<i />} onSelect={() => picked('Review')}>
+                  Review
+                </MenuRow>
+              </MenuMore>
+              <MenuEntry action={list[0]!} />
+            </MenuSection>
+          </>
+        }
+      >
+        <span>TUK-12</span>
+      </ContextMenu>,
+    );
+    await page.getByText('TUK-12').click({button: 'right'});
+    await expect.element(page.getByRole('menu')).toBeVisible();
+    return picked;
+  }
+  const row = (name: string) => page.getByRole('menuitem', {name});
+
+  it('titles its sections, and puts how a row is and what it does at its right', async () => {
+    const picked = await openMenu();
+    const build = row('Build running · 2:14');
+
+    await expect
+      .poll(() => box(page.getByRole('menu').element()).width)
+      .toBe(232);
+    await expect
+      .element(page.getByRole('group', {name: 'Agents'}))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole('group', {name: 'Ticket'}))
+      .toBeVisible();
+    expect(build.element().getAttribute('title')).toBe('Stop Build');
+    const mark = build.element().querySelector('svg')!;
+    const status = page.getByText('running · 2:14').element();
+    expect(box(mark).left).toBeGreaterThan(box(status).right);
+    // The whole row does it.
+    await build.click({position: {x: 60, y: 14}});
+
+    expect(picked.mock.calls).toEqual([['Build']]);
+  });
+
+  it('only says how a row is when there is nothing it can do', async () => {
+    const picked = await openMenu();
+    const reviewer = row('Reviewer stopped · finished at 14:04');
+
+    await expect.element(reviewer).toHaveAttribute('aria-disabled', 'true');
+    expect(styleOf(reviewer.element()).opacity).toBe('1');
+    expect(reviewer.element().querySelector('svg')).toBeNull();
+    await reviewer.click({force: true});
+
+    expect(picked).not.toHaveBeenCalled();
+    await expect.element(page.getByRole('menu')).toBeVisible();
+  });
+
+  it('opens a row’s own rows beside it, by keys too', async () => {
+    const picked = await openMenu();
+
+    await row('Move to').hover();
+    await expect.element(row('Review')).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await expect.element(row('Review')).not.toBeInTheDocument();
+    await userEvent.keyboard('{ArrowRight}');
+    await expect.element(row('Review')).toBeVisible();
+    await userEvent.keyboard('{Enter}');
+
+    expect(picked.mock.calls).toEqual([['Review']]);
+    await expect.element(page.getByRole('menu')).not.toBeInTheDocument();
   });
 });

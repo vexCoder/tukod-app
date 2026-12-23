@@ -1,6 +1,6 @@
 import {beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
-import type {BoardTask} from '@/lib/api';
+import type {BoardTask, Workflow} from '@/lib/api';
 import {renderComponent} from '@/testing/render-component';
 import {agentSession, boardTask, taskAgent} from '../../testing/records';
 import {TaskRow, type TaskRowProps} from './TaskRow';
@@ -11,6 +11,14 @@ beforeEach(async () => {
 
 const NOW = new Date('2026-12-22T12:00:00Z');
 const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000);
+
+const BOARD: Workflow = {
+  workflow: {id: 'board', name: 'Default', createdAt: NOW, updatedAt: NOW},
+  columns: [],
+  agents: [],
+  nodes: [],
+  wires: [],
+};
 
 /** TUK-1, Google auth, as a row of the list. */
 async function mountRow(
@@ -24,7 +32,13 @@ async function mountRow(
   });
   await renderComponent(() => (
     <div data-testid="row">
-      <TaskRow task={task} now={NOW} {...props} />
+      <TaskRow
+        task={task}
+        board={BOARD}
+        now={NOW}
+        onMove={() => {}}
+        {...props}
+      />
     </div>
   ));
   await expect

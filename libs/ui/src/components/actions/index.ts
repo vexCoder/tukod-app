@@ -12,6 +12,12 @@ export {
   type MenuAction,
   MoreMenu,
   type MoreMenuProps,
+  MenuEntry,
+  MenuLine,
+  MenuMore,
+  MenuRow,
+  type MenuRowProps,
+  MenuSection,
 } from './ActionMenu';
 export {
   TextAction,

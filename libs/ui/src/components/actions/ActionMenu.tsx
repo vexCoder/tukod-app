@@ -3,11 +3,16 @@ import {
   Menu,
   MenuContent,
   MenuContextTrigger,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuSeparator,
+  MenuSub,
+  MenuSubContent,
+  MenuSubTrigger,
   MenuTrigger,
 } from '@ui-sdk/react/menu';
-import {Ellipsis, type LucideIcon} from 'lucide-react';
+import {ChevronRight, Ellipsis, type LucideIcon} from 'lucide-react';
 import {Fragment, type ReactNode, useState} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
@@ -29,7 +34,7 @@ export interface MenuAction {
 
 // It scales out from what opened it (base) and closes a step quicker (fast).
 const LIST =
-  'w-208 border border-edge bg-raised p-4 outline-none origin-(--transform-origin) transition-[opacity,scale] duration-180 ease-out data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-120 data-ending-style:ease-in';
+  'border border-edge bg-raised p-4 outline-none origin-(--transform-origin) transition-[opacity,scale] duration-180 ease-out data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-120 data-ending-style:ease-in';
 const ITEM =
   'flex h-28 cursor-default items-center gap-8 px-10 text-body outline-none transition-colors duration-120 data-highlighted:bg-hover data-disabled:opacity-40';
 
@@ -37,25 +42,136 @@ const ITEM =
 function Entries({actions}: {actions: readonly MenuAction[]}) {
   return actions.map((action, at) => (
     <Fragment key={action.label}>
-      {action.danger && at > 0 && (
-        <MenuSeparator className="my-4 h-1 bg-edge" />
-      )}
-      <MenuItem
-        value={action.label}
-        destructive={action.danger}
-        disabled={action.disabled}
-        onSelect={() => action.onSelect()}
-        className={cn(ITEM, action.danger ? 'text-failed' : 'text-fg-soft')}
-      >
-        <Icon
-          icon={action.icon}
-          size={14}
-          className={action.danger ? 'text-failed' : 'text-muted'}
-        />
-        {action.label}
-      </MenuItem>
+      {action.danger && at > 0 && <MenuLine />}
+      <MenuEntry action={action} />
     </Fragment>
   ));
+}
+
+/** One action's row in a menu drawn by hand, as a `ContextMenu`'s `menu` is. */
+export function MenuEntry({action}: {action: MenuAction}) {
+  return (
+    <MenuItem
+      value={action.label}
+      destructive={action.danger}
+      disabled={action.disabled}
+      onSelect={() => action.onSelect()}
+      className={cn(ITEM, action.danger ? 'text-failed' : 'text-fg-soft')}
+    >
+      <Icon
+        icon={action.icon}
+        size={14}
+        className={action.danger ? 'text-failed' : 'text-muted'}
+      />
+      {action.label}
+    </MenuItem>
+  );
+}
+
+/** A line between a menu's sections. */
+export function MenuLine() {
+  return <MenuSeparator className="my-4 h-1 bg-edge" />;
+}
+
+/** Some of a menu's rows under a faint title, like Agents. */
+export function MenuSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <MenuGroup>
+      <MenuGroupLabel className="px-10 pt-6 pb-4 text-caption text-faint">
+        {title}
+      </MenuGroupLabel>
+      {children}
+    </MenuGroup>
+  );
+}
+
+export interface MenuRowProps {
+  /** Before its name: an agent's logo, or a column's mark. */
+  icon: ReactNode;
+  children: string;
+  /** At its right, how it is now, like `stopped by you`. */
+  status?: string;
+  /** failed: in red. needs-you: in orange. working: in amber. Faint without one. */
+  tone?: 'failed' | 'needs-you' | 'working' | 'quiet';
+  /** What picking it does, as a mark at its end, like a stop; none if nothing. */
+  end?: LucideIcon;
+  /** What picking it does, in words, like `Stop Build`: its tooltip. */
+  does?: string;
+  /** Without one it only says how it is: it can't be picked, and isn't faint. */
+  onSelect?: () => void;
+}
+
+const STATUS = {
+  failed: 'text-failed',
+  'needs-you': 'text-needs-you',
+  working: 'text-working',
+  quiet: 'text-faint',
+} as const;
+
+/** A row about something, like an agent: its mark, its name and how it is, and what picking the row does. */
+export function MenuRow({
+  icon,
+  children,
+  status,
+  tone = 'quiet',
+  end,
+  does,
+  onSelect,
+}: MenuRowProps) {
+  return (
+    <MenuItem
+      value={children}
+      disabled={onSelect === undefined}
+      onSelect={() => onSelect?.()}
+      title={does ?? status}
+      className={cn(ITEM, 'text-fg-soft data-disabled:opacity-100')}
+    >
+      {icon}
+      <span className="max-w-[60%] flex-1 shrink-0 truncate">{children}</span>
+      {status && (
+        <span
+          className={cn(
+            'min-w-0 flex-1 truncate text-right text-small tabular-nums',
+            STATUS[tone],
+          )}
+        >
+          {status}
+        </span>
+      )}
+      {end && <Icon icon={end} size={12} className="fill-current text-fg" />}
+    </MenuItem>
+  );
+}
+
+/** A row that opens more rows beside it, like Move to. */
+export function MenuMore({
+  icon,
+  label,
+  children,
+}: {
+  icon: LucideIcon;
+  label: string;
+  /** Its rows. */
+  children: ReactNode;
+}) {
+  return (
+    <MenuSub>
+      <MenuSubTrigger className={cn(ITEM, 'text-fg-soft data-open:bg-hover')}>
+        <Icon icon={icon} size={14} className="text-muted" />
+        <span className="flex-1">{label}</span>
+        <Icon icon={ChevronRight} size={12} className="text-faint" />
+      </MenuSubTrigger>
+      <MenuSubContent className={cn(LIST, 'max-w-232 min-w-150')}>
+        {children}
+      </MenuSubContent>
+    </MenuSub>
+  );
 }
 
 export interface MoreMenuProps {
@@ -85,7 +201,7 @@ export function MoreMenu({label, actions, small, className}: MoreMenuProps) {
       >
         <Icon icon={Ellipsis} size={small ? 14 : 16} />
       </MenuTrigger>
-      <MenuContent align="end" sideOffset={4} className={LIST}>
+      <MenuContent align="end" sideOffset={4} className={cn(LIST, 'w-208')}>
         <Entries actions={actions} />
       </MenuContent>
     </Menu>
@@ -93,7 +209,13 @@ export function MoreMenu({label, actions, small, className}: MoreMenuProps) {
 }
 
 export interface ContextMenuProps {
-  actions: readonly MenuAction[];
+  actions?: readonly MenuAction[];
+  /**
+   * Its rows drawn by hand, wider, in place of `actions`, like a task's:
+   * sections of rows with a line between. It is there only while the menu is
+   * open.
+   */
+  menu?: ReactNode;
   /** What a right-click, a long press or Shift+F10 on it opens the menu over. */
   children: ReactNode;
   /**
@@ -114,7 +236,8 @@ export interface ContextMenuProps {
  * or beside the element given.
  */
 export function ContextMenu({
-  actions,
+  actions = [],
+  menu: rows,
   children,
   anchor,
   side,
@@ -125,15 +248,15 @@ export function ContextMenu({
 }: ContextMenuProps) {
   const [menu] = useState(() => createMenuController());
   const [open, setOpen] = useState(false);
+  const list = cn(LIST, rows === undefined ? 'w-208' : 'w-232');
+  const content = rows ?? <Entries actions={actions} />;
   if (anchor === undefined) {
     return (
       <Menu>
         <MenuContextTrigger className={className}>
           {children}
         </MenuContextTrigger>
-        <MenuContent className={LIST}>
-          <Entries actions={actions} />
-        </MenuContent>
+        <MenuContent className={list}>{content}</MenuContent>
       </Menu>
     );
   }
@@ -155,9 +278,9 @@ export function ContextMenu({
         align={align}
         sideOffset={sideOffset}
         alignOffset={alignOffset}
-        className={LIST}
+        className={list}
       >
-        <Entries actions={actions} />
+        {content}
       </MenuContent>
     </Menu>
   );

@@ -6,6 +6,7 @@ import {useChatDock} from '@/stores/chat-dock';
 import {useDialogs} from '@/stores/dialogs';
 import {usePlaces} from '@/stores/places';
 import {useProjectEditor} from '@/stores/project-editor';
+import {useTaskEditor} from '@/stores/task-editor';
 import {useTaskFilters} from '@/stores/task-filters';
 import '@/app.css';
 
@@ -22,6 +23,7 @@ const initial = {
   dialogs: useDialogs.getInitialState(),
   places: usePlaces.getInitialState(),
   projectEditor: useProjectEditor.getInitialState(),
+  taskEditor: useTaskEditor.getInitialState(),
   taskFilters: useTaskFilters.getInitialState(),
 };
 
@@ -31,6 +33,7 @@ beforeEach(async () => {
   useDialogs.setState(initial.dialogs, true);
   usePlaces.setState(initial.places, true);
   useProjectEditor.setState(initial.projectEditor, true);
+  useTaskEditor.setState(initial.taskEditor, true);
   useTaskFilters.setState(initial.taskFilters, true);
   // A click leaves the pointer where the next test renders, hovering it.
   const html = document.documentElement;

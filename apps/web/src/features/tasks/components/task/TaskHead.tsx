@@ -7,10 +7,11 @@ import {
   TitleInput,
 } from '@tukod/ui';
 import {BadgeCheck, CircleX} from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {useUpdateTask} from '../../api/tasks';
 import {useTaskActions} from '../../hooks/use-task-actions';
 import {messageOf, type Task, type TaskType} from '@/lib/api';
+import {useTaskEditor} from '@/stores/task-editor';
 import {TASK_TYPES} from '../../utils/board/filters';
 import {InPlace} from './parts';
 
@@ -23,7 +24,15 @@ const TYPE_OPTIONS = TASK_TYPES.map(type => ({value: type, label: type}));
  * approved, Remove task….
  */
 export function TaskHead({task}: {task: Task}) {
-  const [editing, setEditing] = useState(false);
+  // Edit task, from its card's or its row's menu.
+  const asked = useTaskEditor(s => s.taskId === task.id);
+  const answered = useTaskEditor(s => s.done);
+  const [editing, setEditing] = useState(asked);
+  useEffect(() => {
+    if (!asked) return;
+    setEditing(true);
+    answered();
+  }, [asked, answered]);
   const actions = useTaskActions(
     task,
     task.cancelledAt === null && task.approvedAt === null
