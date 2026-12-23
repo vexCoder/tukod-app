@@ -158,4 +158,13 @@ describe('where the chat ends and a task begins', () => {
       'What is inside this task is yours alone',
     );
   });
+
+  it('say to put what must not be missed in a callout, as the chat is told too', () => {
+    const line = expect.stringMatching(
+      /callout: `> \[!WARNING\]`.*At most one or two a message\.$/,
+    );
+
+    expect(section(told(), 'The person')).toContainEqual(line);
+    expect(chatInstructions('tukod').split('\n')).toContainEqual(line);
+  });
 });

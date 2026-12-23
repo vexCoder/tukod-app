@@ -1,3 +1,4 @@
+export {Callout, type CalloutKind, type CalloutProps} from './Callout';
 export {
   Activity,
   ChatEvent,

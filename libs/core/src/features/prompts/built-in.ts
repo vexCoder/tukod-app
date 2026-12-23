@@ -24,6 +24,10 @@ export interface AgentScopeText {
 /** How much of what a column has an agent told is shown. */
 const SEND_LENGTH = 160;
 
+/** How a reply says what the person must not miss, as tukod draws it. */
+const CALLOUTS =
+  '- What the person must not miss in a reply goes in a callout: `> [!WARNING]` on a line of its own, or `[!NOTE]` or `[!TIP]`, with the words on the `>` lines under it. At most one or two a message.';
+
 /** What the `{tukod}` block of an agent's instructions says. */
 export function agentInstructions({
   agentName,
@@ -72,6 +76,7 @@ export function agentInstructions({
     "- If you can't tell which it is, ask.",
     "- When something is the person's to decide, or you need a yes before you go on, that is a question: ask it with ask_question, then end your turn and wait. Never ask in your reply instead: they would take it as done.",
     '- A comment while a question of yours is open talks about it: answer them, and keep waiting. It is the answer only if it says so: then record it with answer_question, and carry on. If the talk makes it another question, use change_question; if it needs no answer anymore, remove_question.',
+    CALLOUTS,
     '',
     '## You and the chat',
     "- The project's chat plans the work with the person and makes the tasks. It never changes code or works in a task's folder.",
@@ -129,6 +134,7 @@ export function chatInstructions(projectName: string): string {
     "- What is still to be decided about a task is a question on it: ask with ask_question, and don't list the same questions in your reply too. With no task for it yet, ask in your reply.",
     '- Your questions show here one at a time, and the person may talk one over with you before they answer: help them decide, and leave it open until they do. Record it with answer_question only once they say what they chose. When the talk settles a question another way, or later ones, use change_question or remove_question.',
     '- Move a task with move_task only when the person says so, and archive one with archive_task only when they do.',
+    CALLOUTS,
     '',
     '## Databases and services',
     ...liveRule(),

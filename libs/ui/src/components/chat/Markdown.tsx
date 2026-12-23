@@ -5,6 +5,8 @@ import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
+import {Callout, type CalloutKind} from './Callout';
+import {remarkCallouts} from './callouts';
 import {CodeBlock} from './CodeBlock';
 
 export interface MarkdownProps {
@@ -50,7 +52,7 @@ function WebLink({href, children}: {href?: string; children?: ReactNode}) {
       href={href}
       target="_blank"
       rel="noreferrer"
-      className="wrap-anywhere text-accent-ink underline decoration-faint underline-offset-2 outline-none hover:decoration-current focus-visible:outline-1 focus-visible:outline-accent-ink"
+      className="wrap-anywhere text-link underline underline-offset-2 outline-none hover:decoration-2 focus-visible:outline-1 focus-visible:outline-accent-ink"
     >
       {children}
     </a>
@@ -84,15 +86,15 @@ const LIST = 'flex flex-col gap-4 pl-20 marker:text-faint';
 
 const components: Components = {
   h1: ({children}) => (
-    <h1 className="pt-6 text-title font-semibold">{children}</h1>
+    <h1 className="pt-10 text-title font-semibold">{children}</h1>
   ),
   h2: ({children}) => (
-    <h2 className="pt-6 text-title font-semibold">{children}</h2>
+    <h2 className="pt-10 text-title font-semibold">{children}</h2>
   ),
-  h3: ({children}) => <h3 className="pt-4 font-semibold">{children}</h3>,
-  h4: ({children}) => <h4 className="pt-4 font-semibold">{children}</h4>,
-  h5: ({children}) => <h5 className="pt-4 font-semibold">{children}</h5>,
-  h6: ({children}) => <h6 className="pt-4 font-semibold">{children}</h6>,
+  h3: ({children}) => <h3 className="pt-8 font-semibold">{children}</h3>,
+  h4: ({children}) => <h4 className="pt-8 font-semibold">{children}</h4>,
+  h5: ({children}) => <h5 className="pt-8 font-semibold">{children}</h5>,
+  h6: ({children}) => <h6 className="pt-8 font-semibold">{children}</h6>,
   strong: ({children}) => (
     <strong className="font-semibold">{wordsOf(children)}</strong>
   ),
@@ -131,11 +133,16 @@ const components: Components = {
       />
     </span>
   ),
-  blockquote: ({children}) => (
-    <blockquote className="flex flex-col gap-8 border-l-2 border-strong pl-12 text-fg-soft">
-      {children}
-    </blockquote>
-  ),
+  blockquote: ({node, children}) => {
+    const callout = node?.properties['dataCallout'];
+    return callout ? (
+      <Callout kind={callout as CalloutKind}>{children}</Callout>
+    ) : (
+      <blockquote className="flex flex-col gap-8 border-l-2 border-strong pl-12 text-fg-soft">
+        {children}
+      </blockquote>
+    );
+  },
   hr: () => <hr className="my-4 h-1 border-0 bg-edge" />,
   a: ({href, children}) => <WebLink href={href}>{children}</WebLink>,
   // Nothing is fetched for a picture: it's a link to it.
@@ -145,7 +152,7 @@ const components: Components = {
     </WebLink>
   ),
   code: ({children}) => (
-    <code className="bg-chip px-4 py-1 font-mono text-small wrap-anywhere text-fg-soft">
+    <code className="bg-code-chip px-4 py-1 font-mono text-small wrap-anywhere text-fg">
       {children}
     </code>
   ),
@@ -179,11 +186,11 @@ const components: Components = {
   ),
 };
 
-const PLUGINS = [remarkGfm, remarkBreaks];
+const PLUGINS = [remarkGfm, remarkCallouts, remarkBreaks];
 
 /**
  * What an agent says, its Markdown shown as what it means: tables, lists,
- * bold, code. A line break is kept as one. HTML in it shows as written.
+ * bold, code, and callouts like `> [!WARNING]`. A line break is kept as one. HTML in it shows as written.
  */
 export const Markdown = memo(({text, className}: MarkdownProps) => {
   return (

@@ -1,5 +1,7 @@
+import {Copy} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {cn} from '../../utils/cn';
+import {ContextMenu} from '../actions/ActionMenu';
 import {Avatar, type AvatarKind} from '../marks/Avatar';
 
 export interface MessageProps {
@@ -17,6 +19,8 @@ export interface MessageProps {
   time?: string;
   /** Its agent is still thinking: its avatar breathes. */
   thinking?: boolean;
+  /** What was said, as it was written: its right-click menu copies it. */
+  markdown?: string;
   /** What was said. */
   children: ReactNode;
   className?: string;
@@ -34,6 +38,7 @@ export function Message({
   where,
   time,
   thinking,
+  markdown,
   children,
   className,
 }: MessageProps) {
@@ -54,7 +59,7 @@ export function Message({
       {time && <time className="shrink-0 text-caption text-faint">{time}</time>}
     </div>
   );
-  return (
+  const message = (
     <article
       aria-label={`${author}${time ? ` at ${time}` : ''}`}
       className={cn(
@@ -74,5 +79,19 @@ export function Message({
         <div className="text-message break-words text-fg">{children}</div>
       </div>
     </article>
+  );
+  if (markdown === undefined) return message;
+  return (
+    <ContextMenu
+      actions={[
+        {
+          label: 'Copy as Markdown',
+          icon: Copy,
+          onSelect: () => void navigator.clipboard.writeText(markdown),
+        },
+      ]}
+    >
+      {message}
+    </ContextMenu>
   );
 }

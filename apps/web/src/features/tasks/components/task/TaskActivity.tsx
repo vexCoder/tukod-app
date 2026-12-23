@@ -257,6 +257,7 @@ function Entries({
           author={entry.author}
           {...(entry.asks && {about: 'asked for changes'})}
           time={clockOf(entry.at)}
+          {...(!entry.mine && {markdown: entry.text})}
         >
           {entry.mine ? (
             entry.text !== '' && (

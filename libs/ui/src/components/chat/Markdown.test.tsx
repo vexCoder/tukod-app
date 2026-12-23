@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vite-plus/test';
+import {afterEach, describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
@@ -10,6 +10,10 @@ const only = (selector: string) => {
   expect(found).toHaveLength(1);
   return found[0] as HTMLElement;
 };
+
+afterEach(() => {
+  delete document.documentElement.dataset['theme'];
+});
 
 describe('Markdown', () => {
   it('shows a table as one, its header and cells in their places, bold in them too', async () => {
@@ -198,9 +202,72 @@ describe('Markdown', () => {
   });
 
   it('reads in the theme’s colours', async () => {
-    await show('`code`');
+    await show('`code` and [docs](https://example.com)');
 
-    expect(styleOf(only('code')).backgroundColor).toBe(rgb('#1e1f23'));
-    expect(styleOf(only('code')).color).toBe(rgb('#c6c7cc'));
+    expect(styleOf(only('code')).backgroundColor).toBe(rgb('#2a2b30'));
+    expect(styleOf(only('code')).color).toBe(rgb('#e6e6e8'));
+    expect(styleOf(only('a')).color).toBe(rgb('#6ea8fe'));
+
+    document.documentElement.dataset['theme'] = 'wove';
+
+    expect(styleOf(only('code')).backgroundColor).toBe(rgb('#ddd7c9'));
+    expect(styleOf(only('code')).color).toBe(rgb('#17150f'));
+    expect(styleOf(only('a')).color).toBe(rgb('#22528f'));
+  });
+
+  it('gives a heading more space above, and no line under it', async () => {
+    await show('Before.\n\n## Plan\n\nAfter.');
+
+    const heading = page.getByRole('heading', {name: 'Plan'}).element();
+    expect(styleOf(heading).paddingTop).toBe('10px');
+    expect(styleOf(heading).borderBottomWidth).toBe('0px');
+  });
+
+  it.each([
+    ['WARNING', 'Warning', 'lucide-triangle-alert', '#e5734f'],
+    ['CAUTION', 'Warning', 'lucide-triangle-alert', '#e5734f'],
+    ['NOTE', 'Note', 'lucide-info', '#8a8b91'],
+    ['IMPORTANT', 'Note', 'lucide-info', '#8a8b91'],
+    ['TIP', 'Tip', 'lucide-lightbulb', '#8a8b91'],
+  ])(
+    'draws [!%s] as its icon and the text beside it, with no box',
+    async (mark, label, icon, color) => {
+      await show(
+        `> [!${mark}]\n> Add **GOOGLE_CLIENT_ID** first.\n>\n> Then start it.`,
+      );
+
+      const callout = page.getByRole('note', {name: label});
+      await expect.element(callout).toBeVisible();
+      expect(callout.element().textContent?.trim()).toMatch(
+        /^Add GOOGLE_CLIENT_ID first\.\s*Then start it\.$/,
+      );
+      const drawn = callout.element().querySelector('svg')!;
+      expect(drawn.classList).toContain(icon);
+      expect(styleOf(drawn).color).toBe(rgb(color));
+      const box = styleOf(callout.element());
+      expect([box.borderLeftWidth, box.backgroundColor]).toEqual([
+        '0px',
+        'rgba(0, 0, 0, 0)',
+      ]);
+      // In the message's own colour, not a quote's.
+      expect(box.color).toBe(styleOf(callout.element().parentElement!).color);
+    },
+  );
+
+  it('draws a callout whose words are a paragraph of their own', async () => {
+    await show('> [!warning]\n>\n> Back it up.');
+
+    expect(
+      page.getByRole('note', {name: 'Warning'}).element().textContent?.trim(),
+    ).toBe('Back it up.');
+  });
+
+  it('keeps an ordinary quote a quote, and a mark GitHub doesn’t know its words', async () => {
+    await show('> [!LATER]\n> Look at it.\n\n**Warning: this is bold.**');
+
+    expect(only('blockquote').textContent?.trim()).toBe(
+      '[!LATER]\nLook at it.',
+    );
+    expect(page.getByRole('note').elements()).toEqual([]);
   });
 });

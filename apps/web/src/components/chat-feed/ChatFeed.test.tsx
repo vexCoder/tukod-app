@@ -198,6 +198,24 @@ describe('ChatFeed', () => {
     await expect.element(yours.getByRole('table')).not.toBeInTheDocument();
   });
 
+  it('copies what an agent said as its Markdown', async () => {
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue(undefined);
+    const text = '> [!WARNING]\n> Back it **up** first.';
+    await render(
+      <ChatFeed
+        items={[{kind: 'agent', id: 'g1', text, at: AT, streaming: false}]}
+      />,
+    );
+
+    await page.getByRole('article').click({button: 'right'});
+    await page.getByRole('menuitem', {name: 'Copy as Markdown'}).click();
+
+    expect(writeText.mock.calls).toEqual([[text]]);
+    writeText.mockRestore();
+  });
+
   it('names the agent Claude Code unless told otherwise, and gives no time to words still streaming', async () => {
     await render(
       <ChatFeed

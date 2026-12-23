@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vite-plus/test';
+import {describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
@@ -57,5 +57,26 @@ describe('Message', () => {
     const other = page.getByText('Claude Code on W1', {exact: true}).element();
     expect(styleOf(other).color).toBe(rgb(PURPLE));
     await expect.element(page.getByText('Auth settings')).toBeVisible();
+  });
+
+  it('copies its Markdown as written, from its right-click menu', async () => {
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue(undefined);
+    await render(
+      <Message
+        kind="agent"
+        author="Claude Code"
+        markdown="**Done**, see `a.ts`"
+      >
+        Done, see a.ts
+      </Message>,
+    );
+
+    await page.getByRole('article').click({button: 'right'});
+    await page.getByRole('menuitem', {name: 'Copy as Markdown'}).click();
+
+    expect(writeText.mock.calls).toEqual([['**Done**, see `a.ts`']]);
+    writeText.mockRestore();
   });
 });

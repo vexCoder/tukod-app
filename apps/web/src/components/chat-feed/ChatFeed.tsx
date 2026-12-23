@@ -412,6 +412,7 @@ export function ChatFeed({
                 kind="board"
                 author={item.from}
                 about="instructions"
+                markdown={item.text}
                 time={clockOf(item.at)}
               >
                 <Markdown text={item.text} />
@@ -434,6 +435,7 @@ export function ChatFeed({
                 agent={agentId}
                 time={item.at ? clockOf(item.at) : undefined}
                 thinking={item.streaming}
+                markdown={item.text}
               >
                 <Markdown text={item.text} />
               </Message>
