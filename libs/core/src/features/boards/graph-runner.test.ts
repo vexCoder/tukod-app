@@ -32,7 +32,7 @@ import type {
 } from '../sessions/session.service';
 import {TaskNotFoundError} from '../tasks/task.errors';
 import type {TaskService} from '../tasks/task.service';
-import type {Leftovers, WorktreeService} from '../tasks/worktree.service';
+import type {WorktreeService} from '../tasks/worktree.service';
 import {NODE_TYPES, type NodeType} from '../workflows/node-types';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import type {AgentSessionService} from './agent-session.service';
@@ -80,7 +80,8 @@ const task = (
   type: 'feat',
   cancelledAt: null,
   worktreePath: `/wt/TUK-${number}`,
-  approvedAt: null,
+  archivedAt: null,
+  cleaning: null,
   fromBranch: 'dev',
   columnId,
   lastAgentId: null,
@@ -302,7 +303,6 @@ interface World {
   tags?: TagRecord[];
   /** The files the task's changes touch; without them they can't be read. */
   files?: string[];
-  leftovers?: Leftovers;
   /** The project has no workflow. */
   noBoard?: boolean;
 }
@@ -342,7 +342,6 @@ function setup({
   testCases = [],
   tags = [],
   files,
-  leftovers = {uncommitted: [], commitsOnNoBranch: 0},
   noBoard = false,
 }: World = {}) {
   let tasks = [
@@ -587,13 +586,7 @@ function setup({
       ),
   };
   const taskService = {
-    approveTask: vi
-      .fn<TaskService['approveTask']>()
-      .mockImplementation(async id => {
-        tasks = tasks.map(t =>
-          t.id === id ? {...t, approvedAt: new Date(0), worktreePath: null} : t,
-        );
-      }),
+    clean: vi.fn<TaskService['clean']>().mockResolvedValue(),
   };
   const workflowService = {
     boardOf: vi
@@ -677,6 +670,12 @@ function setup({
         }
         showQueue(id);
       }),
+    // Stops it as a whole, and is through once its turn has ended.
+    endSession: vi
+      .fn<SessionService['endSession']>()
+      .mockImplementation(async id => {
+        await sessionService.stop(id);
+      }),
     // Of the turn running as it is asked: one after it isn't waited for.
     afterTurn: vi.fn<SessionService['afterTurn']>().mockImplementation(id => {
       if (!running.has(id)) return Promise.resolve();
@@ -701,9 +700,6 @@ function setup({
       .mockResolvedValue(),
   };
   const worktreeService = {
-    leftovers: vi
-      .fn<WorktreeService['leftovers']>()
-      .mockResolvedValue(leftovers),
     changedFiles: vi
       .fn<WorktreeService['changedFiles']>()
       .mockImplementation(() =>
@@ -935,10 +931,10 @@ describe('events', () => {
     },
   );
 
-  it('runs nothing for a task that is gone, approved or cancelled, or whose project has no workflow', async () => {
+  it('runs nothing for a task that is gone, archived or cancelled, or whose project has no workflow', async () => {
     const world = onComment(send('tell', 'Heard'));
     const gone = setup(world);
-    const approved = setup({...world, task: {approvedAt: new Date(0)}});
+    const approved = setup({...world, task: {archivedAt: new Date(0)}});
     const cancelled = setup({...world, task: {cancelledAt: new Date(0)}});
     const noBoard = setup({...world, noBoard: true});
 
@@ -1504,7 +1500,7 @@ describe('conditions', () => {
   describe('Column has room', () => {
     const room = node('c', 'column_has_room', {columnId: 'doing', max: 2});
 
-    it('fewer tasks than it is set to are in the column, not counting this one, or any approved or cancelled', async () => {
+    it('fewer tasks than it is set to are in the column, not counting this one, or any archived or cancelled', async () => {
       expect(
         await decide(
           room,
@@ -1514,7 +1510,7 @@ describe('conditions', () => {
             others: [
               task(2, 'doing'),
               task(3, 'todo'),
-              task(4, 'doing', {approvedAt: new Date(0)}),
+              task(4, 'doing', {archivedAt: new Date(0)}),
               task(5, 'doing', {cancelledAt: new Date(0)}),
             ],
           },
@@ -1734,8 +1730,8 @@ describe('who answers a comment', () => {
     ).toBe('Build');
   });
 
-  it('is nobody once the task is approved or cancelled, or with no workflow or no agents', async () => {
-    expect(await answerer({task: {approvedAt: new Date(0)}})).toBeNull();
+  it('is nobody once the task is archived or cancelled, or with no workflow or no agents', async () => {
+    expect(await answerer({task: {archivedAt: new Date(0)}})).toBeNull();
     expect(await answerer({task: {cancelledAt: new Date(0)}})).toBeNull();
     expect(await answerer({noBoard: true})).toBeNull();
     expect(await answerer({agents: []})).toBeNull();
@@ -2072,16 +2068,16 @@ describe('continue', () => {
     expect(sentTexts()).toEqual([]);
   });
 
-  it('says why for a task approved or cancelled, and refuses one that is gone', async () => {
+  it('says why for a task archived or cancelled, and refuses one that is gone', async () => {
     const approved = setup({
-      task: {heldSends: [held], approvedAt: new Date(0)},
+      task: {heldSends: [held], archivedAt: new Date(0)},
     });
     const cancelled = setup({
       task: {heldSends: [held], cancelledAt: new Date(0)},
     });
 
     expect(await approved.runner.continueAgent('t1', 'build')).toBe(
-      "It's approved, and its folder is gone.",
+      "It's archived, and its folder is gone.",
     );
     expect(await cancelled.runner.continueAgent('t1', 'build')).toBe(
       "It's cancelled. Restore it first.",
@@ -2135,18 +2131,16 @@ describe('once questions are settled', () => {
     expect(taskNow().heldSends).toEqual([held]);
   });
 
-  it('a task in a done column that waited only for them is approved', async () => {
-    const {runner, asked, taskService} = setup({
+  it('nothing is told where nobody waited, in a done column either', async () => {
+    const {runner, sentTexts, logged} = setup({
       task: {columnId: 'done'},
-      questions: [question(1, null, null)],
+      questions: [question(1, null, null, true)],
     });
 
     await runner.questionsSettled('t1');
-    expect(taskService.approveTask).not.toHaveBeenCalled();
-    asked.splice(0, 1, question(1, null, null, true));
-    await runner.questionsSettled('t1');
 
-    expect(taskService.approveTask.mock.calls).toEqual([['t1']]);
+    expect(sentTexts()).toEqual([]);
+    expect(logged).toEqual([]);
   });
 });
 
@@ -2279,14 +2273,14 @@ describe('moving a task', () => {
     expect(taskRepository.updateTask).not.toHaveBeenCalled();
   });
 
-  it('is refused once the task is approved or cancelled', async () => {
-    const approved = setup({task: {approvedAt: new Date(0)}});
+  it('is refused once the task is archived, on its way there, or cancelled', async () => {
+    const approved = setup({task: {archivedAt: new Date(0)}});
     const cancelled = setup({task: {cancelledAt: new Date(0)}});
 
     expect(await approved.runner.moveTask('t1', 'doing', 'person')).toEqual({
       moved: false,
       columnId: 'todo',
-      refusal: "It's approved, and its folder is gone.",
+      refusal: "It's archived, and its folder is gone.",
     });
     expect(await cancelled.runner.moveTask('t1', 'doing', 'person')).toEqual({
       moved: false,
@@ -2756,8 +2750,8 @@ describe('checks', () => {
   });
 
   it('say every other column would refuse a task that is closed', async () => {
-    const {runner, taskNow} = setup({task: {approvedAt: new Date(0)}});
-    const gone = "It's approved, and its folder is gone.";
+    const {runner, taskNow} = setup({task: {archivedAt: new Date(0)}});
+    const gone = "It's archived, and its folder is gone.";
 
     expect(await runner.refusals(taskNow(), 'person')).toEqual({
       todo: null,
@@ -2784,129 +2778,140 @@ describe('checks', () => {
   });
 });
 
-describe('having work gone on with', () => {
-  const stays = (columnId: string | null) => ({
-    moved: false,
-    columnId,
-    refusal: null,
-  });
+describe('asking for changes', () => {
+  const ask = {agentId: 'build', text: 'Rename the column.'};
 
-  it('moves the task to the column its work is done in, as the person', async () => {
-    for (const columnId of ['review', 'done']) {
-      const {runner, sentTexts, story} = setup({...DO_WORK, task: {columnId}});
-
-      expect(await runner.startWork('t1')).toEqual({
-        moved: true,
-        columnId: 'doing',
-        refusal: null,
+  it('tells the agent what the person said as it is, without moving the task', async () => {
+    for (const columnId of ['doing', 'review', 'done']) {
+      const {runner, agentSessionService, story, taskNow} = setup({
+        ...DO_WORK,
+        task: {columnId, lastAgentId: 'reviewer'},
       });
-      expect(story('moved')).toEqual([
-        ['moved', expect.objectContaining({to: 'In progress', by: 'person'})],
+
+      expect(
+        await runner.askForChanges('t1', [
+          {agentId: 'build', text: 'Rename {task.key}, not {it}.'},
+        ]),
+      ).toEqual(['Build']);
+
+      expect(
+        agentSessionService.send.mock.calls.map(([, {id}, text, options]) => [
+          id,
+          text,
+          options?.whenBusy,
+          options?.cause,
+        ]),
+      ).toEqual([
+        [
+          'build',
+          'Rename {task.key}, not {it}.',
+          'interrupt',
+          {event: 'comment_added', byPerson: true},
+        ],
       ]);
-      expect(sentTexts()).toEqual(['Do the work items']);
+      expect(taskNow()).toMatchObject({columnId, lastAgentId: 'build'});
+      expect(story('moved')).toEqual([]);
     }
   });
 
-  it('leaves a task that has not started where it is, telling nobody', async () => {
-    const {runner, sentTexts, logged} = setup(DO_WORK);
+  it('gives several agents each its own part, leaving out one the workflow lacks', async () => {
+    const {runner, sentTo, sentTexts} = setup({task: {columnId: 'review'}});
 
-    expect(await runner.startWork('t1')).toEqual(stays('todo'));
-    expect(sentTexts()).toEqual([]);
-    expect(logged).toEqual([]);
+    expect(
+      await runner.askForChanges('t1', [
+        {agentId: 'reviewer', text: 'Look at the tests.'},
+        {agentId: 'ghost', text: 'Hm.'},
+        ask,
+      ]),
+    ).toEqual(['Reviewer', 'Build']);
+
+    expect(sentTo()).toEqual(['reviewer', 'build']);
+    expect(sentTexts()).toEqual(['Look at the tests.', 'Rename the column.']);
   });
 
-  it('tells its agent again when it is there already, letting go of what was held back', async () => {
-    const {runner, sentTexts, story, taskNow} = setup({
+  it('interrupts one at work, which goes on with it and its work item', async () => {
+    const {runner, turnOn, agentSessionService} = setup({
       ...DO_WORK,
-      task: {columnId: 'doing', heldSends: [held]},
-      sessions: [session('build')],
-    });
-
-    expect(await runner.startWork('t1')).toEqual(stays('doing'));
-    expect(sentTexts()).toEqual(['Do the work items']);
-    expect(story('moved')).toEqual([]);
-    expect(taskNow().heldSends).toEqual([]);
-  });
-
-  it('leaves an agent that is at it there to go on', async () => {
-    const {runner, sentTexts, sessionService} = setup(DO_WORK);
-    await runner.moveTask('t1', 'doing', 'person');
-
-    expect(await runner.startWork('t1')).toEqual(stays('doing'));
-    expect(sentTexts()).toEqual(['Do the work items']);
-    expect(sessionService.stop).not.toHaveBeenCalled();
-  });
-
-  it('tells its agent when agents there are only answering comments', async () => {
-    const {runner, endTurn, sentTexts, sessionService} = setup({
-      ...DO_WORK,
-      task: {columnId: 'doing'},
+      items: [item(1)],
     });
     runner.listen();
-    await runner.fire('t1', 'comment_added', {values: {comment: 'Hm'}});
+    await runner.moveTask('t1', 'doing', 'person');
+    turnOn(1);
 
-    expect(await runner.startWork('t1')).toEqual(stays('doing'));
+    await runner.askForChanges('t1', [ask]);
 
-    expect(sentTexts().slice(1)).toEqual(['Do the work items']);
-    // Once: it is queued now, so it is at it.
-    await runner.startWork('t1');
-    expect(sentTexts()).toHaveLength(2);
-    await endTurn('build');
-    expect(sessionService.currentCause('build-session')?.event).toBe(
-      'task_moved',
-    );
+    expect(agentSessionService.send.mock.calls.at(-1)?.[3]).toMatchObject({
+      whenBusy: 'interrupt',
+      workItemId: 'w1',
+      cause: {event: 'task_moved', byPerson: true},
+    });
   });
 
-  it('says why for a task approved or cancelled, wherever it is, keeping it as it is', async () => {
-    for (const columnId of ['todo', 'doing', 'review']) {
-      for (const [closed, refusal] of [
-        [{approvedAt: new Date(0)}, "It's approved, and its folder is gone."],
-        [{cancelledAt: new Date(0)}, "It's cancelled. Restore it first."],
-      ] as const) {
-        const {runner, sentTexts, taskRepository} = setup({
-          ...DO_WORK,
-          task: {columnId, ...closed},
-        });
+  it('has one that stopped go on, with what it was on too', async () => {
+    const {runner, agentSessionService, taskNow} = setup({
+      task: {
+        columnId: 'doing',
+        heldSends: [{...held, why: 'stopped', images: [shot]}],
+      },
+    });
 
-        expect(await runner.startWork('t1')).toEqual({
-          ...stays(columnId),
-          refusal,
-        });
-        expect(sentTexts()).toEqual([]);
-        expect(taskRepository.updateTask).not.toHaveBeenCalled();
-      }
-    }
+    await runner.askForChanges('t1', [ask]);
+
+    expect(taskNow().heldSends).toEqual([]);
+    const [, , text, options] = agentSessionService.send.mock.calls[0] ?? [];
+    expect(text).toBe('Fix it\n\nRename the column.');
+    expect(options).toMatchObject({
+      source: {from: 'Workflow', nodeId: 'fix'},
+      cause: {event: 'task_moved', byPerson: false},
+      images: [shot],
+    });
   });
 
-  it('says why when no column has an agent told to do its work, or the move is blocked', async () => {
-    const nowhere = setup({task: {columnId: 'review'}});
-    const blocked = setup({
-      ...doWork(
-        [
-          node('before', 'before_task_moved'),
-          node('no', 'refuse', {reason: 'Not now.'}),
-        ],
-        [wire('before', 'no')],
-      ),
+  it('leaves one that waits on a question waiting on it', async () => {
+    const {runner, sentTexts, taskNow} = setup({
+      task: {columnId: 'doing', heldSends: [waits]},
+      questions: [question(1, 'build-session', null)],
+    });
+
+    await runner.askForChanges('t1', [ask]);
+
+    expect(sentTexts()).toEqual(['Rename the column.']);
+    expect(taskNow().heldSends).toEqual([waits]);
+  });
+
+  it("once it has done a work item, goes on as the task's own column says", async () => {
+    const {runner, endTurn, gotFurther, sentTexts, taskNow} = setup({
       task: {columnId: 'review'},
+      nodes: [
+        node('finished', 'session_finished', {agentId: 'build'}),
+        node('in-doing', 'column_is', {columnIds: ['doing'], which: 'in'}),
+        node('on', 'move', {target: 'this', columnId: 'done'}),
+      ],
+      wires: [wire('finished', 'in-doing'), wire('in-doing', 'on', 'doing')],
     });
+    runner.listen();
 
-    expect(await nowhere.runner.startWork('t1')).toEqual({
-      ...stays('review'),
-      refusal: 'No column of the workflow has an agent told to do its work.',
-    });
-    expect(await blocked.runner.startWork('t1')).toEqual({
-      ...stays('review'),
-      refusal: 'Not now.',
-    });
-    expect(blocked.sentTexts()).toEqual([]);
+    await runner.askForChanges('t1', [ask]);
+    gotFurther('build');
+    await endTurn('build');
+
+    expect(taskNow().columnId).toBe('review');
+    expect(sentTexts()).toHaveLength(1);
   });
 
-  it('does nothing without a workflow, and refuses a task that is gone', async () => {
-    const {runner} = setup({noBoard: true, task: {columnId: null}});
-
-    expect(await runner.startWork('t1')).toEqual(stays(null));
-    await expect(runner.startWork('nope')).rejects.toThrow(TaskNotFoundError);
+  it('tells nobody once the task is closed, or without a workflow, and refuses one that is gone', async () => {
+    for (const world of [
+      {task: {archivedAt: new Date(0)}},
+      {task: {cancelledAt: new Date(0)}},
+      {noBoard: true},
+    ] satisfies World[]) {
+      const {runner, sentTexts} = setup(world);
+      expect(await runner.askForChanges('t1', [ask])).toEqual([]);
+      expect(sentTexts()).toEqual([]);
+    }
+    await expect(setup().runner.askForChanges('nope', [ask])).rejects.toThrow(
+      TaskNotFoundError,
+    );
   });
 });
 
@@ -4029,127 +4034,90 @@ describe('halt', () => {
   });
 });
 
-describe('approving', () => {
-  /** Moved to Done, Build hands the work over. */
-  const handOver: World = {
-    task: {columnId: 'review'},
-    items: [item(1, {status: 'done'})],
-    nodes: [
-      node('moved', 'task_moved'),
-      node('into-done', 'column_is', {columnIds: ['done'], which: 'to'}),
-      send('hand-over', 'Hand it over'),
-    ],
-    wires: [wire('moved', 'into-done'), wire('into-done', 'hand-over', 'done')],
-  };
-
-  it('comes with the move to Done, once its agent has handed the work over', async () => {
-    const {runner, endTurn, taskNow, taskService, sentTexts, logged} =
-      setup(handOver);
-    runner.listen();
-
-    await runner.moveTask('t1', 'done', 'person');
-    expect(sentTexts()).toEqual(['Hand it over']);
-    expect(taskService.approveTask).not.toHaveBeenCalled();
-    await endTurn('build');
-
-    expect(taskService.approveTask.mock.calls).toEqual([['t1']]);
-    expect(taskNow().approvedAt).not.toBeNull();
-    expect(logged.at(-1)).toEqual(['approved', {}]);
-  });
-
-  it('comes at once where nothing is to be done first, and in no other column', async () => {
-    const {runner, taskService} = setup();
-
-    await runner.moveTask('t1', 'review', 'person');
-    expect(taskService.approveTask).not.toHaveBeenCalled();
-    await runner.moveTask('t1', 'done', 'person');
-    expect(taskService.approveTask.mock.calls).toEqual([['t1']]);
-  });
-
-  it('waits when something would be lost, saying what', async () => {
-    const said = async (leftovers: Leftovers) => {
-      const {runner, endTurn, taskService, story} = setup({
-        ...handOver,
-        leftovers,
-      });
-      runner.listen();
-      await runner.moveTask('t1', 'done', 'person');
-      await endTurn('build');
-      expect(taskService.approveTask).not.toHaveBeenCalled();
-      expect(story('approved')).toEqual([]);
-      const lost = story('would_lose').map(([, data]) => data);
-      expect(lost).toEqual([{...leftovers, message: expect.any(String)}]);
-      return (lost[0] as {message: string}).message;
-    };
-
-    expect(await said({uncommitted: ['a.ts'], commitsOnNoBranch: 0})).toBe(
-      'Its folder still has 1 changed file not handed over.',
-    );
-    expect(await said({uncommitted: [], commitsOnNoBranch: 2})).toBe(
-      'Its folder still has 2 commits on no branch.',
-    );
-    expect(
-      await said({uncommitted: ['a.ts', 'b.ts'], commitsOnNoBranch: 1}),
-    ).toBe(
-      'Its folder still has 2 changed files not handed over and 1 commit on no branch.',
-    );
-  });
-
-  it('waits for an open question, another agent, or a send held back', async () => {
-    for (const world of [
-      {questions: [question(1, null, null)]},
-      {sessions: [session('reviewer', {status: 'working'})]},
-      {sessions: [session('reviewer', {queued: [NEXT]})]},
-      {task: {heldSends: [held]}},
-    ] satisfies World[]) {
-      const {runner, taskService, story} = setup(world);
-      await runner.moveTask('t1', 'done', 'workflow');
-      expect(taskService.approveTask).not.toHaveBeenCalled();
-      expect(story('would_lose')).toEqual([]);
-    }
-  });
-
-  it('waits when its agent got stuck handing it over, until continue has it done', async () => {
-    const {runner, endTurn, taskService} = setup(handOver);
-    runner.listen();
-    await runner.moveTask('t1', 'done', 'person');
-
-    await endTurn('build', 'refusal');
-    expect(taskService.approveTask).not.toHaveBeenCalled();
-    await runner.continueAgent('t1', 'build');
-    await endTurn('build');
-
-    expect(taskService.approveTask).toHaveBeenCalledOnce();
-  });
-
-  it('anyway approves it whatever would be lost, stopping its agents first', async () => {
-    const {runner, say, taskService, sessionService, logged} = setup({
-      task: {columnId: 'done'},
-      leftovers: {uncommitted: ['a.ts'], commitsOnNoBranch: 0},
+describe('a done column', () => {
+  it('is only a column: what is wired to it runs, and the task stays open', async () => {
+    const {runner, endTurn, taskNow, sentTexts, story} = setup({
+      task: {columnId: 'review'},
+      nodes: [
+        node('moved', 'task_moved'),
+        node('into-done', 'column_is', {columnIds: ['done'], which: 'to'}),
+        send('hand-over', 'Hand it over'),
+      ],
+      wires: [
+        wire('moved', 'into-done'),
+        wire('into-done', 'hand-over', 'done'),
+      ],
     });
-    say('build', 'Hello');
+    runner.listen();
 
-    expect(await runner.approveAnyway('t1')).toBe(true);
+    await runner.moveTask('t1', 'done', 'person');
+    await endTurn('build');
+    await runner.fire('t1', 'comment_added', {values: {comment: 'And?'}});
+    await endTurn('build');
 
-    expect(sessionService.stop.mock.calls).toEqual([['build-session']]);
-    expect(taskService.approveTask.mock.calls).toEqual([['t1']]);
-    expect(sessionService.stop.mock.invocationCallOrder[0]).toBeLessThan(
-      taskService.approveTask.mock.invocationCallOrder[0] ?? Number.NaN,
-    );
-    expect(logged).toEqual([['approved', {}]]);
+    expect(sentTexts()).toEqual([
+      'Hand it over',
+      expect.stringContaining('And?'),
+    ]);
+    expect(taskNow()).toMatchObject({
+      columnId: 'done',
+      archivedAt: null,
+      cleaning: null,
+    });
+    expect(await runner.moveTask('t1', 'doing', 'person')).toMatchObject({
+      moved: true,
+    });
+    expect(story('moved')).toHaveLength(2);
+  });
+});
+
+describe('ending its agents', () => {
+  it("lets every agent's conversation go, puts its work item back, and holds nothing back", async () => {
+    const {runner, turnOn, say, statuses, sessionService, taskNow} = setup({
+      task: {columnId: 'doing', heldSends: [held]},
+      items: [item(1, {status: 'done'}), item(2)],
+      sessions: [session('build'), session('reviewer')],
+      nodes: [node('finished', 'session_finished'), send('next', 'Next')],
+      wires: [wire('finished', 'next')],
+    });
+    const stopListening = runner.listen();
+    say('build', 'Go', {cause: {event: 'task_moved', byPerson: false}});
+    turnOn(2);
+
+    await runner.endAgents('t1');
+    await settle();
+
+    expect(sessionService.endSession.mock.calls).toEqual([
+      ['build-session'],
+      ['reviewer-session'],
+    ]);
+    expect(statuses()).toEqual(['done', 'todo']);
+    expect(taskNow().heldSends).toEqual([]);
+    stopListening();
   });
 
-  it('anyway does nothing for a task not in a done column, approved already, or cancelled', async () => {
-    for (const changes of [
-      {columnId: 'review'},
-      {columnId: 'done', approvedAt: new Date(0)},
-      {columnId: 'done', cancelledAt: new Date(0)},
-    ]) {
-      const {runner, taskService, logged} = setup({task: changes});
-      expect(await runner.approveAnyway('t1')).toBe(false);
-      expect(taskService.approveTask).not.toHaveBeenCalled();
-      expect(logged).toEqual([]);
-    }
+  it("doesn't take a turn it cut short for one that finished", async () => {
+    const {runner, say, sentTexts, story} = setup({
+      nodes: [node('finished', 'session_finished'), send('next', 'Next')],
+      wires: [wire('finished', 'next')],
+      task: {columnId: 'doing'},
+    });
+    runner.listen();
+    say('build', 'Go', {cause: {event: 'task_moved', byPerson: false}});
+
+    await runner.endAgents('t1');
+    await settle();
+
+    expect(sentTexts()).toEqual([]);
+    expect(story('work_stopped')).toEqual([]);
+  });
+
+  it("ends the task's story with that it was archived", async () => {
+    const {runner, logged} = setup();
+
+    await runner.archived('t1');
+
+    expect(logged).toEqual([['archived', {}]]);
   });
 });
 
@@ -4309,7 +4277,7 @@ describe('recovering after tukod was closed', () => {
       {past: []},
       {sessions: [session('build', {clearedAt: new Date(0)})]},
       {task: {columnId: 'doing', cancelledAt: new Date(0)}},
-      {task: {columnId: 'doing', approvedAt: new Date(0)}},
+      {task: {columnId: 'doing', archivedAt: new Date(0)}},
     ] satisfies World[]) {
       const {runner, logged, taskNow} = setup({...cutOff, ...world});
 
@@ -4339,34 +4307,45 @@ describe('recovering after tukod was closed', () => {
     expect(taskNow().heldSends).toEqual([waits]);
   });
 
-  it('approves tasks in a done column that would lose nothing, in every project', async () => {
+  it('goes on archiving or deleting what it was at, and leaves what failed to the person', async () => {
     const {runner, taskService} = setup({
-      task: {columnId: 'done'},
+      task: {cleaning: {kind: 'archive', error: null}},
       others: [
-        task(2, 'done', {id: 'g2', projectId: 'p2'}),
-        task(3, 'done', {approvedAt: new Date(0)}),
-        task(4, 'done', {cancelledAt: new Date(0)}),
-        task(5, 'review'),
-        task(6, null),
+        task(2, 'done', {
+          id: 'g2',
+          projectId: 'p2',
+          cleaning: {kind: 'delete', error: null},
+        }),
+        task(3, 'done', {cleaning: {kind: 'delete', error: 'In use.'}}),
+        task(4, 'done'),
       ],
     });
+    taskService.clean.mockRejectedValueOnce(new Error('In use.'));
 
     await runner.recover();
+    await runner.settle();
 
-    expect(taskService.approveTask.mock.calls.map(([id]) => id).sort()).toEqual(
-      ['g2', 't1'],
+    expect(new Map(taskService.clean.mock.calls)).toEqual(
+      new Map([
+        ['t1', 'archive'],
+        ['g2', 'delete'],
+      ]),
     );
   });
 
-  it('keeps a task in a done column that would lose something', async () => {
-    const {runner, taskService, story} = setup({
-      task: {columnId: 'done'},
-      leftovers: {uncommitted: ['a.ts'], commitsOnNoBranch: 0},
+  it("picks up the others when one can't be", async () => {
+    const {runner, workItemTurns, taskNow} = setup({
+      ...cutOff,
+      others: [task(2, 'doing')],
+    });
+    workItemTurns.on.mockImplementation(async id => {
+      if (id === 't1') throw new Error('Its folder is half gone.');
+      return null;
     });
 
     await runner.recover();
 
-    expect(taskService.approveTask).not.toHaveBeenCalled();
-    expect(story('would_lose')).toHaveLength(1);
+    expect(workItemTurns.on.mock.calls.map(([id]) => id)).toEqual(['t1', 't2']);
+    expect(taskNow().heldSends).toEqual([]);
   });
 });

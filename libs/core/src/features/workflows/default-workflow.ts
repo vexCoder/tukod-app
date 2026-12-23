@@ -39,7 +39,7 @@ const DO_ITEMS = 'Do the work items of {task.key}.';
 const CARRY_ON = 'Carry on with the rest of the work items.';
 
 const HAND_OVER =
-  "The person approved {task.key}. Commit its changes and hand them over the way the project's rules say. If they don't say how, commit them on a new branch named {task.type}/{task.slug} and leave it there. The task's folder is deleted once you are done, so nothing may be left only in it.";
+  "The person approved {task.key}. Commit its changes and hand them over the way the project's rules say. If they don't say how, commit them on a new branch named {task.type}/{task.slug} and leave it there.";
 
 const TODO = {
   ref: 'todo',

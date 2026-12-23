@@ -5,7 +5,7 @@ import {TaskNotFoundError} from '../tasks/task.errors';
 import type {TaskService, TaskState} from '../tasks/task.service';
 import {isNodeType, NODE_TYPES, portsOf} from '../workflows/node-types';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
-import type {BoardService, BoardTask} from './board.service';
+import type {BoardService, BoardTask, WouldLose} from './board.service';
 import type {MoveOutcome} from './graph-runner';
 
 /** What the board tools work through. */
@@ -47,7 +47,7 @@ export function boardTools(
     defineTool({
       name: 'move_task',
       description:
-        'Moves a task to another column of the board, for the person, as if they dragged it: into In progress starts it, and into a done column approves it, so its folder is deleted once its work is handed over. Only when they say so. It may be refused; then it says why.',
+        'Moves a task to another column of the board, for the person, as if they dragged it: into In progress starts it. Only when they say so. It may be refused; then it says why.',
       input: z.object({
         task: taskKey,
         to: z.string().describe("The column's name."),
@@ -60,21 +60,32 @@ export function boardTools(
       },
     }),
     defineTool({
-      name: 'approve_anyway',
+      name: 'archive_task',
       description:
-        'Approves a task in a done column though its folder still has changes or commits that would be lost with it. Tell the person what would be lost first, and only do it if they say so.',
-      input: z.object({task: taskKey}),
-      run: async ({task}) => {
+        "Archives a task: ends its agents, deletes its folder and takes it off the board, keeping its history and branches. It can't be undone. Only when the person says so. If its folder has something that is saved nowhere else, or an agent still works, it says what, and does nothing: tell the person, and archive it anyway only if they say so.",
+      input: z.object({
+        task: taskKey,
+        anyway: z
+          .boolean()
+          .optional()
+          .describe('The person was told what would be lost, and said yes.'),
+      }),
+      run: async ({task, anyway = false}) => {
         const found = await ownTask(task);
-        return (await boardService.approveAnyway(found.id))
-          ? `Approved ${found.key}: its folder is deleted, its branches stay.`
-          : `${found.key} isn't in a done column, or is approved already.`;
+        if (found.archivedAt !== null)
+          return `${found.key} is archived already.`;
+        const lost = anyway
+          ? ''
+          : lossText(await boardService.wouldLose(found.id));
+        if (lost !== '') return `Not archived. ${lost}`;
+        await taskService.archiveTask(found.id);
+        return `Archived ${found.key}: its folder is gone, its history and branches stay.`;
       },
     }),
     defineTool({
       name: 'request_changes',
       description:
-        "Asks for changes to what a task's agents did, for the person: if the task has started, its work goes on until they are made. A change to a work item has it done again; one that belongs to none is a new work item.",
+        "Asks for changes to what a task's agents did, for the person: they go straight to the agent that did it, and the task stays in its column. A change to a work item has it done again. Before any agent worked on the task, they are kept until work starts.",
       input: z.object({
         task: taskKey,
         text: z.string().describe('What to change.'),
@@ -83,7 +94,7 @@ export function boardTools(
           .int()
           .min(1)
           .optional()
-          .describe('The work item it is about. Without it, a new one.'),
+          .describe('The work item it is about. Without it, the whole task.'),
       }),
       run: async ({task, text, item}) => {
         const found = await ownTask(task);
@@ -91,9 +102,9 @@ export function boardTools(
           found.id,
           item === undefined ? {text} : {items: [{number: item, text}]},
         );
-        return result.refusal === null
-          ? 'Asked for: it is done with the rest of its work.'
-          : `Added, but its work can't start: ${result.refusal}`;
+        return result.told.length > 0
+          ? `Sent to ${result.told.join(' and ')}.`
+          : 'Kept: its agents are told once work starts.';
       },
     }),
     defineTool({
@@ -108,6 +119,22 @@ export function boardTools(
       },
     }),
   ];
+}
+
+/** What archiving a task would lose or cut short, in sentences. `''` for nothing. */
+function lossText({
+  uncommitted,
+  commitsOnNoBranch,
+  working,
+}: WouldLose): string {
+  const commits = commitsOnNoBranch.map(id => id.slice(0, 7)).join(', ');
+  return [
+    ...(working.length > 0 ? [`Still working: ${working.join(', ')}.`] : []),
+    ...(uncommitted.length > 0
+      ? [`Not committed: ${uncommitted.join(', ')}.`]
+      : []),
+    ...(commits === '' ? [] : [`On no branch: ${commits}.`]),
+  ].join(' ');
 }
 
 /** Where a move left the task. */
@@ -132,11 +159,11 @@ const CATEGORIES: Record<ColumnRecord['category'], string> = {
 export function boardText(board: Workflow | null, tasks: BoardTask[]): string {
   if (board === null) return 'The project has no board.';
   const columns = board.columns.flatMap(column => {
-    // An approved task is over: naming them all would only be long.
+    // An archived task is off the board.
     const here = tasks.filter(
       t =>
         t.columnId === column.id &&
-        t.approvedAt === null &&
+        t.archivedAt === null &&
         t.cancelledAt === null,
     );
     return [

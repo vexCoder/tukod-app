@@ -248,7 +248,7 @@ async function card(
  */
 function doing(taskId: string, each: (number: number) => unknown = () => {}) {
   return async (text: string, {tools = []}: SessionOptions) => {
-    if (!/work items/.test(text)) return;
+    if (!/work items|asks for changes/.test(text)) return;
     const use = (name: string, input: Record<string, unknown>) => {
       const tool = tools.find(t => t.name === name) as AgentTool;
       return tool.run(tool.input.parse(input));
@@ -708,10 +708,14 @@ describe('tasks', () => {
       columnId: columnId('To do'),
     });
     expect(item).toMatchObject({number: 1, status: 'todo', request: null});
-    // Nothing would be lost and no agent hands it over, so it is approved.
+    const done = await api.tasks.getTask({id: taskId});
+    expect(done).toMatchObject({status: 'done', archivedAt: null});
+    expect(existsSync(done?.worktreePath as string)).toBe(true);
+    await api.tasks.archiveTask({id: taskId});
     expect(await api.tasks.getTask({id: taskId})).toMatchObject({
-      status: 'approved',
+      status: 'archived',
       worktreePath: null,
+      cleaning: null,
     });
     expect(await api.tasks.listTasks({projectId})).toEqual([
       await api.tasks.getTask({id: taskId}),
@@ -731,7 +735,7 @@ describe('tasks', () => {
       ]),
     ).toEqual([[1, 'todo', [dbTag.id]]]);
     expect(
-      (await activity(taskId, ['moved', 'approved'])).map(e => [
+      (await activity(taskId, ['moved', 'archived'])).map(e => [
         e.author,
         e.data,
       ]),
@@ -798,7 +802,7 @@ describe('tasks', () => {
     ).toEqual([[2, 'Deleting', 'It is gone', 'untested']]);
   });
 
-  it("gives a task a folder of its own, where the workflow's named agent does its work items, then hands it over once the person approves", async () => {
+  it("gives a task a folder of its own, where the workflow's named agent does its work items, then hands it over once it is in Done", async () => {
     const folder = repo('linkhq');
     const {projectId, task} = await taskIn(folder);
     const taskId = task.id;
@@ -859,9 +863,8 @@ describe('tasks', () => {
     expect((await api.tasks.board.moveTask({taskId, to: 'Done'})).moved).toBe(
       true,
     );
-    await until(async () =>
-      expect((await api.tasks.getTask({id: taskId}))?.status).toBe('approved'),
-    );
+    await until(async () => expect(await prompts(taskId)).toHaveLength(2));
+    await api.tasks.archiveTask({id: taskId});
 
     const told = await prompts(taskId);
     expect(told.map(([who]) => who)).toEqual(['Build', 'Build']);
@@ -870,7 +873,7 @@ describe('tasks', () => {
     expect(told[1]?.[1]).toContain('The person approved LIN-1.');
     expect(told[1]?.[1]).toContain('a new branch named feat/sessions');
     expect(
-      (await activity(taskId, ['moved', 'approved'])).map(e => [
+      (await activity(taskId, ['moved', 'archived'])).map(e => [
         e.author,
         e.type,
         (e.data as {to?: string}).to,
@@ -880,7 +883,7 @@ describe('tasks', () => {
       ['tukod', 'moved', 'In progress', 'person'],
       ['tukod', 'moved', 'Review', 'workflow'],
       ['tukod', 'moved', 'Done', 'person'],
-      ['tukod', 'approved', undefined, undefined],
+      ['tukod', 'archived', undefined, undefined],
     ]);
     expect(existsSync(own)).toBe(false);
   }, 30_000);
@@ -905,7 +908,7 @@ describe('tasks', () => {
     ]);
   });
 
-  it("shows a task's changes with the work item each part is from, and asks before its folder goes with changes in it", async () => {
+  it("shows a task's changes with the work item each part is from, and says what would be lost before its folder goes", async () => {
     const {projectId, task} = await taskIn(repo('linkhq'));
     const taskId = task.id;
     const own = task.worktreePath as string;
@@ -948,19 +951,17 @@ describe('tasks', () => {
       },
     ]);
 
-    // Its agent hands nothing over, so approving would lose both files.
-    await api.tasks.board.moveTask({taskId, to: 'Done'});
-    await until(async () =>
-      expect((await card(projectId, taskId)).attention).toMatchObject({
-        kind: 'would_lose',
-        message: 'Its folder still has 2 changed files not handed over.',
-      }),
-    );
-    expect((await api.tasks.getTask({id: taskId}))?.status).toBe('done');
+    // Its agent hands nothing over, so archiving would lose both files.
+    const lost = await api.tasks.board.wouldLose({taskId});
+    expect({...lost, uncommitted: [...lost.uncommitted].sort()}).toEqual({
+      uncommitted: ['schema.sql', 'views.sql'],
+      commitsOnNoBranch: [],
+      working: [],
+    });
     expect(existsSync(own)).toBe(true);
 
-    expect(await api.tasks.board.approveAnyway({taskId})).toBe(true);
-    expect((await api.tasks.getTask({id: taskId}))?.status).toBe('approved');
+    await api.tasks.archiveTask({id: taskId});
+    expect((await api.tasks.getTask({id: taskId}))?.status).toBe('archived');
     expect(existsSync(own)).toBe(false);
     // Its snapshots stay, so what it changed can still be read.
     const after = await api.tasks.taskDiff({id: taskId});
@@ -969,7 +970,7 @@ describe('tasks', () => {
     expect(after.files).toEqual(diff.files);
   }, 30_000);
 
-  it('does a work item again when a change to it is asked for, and a change to the whole task as a new one', async () => {
+  it('does a work item again when a change to it is asked for, telling its agent in Review', async () => {
     const {projectId, task} = await taskIn(repo('linkhq'));
     const taskId = task.id;
     await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
@@ -979,29 +980,25 @@ describe('tasks', () => {
       expect((await card(projectId, taskId)).column).toBe('Review'),
     );
 
-    const board = await api.tasks.board.getBoard({projectId});
     expect(
       await api.tasks.board.requestChanges({
         taskId,
         items: [{number: 1, text: 'Use plural names'}],
         text: 'Add a readme',
       }),
-    ).toEqual({
-      moved: true,
-      columnId: board?.columns.find(c => c.name === 'In progress')?.id,
-      refusal: null,
-    });
+    ).toEqual({told: ['Build']});
+    await until(async () => expect(await prompts(taskId)).toHaveLength(2));
     await until(async () =>
-      expect((await card(projectId, taskId)).column).toBe('Review'),
+      expect((await card(projectId, taskId)).workItems).toEqual([
+        {number: 1, title: 'Schema', status: 'done'},
+      ]),
     );
 
-    expect((await card(projectId, taskId)).workItems).toEqual([
-      {number: 1, title: 'Schema', status: 'done'},
-      {number: 2, title: 'Add a readme', status: 'done'},
-    ]);
+    expect((await card(projectId, taskId)).column).toBe('Review');
+    expect(await activity(taskId, ['moved'])).toHaveLength(2);
     const told = (await prompts(taskId)).map(([, text]) => text ?? '');
     expect(told).toHaveLength(2);
-    expect(told[1]).toContain('Do the work items of LIN-1.');
+    expect(told[1]).toContain('The person asks for changes on LIN-1.');
     expect(told[1]).toContain('Use plural names');
     expect(told[1]).toContain('Add a readme');
     expect(
@@ -1325,7 +1322,7 @@ describe('tasks', () => {
     expect((await api.tasks.getTask({id: task.id}))?.status).toBe('cancelled');
     await api.tasks.restoreTask({id: task.id});
     expect((await api.tasks.getTask({id: task.id}))?.status).toBe('planning');
-    await api.tasks.removeTask({id: task.id});
+    await api.tasks.deleteTask({id: task.id});
     expect(await api.tasks.getTask({id: task.id})).toBeNull();
   });
 
@@ -1397,7 +1394,7 @@ describe('tasks', () => {
       cause: new NoBaseBranchError('nope'),
     });
     expect(await api.tasks.listTasks({projectId})).toHaveLength(1);
-    expect(await refusal(api.tasks.removeTask({id: 'nope'}))).toStrictEqual({
+    expect(await refusal(api.tasks.deleteTask({id: 'nope'}))).toStrictEqual({
       code: 'NOT_FOUND',
       cause: new TaskNotFoundError('nope'),
     });
@@ -1432,7 +1429,7 @@ describe('tasks', () => {
       api.tasks.board.answererOf({taskId: 'nope'}),
       api.tasks.board.stopAgent({taskId: 'nope', agentId: 'build'}),
       api.tasks.board.continueAgent({taskId: 'nope', agentId: 'build'}),
-      api.tasks.board.approveAnyway({taskId: 'nope'}),
+      api.tasks.board.wouldLose({taskId: 'nope'}),
     ]) {
       expect(await refusal(call)).toStrictEqual({
         code: 'NOT_FOUND',
@@ -2390,7 +2387,7 @@ describe('sessions', () => {
       'remove_test_case',
       'get_board',
       'move_task',
-      'approve_anyway',
+      'archive_task',
       'request_changes',
       'comment_on_task',
       'list_workflows',

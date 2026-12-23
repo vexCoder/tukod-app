@@ -2,11 +2,12 @@ import type {
   ColumnRecord,
   ProjectRecord,
   ProjectRepository,
+  TaskCleaning,
   TaskRecord,
   TaskRepository,
   TaskType,
 } from '@tukod/infra-db';
-import type {Git} from '@tukod/infra-git';
+import {FolderInUseError, type Git} from '@tukod/infra-git';
 import type {BoardEvents} from '../boards/board-events';
 import type {GraphRunner} from '../boards/graph-runner';
 import type {Locks} from '../boards/locks';
@@ -32,13 +33,13 @@ export interface TaskServiceDeps {
 
 /**
  * Where a task is, by the kind of column it's in: not started is planning,
- * started is in progress, done is done, until it is approved; or cancelled.
+ * started is in progress, and done is done; or it is cancelled, or archived.
  */
 export type TaskStatus =
   | 'planning'
   | 'in_progress'
   | 'done'
-  | 'approved'
+  | 'archived'
   | 'cancelled';
 
 /** A task as it is saved, named by its key, and where it is. */
@@ -83,7 +84,7 @@ export type TaskEdit = Partial<TaskInput>;
  * A project's tasks: each one a dev plan, and a card on the project's board.
  * Each has a folder of its own, made with it: a copy of the project's repo
  * at the tip of the branch it starts from, on no branch, where its agents do
- * its work items. The folder goes when the task is approved or removed; its
+ * its work items. The folder goes when the task is archived or deleted; its
  * branches stay. Branches, commits and merges are the agents' business.
  */
 export class TaskService {
@@ -211,12 +212,12 @@ export class TaskService {
 
   /**
    * Drops the task, and stops its agents. It is kept, with its folder, and
-   * can be restored. An approved one is over, and stays as it is.
+   * can be restored. An archived one is over, and stays as it is.
    */
   async cancelTask(id: string): Promise<void> {
     const task = await this.taskRepository.getTask(id);
     if (task === null) throw new TaskNotFoundError(id);
-    if (task.cancelledAt !== null || task.approvedAt !== null) return;
+    if (task.cancelledAt !== null || isGoing(task)) return;
     await this.graphRunner.halt(id);
     await this.taskRepository.updateTask(id, {cancelledAt: new Date()});
     this.boardEvents.changed(id);
@@ -226,7 +227,7 @@ export class TaskService {
   async restoreTask(id: string): Promise<void> {
     const task = await this.taskRepository.getTask(id);
     if (task === null) throw new TaskNotFoundError(id);
-    if (task.cancelledAt === null) return;
+    if (task.cancelledAt === null || isGoing(task)) return;
     await this.taskRepository.updateTask(id, {
       cancelledAt: null,
       columnId: firstColumn(
@@ -237,33 +238,58 @@ export class TaskService {
   }
 
   /**
-   * Stops its agents, removes its folder, changes and all, with the
-   * snapshots its diff came from, and deletes it with its questions,
-   * milestones, goals and work items. Its branches stay. If the folder can't
-   * be removed, the task stays.
+   * Takes the task off the board, keeping its history: ends its agents, and
+   * removes its folder, changes and all. Its snapshots stay, so its diff
+   * still shows, and so do its branches. See `clean`.
    */
-  async removeTask(id: string): Promise<void> {
-    await this.locks.run(removeLock(id), async () => {
-      const task = await this.taskRepository.getTask(id);
-      if (task === null) throw new TaskNotFoundError(id);
-      await this.graphRunner.halt(id);
-      await this.worktreeService.removeFolder(id, {forget: true});
-      await this.taskRepository.deleteTask(id);
-      this.boardEvents.changed(id);
-    });
+  async archiveTask(id: string): Promise<void> {
+    await this.clean(id, 'archive');
   }
 
   /**
-   * Marks the task approved and removes its folder; its snapshots stay, so
-   * its diff still shows. The workflow's runner calls it, once its agents
-   * are through and nothing would be lost, or the person said to anyway.
+   * Deletes the task with everything in it: ends its agents, and removes its
+   * folder, changes and all, and its snapshots. Its branches stay. See
+   * `clean`.
    */
-  async approveTask(id: string): Promise<void> {
-    await this.worktreeService.removeFolder(id, {forget: false});
-    if (!(await this.taskRepository.updateTask(id, {approvedAt: new Date()}))) {
-      throw new TaskNotFoundError(id);
-    }
-    this.boardEvents.changed(id);
+  async deleteTask(id: string): Promise<void> {
+    await this.clean(id, 'delete');
+  }
+
+  /**
+   * Archives or deletes the task, one step after another. Each step first
+   * looks whether it is done, so it can be run again from wherever it was
+   * cut short, as when tukod was closed. The task says what is going on as it
+   * runs, and why, if it can't be finished: then it stays, open.
+   */
+  async clean(id: string, kind: TaskCleaning['kind']): Promise<void> {
+    await this.locks.run(cleanLock(id), async () => {
+      const task = await this.taskRepository.getTask(id);
+      if (task === null) throw new TaskNotFoundError(id);
+      if (kind === 'archive' && task.archivedAt !== null) return;
+      const say = async (error: string | null) => {
+        await this.taskRepository.updateTask(id, {cleaning: {kind, error}});
+        this.boardEvents.changed(id);
+      };
+      await say(null);
+      try {
+        await this.graphRunner.endAgents(id);
+        await this.worktreeService.removeFolder(id, {
+          forget: kind === 'delete',
+        });
+        if (kind === 'delete') await this.taskRepository.deleteTask(id);
+        else {
+          await this.graphRunner.archived(id);
+          await this.taskRepository.updateTask(id, {
+            archivedAt: new Date(),
+            cleaning: null,
+          });
+        }
+        this.boardEvents.changed(id);
+      } catch (error) {
+        await say(cleaningError(error));
+        throw error;
+      }
+    });
   }
 
   private async project(id: string): Promise<ProjectRecord> {
@@ -293,8 +319,21 @@ function keyOf(projectKey: string, task: TaskRecord): string {
   return `${projectKey}-${task.number}`;
 }
 
-/** A task is removed once, however many times it's asked for. */
-const removeLock = (taskId: string) => `remove:${taskId}`;
+/** A task is archived or deleted once, however many times it's asked for. */
+const cleanLock = (taskId: string) => `clean:${taskId}`;
+
+/** It is archived, or on its way off the board. */
+function isGoing({archivedAt, cleaning}: TaskRecord): boolean {
+  return archivedAt !== null || (cleaning !== null && cleaning.error === null);
+}
+
+/** Why a task couldn't be archived or deleted, for the person. */
+function cleaningError(error: unknown): string {
+  if (error instanceof FolderInUseError) {
+    return `A program is still using its folder, ${error.path}. It may be a server an agent left running there.`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
 
 /** Where new tasks go: the first column that isn't started, or the first. */
 function firstColumn(columns: ColumnRecord[]): string | null {
@@ -313,8 +352,8 @@ function statusOf(
   task: TaskRecord,
   category: ColumnRecord['category'],
 ): TaskStatus {
+  if (task.archivedAt !== null) return 'archived';
   if (task.cancelledAt !== null) return 'cancelled';
-  if (task.approvedAt !== null) return 'approved';
   if (category === 'done') return 'done';
   return category === 'started' ? 'in_progress' : 'planning';
 }

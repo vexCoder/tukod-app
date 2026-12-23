@@ -125,7 +125,7 @@ function doing(
   each: (number: number, options: SessionOptions) => unknown = () => {},
 ) {
   return async (text: string, options: SessionOptions) => {
-    if (!/work items/.test(text)) return;
+    if (!/work items|asks for changes/.test(text)) return;
     for (const {number, status} of (await card(taskId)).workItems) {
       if (status === 'done') continue;
       await use(options, 'start_work_item', {number});
@@ -674,23 +674,28 @@ describe('comments', () => {
 });
 
 describe('asking for changes', () => {
-  it('has the work item done again, told what to change, and a change to the whole task done as a new one', async () => {
+  it('goes straight to the agent that did the work, which does it again while the task stays where it is', async () => {
     const id = await taskWith('Table', 'Login');
     agent.work = doing(id);
     await move(id, 'In progress');
     await until(async () => expect((await card(id)).column).toBe('Review'));
+    const moves = (await story(id, 'moved')).length;
 
-    const {moved} = await services.boardService.requestChanges(id, {
+    const {told} = await services.boardService.requestChanges(id, {
       items: [{number: 1, text: 'Name it users'}],
       text: 'Update the readme too',
     });
 
-    expect(moved).toBe(true);
-    await until(async () => expect((await card(id)).column).toBe('Review'));
-    const [told] = (await prompts(id)).slice(1);
-    expect(told).toContain('- W1, to change: Name it users');
-    expect(told).toContain('- W3: Update the readme too');
-    expect(await items(id)).toEqual(['done', 'done', 'done']);
+    expect(told).toEqual(['Build']);
+    await until(async () => expect(await prompts(id)).toHaveLength(2));
+    await until(async () => expect(await items(id)).toEqual(['done', 'done']));
+    await services.graphRunner.settle();
+    const [, said] = await prompts(id);
+    expect(said).toContain('The person asks for changes on TUK-1.');
+    expect(said).toContain('W1, Table:\nName it users');
+    expect(said).toContain('Update the readme too');
+    expect((await card(id)).column).toBe('Review');
+    expect(await story(id, 'moved')).toHaveLength(moves);
     const one = await services.workItemService.getWorkItem(id, 1);
     expect(one.request).toBeNull();
   });
@@ -702,7 +707,7 @@ describe('asking for changes', () => {
       text: 'A readme too',
     });
 
-    expect(asked).toMatchObject({moved: false, refusal: null});
+    expect(asked).toEqual({told: []});
     expect((await card(id)).column).toBe('To do');
     expect(await items(id)).toEqual(['todo', 'todo']);
     expect(await prompts(id)).toEqual([]);
@@ -710,7 +715,7 @@ describe('asking for changes', () => {
 });
 
 describe('moving to Done', () => {
-  it('has the work handed over, then approves the task and removes its folder', async () => {
+  it('has the work handed over and keeps the task open, folder and all, until it is archived', async () => {
     const id = await taskWith('Table');
     const work = doing(id, (_, {cwd}) =>
       writeFileSync(join(cwd, 'a.ts'), 'x\n'),
@@ -729,14 +734,37 @@ describe('moving to Done', () => {
     const folder = (await card(id)).worktreePath as string;
 
     await move(id, 'Done');
+    await until(async () =>
+      expect(git(repo.repo, 'branch', '--list', 'feat/*')).not.toBe(''),
+    );
+    await services.boardService.commentOnTask(id, 'Thanks');
+    await until(async () =>
+      expect((await prompts(id)).at(-1)).toContain('Thanks'),
+    );
+    await services.graphRunner.settle();
 
-    await until(async () => expect((await card(id)).status).toBe('approved'));
+    expect(await card(id)).toMatchObject({
+      status: 'done',
+      worktreePath: folder,
+      attention: null,
+    });
+    expect(existsSync(folder)).toBe(true);
+
+    await services.taskService.archiveTask(id);
+
+    expect(await card(id)).toMatchObject({
+      status: 'archived',
+      column: 'Done',
+      worktreePath: null,
+      cleaning: null,
+    });
     expect(existsSync(folder)).toBe(false);
+    expect(agent.sessions.map(s => s.closed)).toEqual([1]);
+    expect((await story(id, 'archived')).length).toBe(1);
     expect(git(repo.repo, 'show', 'feat/add-sessions:a.ts')).toBe('x');
-    expect((await prompts(id)).at(-1)).toContain('feat/add-sessions');
     expect(await move(id, 'To do')).toMatchObject({
       moved: false,
-      refusal: "It's approved, and its folder is gone.",
+      refusal: "It's archived, and its folder is gone.",
     });
     await expect(
       services.boardService.requestChanges(id, {text: 'More'}),
@@ -744,32 +772,6 @@ describe('moving to Done', () => {
     // Its diff can still be read.
     const {files} = await services.worktreeService.taskDiff(id);
     expect(files.map(f => f.path)).toEqual(['a.ts']);
-  });
-
-  it('keeps the folder when something would be lost, until the person says anyway', async () => {
-    const id = await taskWith('Table');
-    agent.work = doing(id, (_, {cwd}) =>
-      writeFileSync(join(cwd, 'a.ts'), 'x\n'),
-    );
-    await move(id, 'In progress');
-    await until(async () => expect((await card(id)).column).toBe('Review'));
-
-    await move(id, 'Done');
-
-    await until(async () =>
-      expect(await card(id)).toMatchObject({
-        status: 'done',
-        attention: {
-          kind: 'would_lose',
-          message: 'Its folder still has 1 changed file not handed over.',
-        },
-      }),
-    );
-    expect(await services.boardService.approveAnyway(id)).toBe(true);
-    expect(await card(id)).toMatchObject({
-      status: 'approved',
-      worktreePath: null,
-    });
   });
 });
 
@@ -795,7 +797,7 @@ describe('agents moving a task', () => {
     await services.boardService.commentOnTask(id, 'Put this in review');
     await until(async () => expect((await card(id)).column).toBe('Review'));
 
-    expect(said[0]).toContain("which is the person's to do");
+    expect(said[0]).toContain("is the person's to do");
     expect(said[1]).toBe('TUK-1 moves to "Review" once your turn ends.');
     expect(during).toBe('To do');
     expect((await story(id, 'moved')).at(-1)).toMatchObject({
@@ -935,7 +937,7 @@ describe("the project's board", () => {
       ).toBe(true),
     );
 
-    await services.taskService.removeTask(id);
+    await services.taskService.deleteTask(id);
     await until(() => expect(seen.at(-1)).toEqual([]));
     stop();
   });

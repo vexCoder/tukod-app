@@ -20,6 +20,7 @@ import {TaskNotFoundError} from '../tasks/task.errors';
 import type {TaskService, TaskState} from '../tasks/task.service';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
 import type {WorkItemService} from '../tasks/work-item.service';
+import type {Leftovers, WorktreeService} from '../tasks/worktree.service';
 import type {TaskStateName} from '../workflows/node-types';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import type {BoardEvents} from './board-events';
@@ -46,6 +47,7 @@ export interface BoardServiceDeps {
   sessionService: SessionService;
   codingAgentService: Pick<CodingAgentService, 'settingsFor'>;
   workItemService: Pick<WorkItemService, 'addWorkItem'>;
+  worktreeService: Pick<WorktreeService, 'leftovers'>;
   graphRunner: GraphRunner;
   workItemTurns: WorkItemTurns;
   boardEvents: BoardEvents;
@@ -59,11 +61,10 @@ export interface TestCount {
 
 /**
  * What about a task waits on the person: a question to answer, an agent
- * asking permission, a move that was refused, an agent that stopped, or folders
- * that would lose something if it were approved.
+ * asking permission, a move that was refused, or an agent that stopped.
  */
 export interface Attention {
-  kind: 'question' | 'permission' | 'refused' | 'stopped' | 'would_lose';
+  kind: 'question' | 'permission' | 'refused' | 'stopped';
   message: string;
   /** Since when. */
   at: Date;
@@ -123,9 +124,21 @@ export type BoardTask = TaskState & {
 export interface ChangeRequest {
   /** Changes to work items, by number: each is to do again. */
   items?: Array<{number: number; text: string}>;
-  /** A change to the task as a whole: a new work item. */
+  /** A change to the task as a whole. */
   text?: string;
 }
+
+/** Who was told what the person wants changed. */
+export interface ChangesOutcome {
+  /** The names of the agents it was sent to. None, and it is kept until work starts. */
+  told: string[];
+}
+
+/** What archiving or deleting a task would lose or cut short. */
+export type WouldLose = Leftovers & {
+  /** The names of its agents that still work. */
+  working: string[];
+};
 
 /** Whether an agent's move was taken, and what to tell it. */
 export interface AgentMoveResult {
@@ -136,7 +149,6 @@ export interface AgentMoveResult {
 /** What went wrong last is read from these, unless something came after. */
 const STORY_STATES = [
   'move_refused',
-  'would_lose',
   // These mean something else happened since.
   'turn_stuck',
   'work_stopped',
@@ -144,7 +156,6 @@ const STORY_STATES = [
   'moved',
   'item_started',
   'kept_going',
-  'approved',
 ] as const;
 
 /** How long the title of a work item made from a comment can get. */
@@ -167,6 +178,7 @@ export class BoardService {
   private readonly sessionService: SessionService;
   private readonly codingAgentService: Pick<CodingAgentService, 'settingsFor'>;
   private readonly workItemService: Pick<WorkItemService, 'addWorkItem'>;
+  private readonly worktreeService: Pick<WorktreeService, 'leftovers'>;
   private readonly graphRunner: GraphRunner;
   private readonly workItemTurns: WorkItemTurns;
   private readonly boardEvents: BoardEvents;
@@ -183,6 +195,7 @@ export class BoardService {
     sessionService,
     codingAgentService,
     workItemService,
+    worktreeService,
     graphRunner,
     workItemTurns,
     boardEvents,
@@ -198,6 +211,7 @@ export class BoardService {
     this.sessionService = sessionService;
     this.codingAgentService = codingAgentService;
     this.workItemService = workItemService;
+    this.worktreeService = worktreeService;
     this.graphRunner = graphRunner;
     this.workItemTurns = workItemTurns;
     this.boardEvents = boardEvents;
@@ -287,8 +301,8 @@ export class BoardService {
   }
 
   /**
-   * Moves a task to a column, by its name or id, for the person. Moving it
-   * to a done column approves it. The workflow may refuse it.
+   * Moves a task to a column, by its name or id, for the person. The
+   * workflow may refuse it.
    */
   async moveTask(taskId: string, to: string): Promise<MoveOutcome> {
     const task = await this.task(taskId);
@@ -346,7 +360,7 @@ export class BoardService {
     if (!toldByPerson && rule === undefined) {
       if (column.category === 'done') {
         return no(
-          `Moving it to "${column.name}" approves it, which is the person's to do. Ask them with ask_question, and move it once they say yes.`,
+          `Moving it to "${column.name}" is the person's to do. Ask them with ask_question, and move it once they say yes.`,
         );
       }
       const board = await this.workflowService.boardOf(task.projectId);
@@ -393,7 +407,7 @@ export class BoardService {
    * The person comments on a task: it's in its story, and the agents they
    * name with an @ answer it, or else the last one on the task. It interrupts
    * what they are on, which they then carry on with. Pictures on it go with it, and a comment may be
-   * pictures only. Once the task is approved or cancelled, no one reads it.
+   * pictures only. Once the task is archived or cancelled, no one reads it.
    */
   async commentOnTask(
     taskId: string,
@@ -423,17 +437,18 @@ export class BoardService {
   }
 
   /**
-   * Asks for changes to what was done: the work items named are to do again,
-   * and a change to the task as a whole is a new work item. From the person,
-   * a task that has started then goes back to where its work is done; an
-   * agent only leaves them to do. `askedBy` is the session of the agent that asks;
-   * without it, the person does.
+   * Asks for changes to what was done: the work items named are to do again.
+   * The task stays in its column. From the person, each goes straight to the
+   * agent that did it, and a change to the task as a whole to the last one
+   * on the task; before one has worked on it, that is kept as a new work
+   * item. An agent only leaves them to do: the workflow goes on from there.
+   * `askedBy` is the session of the agent that asks; without it, the person does.
    */
   async requestChanges(
     taskId: string,
     {items = [], text = ''}: ChangeRequest,
     askedBy?: string,
-  ): Promise<MoveOutcome> {
+  ): Promise<ChangesOutcome> {
     const task = await this.task(taskId);
     const closed = closedReason(task);
     if (closed !== null) throw new TaskClosedError(task.key, closed);
@@ -453,7 +468,9 @@ export class BoardService {
         ...(now?.status === 'done' && {status: 'todo'}),
       });
     }
-    if (whole !== '') {
+    const asks =
+      askedBy === undefined ? await this.asksFor(task, asked, whole) : [];
+    if (whole !== '' && !asks.some(ask => ask.whole)) {
       await this.workItemRepository.createWorkItem({
         taskId,
         title: titleFrom(whole),
@@ -475,10 +492,58 @@ export class BoardService {
     });
     if (askedBy !== undefined) {
       this.workItemTurns.gotFurther(askedBy);
-      return {moved: false, columnId: task.columnId, refusal: null};
+      return {told: []};
     }
     await this.graphRunner.personActed(taskId);
-    return this.graphRunner.startWork(taskId);
+    const told = await this.graphRunner.askForChanges(
+      taskId,
+      asks.map(({agentId, text: said}) => ({agentId, text: said})),
+    );
+    return {told};
+  }
+
+  /**
+   * What each agent is told of what the person wants changed. Nothing while
+   * the task hasn't started.
+   */
+  private async asksFor(
+    task: TaskState,
+    asked: Array<{item: WorkItemRecord; text: string}>,
+    whole: string,
+  ): Promise<Array<{agentId: string; text: string; whole: boolean}>> {
+    const board = await this.workflowService.boardOf(task.projectId);
+    const column = board?.columns.find(c => c.id === task.columnId);
+    if (!board || !column || column.category === 'unstarted') return [];
+    const last =
+      task.lastAgentId === null
+        ? null
+        : ((await this.graphRunner.answererOf(task))?.id ?? null);
+    const parts = new Map<string, {items: typeof asked; whole: boolean}>();
+    const partOf = (agentId: string) => {
+      const part = parts.get(agentId) ?? {items: [], whole: false};
+      parts.set(agentId, part);
+      return part;
+    };
+    for (const one of asked) {
+      const doer = await this.workItemTurns.doerOf(one.item);
+      const agentId = board.agents.some(a => a.id === doer) ? doer : last;
+      if (agentId !== null) partOf(agentId).items.push(one);
+    }
+    if (whole !== '' && last !== null) partOf(last).whole = true;
+    return [...parts].map(([agentId, part]) => ({
+      agentId,
+      whole: part.whole,
+      text: changesText(task.key, part.items, part.whole ? whole : ''),
+    }));
+  }
+
+  /** What would be lost or cut short if the task were archived or deleted now. */
+  async wouldLose(taskId: string): Promise<WouldLose> {
+    const task = await this.getTask(taskId);
+    return {
+      ...(await this.worktreeService.leftovers(taskId)),
+      working: task.agents.filter(a => a.running).map(a => a.name),
+    };
   }
 
   /** A named agent adds a work item to its task. */
@@ -551,15 +616,6 @@ export class BoardService {
       throw new NotAnAgentSessionError(sessionId);
     }
     return this.graphRunner.resume(taskId, agentId, sessionId);
-  }
-
-  /**
-   * Approves a task in a done column though something would be lost with its
-   * folder. Resolves with whether it did.
-   */
-  async approveAnyway(taskId: string): Promise<boolean> {
-    await this.task(taskId);
-    return this.graphRunner.approveAnyway(taskId);
   }
 
   /**
@@ -831,8 +887,6 @@ function attentionFrom({
         message: `Not moved to ${String(to)}. ${said}`,
         at,
       };
-    case 'would_lose':
-      return {kind: 'would_lose', message: said, at};
     default:
       return null;
   }
@@ -871,6 +925,34 @@ export function mentionsIn<T extends Pick<WorkflowAgentRecord, 'name'>>(
 }
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** What an agent is told of the changes the person wants, in their words. */
+function changesText(
+  key: string,
+  items: Array<{item: WorkItemRecord; text: string}>,
+  whole: string,
+): string {
+  const numbers = [...new Set(items.map(({item}) => `W${item.number}`))];
+  return [
+    `The person asks for changes on ${key}.`,
+    ...items.map(({item, text}) => `W${item.number}, ${item.title}:\n${text}`),
+    ...(whole === '' ? [] : [whole]),
+    ...(numbers.length === 0
+      ? []
+      : [
+          numbers.length === 1
+            ? `${listed(numbers)} is to do again: turn it on with start_work_item first.`
+            : `${listed(numbers)} are to do again: turn each on with start_work_item first.`,
+        ]),
+  ].join('\n\n');
+}
+
+/** `W1`, `W1 and W2`, `W1, W2 and W3`. */
+function listed(names: string[]): string {
+  return names.length < 2
+    ? (names[0] ?? '')
+    : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
 
 /** Where a task goes on another board: the same name and kind, else the first of the same kind. */
 function sameColumn(

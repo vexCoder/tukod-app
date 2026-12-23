@@ -166,6 +166,19 @@ export class WorkItemTurns {
     return {item, sessionId: (await this.lastStart(taskId))?.sessionId ?? null};
   }
 
+  /** The named agent that last did the work item, by id. `null` if none did. */
+  async doerOf(item: WorkItemRecord): Promise<string | null> {
+    const events = await this.sessionService.listWorkItemEvents(item.id);
+    const last = events.findLast(event => event.type === 'item_started');
+    const sessionId = (last?.data as {sessionId?: unknown} | undefined)
+      ?.sessionId;
+    if (typeof sessionId !== 'string') return null;
+    const session = await this.sessionService
+      .getSession(sessionId)
+      .catch(() => null);
+    return session?.agentId ?? null;
+  }
+
   /** The session got the task's work further: it finished some, or asked for more. */
   gotFurther(sessionId: string): void {
     this.movers.add(sessionId);

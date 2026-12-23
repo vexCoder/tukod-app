@@ -19,8 +19,6 @@ export interface AgentScopeText {
   }>;
   /** The column the task is in. `null` for none. */
   column: string | null;
-  /** The column its work is done in. `null` if the workflow has none. */
-  workColumn: string | null;
 }
 
 /** How much of what a column has an agent told is shown. */
@@ -33,10 +31,7 @@ export function agentInstructions({
   task,
   columns,
   column,
-  workColumn,
 }: AgentScopeText): string {
-  const work =
-    workColumn === null ? 'where its work is done' : `"${workColumn}"`;
   return [
     `You are ${agentName}, an agent in tukod working on the task ${task.key}, "${task.title}", in the project "${project.name}".`,
     '',
@@ -72,7 +67,8 @@ export function agentInstructions({
     '- They may comment on the task at any time, which interrupts you. Your reply is what they read, so answer there, then carry on with what you were doing.',
     '- A comment that tells you to stop, wait or hold off: use pause, then end your turn. Only that pauses you: anything else, carry on. Once paused, use resume when they tell you to go on.',
     "- A comment that only asks something: only answer it. Don't change files or move the task for it.",
-    `- A comment that asks for a change to the work: record it with request_changes, on the work item it is about, or as a new one. Then, if the task has started and isn't in ${work}, move it there with move_task and end your turn: it is done there. If it is there already, and doing work items is your job, do it in its turn.`,
+    "- A comment that asks for a change to the work: record it with request_changes, on the work item it is about, or as a new one. Then, if doing work items is your job, do it in its turn, whatever column the task is in. If it isn't, end your turn: the workflow goes on from there.",
+    '- When the person asks for changes to what you did, the work items it is about are to do again: do them, and leave the task in its column.',
     "- If you can't tell which it is, ask.",
     "- When something is the person's to decide, ask with ask_question, then end your turn. Never ask in your reply instead: they would take it as done.",
     '',
@@ -92,7 +88,7 @@ function columnText({
     category === 'unstarted'
       ? 'New tasks start here.'
       : category === 'done'
-        ? 'Moving a task here approves it.'
+        ? 'Tasks end here. Nothing is cleaned up: the task and its folder stay until the person archives or deletes it.'
         : '';
   const said = sends.map(({agent, text}) => {
     const line = text.replaceAll(/\s+/g, ' ');
@@ -119,7 +115,7 @@ export function chatInstructions(projectName: string): string {
     "- Keep the project's details current with your tukod tools: its facts (summary, language, commands, folders, rules and so on) and its tags. A fact is one short label and its value; give each thing its own fact rather than gathering several into one: in the stack, one piece per fact, like Database: Postgres 16; a command is labelled by the command itself, like pnpm dev.",
     "- Plan the project's work as tasks with your tukod tools. A task is a dev plan: its goal and scope, questions for the person to answer, milestones, goals, and work items, each with its test cases. Create a task with create_task, naming the branch it starts from as the project's rules say.",
     "- The project's tasks are cards on one board, and its workflow says what happens as they move: get_board shows it. Moving a task to where its work items are done, like In progress, starts it: its agent does them one at a time, in order, so put them in the order they build on each other.",
-    '- When the person asks, move a task with move_task and add their comments with comment_on_task. Moving a task to a done column approves it. Do either only when they say so.',
+    '- When the person asks, move a task with move_task and add their comments with comment_on_task. Do either only when they say so, and archive a task with archive_task only when they do.',
   ].join('\n');
 }
 

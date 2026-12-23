@@ -30,6 +30,7 @@ import {TaskNotFoundError} from '../tasks/task.errors';
 import type {TaskService, TaskState} from '../tasks/task.service';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
 import type {WorkItemService} from '../tasks/work-item.service';
+import type {WorktreeService} from '../tasks/worktree.service';
 import {WorkflowNotFoundError} from '../workflows/workflow.errors';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import type {BoardEvents} from './board-events';
@@ -76,7 +77,8 @@ const task = (number: number, changes: Partial<TaskState> = {}): TaskState => ({
   type: 'feat',
   cancelledAt: null,
   worktreePath: `/wt/TUK-${number}`,
-  approvedAt: null,
+  archivedAt: null,
+  cleaning: null,
   fromBranch: 'dev',
   columnId: 'todo',
   lastAgentId: null,
@@ -473,7 +475,6 @@ function setup({
         return Promise.resolve(its === undefined ? {} : {mode: its});
       }),
   };
-  const started: MoveOutcome = {moved: true, columnId: 'doing', refusal: null};
   const graphRunner = {
     personActed: vi.fn<GraphRunner['personActed']>().mockResolvedValue(),
     moveTask: vi
@@ -490,7 +491,15 @@ function setup({
     answererOf: vi
       .fn<GraphRunner['answererOf']>()
       .mockResolvedValue(agents[0] ?? null),
-    startWork: vi.fn<GraphRunner['startWork']>().mockResolvedValue(started),
+    askForChanges: vi
+      .fn<GraphRunner['askForChanges']>()
+      .mockImplementation((_taskId, asks) =>
+        Promise.resolve(
+          asks.map(
+            ({agentId}) => agents.find(a => a.id === agentId)?.name ?? '?',
+          ),
+        ),
+      ),
     stateOf: vi.fn<GraphRunner['stateOf']>().mockResolvedValue('idle'),
     stopAgent: vi.fn<GraphRunner['stopAgent']>().mockResolvedValue(),
     continueAgent: vi
@@ -498,9 +507,6 @@ function setup({
       .mockResolvedValue(null),
     pause: vi.fn<GraphRunner['pause']>(),
     resume: vi.fn<GraphRunner['resume']>().mockResolvedValue(null),
-    approveAnyway: vi
-      .fn<GraphRunner['approveAnyway']>()
-      .mockResolvedValue(true),
   };
   const workItemService = {
     addWorkItem: vi
@@ -521,6 +527,12 @@ function setup({
       .fn<WorkItemTurns['finish']>()
       .mockResolvedValue({item: item(1, {status: 'active'}), asked: null}),
     gotFurther: vi.fn<WorkItemTurns['gotFurther']>(),
+    doerOf: vi.fn<WorkItemTurns['doerOf']>().mockResolvedValue(null),
+  };
+  const worktreeService = {
+    leftovers: vi
+      .fn<WorktreeService['leftovers']>()
+      .mockResolvedValue({uncommitted: [], commitsOnNoBranch: []}),
   };
   const boardWatchers = new Set<(taskId: string) => void>();
   const boardEvents = {
@@ -547,6 +559,7 @@ function setup({
     sessionService: sessionService as unknown as SessionService,
     codingAgentService,
     workItemService,
+    worktreeService,
     graphRunner: graphRunner as unknown as GraphRunner,
     workItemTurns: workItemTurns as unknown as WorkItemTurns,
     boardEvents: boardEvents as unknown as BoardEvents,
@@ -562,6 +575,7 @@ function setup({
     workItemService,
     graphRunner,
     workItemTurns,
+    worktreeService,
     boardEvents,
     logged,
     itemNow: (number: number) =>
@@ -728,13 +742,6 @@ describe('a card', () => {
         'refused',
         "Not moved to In progress. Q1 isn't answered yet.",
       ],
-      [
-        'what would be lost if it were approved',
-        'would_lose',
-        {message: 'Its folder still has 1 commit on no branch.'},
-        'would_lose',
-        'Its folder still has 1 commit on no branch.',
-      ],
     ])('is %s', async (_, type, data, kind, message) => {
       expect(
         await attention({
@@ -839,8 +846,8 @@ describe('a card', () => {
       ).toBeNull();
     });
 
-    it('is nothing once it is approved or cancelled', async () => {
-      for (const closed of [{approvedAt: at(1)}, {cancelledAt: at(1)}]) {
+    it('is nothing once it is archived or cancelled', async () => {
+      for (const closed of [{archivedAt: at(1)}, {cancelledAt: at(1)}]) {
         expect(
           await attention({
             tasks: [task(1, closed)],
@@ -851,7 +858,7 @@ describe('a card', () => {
     });
   });
 
-  it('says what it is doing as a whole, and idle once it is approved or cancelled', async () => {
+  it('says what it is doing as a whole, and idle once it is archived or cancelled', async () => {
     const stateNow = async (changes: Partial<TaskState>) => {
       const {service, graphRunner} = setup({tasks: [task(1, changes)]});
       graphRunner.stateOf.mockResolvedValue('paused');
@@ -859,7 +866,7 @@ describe('a card', () => {
     };
 
     expect(await stateNow({})).toBe('paused');
-    expect(await stateNow({approvedAt: at(1)})).toBe('idle');
+    expect(await stateNow({archivedAt: at(1)})).toBe('idle');
     expect(await stateNow({cancelledAt: at(1)})).toBe('idle');
   });
 
@@ -938,7 +945,7 @@ describe('a card', () => {
         {...stoppedAgent('reviewer', 'Reviewer'), why: 'finished'},
       ]);
       expect((await stoppedOn({cancelledAt: at(1)}))[0]).toEqual(failed);
-      expect((await stoppedOn({approvedAt: at(1)}))[0]).toEqual(failed);
+      expect((await stoppedOn({archivedAt: at(1)}))[0]).toEqual(failed);
     });
 
     it('why it stopped too when its conversation was ended before', async () => {
@@ -1271,7 +1278,7 @@ describe('moveForAgent', () => {
     expect(await service.moveForAgent('s-build', 'Done')).toEqual({
       taken: false,
       message:
-        'Moving it to "Done" approves it, which is the person\'s to do. Ask them with ask_question, and move it once they say yes.',
+        'Moving it to "Done" is the person\'s to do. Ask them with ask_question, and move it once they say yes.',
     });
     expect(graphRunner.moveAfterTurn).not.toHaveBeenCalled();
   });
@@ -1472,7 +1479,7 @@ describe('commentOnTask', () => {
     expect(cameBefore(graphRunner.personActed, graphRunner.fire)).toBe(true);
     // Replying never moves the card.
     expect(graphRunner.moveTask).not.toHaveBeenCalled();
-    expect(graphRunner.startWork).not.toHaveBeenCalled();
+    expect(graphRunner.askForChanges).not.toHaveBeenCalled();
   });
 
   it('says which agents it names', async () => {
@@ -1548,27 +1555,61 @@ describe('answererOf', () => {
 });
 
 describe('requestChanges', () => {
-  it("has the work items named done again, told what to change, a change to the whole task done as a new one, and the task's work start again", async () => {
-    const {service, graphRunner, workItemTurns, itemNow, logged, boardEvents} =
-      setup({
-        items: [item(1, {status: 'done'}), item(2, {status: 'done'})],
-      });
+  /** In Review, after Build did both of its work items. */
+  const reviewed = {
+    tasks: [task(1, {columnId: 'review', lastAgentId: 'reviewer'})],
+    items: [item(1, {status: 'done'}), item(2, {status: 'done'})],
+  };
+
+  it('has the work items named done again, and sends each to the agent that did it, the rest to the last one on the task', async () => {
+    const {
+      service,
+      graphRunner,
+      workItemTurns,
+      workItemRepository,
+      itemNow,
+      logged,
+      boardEvents,
+    } = setup(reviewed);
+    graphRunner.answererOf.mockResolvedValue(agents[1] ?? null);
+    workItemTurns.doerOf.mockResolvedValueOnce('build');
 
     expect(
       await service.requestChanges('t1', {
         items: [{number: 1, text: ' Name it users '}],
         text: ' Update the readme \nand the docs. ',
       }),
-    ).toEqual({moved: true, columnId: 'doing', refusal: null});
+    ).toEqual({told: ['Build', 'Reviewer']});
 
-    expect(itemNow(1)).toEqual(item(1, {request: 'Name it users'}));
-    expect(itemNow(2)).toEqual(item(2, {status: 'done'}));
-    expect(itemNow(3)).toEqual(
-      item(3, {
-        title: 'Update the readme',
-        description: 'Update the readme \nand the docs.',
-      }),
-    );
+    expect(graphRunner.askForChanges.mock.calls).toEqual([
+      [
+        't1',
+        [
+          {
+            agentId: 'build',
+            text: [
+              'The person asks for changes on TUK-1.',
+              'W1, Item 1:\nName it users',
+              'W1 is to do again: turn it on with start_work_item first.',
+            ].join('\n\n'),
+          },
+          {
+            agentId: 'reviewer',
+            text: [
+              'The person asks for changes on TUK-1.',
+              'Update the readme \nand the docs.',
+            ].join('\n\n'),
+          },
+        ],
+      ],
+    ]);
+    expect(itemNow(1)).toMatchObject({
+      status: 'todo',
+      request: 'Name it users',
+    });
+    expect(itemNow(2)).toMatchObject({status: 'done', request: null});
+    // It is told, so it isn't kept as a work item too.
+    expect(workItemRepository.createWorkItem).not.toHaveBeenCalled();
     expect(logged).toEqual([
       [
         'story-t1',
@@ -1583,29 +1624,74 @@ describe('requestChanges', () => {
     ]);
     expect(boardEvents.changed).toHaveBeenCalledWith('t1');
     expect(graphRunner.personActed.mock.calls).toEqual([['t1']]);
-    expect(graphRunner.startWork.mock.calls).toEqual([['t1']]);
-    expect(cameBefore(graphRunner.personActed, graphRunner.startWork)).toBe(
+    expect(cameBefore(graphRunner.personActed, graphRunner.askForChanges)).toBe(
       true,
     );
+    expect(graphRunner.moveTask).not.toHaveBeenCalled();
     // Only an agent gets it further.
     expect(workItemTurns.gotFurther).not.toHaveBeenCalled();
   });
 
-  it('says why the work could not start, keeping what was asked', async () => {
-    const {service, graphRunner, itemNow} = setup({
-      items: [item(1, {status: 'done'})],
-    });
-    const refused: MoveOutcome = {
-      moved: false,
-      columnId: 'review',
-      refusal: "Q1 isn't answered yet.",
-    };
-    graphRunner.startWork.mockResolvedValueOnce(refused);
+  it('sends one agent all of its own in one message', async () => {
+    const {service, graphRunner, workItemTurns} = setup(reviewed);
+    // One nobody did, and one whose agent the workflow no longer has.
+    workItemTurns.doerOf.mockResolvedValueOnce(null);
+    workItemTurns.doerOf.mockResolvedValueOnce('ghost');
 
     expect(
-      await service.requestChanges('t1', {items: [{number: 1, text: 'Fix'}]}),
-    ).toEqual(refused);
-    expect(itemNow(1)).toMatchObject({status: 'todo', request: 'Fix'});
+      await service.requestChanges('t1', {
+        items: [
+          {number: 1, text: 'Name it users'},
+          {number: 2, text: 'Add a test'},
+          {number: 1, text: 'And index it'},
+        ],
+        text: 'Then commit.',
+      }),
+    ).toEqual({told: ['Build']});
+
+    expect(graphRunner.askForChanges.mock.calls[0]?.[1]).toEqual([
+      {
+        agentId: 'build',
+        text: [
+          'The person asks for changes on TUK-1.',
+          'W1, Item 1:\nName it users',
+          'W2, Item 2:\nAdd a test',
+          'W1, Item 1:\nAnd index it',
+          'Then commit.',
+          'W1 and W2 are to do again: turn each on with start_work_item first.',
+        ].join('\n\n'),
+      },
+    ]);
+  });
+
+  it('keeps it until work starts while the task has not, or no agent worked on it: what is about the whole task as a new work item', async () => {
+    for (const changes of [
+      {columnId: 'todo', lastAgentId: 'build'},
+      {columnId: 'review', lastAgentId: null},
+    ]) {
+      const {service, graphRunner, workItemTurns, itemNow} = setup({
+        ...reviewed,
+        tasks: [task(1, changes)],
+      });
+      workItemTurns.doerOf.mockResolvedValue(null);
+      graphRunner.askForChanges.mockResolvedValue([]);
+
+      expect(
+        await service.requestChanges('t1', {
+          items: [{number: 1, text: 'Fix'}],
+          text: 'Update the readme \nand the docs.',
+        }),
+      ).toEqual({told: []});
+
+      expect(graphRunner.askForChanges.mock.calls).toEqual([['t1', []]]);
+      expect(itemNow(1)).toMatchObject({status: 'todo', request: 'Fix'});
+      expect(itemNow(3)).toEqual(
+        item(3, {
+          title: 'Update the readme',
+          description: 'Update the readme \nand the docs.',
+        }),
+      );
+    }
   });
 
   it('adds to what was asked before, even in the same request, and leaves one being done now going', async () => {
@@ -1670,7 +1756,7 @@ describe('requestChanges', () => {
         {items: [{number: 1, text: 'No test'}]},
         's-review',
       ),
-    ).toEqual({moved: false, columnId: 'review', refusal: null});
+    ).toEqual({told: []});
 
     expect(itemNow(1)).toMatchObject({status: 'todo', request: 'No test'});
     expect(logged.map(([, type, data]) => [type, data])).toEqual([
@@ -1685,7 +1771,7 @@ describe('requestChanges', () => {
     ]);
     expect(workItemTurns.gotFurther.mock.calls).toEqual([['s-review']]);
     expect(graphRunner.personActed).not.toHaveBeenCalled();
-    expect(graphRunner.startWork).not.toHaveBeenCalled();
+    expect(graphRunner.askForChanges).not.toHaveBeenCalled();
   });
 
   it('refuses to be asked for nothing, or about a work item the task lacks, changing nothing', async () => {
@@ -1717,19 +1803,19 @@ describe('requestChanges', () => {
     ).rejects.toStrictEqual(new WorkItemNotFoundError(9));
     expect(workItemRepository.updateWorkItem).not.toHaveBeenCalled();
     expect(workItemRepository.createWorkItem).not.toHaveBeenCalled();
-    expect(graphRunner.startWork).not.toHaveBeenCalled();
+    expect(graphRunner.askForChanges).not.toHaveBeenCalled();
     expect(logged).toEqual([]);
   });
 
-  it('refuses once the task is approved or cancelled', async () => {
+  it('refuses once the task is archived or cancelled', async () => {
     const {service, workItemRepository} = setup({
-      tasks: [task(1, {approvedAt: at(1)}), task(2, {cancelledAt: at(1)})],
+      tasks: [task(1, {archivedAt: at(1)}), task(2, {cancelledAt: at(1)})],
     });
 
     await expect(
       service.requestChanges('t1', {text: 'More'}),
     ).rejects.toStrictEqual(
-      new TaskClosedError('TUK-1', "It's approved, and its folder is gone."),
+      new TaskClosedError('TUK-1', "It's archived, and its folder is gone."),
     );
     await expect(
       service.requestChanges('t2', {text: 'More'}, 's-build'),
@@ -1829,24 +1915,20 @@ describe('startWorkItem and finishWorkItem', () => {
   });
 });
 
-describe('stopping and continuing an agent, and approving anyway', () => {
+describe('stopping and continuing an agent', () => {
   it('is told to the workflow, which says how it went', async () => {
     const {service, graphRunner} = setup();
     graphRunner.continueAgent.mockResolvedValueOnce('It is gone.');
-    graphRunner.approveAnyway.mockResolvedValueOnce(false);
 
     await service.stopAgent('t1', 'build');
     expect(await service.continueAgent('t1', 'build')).toBe('It is gone.');
     expect(await service.continueAgent('t1', 'reviewer')).toBeNull();
-    expect(await service.approveAnyway('t1')).toBe(false);
-    expect(await service.approveAnyway('t1')).toBe(true);
 
     expect(graphRunner.stopAgent.mock.calls).toEqual([['t1', 'build']]);
     expect(graphRunner.continueAgent.mock.calls).toEqual([
       ['t1', 'build'],
       ['t1', 'reviewer'],
     ]);
-    expect(graphRunner.approveAnyway.mock.calls).toEqual([['t1'], ['t1']]);
   });
 
   it('starts the loop counts again before an agent goes on', async () => {
@@ -1870,10 +1952,30 @@ describe('stopping and continuing an agent, and approving anyway', () => {
     await expect(service.continueAgent('nope', 'build')).rejects.toStrictEqual(
       missing,
     );
-    await expect(service.approveAnyway('nope')).rejects.toStrictEqual(missing);
     expect(graphRunner.stopAgent).not.toHaveBeenCalled();
     expect(graphRunner.continueAgent).not.toHaveBeenCalled();
-    expect(graphRunner.approveAnyway).not.toHaveBeenCalled();
+  });
+});
+
+describe('wouldLose', () => {
+  it('says what its folder has that is nowhere else, and who still works', async () => {
+    const {service, worktreeService} = setup({
+      sessions: [
+        session('s-build', 'build', {status: 'working'}),
+        session('s-review', 'reviewer'),
+      ],
+    });
+    worktreeService.leftovers.mockResolvedValue({
+      uncommitted: ['a.ts'],
+      commitsOnNoBranch: ['a41c7e2'],
+    });
+
+    expect(await service.wouldLose('t1')).toEqual({
+      uncommitted: ['a.ts'],
+      commitsOnNoBranch: ['a41c7e2'],
+      working: ['Build'],
+    });
+    expect(worktreeService.leftovers.mock.calls).toEqual([['t1']]);
   });
 });
 

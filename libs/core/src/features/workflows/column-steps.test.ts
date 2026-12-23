@@ -8,7 +8,7 @@ import type {
   WorkflowNodeRecord,
 } from '@tukod/infra-db';
 import {describe, expect, it} from 'vite-plus/test';
-import {after, columnSteps, workColumn} from './column-steps';
+import {after, columnSteps} from './column-steps';
 import type {Workflow} from './workflow.service';
 
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
@@ -366,31 +366,6 @@ describe('needing every work item done', () => {
     expect(guarded(board([moving, moved, who, allDone, block], wires))).toEqual(
       [],
     );
-  });
-});
-
-describe('the column where work is done', () => {
-  /** Has Build told something as a task comes into these columns. */
-  const telling = (...ids: string[]) =>
-    board(
-      [moved, isIn('to', ids), send('work', 'Work.')],
-      [wire('moved', 'out', 'is'), ...ids.map(id => wire('is', id, 'work'))],
-    );
-
-  it('is the first one where an agent is told something', () => {
-    expect(workColumn(telling('checking', 'doing'))?.id).toBe('doing');
-    expect(workColumn(telling('checking'))?.id).toBe('checking');
-  });
-
-  it('is never To do or Done', () => {
-    expect(workColumn(telling('todo', 'checking', 'done'))?.id).toBe(
-      'checking',
-    );
-    expect(workColumn(telling('todo', 'done'))).toBeNull();
-  });
-
-  it('is none when no agent is told anything', () => {
-    expect(workColumn(board([moved], []))).toBeNull();
   });
 });
 

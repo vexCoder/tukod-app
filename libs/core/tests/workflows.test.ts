@@ -23,7 +23,6 @@ import {
   type Workflow,
   WorkflowInUseError,
   WorkflowNotFoundError,
-  workColumn,
 } from '../src/index';
 import {makeRepo, type TestRepo} from './repo';
 import {servicesFor} from './services';
@@ -200,7 +199,6 @@ describe('the ready-made workflows', () => {
       ['Review', [], true],
       ['Done', ['Build'], true],
     ]);
-    expect(workColumn(workflow)?.name).toBe('In progress');
   });
 });
 
@@ -928,7 +926,7 @@ describe("a project's workflow", () => {
     const before = await workflowService.boardOf(projectId);
     const task = await taskOf('Sessions');
 
-    await taskService.removeTask(task.id);
+    await taskService.deleteTask(task.id);
 
     expect(await workflowService.boardOf(projectId)).toEqual(before);
   });

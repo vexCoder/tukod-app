@@ -92,7 +92,7 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
   // No project has tasks until a test says so.
   const taskService = {
     listTasks: vi.fn<TaskService['listTasks']>().mockResolvedValue([]),
-    removeTask: vi.fn<TaskService['removeTask']>().mockResolvedValue(),
+    deleteTask: vi.fn<TaskService['deleteTask']>().mockResolvedValue(),
   };
   // No project has chats until a test says so.
   const sessionService = {
@@ -586,13 +586,13 @@ describe('remove', () => {
     expect(
       Math.max(...sessionService.removeProjectSession.mock.invocationCallOrder),
     ).toBeLessThan(
-      Math.min(...taskService.removeTask.mock.invocationCallOrder),
+      Math.min(...taskService.deleteTask.mock.invocationCallOrder),
     );
     expect(taskService.listTasks).toHaveBeenCalledWith('p1');
-    expect(taskService.removeTask.mock.calls).toEqual([['t1'], ['t2']]);
+    expect(taskService.deleteTask.mock.calls).toEqual([['t1'], ['t2']]);
     expect(projectRepository.deleteProject).toHaveBeenCalledWith('p1');
     expect(
-      taskService.removeTask.mock.invocationCallOrder.every(
+      taskService.deleteTask.mock.invocationCallOrder.every(
         at =>
           at <
           (projectRepository.deleteProject.mock.invocationCallOrder[0] ?? 0),
@@ -605,10 +605,10 @@ describe('remove', () => {
     projectRepository.getProject.mockResolvedValue(tukod);
     taskService.listTasks.mockResolvedValue([task('t1'), task('t2')]);
     const refused = new Error('error: failed to delete: Permission denied');
-    taskService.removeTask.mockRejectedValueOnce(refused);
+    taskService.deleteTask.mockRejectedValueOnce(refused);
 
     await expect(service.removeProject('p1')).rejects.toBe(refused);
-    expect(taskService.removeTask.mock.calls).toEqual([['t1']]);
+    expect(taskService.deleteTask.mock.calls).toEqual([['t1']]);
     expect(projectRepository.deleteProject).not.toHaveBeenCalled();
   });
 
@@ -854,7 +854,7 @@ describe('sessionOptions', () => {
       'remove_test_case',
       'get_board',
       'move_task',
-      'approve_anyway',
+      'archive_task',
       'request_changes',
       'comment_on_task',
       'list_workflows',

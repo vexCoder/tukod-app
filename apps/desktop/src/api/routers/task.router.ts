@@ -68,9 +68,17 @@ export const taskRouter = router({
   restoreTask: procedure
     .input(byId)
     .mutation(({ctx, input}) => ctx.taskService.restoreTask(input.id)),
-  removeTask: procedure
+  /**
+   * Takes it off the board, keeping its history: its folder goes. Settles
+   * once it is gone; while it runs, and if it fails, its card says so.
+   */
+  archiveTask: procedure
     .input(byId)
-    .mutation(({ctx, input}) => ctx.taskService.removeTask(input.id)),
+    .mutation(({ctx, input}) => ctx.taskService.archiveTask(input.id)),
+  /** Deletes it with its folder and its history, as archiveTask does. */
+  deleteTask: procedure
+    .input(byId)
+    .mutation(({ctx, input}) => ctx.taskService.deleteTask(input.id)),
   /**
    * Everything the task changed, from where it started to its folder now,
    * with the work items each changed part belongs to.
@@ -353,7 +361,8 @@ export const taskRouter = router({
       .query(({ctx, input}) => ctx.boardService.answererOf(input.taskId)),
     /**
      * The person asks for changes: work items to do again, each with what to
-     * change, or a change to the whole task, which becomes a new one.
+     * change, or a change to the whole task. They go to the agents that did
+     * them, which it names; with none yet, they are kept until work starts.
      */
     requestChanges: procedure
       .input(
@@ -378,10 +387,10 @@ export const taskRouter = router({
       .mutation(({ctx, input}) =>
         ctx.boardService.continueAgent(input.taskId, input.agentId),
       ),
-    /** Approves the task though its folder still holds what would be lost. */
-    approveAnyway: procedure
+    /** What archiving or deleting it now would lose, and who still works on it. */
+    wouldLose: procedure
       .input(byTask)
-      .mutation(({ctx, input}) => ctx.boardService.approveAnyway(input.taskId)),
+      .query(({ctx, input}) => ctx.boardService.wouldLose(input.taskId)),
     /** Puts the project, and each of its tasks, on another saved workflow. */
     useWorkflow: procedure
       .input(z.object({projectId: z.string(), workflowId: z.string()}))

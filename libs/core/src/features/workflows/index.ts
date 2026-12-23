@@ -1,4 +1,4 @@
-export {type ColumnSteps, columnSteps, workColumn} from './column-steps';
+export {type ColumnSteps, columnSteps} from './column-steps';
 export {DEFAULT_WORKFLOW, READY_MADE_WORKFLOWS} from './default-workflow';
 export {
   ACTION_TYPES,

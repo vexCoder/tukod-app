@@ -6,7 +6,7 @@ import type {
   TaskRecord,
   TaskRepository,
 } from '@tukod/infra-db';
-import type {Git} from '@tukod/infra-git';
+import {FolderInUseError, type Git} from '@tukod/infra-git';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import type {BoardEvents} from '../boards/board-events';
 import type {GraphRunner} from '../boards/graph-runner';
@@ -73,7 +73,8 @@ const task = (id: string, changes: Partial<TaskRecord> = {}): TaskRecord => ({
   type: 'feat',
   cancelledAt: null,
   worktreePath: null,
-  approvedAt: null,
+  archivedAt: null,
+  cleaning: null,
   fromBranch: 'dev',
   columnId: 'backlog',
   lastAgentId: null,
@@ -161,6 +162,8 @@ function setup(
   const graphRunner = {
     fire: vi.fn<GraphRunner['fire']>().mockResolvedValue(),
     halt: vi.fn<GraphRunner['halt']>().mockResolvedValue(),
+    endAgents: vi.fn<GraphRunner['endAgents']>().mockResolvedValue(),
+    archived: vi.fn<GraphRunner['archived']>().mockResolvedValue(),
   };
   const boardEvents = {changed: vi.fn<BoardEvents['changed']>()};
   const git = {
@@ -445,9 +448,12 @@ describe('status', () => {
     expect(await statusIn('gone')).toBe('planning');
   });
 
-  it('is approved once the person approved it, wherever it is', async () => {
-    expect(await statusIn('done', {approvedAt: now})).toBe('approved');
-    expect(await statusIn('todo', {approvedAt: now})).toBe('approved');
+  it('is archived once it was, wherever it is, and dropped or not', async () => {
+    expect(await statusIn('done', {archivedAt: now})).toBe('archived');
+    expect(await statusIn('todo', {archivedAt: now})).toBe('archived');
+    expect(await statusIn('todo', {archivedAt: now, cancelledAt: now})).toBe(
+      'archived',
+    );
   });
 
   it('is cancelled once dropped, wherever it is', async () => {
@@ -578,12 +584,16 @@ describe('cancel, restore and remove', () => {
     expect(tasks()[0]?.worktreePath).toBe('/wt/TUK-1');
   });
 
-  it('leaves an approved task as it is when asked to cancel it', async () => {
+  it('leaves a task that is archived, or on its way off the board, as it is', async () => {
     const {service, graphRunner, taskRepository, boardEvents} = setup([
-      task('t1', {approvedAt: new Date(0)}),
+      task('t1', {archivedAt: new Date(0)}),
+      task('t2', {cleaning: {kind: 'delete', error: null}}),
+      task('t3', {archivedAt: new Date(0), cancelledAt: new Date(0)}),
     ]);
 
     await service.cancelTask('t1');
+    await service.cancelTask('t2');
+    await service.restoreTask('t3');
 
     expect(graphRunner.halt).not.toHaveBeenCalled();
     expect(taskRepository.updateTask).not.toHaveBeenCalled();
@@ -612,7 +622,65 @@ describe('cancel, restore and remove', () => {
     expect(tasks()[0]?.columnId).toBe('review');
   });
 
-  it('removes a task once its agents are stopped and its folder and its snapshots are gone', async () => {
+  it('refuses a task that does not exist, stopping and removing nothing', async () => {
+    const {service, worktreeService, graphRunner} = setup();
+
+    for (const call of [
+      service.cancelTask('nope'),
+      service.restoreTask('nope'),
+      service.archiveTask('nope'),
+      service.deleteTask('nope'),
+    ]) {
+      await expect(call).rejects.toStrictEqual(new TaskNotFoundError('nope'));
+    }
+    expect(graphRunner.halt).not.toHaveBeenCalled();
+    expect(graphRunner.endAgents).not.toHaveBeenCalled();
+    expect(worktreeService.removeFolder).not.toHaveBeenCalled();
+  });
+});
+
+describe('archiving and deleting', () => {
+  it('archives a task: its agents end, then its folder goes, keeping its snapshots, then it is archived', async () => {
+    const {
+      service,
+      tasks,
+      worktreeService,
+      graphRunner,
+      taskRepository,
+      boardEvents,
+      locks,
+    } = setup([task('t1', {columnId: 'review'}), task('t2')]);
+
+    await service.archiveTask('t1');
+
+    expect(graphRunner.endAgents.mock.calls).toEqual([['t1']]);
+    expect(worktreeService.removeFolder.mock.calls).toEqual([
+      ['t1', {forget: false}],
+    ]);
+    expect(graphRunner.archived.mock.calls).toEqual([['t1']]);
+    expect(taskRepository.updateTask.mock.calls).toEqual([
+      ['t1', {cleaning: {kind: 'archive', error: null}}],
+      ['t1', {archivedAt: now, cleaning: null}],
+    ]);
+    const order = [
+      firstCall(taskRepository.updateTask),
+      firstCall(boardEvents.changed),
+      firstCall(graphRunner.endAgents),
+      firstCall(worktreeService.removeFolder),
+      firstCall(graphRunner.archived),
+      taskRepository.updateTask.mock.invocationCallOrder[1],
+    ];
+    expect(order).toEqual([...order].sort((a = 0, b = 0) => a - b));
+    expect(boardEvents.changed.mock.calls).toEqual([['t1'], ['t1']]);
+    expect(tasks().map(t => t.archivedAt)).toEqual([now, null]);
+    expect(await service.getTask('t1')).toMatchObject({
+      status: 'archived',
+      columnId: 'review',
+    });
+    expect(locks.run).toHaveBeenCalledWith('clean:t1', expect.any(Function));
+  });
+
+  it('deletes a task: its agents end, then its folder and snapshots go, then the task', async () => {
     const {
       service,
       tasks,
@@ -623,89 +691,77 @@ describe('cancel, restore and remove', () => {
       locks,
     } = setup([task('t1'), task('t2')]);
 
-    await service.removeTask('t1');
+    await service.deleteTask('t1');
 
     expect(tasks().map(t => t.id)).toEqual(['t2']);
-    expect(graphRunner.halt.mock.calls).toEqual([['t1']]);
+    expect(taskRepository.updateTask.mock.calls).toEqual([
+      ['t1', {cleaning: {kind: 'delete', error: null}}],
+    ]);
     expect(worktreeService.removeFolder.mock.calls).toEqual([
       ['t1', {forget: true}],
     ]);
-    expect(firstCall(graphRunner.halt)).toBeLessThan(
+    const order = [
+      firstCall(graphRunner.endAgents),
       firstCall(worktreeService.removeFolder),
-    );
-    expect(firstCall(worktreeService.removeFolder)).toBeLessThan(
       firstCall(taskRepository.deleteTask),
-    );
-    expect(firstCall(taskRepository.deleteTask)).toBeLessThan(
-      firstCall(boardEvents.changed),
-    );
-    expect(boardEvents.changed.mock.calls).toEqual([['t1']]);
-    expect(locks.run).toHaveBeenCalledWith('remove:t1', expect.any(Function));
+      boardEvents.changed.mock.invocationCallOrder[1],
+    ];
+    expect(order).toEqual([...order].sort((a = 0, b = 0) => a - b));
+    expect(boardEvents.changed.mock.calls).toEqual([['t1'], ['t1']]);
+    expect(graphRunner.archived).not.toHaveBeenCalled();
+    expect(locks.run).toHaveBeenCalledWith('clean:t1', expect.any(Function));
   });
 
-  it("keeps a task whose folder can't be removed, and says why", async () => {
-    const {service, tasks, worktreeService, boardEvents} = setup([task('t1')]);
-    const refused = new Error('error: failed to delete: Permission denied');
-    worktreeService.removeFolder.mockRejectedValue(refused);
-
-    await expect(service.removeTask('t1')).rejects.toBe(refused);
-    expect(tasks().map(t => t.id)).toEqual(['t1']);
-    expect(boardEvents.changed).not.toHaveBeenCalled();
-  });
-
-  it('refuses a task that does not exist, stopping and removing nothing', async () => {
-    const {service, worktreeService, graphRunner} = setup();
-
-    for (const call of [
-      service.cancelTask('nope'),
-      service.restoreTask('nope'),
-      service.removeTask('nope'),
-    ]) {
-      await expect(call).rejects.toStrictEqual(new TaskNotFoundError('nope'));
-    }
-    expect(graphRunner.halt).not.toHaveBeenCalled();
-    expect(worktreeService.removeFolder).not.toHaveBeenCalled();
-  });
-});
-
-describe('approveTask', () => {
-  it('removes its folder, keeping its snapshots, and then approves it now', async () => {
-    const {service, worktreeService, taskRepository, boardEvents, tasks} =
-      setup([task('t1', {columnId: 'done'}), task('t2')]);
-
-    await service.approveTask('t1');
-
-    expect(worktreeService.removeFolder.mock.calls).toEqual([
-      ['t1', {forget: false}],
+  it("keeps a task whose folder can't be removed, with why, and does it all the next time", async () => {
+    const {service, tasks, worktreeService, boardEvents} = setup([
+      task('t1'),
+      task('t2'),
     ]);
-    expect(tasks().map(t => t.approvedAt)).toEqual([now, null]);
-    expect(firstCall(worktreeService.removeFolder)).toBeLessThan(
-      firstCall(taskRepository.updateTask),
-    );
-    expect(boardEvents.changed.mock.calls).toEqual([['t1']]);
-    expect((await service.getTask('t1'))?.status).toBe('approved');
+    const refused = new Error('Permission denied');
+    worktreeService.removeFolder.mockRejectedValueOnce(refused);
+    const inUse = new FolderInUseError('/wt/TUK-2');
+    worktreeService.removeFolder.mockRejectedValueOnce(inUse);
+
+    await expect(service.archiveTask('t1')).rejects.toBe(refused);
+    await expect(service.deleteTask('t2')).rejects.toBe(inUse);
+
+    expect(tasks()).toMatchObject([
+      {
+        archivedAt: null,
+        cleaning: {kind: 'archive', error: 'Permission denied'},
+      },
+      {
+        cleaning: {
+          kind: 'delete',
+          error:
+            'A program is still using its folder, /wt/TUK-2. It may be a server an agent left running there.',
+        },
+      },
+    ]);
+    expect(boardEvents.changed.mock.calls).toEqual([
+      ['t1'],
+      ['t1'],
+      ['t2'],
+      ['t2'],
+    ]);
+
+    await service.archiveTask('t1');
+    await service.deleteTask('t2');
+    expect(tasks()).toMatchObject([
+      {id: 't1', archivedAt: now, cleaning: null},
+    ]);
   });
 
-  it("isn't approved when its folder can't be removed", async () => {
-    const {service, worktreeService, tasks, boardEvents} = setup([task('t1')]);
-    const refused = new Error('error: failed to delete: Permission denied');
-    worktreeService.removeFolder.mockRejectedValue(refused);
+  it('leaves an archived task as it is when asked to archive it, and can delete it', async () => {
+    const {service, tasks, taskRepository, graphRunner} = setup([
+      task('t1', {archivedAt: new Date(0), worktreePath: null}),
+    ]);
 
-    await expect(service.approveTask('t1')).rejects.toBe(refused);
-    expect(tasks()[0]?.approvedAt).toBeNull();
-    expect(boardEvents.changed).not.toHaveBeenCalled();
-  });
+    await service.archiveTask('t1');
+    expect(graphRunner.endAgents).not.toHaveBeenCalled();
+    expect(taskRepository.updateTask).not.toHaveBeenCalled();
 
-  it('refuses a task that is gone', async () => {
-    const {service, worktreeService, boardEvents} = setup();
-    // As the real one does for a task that isn't there.
-    worktreeService.removeFolder.mockRejectedValue(
-      new TaskNotFoundError('nope'),
-    );
-
-    await expect(service.approveTask('nope')).rejects.toStrictEqual(
-      new TaskNotFoundError('nope'),
-    );
-    expect(boardEvents.changed).not.toHaveBeenCalled();
+    await service.deleteTask('t1');
+    expect(tasks()).toEqual([]);
   });
 });

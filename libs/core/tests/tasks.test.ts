@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {basename, dirname, join} from 'node:path';
@@ -174,14 +175,14 @@ describe('a task', () => {
       scope: 'No UI',
       type: 'feat',
       status: 'planning',
-      approvedAt: null,
+      archivedAt: null,
+      cleaning: null,
       cancelledAt: null,
     });
     expect(await columnOf(task.id)).toBe('To do');
 
     await boardService.moveTask(task.id, 'Doing');
     expect(await statusOf(task.id)).toBe('in_progress');
-    // It isn't approved while a question of it waits.
     await boardService.moveTask(task.id, 'Done');
     expect(await statusOf(task.id)).toBe('done');
 
@@ -193,7 +194,9 @@ describe('a task', () => {
 
     await questionService.answerQuestion(task.id, 1, {options: [2, 0]});
     await boardService.moveTask(task.id, 'Done');
-    expect(await statusOf(task.id)).toBe('approved');
+    expect(await statusOf(task.id)).toBe('done');
+    await taskService.archiveTask(task.id);
+    expect(await statusOf(task.id)).toBe('archived');
 
     expect(
       (await questionService.listQuestions(task.id)).map(q => [
@@ -312,14 +315,14 @@ describe('a task', () => {
       ['Second', 'planning'],
     ]);
 
-    await taskService.removeTask(first.id);
+    await taskService.deleteTask(first.id);
 
     expect((await taskService.listTasks(projectId)).map(t => t.id)).toEqual([
       second.id,
     ]);
     expect(await questionService.listQuestions(first.id)).toEqual([]);
     expect(await workItemService.listWorkItems(first.id)).toEqual([]);
-    await expect(taskService.removeTask(first.id)).rejects.toStrictEqual(
+    await expect(taskService.deleteTask(first.id)).rejects.toStrictEqual(
       new TaskNotFoundError(first.id),
     );
   });
@@ -473,7 +476,7 @@ describe("a task's folder", () => {
   });
 });
 
-describe('approving a task', () => {
+describe('archiving a task', () => {
   /** A task with W1, on a board where nothing happens on its own. */
   async function planned() {
     await quietBoard();
@@ -485,11 +488,7 @@ describe('approving a task', () => {
     return {task, folder: task.worktreePath as string};
   }
 
-  /** What the task's card says waits on the person. */
-  const attentionOn = async (taskId: string) =>
-    (await services.boardService.getTask(taskId)).attention;
-
-  it("holds back in Done while something would be lost, saying what: changes the project's folder doesn't have, and commits no branch has", async () => {
+  it('says what would be lost first, then takes its folder, keeping its diff and its branches', async () => {
     const {taskService, boardService, worktreeService} = services;
     write(repo.repo, 'notes.txt', 'notes\n');
     git(repo.repo, 'add', '--all');
@@ -505,32 +504,23 @@ describe('approving a task', () => {
     write(folder, 'built.txt', 'on no branch\n');
     git(folder, 'add', 'built.txt');
     git(folder, 'commit', '--quiet', '-m', 'build');
+    const lone = git(folder, 'rev-parse', 'HEAD');
     // Changes the project's folder doesn't have, and one it has.
     await doItem(task.id, 1, () => write(folder, 'README.md', '# app\nmore\n'));
     rmSync(join(folder, 'notes.txt'));
     write(folder, 'same.txt', 'in both\n');
     write(repo.repo, 'same.txt', 'in both\n');
 
-    await boardService.moveTask(task.id, 'Done');
-
-    expect(await statusOf(task.id)).toBe('done');
-    expect(await attentionOn(task.id)).toMatchObject({
-      kind: 'would_lose',
-      message:
-        'Its folder still has 2 changed files not handed over and 1 commit on no branch.',
+    const lost = await boardService.wouldLose(task.id);
+    expect({...lost, uncommitted: [...lost.uncommitted].sort()}).toEqual({
+      uncommitted: ['README.md', 'notes.txt (deleted)'],
+      commitsOnNoBranch: [lone],
+      working: [],
     });
-    const held = await worktreeService.leftovers(task.id);
-    expect([...held.uncommitted].sort()).toEqual([
-      'README.md',
-      'notes.txt (deleted)',
-    ]);
-    expect(held.commitsOnNoBranch).toBe(1);
-    expect(existsSync(folder)).toBe(true);
 
-    expect(await boardService.approveAnyway(task.id)).toBe(true);
+    await taskService.archiveTask(task.id);
 
-    expect(await statusOf(task.id)).toBe('approved');
-    expect(await attentionOn(task.id)).toBeNull();
+    expect(await statusOf(task.id)).toBe('archived');
     expect(existsSync(folder)).toBe(false);
     expect(worktrees()).toEqual(['app']);
     expect((await taskService.getTask(task.id))?.worktreePath).toBeNull();
@@ -549,47 +539,94 @@ describe('approving a task', () => {
     expect(git(repo.repo, 'show', 'feat/0001-sessions:feature.txt')).toBe(
       'on a branch',
     );
-    // It's over: approving or cancelling it changes nothing.
-    expect(await boardService.approveAnyway(task.id)).toBe(false);
+    expect(await boardService.wouldLose(task.id)).toEqual({
+      uncommitted: [],
+      commitsOnNoBranch: [],
+      working: [],
+    });
+    // It's over: archiving or cancelling it again changes nothing, but it
+    // can be deleted.
+    await taskService.archiveTask(task.id);
     await taskService.cancelTask(task.id);
-    expect(await statusOf(task.id)).toBe('approved');
+    expect(await statusOf(task.id)).toBe('archived');
+    await taskService.deleteTask(task.id);
+    expect(await taskService.getTask(task.id)).toBeNull();
+    expect(refsUnder('refs/tukod/')).toEqual([]);
   });
 
-  it('is approved at once in Done when nothing would be lost', async () => {
+  it('leaves what its links lead to alone', async () => {
     const {task, folder} = await planned();
-
-    await services.boardService.moveTask(task.id, 'Done');
-
-    expect(await statusOf(task.id)).toBe('approved');
-    expect(existsSync(folder)).toBe(false);
-    expect(worktrees()).toEqual(['app']);
-  });
-
-  it('is approved in Done once the last question it waited on is answered', async () => {
-    const {task} = await planned();
-    await services.questionService.askQuestion(task.id, {text: 'Ship it?'});
-    await services.boardService.moveTask(task.id, 'Done');
-    expect(await statusOf(task.id)).toBe('done');
-
-    await services.questionService.answerQuestion(task.id, 1, {text: 'Yes'});
-
-    await vi.waitFor(
-      async () => expect(await statusOf(task.id)).toBe('approved'),
-      {timeout: 5_000},
+    write(repo.repo, 'node_modules/x/index.js', 'kept\n');
+    symlinkSync(
+      join(repo.repo, 'node_modules'),
+      join(folder, 'node_modules'),
+      'junction',
     );
+
+    await services.taskService.archiveTask(task.id);
+
+    expect(existsSync(folder)).toBe(false);
+    expect(existsSync(join(repo.repo, 'node_modules/x/index.js'))).toBe(true);
   });
 
-  it("isn't approved anyway while it isn't in Done", async () => {
+  it('goes on where it was when tukod starts again, from an emptied folder too, keeping its diff', async () => {
+    const {taskService, worktreeService, graphRunner} = services;
     const {task, folder} = await planned();
+    await doItem(task.id, 1, () => write(folder, 'w1.txt', 'done\n'));
+    // As if tukod was closed with its folder half gone.
+    git(repo.repo, 'worktree', 'remove', '--force', folder);
+    mkdirSync(folder);
+    await db.tasks.updateTask(task.id, {
+      cleaning: {kind: 'archive', error: null},
+    });
+    expect(await services.boardService.moveChecks(task.id)).toMatchObject(
+      Object.fromEntries(
+        (await services.workflowService.columnsOf(projectId))
+          .slice(1)
+          .map(({id}) => [id, "It's being archived."]),
+      ),
+    );
 
-    expect(await services.boardService.approveAnyway(task.id)).toBe(false);
+    await graphRunner.recover();
+    await graphRunner.settle();
 
-    expect(await statusOf(task.id)).toBe('planning');
-    expect(existsSync(folder)).toBe(true);
+    expect(await taskService.getTask(task.id)).toMatchObject({
+      status: 'archived',
+      cleaning: null,
+      worktreePath: null,
+    });
+    expect(existsSync(folder)).toBe(false);
+    expect((await worktreeService.taskDiff(task.id)).patch).toContain('+done');
+  });
+
+  it('opens one whose folder was emptied, which can be told things and archived', async () => {
+    const {graphRunner, boardService, taskService} = services;
+    const task = await taskService.createTask(projectId, {
+      type: 'feat',
+      title: 'Sessions',
+    });
+    const folder = task.worktreePath as string;
+    git(repo.repo, 'worktree', 'remove', '--force', folder);
+    mkdirSync(folder);
+
+    await graphRunner.recover();
+    expect(await boardService.wouldLose(task.id)).toEqual({
+      uncommitted: [],
+      commitsOnNoBranch: [],
+      working: [],
+    });
+    await boardService.commentOnTask(task.id, 'Still there?');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1), {
+      timeout: 5_000,
+    });
+    await taskService.archiveTask(task.id);
+
+    expect(await statusOf(task.id)).toBe('archived');
+    expect(existsSync(folder)).toBe(false);
   });
 });
 
-describe('removing a task', () => {
+describe('deleting a task', () => {
   it('deletes its folder and its snapshots, changes and all, and keeps its branches', async () => {
     const {taskService, workItemService} = services;
     const task = await taskService.createTask(projectId, {
@@ -603,7 +640,7 @@ describe('removing a task', () => {
     git(folder, 'switch', '--quiet', '--detach');
     write(folder, 'left.txt', 'never committed\n');
 
-    await taskService.removeTask(task.id);
+    await taskService.deleteTask(task.id);
 
     expect(existsSync(folder)).toBe(false);
     expect(worktrees()).toEqual(['app']);
@@ -628,7 +665,7 @@ describe('removing a task', () => {
     await boardService.moveTask(task.id, 'In progress');
     await vi.waitFor(() => expect(working).toBe(true), {timeout: 10_000});
 
-    await taskService.removeTask(task.id);
+    await taskService.deleteTask(task.id);
 
     expect(
       services.agentHost
@@ -648,7 +685,7 @@ describe('removing a task', () => {
     // Gone from under git.
     rmSync(task.worktreePath as string, {recursive: true, force: true});
 
-    await taskService.removeTask(task.id);
+    await taskService.deleteTask(task.id);
 
     expect(await taskService.listTasks(projectId)).toEqual([]);
     git(repo.repo, 'worktree', 'prune');

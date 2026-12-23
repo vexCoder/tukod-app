@@ -210,7 +210,7 @@ export function agentTools(
     defineTool({
       name: 'move_task',
       description:
-        "Moves your task to another column of the board, once your turn ends. Only when the person told you to, or your instructions or the project's rules say so: the workflow moves it otherwise. Moving it to a done column approves it, which only the person or a rule can say.",
+        "Moves your task to another column of the board, once your turn ends. Only when the person told you to, or your instructions or the project's rules say so: the workflow moves it otherwise. Moving it to a done column is only for the person, or a rule, to say.",
       input: z.object({
         to: z.string().describe("The column's name."),
         told_by_person: z

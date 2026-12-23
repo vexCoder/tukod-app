@@ -230,10 +230,10 @@ export class ProjectService {
 
   /**
    * Forgets the project: its chats are stopped and removed, then each of
-   * its tasks is removed the way removing a task does it, its agents
+   * its tasks is deleted the way deleting a task does it, its agents
    * stopped and its folders deleted. Its folder, repo and branches are left
-   * as they are. If a task can't be removed, the project stays, with the
-   * tasks not removed yet.
+   * as they are. If a task can't be deleted, the project stays, with the
+   * tasks not deleted yet.
    */
   async removeProject(id: string): Promise<void> {
     if ((await this.projectRepository.getProject(id)) === null) {
@@ -244,7 +244,7 @@ export class ProjectService {
     }
     const {taskService} = this.taskToolServices;
     for (const task of await taskService.listTasks(id)) {
-      await taskService.removeTask(task.id);
+      await taskService.deleteTask(task.id);
     }
     await this.projectRepository.deleteProject(id);
   }

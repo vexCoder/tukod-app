@@ -30,9 +30,11 @@ export {
   type BoardTask,
   type BoardWorkItem,
   type ChangeRequest,
+  type ChangesOutcome,
   type TestCount,
   type StoppedWhy,
   type TaskAgent,
+  type WouldLose,
 } from './board.service';
 export {
   boardText,

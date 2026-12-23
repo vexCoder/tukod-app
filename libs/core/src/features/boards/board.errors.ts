@@ -33,7 +33,7 @@ export class BlankRequestError extends Error {
   }
 }
 
-/** The task is approved or cancelled, so no work on it can be asked for. */
+/** The task is archived or cancelled, so no work on it can be asked for. */
 export class TaskClosedError extends Error {
   override readonly name = 'TaskClosedError';
 

@@ -171,6 +171,8 @@ export class Git {
     if (await isFolder(join(folder, '.git'))) {
       throw new Error(`${folder} is a repo of its own, not a worktree.`);
     }
+    // Without it, one removed only in part is never taken for a worktree.
+    await rm(join(folder, '.git'), {force: true});
     await removeFolder(folder, waitMs);
     // Twice, for one that was locked.
     const args = ['worktree', 'remove', '--force', '--force', folder];

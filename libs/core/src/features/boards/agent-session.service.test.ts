@@ -58,7 +58,8 @@ const task: TaskState = {
   type: 'feat',
   cancelledAt: null,
   worktreePath: '/wt/TUK-12',
-  approvedAt: null,
+  archivedAt: null,
+  cleaning: null,
   fromBranch: 'dev',
   columnId: 'doing',
   lastAgentId: null,
@@ -784,7 +785,6 @@ const tukodBlock = (changes: Partial<AgentScopeText> = {}) =>
       {name: 'Done', category: 'done', sends: [], needsAllDone: true},
     ],
     column: 'In progress',
-    workColumn: 'In progress',
     ...changes,
   });
 
@@ -841,7 +841,7 @@ describe('instructionsFor', () => {
       }),
     );
     expect(await noBoard.service.instructionsFor(told('{tukod}'), task)).toBe(
-      tukodBlock({columns: [], column: null, workColumn: null}),
+      tukodBlock({columns: [], column: null}),
     );
   });
 

@@ -428,7 +428,7 @@ export function taskText({
     `# Task ${task.key}: ${task.title}`,
     `Type: ${task.type}`,
     `Status: ${task.status}${column ? `, in the column "${column.name}"` : ''}`,
-    `Folder: ${task.worktreePath ?? 'none: it was removed when the task was approved.'}`,
+    `Folder: ${task.worktreePath ?? 'none: it was removed when the task was archived.'}`,
     `Goal: ${task.goal || 'Not set.'}`,
     `Scope: ${task.scope || 'Not set.'}`,
     '',

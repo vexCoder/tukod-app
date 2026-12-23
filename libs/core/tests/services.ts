@@ -200,6 +200,7 @@ export function servicesFor(
     sessionService,
     codingAgentService,
     workItemService,
+    worktreeService,
     graphRunner,
     workItemTurns,
     boardEvents,

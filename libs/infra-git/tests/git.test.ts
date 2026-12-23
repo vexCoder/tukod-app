@@ -256,34 +256,53 @@ describe('worktrees', () => {
     expect(existsSync(path)).toBe(false);
   });
 
-  it("waits for a program that is still in it, and says so if it won't leave", async () => {
-    const folder = repoWithUser('app');
-    const path = join(dir, 'worktrees', 'APP', 'APP-1');
-    await git.addWorktree(folder, path, 'dev');
+  /** A program running in the folder, once it is up. */
+  async function programIn(path: string): Promise<ChildProcess> {
     const program = spawn(
       process.execPath,
       ['-e', "process.stdout.write('in'); setInterval(() => {}, 1000)"],
       {cwd: path, stdio: ['ignore', 'pipe', 'ignore']},
     );
     programs.push(program);
-    const left = once(program, 'exit');
     await once(program.stdout, 'data');
+    return program;
+  }
 
-    // Only Windows keeps a folder a program is in.
-    if (process.platform === 'win32') {
-      await expect(
-        git.removeWorktree(folder, path, {waitMs: 300}),
-      ).rejects.toStrictEqual(new FolderInUseError(path));
-      expect(existsSync(path)).toBe(true);
-    }
+  it('waits for a program that is still in it to leave', async () => {
+    const folder = repoWithUser('app');
+    const path = join(dir, 'worktrees', 'APP', 'APP-1');
+    await git.addWorktree(folder, path, 'dev');
+    const program = await programIn(path);
+
     const removing = git.removeWorktree(folder, path);
     setTimeout(() => program.kill(), 500);
     await removing;
 
     expect(existsSync(path)).toBe(false);
     expect(out(folder, 'worktree', 'list')).not.toContain('APP-1');
-    await left;
   });
+
+  // Only Windows keeps a folder a program is in.
+  it.runIf(process.platform === 'win32')(
+    "says so when a program in it won't leave, and is removed once it did",
+    async () => {
+      const folder = repoWithUser('app');
+      const path = join(dir, 'worktrees', 'APP', 'APP-1');
+      await git.addWorktree(folder, path, 'dev');
+      const program = await programIn(path);
+
+      await expect(
+        git.removeWorktree(folder, path, {waitMs: 300}),
+      ).rejects.toStrictEqual(new FolderInUseError(path));
+      expect(existsSync(path)).toBe(true);
+
+      program.kill();
+      await once(program, 'exit');
+      await git.removeWorktree(folder, path);
+      expect(existsSync(path)).toBe(false);
+      expect(out(folder, 'worktree', 'list')).not.toContain('APP-1');
+    },
+  );
 
   it("never removes a repo's own folder", async () => {
     const folder = repoWithUser('app');

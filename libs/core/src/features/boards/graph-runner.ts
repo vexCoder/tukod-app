@@ -23,8 +23,8 @@ import {
 import type {SessionService} from '../sessions/session.service';
 import {TaskNotFoundError} from '../tasks/task.errors';
 import type {TaskService} from '../tasks/task.service';
-import type {Leftovers, WorktreeService} from '../tasks/worktree.service';
-import {after, workColumn} from '../workflows/column-steps';
+import type {WorktreeService} from '../tasks/worktree.service';
+import {after} from '../workflows/column-steps';
 import {
   isNodeType,
   OTHER,
@@ -148,8 +148,8 @@ interface Run {
  * times for a task without the person stepping in is held back until they
  * say to continue, and so is what a stuck, stopped, paused or waiting agent
  * was told: one thing for each agent. A comment interrupts the agent it is
- * for, which then carries on. A task in a done column is approved once its agents are through and
- * nothing would be lost.
+ * for, which then carries on. A done column is a column like the others: the
+ * task stays open in it until the person archives or deletes it.
  */
 export class GraphRunner {
   private readonly projectRepository: ProjectRepository;
@@ -233,18 +233,23 @@ export class GraphRunner {
 
   /**
    * Picks up after tukod was closed: what an agent was doing then is stopped,
-   * for the person to say to go on, unless it waits on an answer. A task in a
-   * done column is approved if nothing would be lost.
+   * for the person to say to go on, unless it waits on an answer. A task that
+   * was being archived or deleted goes on with that, on its own. One task
+   * that can't be picked up never holds up the others.
    */
   async recover(): Promise<void> {
     for (const project of await this.projectRepository.listProjects()) {
       const tasks = await this.taskRepository.listTasksByProject(project.id);
       for (const task of tasks) {
+        const {id, cleaning} = task;
+        if (cleaning !== null && cleaning.error === null) {
+          this.handle(() => this.taskService.clean(id, cleaning.kind));
+          continue;
+        }
         if (closedReason(task) !== null) continue;
-        await this.locks.run(graphLock(task.id), async () => {
-          await this.pickUp(task);
-          await this.approveIfDone(task.id);
-        });
+        await this.locks
+          .run(graphLock(id), () => this.pickUp(task))
+          .catch(() => {});
       }
     }
   }
@@ -340,7 +345,7 @@ export class GraphRunner {
   /**
    * The named agent that answers a comment on the task that names none: one
    * working on it now, or else the last one that was told something, or else
-   * the workflow's first. `null` once it's approved or cancelled, or with no
+   * the workflow's first. `null` once it's archived or cancelled, or with no
    * agents.
    */
   async answererOf(task: TaskRecord): Promise<WorkflowAgentRecord | null> {
@@ -365,41 +370,38 @@ export class GraphRunner {
   }
 
   /**
-   * Has the task's work gone on with, for the person: by moving it to the
-   * column its work is done in, or, there already, by telling its agent again
-   * unless one is at it: one only answering a comment isn't. A task that hasn't started stays where it is.
+   * Tells agents what the person wants changed, each its own part, wherever
+   * the task is: it isn't moved. Like a comment, it interrupts one that
+   * works; one that stopped goes on with what it was on too. Resolves with the names of those told.
    */
-  startWork(taskId: string): Promise<MoveOutcome> {
+  askForChanges(
+    taskId: string,
+    asks: Array<{agentId: string; text: string}>,
+  ): Promise<string[]> {
     return this.locks.run(graphLock(taskId), async () => {
-      const task = await this.task(taskId);
-      const {columnId} = task;
-      const board = await this.workflowService.boardOf(task.projectId);
-      const stays = {moved: false, columnId, refusal: null};
-      const closed = closedReason(task);
-      if (closed !== null) return {...stays, refusal: closed};
-      const now = board?.columns.find(c => c.id === columnId);
-      if (board === null || now?.category === 'unstarted') return stays;
-      const work = workColumn(board);
-      if (work === null) {
-        return {
-          ...stays,
-          refusal:
-            'No column of the workflow has an agent told to do its work.',
-        };
-      }
-      if (work.id !== columnId) {
-        return this.move(taskId, work.id, 'person', 0);
-      }
-      if (!(await this.atWork(taskId))) {
-        await this.change(taskId, {heldSends: []});
-        await this.runEvent(
-          taskId,
-          'task_moved',
-          {from: columnId, to: work.id, by: 'person'},
-          0,
+      const told: string[] = [];
+      for (const {agentId, text} of asks) {
+        const task = await this.task(taskId);
+        const board = await this.workflowService.boardOf(task.projectId);
+        const agent = board?.agents.find(a => a.id === agentId);
+        if (!agent || closedReason(task) !== null) continue;
+        const session = await this.sessionOf(taskId, agentId);
+        if (session !== null) this.pauses.delete(session.id);
+        const held = task.heldSends.find(
+          h => h.agentId === agentId && h.why !== 'waits',
         );
+        if (held) await this.release(taskId, agentId);
+        await this.tell(
+          task,
+          agent,
+          held ? `${held.text}\n\n${text}` : text,
+          held?.nodeId ?? null,
+          (held && isWork(held) && held.event) || 'comment_added',
+          held?.images,
+        );
+        told.push(agent.name);
       }
-      return stays;
+      return told;
     });
   }
 
@@ -492,12 +494,10 @@ export class GraphRunner {
    */
   questionsSettled(taskId: string): Promise<void> {
     return this.locks.run(graphLock(taskId), async () => {
-      if (!(await this.asked(taskId))) {
-        for (const {why, agentId} of (await this.task(taskId)).heldSends) {
-          if (why === 'waits') await this.goOn(taskId, agentId);
-        }
+      if (await this.asked(taskId)) return;
+      for (const {why, agentId} of (await this.task(taskId)).heldSends) {
+        if (why === 'waits') await this.goOn(taskId, agentId);
       }
-      await this.approveIfDone(taskId);
     });
   }
 
@@ -509,13 +509,29 @@ export class GraphRunner {
     return this.locks.run(graphLock(taskId), () => this.stopWork(taskId));
   }
 
-  /** Approves a task in a done column, whatever would be lost. */
-  approveAnyway(taskId: string): Promise<boolean> {
+  /**
+   * Stops everything going on for the task, and lets its agents'
+   * conversations go, so none of their programs is left in its folder.
+   */
+  endAgents(taskId: string): Promise<void> {
     return this.locks.run(graphLock(taskId), async () => {
-      if (!(await this.isDone(await this.task(taskId)))) return false;
-      await this.approve(taskId);
-      return true;
+      await Promise.all(
+        (await this.agentSessions(taskId)).map(async ({id, status}) => {
+          if (status !== 'idle') this.halted.add(id);
+          for (const kept of [this.agentMoves, this.pauses, this.resumed]) {
+            kept.delete(id);
+          }
+          await this.sessionService.endSession(id);
+        }),
+      );
+      await this.workItemTurns.stop(taskId);
+      await this.change(taskId, {heldSends: []});
     });
+  }
+
+  /** The task was archived: its story ends with that. */
+  async archived(taskId: string): Promise<void> {
+    await this.log(taskId, 'archived', {});
   }
 
   /** Runs `work` on its own, so `settle` can wait for it. */
@@ -728,7 +744,6 @@ export class GraphRunner {
     } else if (work || (further && !moved)) {
       await this.finished(taskId, agentId, session.id, agent);
     }
-    await this.approveIfDone(taskId);
   }
 
   /** An agent at the task's work stopped, whatever for: its events go off. */
@@ -864,7 +879,6 @@ export class GraphRunner {
       {from: from?.id ?? null, to: to.id, by},
       depth + 1,
     );
-    await this.approveIfDone(taskId);
     return {moved: true, columnId: to.id, refusal: null};
   }
 
@@ -1380,40 +1394,6 @@ export class GraphRunner {
     );
   }
 
-  /**
-   * Approves the task if it's in a done column, its agents are through, and
-   * nothing would be lost. What would be is logged, for the person to say.
-   */
-  private async approveIfDone(taskId: string): Promise<void> {
-    const task = await this.taskRepository.getTask(taskId);
-    if (task === null || !(await this.isDone(task))) return;
-    if (task.heldSends.length > 0) return;
-    if ((await this.agentSessions(taskId)).some(isBusy)) return;
-    if (await this.asked(taskId)) return;
-    const leftovers = await this.worktreeService.leftovers(taskId);
-    if (leftovers.uncommitted.length === 0 && leftovers.commitsOnNoBranch < 1) {
-      await this.approve(taskId);
-      return;
-    }
-    await this.log(taskId, 'would_lose', {
-      ...leftovers,
-      message: lossText(leftovers),
-    });
-  }
-
-  private async approve(taskId: string): Promise<void> {
-    await this.stopWork(taskId);
-    await this.taskService.approveTask(taskId);
-    await this.log(taskId, 'approved', {});
-  }
-
-  /** It's in a done column, and neither approved nor cancelled. */
-  private async isDone(task: TaskRecord): Promise<boolean> {
-    if (closedReason(task) !== null) return false;
-    const columns = await this.workflowService.columnsOf(task.projectId);
-    return columns.find(c => c.id === task.columnId)?.category === 'done';
-  }
-
   /** The agent's session for the task as it is now. `null` if it has none. */
   private async sessionOf(taskId: string, agentId: string) {
     const sessions = await this.agentSessions(taskId);
@@ -1469,10 +1449,16 @@ export const graphLock = (taskId: string) => `graph:${taskId}`;
 
 /** Why nothing can be done with the task anymore; `null` if it can. */
 export function closedReason(
-  task: Pick<TaskRecord, 'approvedAt' | 'cancelledAt'>,
+  task: Pick<TaskRecord, 'archivedAt' | 'cancelledAt' | 'cleaning'>,
 ): string | null {
-  if (task.approvedAt !== null) {
-    return "It's approved, and its folder is gone.";
+  if (task.archivedAt !== null) {
+    return "It's archived, and its folder is gone.";
+  }
+  // One that couldn't be finished is open again.
+  if (task.cleaning !== null && task.cleaning.error === null) {
+    return task.cleaning.kind === 'archive'
+      ? "It's being archived."
+      : "It's being deleted.";
   }
   if (task.cancelledAt !== null) return "It's cancelled. Restore it first.";
   return null;
@@ -1533,23 +1519,6 @@ function reasonOf({failure, stopReason}: TurnEnd): string {
   if (stopReason === 'max_tokens') return 'it ran out of room to answer';
   if (stopReason === 'refusal') return 'it refused';
   return `its turn ended with "${stopReason ?? 'an error'}"`;
-}
-
-/** What would be lost with the task's folder, in a sentence. */
-function lossText({uncommitted, commitsOnNoBranch}: Leftovers): string {
-  const parts = [
-    ...(uncommitted.length > 0
-      ? [
-          `${uncommitted.length} changed file${uncommitted.length === 1 ? '' : 's'} not handed over`,
-        ]
-      : []),
-    ...(commitsOnNoBranch > 0
-      ? [
-          `${commitsOnNoBranch} commit${commitsOnNoBranch === 1 ? '' : 's'} on no branch`,
-        ]
-      : []),
-  ];
-  return `Its folder still has ${parts.join(' and ')}.`;
 }
 
 /** The text an event's data holds, or `''`. */

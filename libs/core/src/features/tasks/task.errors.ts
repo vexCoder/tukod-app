@@ -32,11 +32,11 @@ export class NoBaseBranchError extends Error {
   }
 }
 
-/** The task's folder was removed once it was approved. */
+/** The task's folder was removed when it was archived. */
 export class NoWorktreeError extends Error {
   override readonly name = 'NoWorktreeError';
 
   constructor(readonly key: string) {
-    super(`${key} has no folder anymore: the task was approved or removed.`);
+    super(`${key} has no folder anymore: the task was archived.`);
   }
 }

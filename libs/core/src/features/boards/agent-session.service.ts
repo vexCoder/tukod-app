@@ -30,7 +30,7 @@ import {AgentNotFoundError} from '../workflows/workflow.errors';
 import type {BoardService} from './board.service';
 import {NotAnAgentSessionError} from './board.errors';
 import type {CodingAgentService} from '../agents/coding-agent.service';
-import {columnSteps, workColumn} from '../workflows/column-steps';
+import {columnSteps} from '../workflows/column-steps';
 import {agentTools} from './agent.tools';
 import {fillTemplate, taskValues} from './fill-ins';
 import {changedSince, type Told} from './told';
@@ -257,7 +257,6 @@ export class AgentSessionService {
           ),
           column:
             board?.columns.find(c => c.id === task.columnId)?.name ?? null,
-          workColumn: (board && workColumn(board)?.name) ?? null,
         }),
       }),
       ...(details && {project: details.project, rules: details.rules}),

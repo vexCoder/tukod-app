@@ -132,13 +132,13 @@ describe("a task's folder", () => {
     expect(folder).toBe(join(repo.worktreeRoot, 'TUK', 'TUK-1'));
   });
 
-  it('goes with the task when it is removed, snapshots and all, while its branches stay', async () => {
+  it('goes with the task when it is deleted, snapshots and all, while its branches stay', async () => {
     const {task, folder} = await taskWith('Timeout');
     await doItem(task, 1, () => write(folder, 'src/new.ts', 'new'));
     git(folder, 'switch', '--quiet', '-c', 'feat/sessions');
     expect(refsUnder('refs/tukod/TUK-1/')).not.toEqual([]);
 
-    await services.taskService.removeTask(task.id);
+    await services.taskService.deleteTask(task.id);
 
     expect(existsSync(folder)).toBe(false);
     expect(worktrees()).toBe(1);
@@ -158,19 +158,19 @@ describe("a task's folder", () => {
     const {uncommitted, commitsOnNoBranch} =
       await services.worktreeService.leftovers(task.id);
     expect(uncommitted.sort()).toEqual(['src/new.ts', 'src/old.ts (deleted)']);
-    expect(commitsOnNoBranch).toBe(0);
+    expect(commitsOnNoBranch).toEqual([]);
 
     git(folder, 'add', '--all');
     git(folder, 'commit', '--quiet', '-m', 'work');
     expect(await services.worktreeService.leftovers(task.id)).toEqual({
       uncommitted: [],
-      commitsOnNoBranch: 1,
+      commitsOnNoBranch: [git(folder, 'rev-parse', 'HEAD')],
     });
 
     git(folder, 'switch', '--quiet', '-c', 'feat/sessions');
     expect(await services.worktreeService.leftovers(task.id)).toEqual({
       uncommitted: [],
-      commitsOnNoBranch: 0,
+      commitsOnNoBranch: [],
     });
   });
 });

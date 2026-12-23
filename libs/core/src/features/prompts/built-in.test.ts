@@ -19,7 +19,6 @@ const told = (changes: Partial<AgentScopeText> = {}) =>
     task: {key: 'TUK-12', title: 'Sessions', folder: '/wt/TUK-12'},
     columns: [column('In progress')],
     column: 'In progress',
-    workColumn: 'In progress',
     ...changes,
   });
 
@@ -85,7 +84,7 @@ describe('agentInstructions', () => {
       '- In progress: A task moved here has Build told: "Do the work items." A task moved here has Reviewer told: "Get ready."',
       '- Agent review: A task moved here has Reviewer told: "Review it." Only once all its work items are done.',
       '- Waiting: Nothing happens by itself here.',
-      '- Done: Moving a task here approves it. Only once all its work items are done.',
+      '- Done: Tasks end here. Nothing is cleaned up: the task and its folder stay until the person archives or deletes it. Only once all its work items are done.',
     ]);
   });
 
@@ -107,25 +106,26 @@ describe('agentInstructions', () => {
     );
   });
 
-  it('say where the task is, and where to move it for a change that is asked for', () => {
-    const text = told({column: 'Review', workColumn: 'Building'});
+  it('say where the task is, and to do a change that is asked for wherever that is', () => {
+    const text = told({column: 'Review'});
 
     expect(section(text, 'The board')).toContain(
       '- The task is in "Review" now. You are told when that changes.',
     );
-    expect(section(text, 'The person')?.join('\n')).toContain(
-      'if the task has started and isn\'t in "Building", move it there with move_task',
+    const person = section(text, 'The person')?.join('\n');
+    expect(person).toContain(
+      'if doing work items is your job, do it in its turn, whatever column the task is in.',
+    );
+    expect(person).toContain(
+      'the work items it is about are to do again: do them, and leave the task in its column.',
     );
   });
 
-  it('still say so with no columns, and with none where work is done', () => {
-    const text = told({columns: [], column: null, workColumn: null});
+  it('still say where it is with no columns', () => {
+    const text = told({columns: [], column: null});
 
     expect(section(text, 'The board')?.[0]).toBe(
       '- The task is in "no column" now. You are told when that changes.',
-    );
-    expect(section(text, 'The person')?.join('\n')).toContain(
-      "if the task has started and isn't in where its work is done, move it there",
     );
   });
 });

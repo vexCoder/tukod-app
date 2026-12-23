@@ -81,7 +81,7 @@ function doing(
   each: (number: number, options: SessionOptions) => unknown = () => {},
 ) {
   return async (text: string, options: SessionOptions) => {
-    if (!text.startsWith('Do the work items')) return;
+    if (!/^Do the work items|asks for changes/.test(text)) return;
     const use = (name: string, input: Record<string, unknown>) => {
       const tool = options.tools?.find(t => t.name === name) as AgentTool;
       return tool.run(tool.input.parse(input));
@@ -149,11 +149,11 @@ afterEach(async () => {
 });
 
 describe("a project's board tools", () => {
-  it('are the ones to see the board, move and approve tasks, ask for changes, and comment', () => {
+  it('are the ones to see the board, move and archive tasks, ask for changes, and comment', () => {
     expect(tools.map(t => t.name)).toEqual([
       'get_board',
       'move_task',
-      'approve_anyway',
+      'archive_task',
       'request_changes',
       'comment_on_task',
     ]);
@@ -399,7 +399,7 @@ describe("a project's board tools", () => {
     expect(await prompts(task)).toEqual(['Do the work items of TUK-1.']);
   });
 
-  it('approve a task whose folder would lose something only when told to anyway', async () => {
+  it('archive a task whose folder would lose something only when told to anyway', async () => {
     const task = await taskWith('Add sessions', 'Table');
     agent.work = doing(task, (_, {cwd}) =>
       writeFileSync(join(cwd, 'a.ts'), 'x\n'),
@@ -409,29 +409,22 @@ describe("a project's board tools", () => {
     const folder = (await services.boardService.getTask(task))
       .worktreePath as string;
 
-    expect(await call('approve_anyway', {task: 'TUK-1'})).toBe(
-      "TUK-1 isn't in a done column, or is approved already.",
-    );
-    await call('move_task', {task: 'TUK-1', to: 'Done'});
-    await until(async () =>
-      expect(await call('get_board', {})).toContain(
-        '  - TUK-1: Add sessions (1 of 1 work items done) Waits on the person: Its folder still has 1 changed file not handed over.',
-      ),
+    expect(await call('archive_task', {task: 'TUK-1'})).toBe(
+      'Not archived. Not committed: a.ts.',
     );
     expect(existsSync(folder)).toBe(true);
 
-    expect(await call('approve_anyway', {task: 'TUK-1'})).toBe(
-      'Approved TUK-1: its folder is deleted, its branches stay.',
+    expect(await call('archive_task', {task: 'TUK-1', anyway: true})).toBe(
+      'Archived TUK-1: its folder is gone, its history and branches stay.',
     );
     expect(existsSync(folder)).toBe(false);
-    // An approved task is over: it is off the board.
-    expect(await call('get_board', {})).toContain('- Done (done): empty');
-    expect(await call('approve_anyway', {task: 'TUK-1'})).toBe(
-      "TUK-1 isn't in a done column, or is approved already.",
+    expect(await call('get_board', {})).toContain('- Review (started): empty');
+    expect(await call('archive_task', {task: 'TUK-1'})).toBe(
+      'TUK-1 is archived already.',
     );
   });
 
-  it('ask for changes to a work item, or for a new one, and have them made', async () => {
+  it('ask for changes to a work item, or the whole task, which go to its agent where the task is', async () => {
     const task = await taskWith('Add sessions', 'Table', 'Login');
     agent.work = doing(task);
     await call('move_task', {task: 'TUK-1', to: 'In progress'});
@@ -443,19 +436,24 @@ describe("a project's board tools", () => {
         item: 1,
         text: 'Name it users',
       }),
-    ).toBe('Asked for: it is done with the rest of its work.');
-    await until(async () => expect(await columnOf(task)).toBe('Review'));
-    expect(await items(task)).toEqual(['done', 'done']);
+    ).toBe('Sent to Build.');
+    await until(async () => expect(await prompts(task)).toHaveLength(2));
+    await until(async () =>
+      expect(await items(task)).toEqual(['done', 'done']),
+    );
+    await services.graphRunner.settle();
 
     await call('request_changes', {task: 'TUK-1', text: 'Update the readme'});
-    await until(async () =>
-      expect(await items(task)).toEqual(['done', 'done', 'done']),
+    await until(async () => expect(await prompts(task)).toHaveLength(3));
+    await services.graphRunner.settle();
+
+    const [, one, whole] = await prompts(task);
+    expect(one).toContain('W1, Table:\nName it users');
+    expect(whole).toContain(
+      'The person asks for changes on TUK-1.\n\nUpdate the readme',
     );
-    expect(await prompts(task)).toEqual([
-      'Do the work items of TUK-1.',
-      'Do the work items of TUK-1.\n\nChanged since last time:\n- W1, to change: Name it users',
-      'Do the work items of TUK-1.\n\nChanged since last time:\n- W3: Update the readme',
-    ]);
+    expect(await items(task)).toEqual(['done', 'done']);
+    expect(await columnOf(task)).toBe('Review');
   });
 
   it('only add the changes asked for to a task that has not started', async () => {
@@ -463,14 +461,14 @@ describe("a project's board tools", () => {
 
     expect(
       await call('request_changes', {task: 'TUK-1', text: 'Add an index'}),
-    ).toBe('Asked for: it is done with the rest of its work.');
+    ).toBe('Kept: its agents are told once work starts.');
 
     expect(await items(task)).toEqual(['todo', 'todo']);
     expect(await columnOf(task)).toBe('To do');
     expect(await prompts(task)).toEqual([]);
   });
 
-  it("say when the changes asked for have no agent to make them, or can't be asked for", async () => {
+  it("keep the changes asked for while no agent has worked on it, and say when they can't be asked for", async () => {
     const {id} = await ownWorkflow('Mine');
     await services.workflowService.addColumn(id, {name: 'Doing'});
     const task = await taskWith('Add sessions', 'Table');
@@ -478,9 +476,7 @@ describe("a project's board tools", () => {
 
     expect(
       await call('request_changes', {task: 'TUK-1', text: 'Add an index'}),
-    ).toBe(
-      "Added, but its work can't start: No column of the workflow has an agent told to do its work.",
-    );
+    ).toBe('Kept: its agents are told once work starts.');
     expect(await items(task)).toEqual(['todo', 'todo']);
 
     await expect(
@@ -532,7 +528,7 @@ describe("a project's board tools", () => {
     for (const key of ['OTH-1', 'TUK-1', 'nope']) {
       for (const [name, input] of [
         ['move_task', {to: 'In progress'}],
-        ['approve_anyway', {}],
+        ['archive_task', {}],
         ['request_changes', {text: 'x'}],
         ['comment_on_task', {text: 'x'}],
       ] as const) {

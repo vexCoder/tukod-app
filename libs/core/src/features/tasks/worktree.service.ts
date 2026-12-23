@@ -30,8 +30,8 @@ export interface WorktreeServiceDeps {
 export interface Leftovers {
   /** Changed files in its folder that the project's own folder doesn't have. */
   uncommitted: string[];
-  /** How many commits in its folder no branch has. */
-  commitsOnNoBranch: number;
+  /** The commits in its folder that no branch has, newest first. */
+  commitsOnNoBranch: string[];
 }
 
 /** Everything a task changed, and which work item changed what. */
@@ -56,7 +56,7 @@ const ITEM_MESSAGE = /^work item (\S+)$/;
 
 /**
  * Each task's folder: a copy of the project's repo on no branch, made with
- * the task and removed once it is approved. Its work items are done in it one
+ * the task and removed once it is archived or deleted. Its work items are done in it one
  * at a time. A snapshot is taken when a work item starts and when it stops,
  * each on top of the one before: what changed between the two is that work
  * item's, whoever made it. They are hidden commits on no branch, and the
@@ -115,7 +115,8 @@ export class WorktreeService {
 
   /**
    * Removes the task's folder. With `forget`, its snapshots go too; without,
-   * its diff can still be read.
+   * its diff can still be read. One removed already, or only in part, ends
+   * the same: what is left of it is never snapshotted over how it was.
    */
   async removeFolder(
     taskId: string,
@@ -123,8 +124,10 @@ export class WorktreeService {
   ): Promise<void> {
     const {project, task} = await this.scope(taskId);
     await this.locks.run(folderLock(task.id), async () => {
-      if (task.worktreePath !== null && existsSync(task.worktreePath)) {
-        if (!forget) await this.snapshot(project, task, 'now', '');
+      if (task.worktreePath !== null) {
+        if (!forget && isWhole(task.worktreePath)) {
+          await this.snapshot(project, task, 'now', '');
+        }
         await this.git.removeWorktree(project.path, task.worktreePath);
       }
       await this.taskRepository.updateTask(task.id, {worktreePath: null});
@@ -151,8 +154,8 @@ export class WorktreeService {
   async leftovers(taskId: string): Promise<Leftovers> {
     const {project, task} = await this.scope(taskId);
     const folder = task.worktreePath;
-    if (folder === null || !existsSync(folder)) {
-      return {uncommitted: [], commitsOnNoBranch: 0};
+    if (folder === null || !isWhole(folder)) {
+      return {uncommitted: [], commitsOnNoBranch: []};
     }
     return this.locks.run(folderLock(task.id), async () => {
       const uncommitted: string[] = [];
@@ -176,7 +179,7 @@ export class WorktreeService {
    */
   async taskDiff(taskId: string): Promise<TaskDiff> {
     const {project, task} = await this.scope(taskId);
-    const live = task.worktreePath !== null && existsSync(task.worktreePath);
+    const live = task.worktreePath !== null && isWhole(task.worktreePath);
     const none = {patch: '', live, base: null, binaries: [], files: []};
     const ends = await this.ends(project, task);
     if (ends === null) return none;
@@ -225,7 +228,7 @@ export class WorktreeService {
       refOf(project, task, 'base'),
     );
     if (from === null) return null;
-    if (task.worktreePath === null || !existsSync(task.worktreePath)) {
+    if (task.worktreePath === null || !isWhole(task.worktreePath)) {
       const to = await this.git.resolveRef(
         project.path,
         refOf(project, task, 'now'),
@@ -249,7 +252,7 @@ export class WorktreeService {
   /** Snapshots the task's folder as the next of its steps. */
   private async step(taskId: string, message: string): Promise<void> {
     const {project, task} = await this.scope(taskId);
-    if (task.worktreePath === null || !existsSync(task.worktreePath)) return;
+    if (task.worktreePath === null || !isWhole(task.worktreePath)) return;
     await this.locks.run(folderLock(task.id), async () => {
       const step = await this.snapshot(project, task, 'steps', message);
       // It is the last one seen, should the folder go.
@@ -290,6 +293,9 @@ export class WorktreeService {
     return {project, task};
   }
 }
+
+/** Whether the folder is there, and is still a copy of the repo. */
+const isWhole = (folder: string) => existsSync(join(folder, '.git'));
 
 /** A task's folder is snapshotted, read and removed one at a time. */
 const folderLock = (taskId: string) => `folder:${taskId}`;

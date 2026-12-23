@@ -82,7 +82,7 @@ afterEach(async () => {
 });
 
 describe("a project's task tools", () => {
-  it('are the ones to see and plan tasks: none starts or approves one', () => {
+  it('are the ones to see and plan tasks: none starts or archives one', () => {
     expect(tools.map(t => t.name)).toEqual([
       'list_tasks',
       'get_task',
@@ -377,7 +377,7 @@ describe("a project's task tools", () => {
     );
   });
 
-  it('say where a task is, and once it is approved, that its folder is gone', async () => {
+  it('say where a task is, and once it is archived, that its folder is gone', async () => {
     await call('create_task', {type: 'feat', title: 'Sessions'});
     await call('create_task', {type: 'feat', title: 'Boards'});
     await call('add_work_item', {task: 'TUK-1', title: 'Schema'});
@@ -394,13 +394,13 @@ describe("a project's task tools", () => {
       'Status: in_progress, in the column "Review"',
     );
 
-    await services.taskService.approveTask(id);
+    await services.taskService.archiveTask(id);
 
     expect(await call('list_tasks', {})).toBe(
-      ['- TUK-1: Sessions [approved]', '- TUK-2: Boards [planning]'].join('\n'),
+      ['- TUK-1: Sessions [archived]', '- TUK-2: Boards [planning]'].join('\n'),
     );
     expect(await call('get_task', {task: 'TUK-1'})).toContain(
-      'Folder: none: it was removed when the task was approved.',
+      'Folder: none: it was removed when the task was archived.',
     );
   });
 

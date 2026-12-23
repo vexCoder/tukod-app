@@ -33,7 +33,8 @@ const task: TaskRecord = {
   type: 'feat',
   cancelledAt: null,
   worktreePath: '/wt/TUK-12',
-  approvedAt: null,
+  archivedAt: null,
+  cleaning: null,
   fromBranch: 'dev',
   columnId: 'doing',
   lastAgentId: null,
@@ -161,6 +162,9 @@ function setup({
         story.push(event);
         return event;
       }),
+    listWorkItemEvents: vi
+      .fn<SessionService['listWorkItemEvents']>()
+      .mockImplementation(async id => story.filter(e => e.workItemId === id)),
     workOn: vi.fn<SessionService['workOn']>(),
   };
   const worktreeService = {
@@ -522,6 +526,31 @@ describe('what is on', () => {
       item: on,
       sessionId: null,
     });
+  });
+});
+
+describe('who did a work item', () => {
+  it('is the agent that last turned it on', async () => {
+    const {turns, itemNow} = setup();
+    expect(await turns.doerOf(itemNow(1))).toBeNull();
+    await turns.start('build', 1, 'Build');
+    await turns.finish('build', 'Done.');
+    await turns.start('reviewer', 2, 'Reviewer');
+    await turns.finish('reviewer', 'Done.');
+    expect(await turns.doerOf(itemNow(1))).toBe('build');
+
+    await turns.start('reviewer', 1, 'Reviewer');
+
+    expect(await turns.doerOf(itemNow(1))).toBe('reviewer');
+    expect(await turns.doerOf(itemNow(2))).toBe('reviewer');
+  });
+
+  it("is nobody once that agent's session is gone", async () => {
+    const {turns, itemNow, sessionService} = setup();
+    await turns.start('build', 1, 'Build');
+    sessionService.getSession.mockRejectedValue(new Error('Gone.'));
+
+    expect(await turns.doerOf(itemNow(1))).toBeNull();
   });
 });
 

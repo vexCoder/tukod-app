@@ -95,7 +95,8 @@ const task = (changes: Partial<TaskRecord> = {}): TaskRecord => ({
   type: 'feat',
   cancelledAt: null,
   worktreePath: folder,
-  approvedAt: null,
+  archivedAt: null,
+  cleaning: null,
   fromBranch: 'k8s-dev-deploy',
   columnId: 'doing',
   lastAgentId: null,
@@ -148,16 +149,18 @@ function fakeGit() {
   const heads = new Map<string, string>();
   const changedPaths: ChangedPath[] = [];
   const envFiles: string[] = [];
-  const onNoBranch = new Map<string, number>();
+  const onNoBranch = new Map<string, string[]>();
   const git = {
     addWorktree: vi.fn<Git['addWorktree']>().mockImplementation((_, path) => {
       disk.folders.add(path);
+      disk.files.set(join(path, '.git'), 'gitdir: …');
       return Promise.resolve();
     }),
     removeWorktree: vi
       .fn<Git['removeWorktree']>()
       .mockImplementation((_, path) => {
         disk.folders.delete(path);
+        disk.files.delete(join(path, '.git'));
         return Promise.resolve();
       }),
     ignoredEnvFiles: vi
@@ -194,7 +197,7 @@ function fakeGit() {
     commitsOnNoBranch: vi
       .fn<Git['commitsOnNoBranch']>()
       .mockImplementation((_, commit) =>
-        Promise.resolve(onNoBranch.get(commit) ?? 0),
+        Promise.resolve(onNoBranch.get(commit) ?? []),
       ),
     changedPaths: vi
       .fn<Git['changedPaths']>()
@@ -240,7 +243,10 @@ function setup({
   items = [],
   there = true,
 }: {stored?: TaskRecord; items?: WorkItemRecord[]; there?: boolean} = {}) {
-  if (there) disk.folders.add(folder);
+  if (there) {
+    disk.folders.add(folder);
+    disk.files.set(join(folder, '.git'), 'gitdir: …');
+  }
   let tasks = [stored];
   const projectRepository = {
     getProject: vi
@@ -479,15 +485,36 @@ describe('removeFolder', () => {
     expect(tasks()[0]?.worktreePath).toBeNull();
   });
 
-  it('only lets go of a folder deleted by hand', async () => {
-    const {service, git, refs, tasks} = setup({there: false});
+  it('has git let go of one deleted by hand, or emptied, keeping how it was last seen', async () => {
+    for (const emptied of [false, true]) {
+      const {service, git, refs, tasks} = setup({there: false});
+      if (emptied) disk.folders.add(folder);
+      refs.set(ref('now'), 's9');
+
+      await service.removeFolder('t1', {forget: false});
+
+      expect(git.snapshot).not.toHaveBeenCalled();
+      expect(git.removeWorktree.mock.calls).toEqual([[repo, folder]]);
+      expect(Object.fromEntries(refs)).toEqual({
+        [ref('base')]: 'c-base',
+        [ref('now')]: 's9',
+      });
+      expect(tasks()[0]?.worktreePath).toBeNull();
+    }
+  });
+
+  it('can be asked again once the folder is gone', async () => {
+    const {service, git, refs} = setup({
+      stored: task({worktreePath: null}),
+      there: false,
+    });
 
     await service.removeFolder('t1', {forget: false});
-
-    expect(git.snapshot).not.toHaveBeenCalled();
-    expect(git.removeWorktree).not.toHaveBeenCalled();
     expect(refs.get(ref('base'))).toBe('c-base');
-    expect(tasks()[0]?.worktreePath).toBeNull();
+    await service.removeFolder('t1', {forget: true});
+
+    expect(git.removeWorktree).not.toHaveBeenCalled();
+    expect(refs.size).toBe(0);
   });
 
   it("keeps the task's folder and snapshots when git can't remove it, and says why", async () => {
@@ -522,20 +549,20 @@ describe('leftovers', () => {
 
     expect(await service.leftovers('t1')).toEqual({
       uncommitted: ['src/new.ts', 'src/other.ts', 'src/gone.ts (deleted)'],
-      commitsOnNoBranch: 0,
+      commitsOnNoBranch: [],
     });
     expect(git.changedPaths).toHaveBeenCalledWith(folder);
     expect(locks.run).toHaveBeenCalledWith('folder:t1', expect.any(Function));
   });
 
-  it("counts the commits up to the folder's own no branch has", async () => {
+  it("names the commits up to the folder's own no branch has", async () => {
     const {service, git, heads, onNoBranch} = setup();
     heads.set(folder, 'c-work');
-    onNoBranch.set('c-work', 2);
+    onNoBranch.set('c-work', ['c-work', 'c-before']);
 
     expect(await service.leftovers('t1')).toEqual({
       uncommitted: [],
-      commitsOnNoBranch: 2,
+      commitsOnNoBranch: ['c-work', 'c-before'],
     });
     expect(git.commitsOnNoBranch).toHaveBeenCalledWith(folder, 'c-work');
   });
@@ -549,7 +576,7 @@ describe('leftovers', () => {
 
       expect(await setUp.service.leftovers('t1')).toEqual({
         uncommitted: [],
-        commitsOnNoBranch: 0,
+        commitsOnNoBranch: [],
       });
       expect(setUp.git.changedPaths).not.toHaveBeenCalled();
     }
@@ -656,6 +683,7 @@ describe('taskDiff', () => {
     await service.itemStarted(item(1));
     await service.itemStopped(item(1));
     disk.folders.delete(folder);
+    disk.files.delete(join(folder, '.git'));
     diffs.set('c-base..s2', 'what W1 changed');
 
     expect(await service.taskDiff('t1')).toMatchObject({

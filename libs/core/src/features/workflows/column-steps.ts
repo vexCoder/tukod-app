@@ -36,19 +36,6 @@ export function columnSteps(board: Workflow): ColumnSteps[] {
   });
 }
 
-/**
- * The column where a task's work is done: the first one that isn't To do or
- * Done where an agent is told something as a task comes in. `null` if there
- * is none.
- */
-export function workColumn(board: Workflow): ColumnRecord | null {
-  return (
-    columnSteps(board).find(
-      ({column, sends}) => column.category === 'started' && sends.length > 0,
-    )?.column ?? null
-  );
-}
-
 /** Every node a move into the column could come to, from events of a type. */
 function reachedBy(
   board: Workflow,
