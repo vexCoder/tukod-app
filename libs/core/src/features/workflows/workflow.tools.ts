@@ -34,7 +34,7 @@ const way = z
 const category = z
   .enum(['unstarted', 'started', 'done'])
   .describe(
-    'What a task in it is: not started, started, or done. There is always one not-started column, where new tasks start, and one done column, where what is in it counts as done: making another column either takes it over.',
+    'What a task in it is: not started, started, or done. There is always one not-started column, where new tasks start, and one done column, for tasks that are through: making another column either takes it over.',
   );
 const color = z.enum(COLUMN_COLORS);
 const autoCompact = z
@@ -61,6 +61,14 @@ const agentFields = {
     ),
   autoCompact,
 };
+/** What tukod does for a task with no node for it, as whoever makes a workflow must know. */
+const BY_ITSELF = `What tukod does by itself, so no node or message has to:
+- Moving a task to a done column closes nothing and deletes nothing: its agents' conversations and its folder stay until the person archives or deletes the task.
+- A comment interrupts the agent it is for, which answers it and then carries on. It is for the agents it names, or else the last one told something on the task.
+- An answer to a question goes back to the agent that asked it.
+- An agent hears which column its task is in now, if that changed, with the next message it is sent.
+- A paused agent waits for the person to continue it. A Send still reaches it and sets it going, so check Which status? before a Send that should leave it paused.
+Committing is up to the person: have an agent commit the way they said they do it, and never add a commit they didn't ask for.`;
 /** How the canvas is laid out, as every tool that places a node says it. */
 const LAYOUT = `The canvas reads left to right and top to bottom, in pixels: a node's x and y are its top left corner. Keep ${COL} between columns and ${ROW} between rows, like the Default workflow: a chain runs along a row, each node ${COL} right of the one before, and the next chain starts ${ROW} below.`;
 const x = z.number().int().describe('Its left edge on the canvas, in pixels.');
@@ -205,8 +213,7 @@ export function workflowTools({
     }),
     defineTool({
       name: 'list_node_types',
-      description:
-        "Every kind of node a workflow can have, as JSON: events start a chain, checks split it on yes or no, or by a choice, actions do one thing. Each with its ways out and its settings' defaults: Which column? has one more way out for each column in columnIds, and Which status? for each of states. After On agent finished, go on from Idle of a Which status?, so a paused or waiting agent isn't told to go on.",
+      description: `Every kind of node a workflow can have, as JSON: events start a chain, checks split it on yes or no, or by a choice, actions do one thing. Each with its ways out and its settings' defaults: Which column? has one more way out for each column in columnIds, and Which status? for each of states. After On agent finished, go on from Idle of a Which status?, so a paused or waiting agent isn't told to go on.\n\n${BY_ITSELF}`,
       input: z.object({}),
       run: () =>
         Promise.resolve(
