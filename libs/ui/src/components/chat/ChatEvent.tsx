@@ -13,9 +13,8 @@ import {
   SquareCheck,
 } from 'lucide-react';
 import {createContext, type ReactNode, useContext} from 'react';
-import ShinyText from '../../bits/ShinyText';
+import ThoughtLine from '../../bits/ThoughtLine';
 import {cn} from '../../utils/cn';
-import {useRoleColor} from '../../utils/theme';
 import {TextAction} from '../actions/TextAction';
 import {Icon} from '../base/Icon';
 
@@ -232,27 +231,13 @@ export interface ThinkingProps {
 
 /** The agent thinking now: “Thinking…” shimmers, its thought streaming under it. */
 export function Thinking({took, thought}: ThinkingProps) {
-  const muted = useRoleColor('muted');
-  const fg = useRoleColor('fg');
   return (
     <div className="flex flex-col">
       <div className={LINE}>
         <span className={MARK}>
-          <Icon icon={Brain} size={12} className="text-faint" />
+          <Icon icon={Brain} size={12} className="animate-breathe text-muted" />
         </span>
-        <span className="flex items-center gap-6 text-small">
-          {/* Shiny Text reads its colours on a canvas, which can't see CSS
-              variables: the muted and fg roles, read for the theme. */}
-          <ShinyText
-            color={muted}
-            shineColor={fg}
-            speed={2}
-            className="font-semibold"
-          >
-            Thinking…
-          </ShinyText>
-          {took && <Took>{took}</Took>}
-        </span>
+        <ThoughtLine working took={took} />
       </div>
       {thought && (
         <p className="pt-4 pb-6 pl-40 text-small text-faint italic">
@@ -260,6 +245,24 @@ export function Thinking({took, thought}: ThinkingProps) {
         </p>
       )}
     </div>
+  );
+}
+
+export interface ThoughtProps {
+  /** How long it took, like `4s`, when that is known. */
+  took?: string;
+  children: string;
+}
+
+/** What the agent thought, once it did: how long it took, opening to it. */
+export function Thought({took, children}: ThoughtProps) {
+  return (
+    <ChatEvent
+      icon={Brain}
+      detail={<p className="text-small text-faint italic">{children}</p>}
+    >
+      <ThoughtLine working={false} took={took} />
+    </ChatEvent>
   );
 }
 

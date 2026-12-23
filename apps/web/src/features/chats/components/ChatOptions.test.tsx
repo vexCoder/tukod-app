@@ -91,7 +91,9 @@ describe('ChatOptions', () => {
       'Model: Sonnet',
       'Effort: Auto effort',
     ]);
-    expect(getComputedStyle(chip('Mode: Auto mode').element()).color).toBe(MUTED);
+    expect(getComputedStyle(chip('Mode: Auto mode').element()).color).toBe(
+      MUTED,
+    );
     expect(getComputedStyle(chip('Model: Sonnet').element()).color).toBe(SOFT);
     // Auto alone wouldn't say what of.
     await expect
@@ -358,5 +360,21 @@ describe('ChatOptions', () => {
       .toMatchTextContent(
         /gemini-3-5-flashno longer offeredgemini-3-5-flash is no longer offered\. This chat uses Default · Gemini 4 Neon until you pick another\.$/,
       );
+  });
+
+  it('glides its highlight to the row pointed at, from the picked one', async () => {
+    await show(chatWith({model: 'sonnet'}));
+    await chip('Model: Sonnet').click();
+    const pill = () => menu('Model').element().querySelector('[data-pill]')!;
+    const topOf = (at: Element) => Math.round(at.getBoundingClientRect().top);
+    const row = (name: string | RegExp) =>
+      menu('Model').getByRole('menuitemradio', {name}).element();
+    await expect.poll(() => topOf(pill())).toBe(topOf(row('Sonnet')));
+
+    await menu('Model')
+      .getByRole('menuitemradio', {name: /^Default/})
+      .hover();
+
+    await expect.poll(() => topOf(pill())).toBe(topOf(row(/^Default/)));
   });
 });

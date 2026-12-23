@@ -1063,10 +1063,7 @@ export class FakeBackend {
   }
 
   /** Sets what a session is doing, as its agent would. */
-  setStatus(
-    sessionId: string,
-    status: SessionStatus,
-  ): void {
+  setStatus(sessionId: string, status: SessionStatus): void {
     const queued = (this.waiting.get(sessionId) ?? []).map(w => w.message);
     this.status.set(sessionId, {status, queued});
     this.emitSession(sessionId, {type: 'status', status, queued});

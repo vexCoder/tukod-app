@@ -18,4 +18,6 @@ export {
   type PlanItemStatus,
   PlanWorkItem,
   type PlanWorkItemProps,
+  WorkItemMark,
+  type WorkItemMarkProps,
 } from './PlanItems';

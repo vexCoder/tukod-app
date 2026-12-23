@@ -1,15 +1,7 @@
 import {Button} from '@ui-sdk/react/button';
-import {
-  Circle,
-  CircleCheck,
-  LoaderCircle,
-  type LucideIcon,
-  Milestone as MilestoneIcon,
-  Pencil,
-  Target,
-  X,
-} from 'lucide-react';
+import {Milestone as MilestoneIcon, Pencil, Target, X} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
+import StatusMark from '../../bits/StatusMark';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {useEntering} from '../lists/SlideList';
@@ -180,17 +172,24 @@ export function MilestoneItem(props: MilestoneItemProps) {
 /** Where a work item is: not started, being done now, or done. */
 export type PlanItemStatus = 'todo' | 'active' | 'done';
 
-const STATES: Record<PlanItemStatus, {icon: LucideIcon; label: string}> = {
-  todo: {icon: Circle, label: 'To do'},
-  active: {icon: LoaderCircle, label: 'Being done'},
-  done: {icon: CircleCheck, label: 'Done'},
+const STATES: Record<PlanItemStatus, {label: string; tone: string}> = {
+  todo: {label: 'To do', tone: 'text-faint'},
+  active: {label: 'Being done', tone: 'text-working'},
+  done: {label: 'Done', tone: 'text-done'},
 };
 
-const STATE_LOOK: Record<PlanItemStatus, string> = {
-  todo: 'text-faint',
-  active: 'animate-spin-slow text-working',
-  done: 'text-done',
-};
+export interface WorkItemMarkProps {
+  status: PlanItemStatus;
+  className?: string;
+}
+
+/** Where a work item is, as its mark: React Bits' Status Mark in the status's colour. */
+export function WorkItemMark({status, className}: WorkItemMarkProps) {
+  const {label, tone} = STATES[status];
+  return (
+    <StatusMark status={status} label={label} className={cn(tone, className)} />
+  );
+}
 
 export interface PlanWorkItemProps {
   number: number;
@@ -237,15 +236,7 @@ export function PlanWorkItem({
         className,
       )}
     >
-      <Icon
-        key={status}
-        icon={STATES[status].icon}
-        label={STATES[status].label}
-        className={cn(
-          'shrink-0 transition-opacity duration-180 starting:opacity-0',
-          STATE_LOOK[status],
-        )}
-      />
+      <WorkItemMark status={status} />
       <span className="font-mono text-small text-faint">{name}</span>
       <Button
         onClick={onOpen}

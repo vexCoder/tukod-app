@@ -7,6 +7,13 @@
  * This is Dark; another theme, like Wove below, sets the same role names to
  * other values on the page's `data-theme`.
  */
+/* Both fonts ship with the app, so it looks the same on every computer. */
+@import '@fontsource/inter/400.css';
+@import '@fontsource/inter/400-italic.css';
+@import '@fontsource/inter/600.css';
+@import '@fontsource/iosevka/latin-400.css';
+@import '@fontsource/iosevka/latin-600.css';
+
 @source "./";
 
 @theme {
@@ -88,7 +95,7 @@
   /* Type: Inter for the interface, Iosevka for code, ids and keys. */
   --font-*: initial;
   --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'Iosevka Nerd Font Mono', 'Iosevka', ui-monospace, monospace;
+  --font-mono: 'Iosevka', ui-monospace, monospace;
   --font-weight-*: initial;
   --font-weight-normal: 400;
   --font-weight-semibold: 600;
@@ -136,9 +143,9 @@
   --radius-*: initial;
   --radius-full: 9999px;
   --shadow-*: initial;
-  --shadow-dialog: 0 24px 48px #000000cc;
-  --shadow-menu: 0 10px 28px #00000099;
-  --shadow-drag: 0 14px 28px #000000cc;
+  --shadow-dialog: var(--lift-dialog);
+  --shadow-menu: var(--lift-menu);
+  --shadow-drag: var(--lift-drag);
 
   /* Motion (Design system › Theming and motion). Durations are Tailwind's
      numbers: duration-80 instant (a press, a check popping in), -120 fast
@@ -168,6 +175,8 @@
   --animate-rise-in: rise-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   /* A value that changed flashes once, fading from the accent. */
   --animate-flash: flash 260ms cubic-bezier(0.2, 0.8, 0.2, 1) 1;
+  /* A light passes over what an agent is thinking. */
+  --animate-shimmer: shimmer 2000ms linear infinite;
 
   @keyframes spin {
     to {
@@ -213,6 +222,22 @@
       color: var(--color-accent);
     }
   }
+  @keyframes shimmer {
+    from {
+      background-position: 125% 0;
+    }
+    to {
+      background-position: -125% 0;
+    }
+  }
+}
+
+/* The shadows themselves, apart: Tailwind writes a theme's shadow into each
+   class as it is, so a variable in it is what another theme can set. */
+:root {
+  --lift-dialog: 0 24px 48px #000000cc;
+  --lift-menu: 0 10px 28px #00000099;
+  --lift-drag: 0 14px 28px #000000cc;
 }
 
 /* Wove, the light theme: Reverie v4's palette on tukod's roles. Warm
@@ -268,9 +293,9 @@
   --color-gray-11: #a39c8e;
   --color-gray-12: #8f8a7e;
   /* Shadows: brown and soft */
-  --shadow-dialog: 0 1px 2px #28231414, 0 24px 64px #2823142e;
-  --shadow-menu: 0 1px 2px #28231414, 0 10px 28px #2823141a;
-  --shadow-drag: 0 1px 2px #28231414, 0 24px 64px #2823142e;
+  --lift-dialog: 0 1px 2px #28231414, 0 24px 64px #2823142e;
+  --lift-menu: 0 1px 2px #28231414, 0 10px 28px #2823141a;
+  --lift-drag: 0 1px 2px #28231414, 0 24px 64px #2823142e;
   --color-hunk: #28231408;
 }
 
@@ -325,7 +350,8 @@
     .animate-spin-slow,
     .animate-glow-spin,
     .animate-pulse-once,
-    .animate-shake
+    .animate-shake,
+    .animate-shimmer
   ) {
   animation: none;
 }
@@ -337,7 +363,8 @@
       .animate-spin-slow,
       .animate-glow-spin,
       .animate-pulse-once,
-      .animate-shake
+      .animate-shake,
+      .animate-shimmer
     ) {
     animation: none;
   }

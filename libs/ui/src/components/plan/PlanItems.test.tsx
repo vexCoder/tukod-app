@@ -130,9 +130,7 @@ describe('PlanWorkItem', () => {
       page.getByRole('img', {name, exact: true}).element();
     expect(styleOf(mark('Done')).color).toBe(rgb(GREEN));
     expect(styleOf(mark('Being done')).color).toBe(rgb(AMBER));
-    expect(styleOf(mark('Being done')).animationName).toBe('spin');
     expect(styleOf(mark('To do')).color).toBe(rgb(FAINT));
-    expect(styleOf(mark('To do')).animationName).toBe('none');
   });
 
   it('says in orange when it needs you, or you asked for changes to it', async () => {

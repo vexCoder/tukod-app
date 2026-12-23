@@ -1,5 +1,5 @@
-import {cn, Icon} from '@tukod/ui';
-import {Check, ChevronDown, ChevronUp, TriangleAlert} from 'lucide-react';
+import {cn, GlidePill, Icon} from '@tukod/ui';
+import {Check, ChevronDown, TriangleAlert} from 'lucide-react';
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -35,6 +35,7 @@ export interface ChipMenuProps {
 /**
  * A chip in the composer's bottom line (handover §8): its value and a
  * chevron, opening a menu above it, left edges lined up, 4 above. The menu
+ * lights the row pointed at with React Bits' gliding highlight. It
  * is the browser's own popover, so it sits over the whole window, shuts on
  * Esc or a click elsewhere, and scrolls when long.
  */
@@ -108,11 +109,22 @@ export function ChipMenu({
         {warn && (
           <Icon icon={TriangleAlert} size={12} className="text-needs-you" />
         )}
-        <span className={cn(!whole && 'max-w-112 truncate')}>{shown}</span>
+        <span
+          key={shown}
+          className={cn(
+            'transition-[opacity,filter] duration-180 starting:opacity-60 motion-safe:starting:blur-[2px]',
+            !whole && 'max-w-112 truncate',
+          )}
+        >
+          {shown}
+        </span>
         <Icon
-          icon={open ? ChevronUp : ChevronDown}
+          icon={ChevronDown}
           size={12}
-          className="text-faint"
+          className={cn(
+            'text-faint transition-[rotate] duration-180 motion-reduce:transition-none',
+            open && 'rotate-180',
+          )}
         />
       </button>
       <div
@@ -131,8 +143,9 @@ export function ChipMenu({
             width,
           } as CSSProperties
         }
-        className="inset-auto m-0 my-4 max-h-[min(480px,70vh)] flex-col border border-edge bg-raised p-4 text-fg-soft shadow-dialog open:flex"
+        className="inset-auto m-0 my-4 max-h-[min(480px,70vh)] flex-col border border-edge bg-raised isolate p-4 text-fg-soft shadow-dialog transition-[opacity,translate] duration-180 ease-out open:flex starting:open:opacity-0 motion-safe:starting:open:translate-y-4"
       >
+        <GlidePill rows={ITEMS} />
         {children(close)}
       </div>
     </>
@@ -204,9 +217,7 @@ export function MenuChoice({
       }}
       className={cn(
         'flex min-h-28 shrink-0 cursor-default items-center gap-8 px-10 text-left text-body outline-none',
-        disabled
-          ? 'text-faint'
-          : 'text-fg-soft hover:bg-hover focus-visible:bg-hover',
+        disabled ? 'text-faint' : 'text-fg-soft',
         checked && !disabled && 'text-fg',
       )}
     >

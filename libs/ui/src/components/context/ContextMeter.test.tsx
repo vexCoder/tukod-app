@@ -117,16 +117,17 @@ describe('ContextFigure', () => {
 });
 
 describe('ContextMeter', () => {
-  it('shows a 28×3 bar and the quiet figure 6 beside it, read out as the share in use', async () => {
+  it('shows a 16 ring and the quiet figure 6 beside it, read out as the share in use', async () => {
     await render(<ContextMeter usage={{used: 538_400, size: 1_000_000}} />);
 
     const meter = page.getByRole('meter', {name: 'Context'});
     await expect.element(meter).toHaveAttribute('aria-valuenow', '54');
     await expect.element(meter).toHaveAttribute('aria-valuetext', '54% used');
-    const bar = box(document.querySelector('[data-bar]')!);
+    const ring = box(document.querySelector('[data-ring]')!);
     const figure = box(document.querySelector('[data-figure]')!);
-    expect([bar.width, bar.height]).toEqual([28, 3]);
-    expect(figure.left - bar.right).toBe(6);
+    expect([ring.width, ring.height]).toEqual([16, 16]);
+    expect(document.querySelectorAll('[data-lit]')).toHaveLength(9);
+    expect(figure.left - ring.right).toBe(6);
     await expect.element(meter).toHaveTextContent('54%');
   });
 
@@ -139,7 +140,7 @@ describe('ContextMeter', () => {
       .element(meter)
       .toHaveAttribute('aria-valuetext', 'Not known yet');
     expect(sameColor(styleOf(meter.element()).color, FAINT)).toBe(true);
-    expect(document.querySelector('[data-bar]')).toBeNull();
+    expect(document.querySelector('[data-ring]')).toBeNull();
   });
 });
 

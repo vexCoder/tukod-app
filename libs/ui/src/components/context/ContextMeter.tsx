@@ -1,9 +1,10 @@
-// How full a session's context window is, at a glance: a thin bar and its
-// figure, orange from 85% (design/tukod.figcraft, Components — Context ›
+// How full a session's context window is, at a glance: a thin bar, or a ring
+// in the chat's header, and its figure, orange from 85% (design/tukod.figcraft, Components — Context ›
 // Context bar, Context chip).
 import {Popover, PopoverContent, PopoverTrigger} from '@ui-sdk/react/popover';
 import {Gauge} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
+import ContextRing from '../../bits/ContextRing';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {Count} from '../marks/Count';
@@ -110,8 +111,8 @@ export interface ContextMeterProps {
 }
 
 /**
- * A 28×3 bar and the quiet figure beside it, as in the chat's header and the
- * Chats list; a faint gauge and a dash while nothing is known.
+ * A ring of ticks and the quiet figure beside it, as in the chat's header; a
+ * faint gauge and a dash while nothing is known.
  */
 export function ContextMeter({usage, className}: ContextMeterProps) {
   if (!usage) {
@@ -140,11 +141,7 @@ export function ContextMeter({usage, className}: ContextMeterProps) {
       aria-valuetext={`${share}% used`}
       className={cn('inline-flex items-center gap-6', className)}
     >
-      <ContextBar
-        used={usage.used}
-        size={usage.size}
-        className="h-3 w-28 shrink-0"
-      />
+      <ContextRing share={share} full={nearFull(share)} />
       <ContextFigure used={usage.used} size={usage.size} quiet />
     </span>
   );

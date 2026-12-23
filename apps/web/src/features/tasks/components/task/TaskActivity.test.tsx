@@ -526,6 +526,25 @@ describe('TaskActivity', () => {
     ]);
   });
 
+  it('lists the board’s agents once you type an @, and names the one you pick', async () => {
+    await openActivity(addReviewer);
+
+    await composer().click();
+    await userEvent.keyboard('@');
+    const deck = page.getByRole('listbox', {name: 'Agents to ask'});
+    await expect
+      .poll(() =>
+        deck
+          .getByRole('option')
+          .elements()
+          .map(e => e.textContent),
+      )
+      .toEqual(['Build', 'Reviewer']);
+    await deck.getByRole('option', {name: 'Reviewer'}).click();
+
+    await expect.element(composer()).toHaveValue('@Reviewer ');
+  });
+
   it('leaves the task where it is when you comment', async () => {
     const {backend, taskId, column} = await openActivity((b, seeded) =>
       b.changeTask(seeded.taskId, {columnId: seeded.column.review}),

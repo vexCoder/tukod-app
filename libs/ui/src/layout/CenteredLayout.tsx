@@ -33,7 +33,7 @@ export function CenteredLayout({
       {backdrop && (
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-0 opacity-40"
+          className="pointer-events-none absolute inset-0 opacity-40 in-data-[theme=wove]:opacity-80"
         >
           {backdrop}
         </div>

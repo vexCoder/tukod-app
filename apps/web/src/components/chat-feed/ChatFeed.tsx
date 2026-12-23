@@ -1,17 +1,18 @@
 import {
   Activity,
+  CallChip,
   ChatEvent,
   ColumnMark,
   Command,
   FactTag,
   Markdown,
   Message,
-  Mono,
   Output,
   PermissionPrompt,
   Pictures,
   PlanSteps,
   Thinking,
+  Thought,
   Took,
   Verb,
 } from '@tukod/ui';
@@ -19,7 +20,6 @@ import {useNow} from '@/hooks/use-now';
 import {sourceOf} from '@/utils/pictures/pictures';
 import {
   Brain,
-  Check,
   CircleCheck,
   CircleStop,
   CircleX,
@@ -27,7 +27,6 @@ import {
   FlaskConical,
   Globe,
   ListTodo,
-  LoaderCircle,
   type LucideIcon,
   MessageCircleQuestion,
   Pencil,
@@ -38,7 +37,6 @@ import {
   Trash2,
   Wrench,
   ArrowRight,
-  X,
 } from 'lucide-react';
 import {Fragment} from 'react';
 import type {
@@ -213,24 +211,15 @@ function RunLine({run}: {run: ToolRun}) {
         </Activity>
       }
     >
-      {run.verb && <Verb>{run.verb}</Verb>}
-      {run.tool === 'execute' ? (
-        <Command>{run.target}</Command>
-      ) : (
-        <Mono>{run.target}</Mono>
-      )}
-      <span className="shrink-0 font-mono text-caption text-faint">
-        {run.calls.length}
-      </span>
-      {run.running ? (
-        <LoaderCircle
-          aria-label="running"
-          size={12}
-          className="shrink-0 animate-spin text-working"
-        />
-      ) : (
-        <Check aria-label="done" size={12} className="shrink-0 text-done" />
-      )}
+      <CallChip
+        verb={run.verb}
+        target={run.target}
+        status={run.running ? 'running' : 'done'}
+      >
+        <span className="shrink-0 font-mono text-caption text-faint">
+          {run.calls.length}
+        </span>
+      </CallChip>
     </ChatEvent>
   );
 }
@@ -240,40 +229,11 @@ function Line({item, onAnswer}: {item: ActivityItem; onAnswer?: Answer}) {
   switch (item.kind) {
     case 'thought':
       return (
-        <ChatEvent
-          icon={Brain}
-          detail={<p className="text-small text-faint italic">{item.text}</p>}
-        >
-          <span className="text-faint italic">
-            {item.ms === null ? 'Thought' : `Thought for ${tookOf(item.ms)}`}
-          </span>
-        </ChatEvent>
+        <Thought took={item.ms === null ? undefined : tookOf(item.ms)}>
+          {item.text}
+        </Thought>
       );
-    case 'tool': {
-      const mark =
-        item.status === 'running' ? (
-          <LoaderCircle
-            aria-label="running"
-            size={12}
-            className="shrink-0 animate-spin text-working"
-          />
-        ) : item.status === 'failed' ? (
-          <X aria-label="failed" size={12} className="shrink-0 text-failed" />
-        ) : (
-          <Check aria-label="done" size={12} className="shrink-0 text-done" />
-        );
-      const what = (
-        <>
-          {item.verb && <Verb>{item.verb}</Verb>}
-          {item.tool === 'execute' ? (
-            <Command>{item.target}</Command>
-          ) : (
-            <Mono>{item.target}</Mono>
-          )}
-          {item.diff && <DiffCount {...item.diff} />}
-          {mark}
-        </>
-      );
+    case 'tool':
       return (
         <ChatEvent
           icon={TOOL_ICONS[item.tool]}
@@ -284,10 +244,11 @@ function Line({item, onAnswer}: {item: ActivityItem; onAnswer?: Answer}) {
             ) : undefined
           }
         >
-          {what}
+          <CallChip verb={item.verb} target={item.target} status={item.status}>
+            {item.diff && <DiffCount {...item.diff} />}
+          </CallChip>
         </ChatEvent>
       );
-    }
     case 'permission':
       if (item.answer === null) {
         return (

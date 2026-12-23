@@ -104,6 +104,28 @@ describe('ContextBreakdown', () => {
     expect([box(cells()[0]!).width, box(cells()[0]!).height]).toEqual([12, 12]);
   });
 
+  it('dims every other cell while the pointer is on a row', async () => {
+    await render(<ContextBreakdown who="Claude Code on W3" report={REPORT} />);
+    const dim = () =>
+      cells().filter(cell => 'dim' in (cell as HTMLElement).dataset);
+    expect(dim()).toHaveLength(0);
+
+    await page
+      .getByRole('list', {name: 'What fills it'})
+      .getByText('Autocompact buffer')
+      .hover();
+
+    await expect.poll(() => dim().length).toBe(97);
+    expect(
+      cells()
+        .filter(cell => !dim().includes(cell))
+        .map(cell => cell.getAttribute('data-cell')),
+    ).toEqual(['buffer', 'buffer', 'buffer']);
+
+    await panel().getByRole('heading', {name: 'Context'}).hover();
+    await expect.poll(() => dim().length).toBe(0);
+  });
+
   it('lists its rows, 15 high and 6 apart: the used first, then the buffer and free space', async () => {
     await render(<ContextBreakdown who="Claude Code on W3" report={REPORT} />);
 

@@ -289,3 +289,120 @@ describe('Composer that interrupts', () => {
     expect(onSend.mock.calls).toEqual([['Use the other key', {now: true}]]);
   });
 });
+
+describe('Composer that can name agents', () => {
+  const box = () => page.getByRole('textbox', {name: 'Message'});
+  const deck = () => page.getByRole('listbox', {name: 'Agents to ask'});
+  const names = () =>
+    deck()
+      .getByRole('option')
+      .elements()
+      .map(e => e.textContent);
+  const lit = () =>
+    deck().getByRole('option', {selected: true}).element().textContent;
+  const MENTIONS = [
+    {id: 'a', name: 'Build', note: 'Running'},
+    {id: 'b', name: 'Reviewer'},
+    {id: 'c', name: 'Build lead'},
+  ];
+
+  async function show() {
+    const onSend = vi.fn<(text: string, options: {now: boolean}) => void>();
+    await render(
+      <div style={{paddingTop: 220}}>
+        <Typed status="idle" onSend={onSend} mentions={MENTIONS} />
+      </div>,
+    );
+    await box().click();
+    return onSend;
+  }
+
+  it('lists them once an @ is typed, those that go with it as more is', async () => {
+    await show();
+    await userEvent.keyboard('ask ');
+    await expect.element(deck()).not.toBeInTheDocument();
+
+    await userEvent.keyboard('@');
+    await expect
+      .poll(names)
+      .toEqual(['BuildRunning', 'Reviewer', 'Build lead']);
+
+    await userEvent.keyboard('bu');
+    await expect.poll(names).toEqual(['BuildRunning', 'Build lead']);
+    await userEvent.keyboard('x');
+    await expect.element(deck()).not.toBeInTheDocument();
+  });
+
+  it('puts the lit one in with Enter, without sending, and goes on typing after it', async () => {
+    const onSend = await show();
+    await userEvent.keyboard('@');
+    await expect.poll(lit).toBe('BuildRunning');
+    await userEvent.keyboard('{ArrowDown}');
+    await expect.poll(lit).toBe('Reviewer');
+    await userEvent.keyboard('{ArrowUp}{ArrowUp}');
+    // Past the first, it goes round to the last.
+    await expect.poll(lit).toBe('Build lead');
+    await expect
+      .element(box())
+      .toHaveAttribute(
+        'aria-activedescendant',
+        deck().getByRole('option', {selected: true}).element().id,
+      );
+    await userEvent.keyboard('{Enter}');
+
+    await expect.element(box()).toHaveValue('@Build lead ');
+    await expect.element(deck()).not.toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+
+    await userEvent.keyboard('go on{Enter}');
+    expect(onSend).toHaveBeenCalledExactlyOnceWith('@Build lead go on', {
+      now: false,
+    });
+  });
+
+  it('is through once a name is picked, though a longer one starts with it', async () => {
+    const onSend = await show();
+    await userEvent.keyboard('@bu');
+    await expect.poll(lit).toBe('BuildRunning');
+    await userEvent.keyboard('{Enter}');
+    await expect.element(box()).toHaveValue('@Build ');
+    await expect.element(deck()).not.toBeInTheDocument();
+
+    await userEvent.keyboard('{Enter}');
+
+    expect(onSend).toHaveBeenCalledExactlyOnceWith('@Build', {now: false});
+  });
+
+  it('names one in the middle of what is typed, the caret right after it', async () => {
+    await show();
+    await userEvent.keyboard('ask  please');
+    await userEvent.keyboard('{ArrowLeft>7/}@re');
+    await deck().getByRole('option', {name: 'Reviewer'}).click();
+
+    await expect.element(box()).toHaveValue('ask @Reviewer please');
+    await userEvent.keyboard('to ');
+    await expect.element(box()).toHaveValue('ask @Reviewer to please');
+  });
+
+  it('closes the list with Esc, leaving what is typed, until the next @', async () => {
+    const onSend = await show();
+    await userEvent.keyboard('@bu');
+    await expect.element(deck()).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await expect.element(deck()).not.toBeInTheDocument();
+    await userEvent.keyboard('i');
+    await expect.element(deck()).not.toBeInTheDocument();
+    await expect.element(box()).toHaveValue('@bui');
+
+    await userEvent.keyboard(' @');
+    await expect.element(deck()).toBeVisible();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('sends on Enter once a name is typed whole', async () => {
+    const onSend = await show();
+    await userEvent.keyboard('@Reviewer{Enter}');
+
+    expect(onSend).toHaveBeenCalledExactlyOnceWith('@Reviewer', {now: false});
+  });
+});

@@ -9,7 +9,7 @@ import {
   CollapsibleTrigger,
 } from '@ui-sdk/react/collapsible';
 import {ChevronRight, Gauge, LoaderCircle, RefreshCw} from 'lucide-react';
-import type {ReactNode} from 'react';
+import {type ReactNode, useState} from 'react';
 import ShinyText from '../../bits/ShinyText';
 import {cn} from '../../utils/cn';
 import {useRoleColor} from '../../utils/theme';
@@ -226,18 +226,25 @@ function Report({report}: {report: ContextReportView}) {
   const room = report.rows.filter(row => row.kind === 'buffer');
   const free = report.rows.filter(row => row.kind === 'free');
   const outside = report.rows.filter(row => row.kind === 'deferred');
+  // The row under the pointer: its cells stay, the others dim.
+  const [pointed, setPointed] = useState<string | null>(null);
   return (
     <>
       <Total used={report.used} size={report.size} model={report.model} />
-      <Grid cells={cellsOf(report)} />
+      <Grid cells={cellsOf(report)} pointed={pointed} />
       {report.rows.some(row => row.kind !== 'deferred') && (
-        <ul aria-label="What fills it" className="flex flex-col gap-6">
+        <ul
+          aria-label="What fills it"
+          onPointerLeave={() => setPointed(null)}
+          className="flex flex-col gap-6"
+        >
           {used.map((row, place) => (
             <Row
               key={row.name}
               row={row}
               size={report.size}
               mark={<span className={cn('size-8', FILL[rowColour(place)])} />}
+              onPoint={() => setPointed(rowColour(place))}
             />
           ))}
           {room.map(row => (
@@ -246,6 +253,7 @@ function Report({report}: {report: ContextReportView}) {
               row={row}
               size={report.size}
               mark={<span className="size-8 bg-gray-10" />}
+              onPoint={() => setPointed('buffer')}
             />
           ))}
           {free.map(row => (
@@ -254,6 +262,7 @@ function Report({report}: {report: ContextReportView}) {
               row={row}
               size={report.size}
               mark={<span className="size-8 border border-edge" />}
+              onPoint={() => setPointed('free')}
             />
           ))}
         </ul>
@@ -293,11 +302,25 @@ function Report({report}: {report: ContextReportView}) {
   );
 }
 
+/** What a cell is of: a used row's colour, the buffer, free space, or not read yet. */
+function nameOf(cell: Cell | null): string {
+  if (cell === null) return 'reading';
+  return cell.kind === 'used' ? cell.colour : cell.kind;
+}
+
 /**
  * One 12×12 cell per percent of the window, 20 across: a read fills them
  * cell by cell in the rows' order; while reading they shimmer, unfilled.
+ * With a row pointed at, by its colour or kind, the other cells dim, as in
+ * React Bits' Context Meter.
  */
-function Grid({cells}: {cells: Cell[] | null}) {
+function Grid({
+  cells,
+  pointed = null,
+}: {
+  cells: Cell[] | null;
+  pointed?: string | null;
+}) {
   const used = cells?.filter(cell => cell.kind === 'used').length ?? 0;
   return (
     <div
@@ -308,20 +331,16 @@ function Grid({cells}: {cells: Cell[] | null}) {
       {(cells ?? Array.from({length: CELLS}, () => null)).map((cell, index) => (
         <span
           key={index}
-          data-cell={
-            cell === null
-              ? 'reading'
-              : cell.kind === 'used'
-                ? cell.colour
-                : cell.kind
-          }
+          data-cell={nameOf(cell)}
+          data-dim={(pointed !== null && nameOf(cell) !== pointed) || undefined}
           style={{animationDelay: `${index * 4}ms`}}
           className={cn(
             'size-12',
             cell === null
               ? 'bg-chip motion-safe:animate-breathe'
               : cn(
-                  'motion-safe:animate-rise-in',
+                  // Not opacity: the cell's rising in holds that.
+                  'transition-[filter] duration-180 data-dim:[filter:opacity(0.25)] motion-safe:animate-rise-in',
                   cell.kind === 'used'
                     ? FILL[cell.colour]
                     : cell.kind === 'buffer'
@@ -340,14 +359,17 @@ function Row({
   size,
   mark,
   faint = false,
+  onPoint,
 }: {
   row: ContextRowView;
   size: number;
   mark: ReactNode;
   faint?: boolean;
+  /** The pointer is on it. */
+  onPoint?: () => void;
 }) {
   return (
-    <li className="flex h-15 items-center gap-8">
+    <li onPointerEnter={onPoint} className="flex h-15 items-center gap-8">
       {mark}
       <span
         className={cn(

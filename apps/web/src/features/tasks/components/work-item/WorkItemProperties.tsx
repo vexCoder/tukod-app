@@ -5,15 +5,9 @@ import {
   Property,
   Tag,
   TagPicker,
+  WorkItemMark,
 } from '@tukod/ui';
-import {
-  Circle,
-  CircleCheck,
-  CircleDot,
-  type LucideIcon,
-  Milestone as MilestoneIcon,
-  Target,
-} from 'lucide-react';
+import {Milestone as MilestoneIcon, Target} from 'lucide-react';
 import {useState} from 'react';
 import {messageOf, type Task, type WorkItem} from '@/lib/api';
 import {
@@ -25,13 +19,10 @@ import {
 } from '../../api/plan';
 import {useReadOnly} from '../../hooks/read-only';
 
-const STATUS: Record<
-  PlanItemStatus,
-  {icon: LucideIcon; tone: string; text: string}
-> = {
-  todo: {icon: Circle, tone: 'text-faint', text: 'To do'},
-  active: {icon: CircleDot, tone: 'text-needs-you', text: 'Being done now'},
-  done: {icon: CircleCheck, tone: 'text-passed', text: 'Done'},
+const STATUS: Record<PlanItemStatus, string> = {
+  todo: 'To do',
+  active: 'Being done now',
+  done: 'Done',
 };
 
 export interface WorkItemPropertiesProps {
@@ -51,7 +42,6 @@ export function WorkItemProperties({task, item}: WorkItemPropertiesProps) {
   const readOnly = useReadOnly();
   const [error, setError] = useState<string | null>(null);
 
-  const status = STATUS[item.status];
   const milestone = milestones.find(m => m.id === item.milestoneId);
   const itsGoals = goals.filter(g => item.goalIds.includes(g.id));
 
@@ -59,8 +49,8 @@ export function WorkItemProperties({task, item}: WorkItemPropertiesProps) {
     <Properties>
       <Property label="Status">
         <p className="flex items-center gap-8 text-body text-fg">
-          <Icon icon={status.icon} className={status.tone} />
-          {status.text}
+          <WorkItemMark status={item.status} />
+          {STATUS[item.status]}
         </p>
         {item.request !== null && (
           <p className="pl-32 text-small text-faint">Changes asked for</p>

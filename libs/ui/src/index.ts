@@ -29,12 +29,19 @@ export * from './components/context';
 export * from './layout';
 // React Bits' effects the screens place themselves.
 export {
+  type CallStatus,
+  default as CallChip,
+  type CallChipProps,
+} from './bits/CallChip';
+export {
   default as DecryptedText,
   type DecryptedTextProps,
 } from './bits/DecryptedText';
 export {default as DotGrid, type DotGridProps} from './bits/DotGrid';
+export {default as GlidePill, type GlidePillProps} from './bits/GlidePill';
 export {
   default as GradientASCII,
   type GradientASCIIProps,
 } from './bits/GradientASCII';
+export type {Mention} from './bits/MentionDeck';
 export {default as SplitText, type SplitTextProps} from './bits/SplitText';

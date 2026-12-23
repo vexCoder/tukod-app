@@ -1,5 +1,6 @@
 import {
   Activity,
+  AgentLogo,
   ChatEvent,
   ColumnMark,
   Composer,
@@ -399,6 +400,14 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
           value={text}
           onValueChange={setText}
           placeholder={placeholderFor(answerer)}
+          mentions={agents.map(({id, name, agent}) => ({
+            id,
+            name,
+            icon: <AgentLogo agent={agent} />,
+            ...(task.agents.some(a => a.id === id && a.running) && {
+              note: 'Running',
+            }),
+          }))}
           workingHint={cuts.hint}
           files={draft.files}
           onRemoveFile={draft.remove}

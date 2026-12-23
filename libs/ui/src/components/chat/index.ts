@@ -13,6 +13,8 @@ export {
   PlanSteps,
   Thinking,
   type ThinkingProps,
+  Thought,
+  type ThoughtProps,
   Took,
   Verb,
 } from './ChatEvent';

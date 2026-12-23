@@ -163,7 +163,7 @@ function AgentChip({
                         close();
                         void onLogIn();
                       }}
-                      className="flex h-28 shrink-0 cursor-default items-center gap-8 pr-10 pl-32 text-left text-small text-muted outline-none hover:bg-hover hover:text-fg-soft focus-visible:bg-hover"
+                      className="flex h-28 shrink-0 cursor-default items-center gap-8 pr-10 pl-32 text-left text-small text-muted outline-none hover:text-fg-soft focus-visible:text-fg-soft"
                     >
                       <Icon icon={LogIn} size={12} />
                       Log in in Settings
