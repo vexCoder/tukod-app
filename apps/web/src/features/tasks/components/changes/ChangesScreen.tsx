@@ -6,6 +6,7 @@ import {
   ChangesLayout,
   ChangesList,
   type ChangesListItem,
+  CodeFontButton,
   DiffTotals,
   EmptyLayout,
   EmptyState,
@@ -15,7 +16,14 @@ import {
 import {FileDiff, FileQuestion, GitCompare} from 'lucide-react';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import type {BoardTask, Task, Workflow} from '@/lib/api';
+import {useSettings, useUpdateLook} from '@/api/settings';
+import {
+  type BoardTask,
+  type CodeFont,
+  messageOf,
+  type Task,
+  type Workflow,
+} from '@/lib/api';
 import {useBoard, useBoardTasks, useWatchBoard} from '../../api/board';
 import {useWorkItems} from '../../api/plan';
 import {useTask} from '../../api/tasks';
@@ -187,7 +195,8 @@ function TaskChanges({
       onCancel={() => setAsking(false)}
     />
   );
-  const ask = {
+  const head = {
+    tools: files.length > 0 && <DiffFont onRefused={setRefusal} />,
     notes: notes.length,
     ...(canAsk && {
       onSend: () => {
@@ -219,7 +228,7 @@ function TaskChanges({
           {...totalOfItem(files, picked.number)}
           live={live}
           line={live ? liveLine(names, picked.number) : undefined}
-          {...ask}
+          {...head}
         />
         {panel}
         {visible.length > 0 ? (
@@ -235,12 +244,7 @@ function TaskChanges({
     label = 'All changes';
     right = (
       <>
-        <ChangesHead
-          kind="whole"
-          {...totalOf(files)}
-          line={wholeLine(task.key, base)}
-          {...ask}
-        />
+        <ChangesHead kind="whole" line={wholeLine(task.key, base)} {...head} />
         {panel}
         {files.length > 0 ? (
           blocks
@@ -296,6 +300,22 @@ function TaskChanges({
         {loaded && right}
       </ChangesLayout>
     </>
+  );
+}
+
+/** The Aa button: what every diff is drawn in, Settings' own until it is changed here. */
+function DiffFont({onRefused}: {onRefused: (why: string) => void}) {
+  const {data: settings} = useSettings();
+  const updateLook = useUpdateLook();
+  const change = (diffFont: CodeFont | null) =>
+    void updateLook({diffFont}).catch((e: unknown) => onRefused(messageOf(e)));
+  return (
+    <CodeFontButton
+      font={settings.diffFont ?? settings.codeFont}
+      own={settings.diffFont !== null}
+      onFontChange={change}
+      onUseDefault={() => change(null)}
+    />
   );
 }
 

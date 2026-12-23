@@ -6,6 +6,7 @@ import {
   ownerOfLine,
 } from '../../utils/changes/views';
 import {useReview, useTaskNotes} from './review-store';
+import {useFileText} from './use-file-text';
 
 export interface FileBlockProps {
   taskId: string;
@@ -42,9 +43,15 @@ export function FileBlock({
   const editNote = useReview(s => s.editNote);
   const removeNotes = useReview(s => s.removeNotes);
   const shown = shownAs(file, memory);
+  const {file: drawn, text} = useFileText(
+    taskId,
+    file,
+    shown.open && shown.folded === null && file.binary === null,
+  );
   return (
     <DiffFile
-      file={file}
+      file={drawn}
+      text={text}
       open={shown.open}
       onOpenChange={open => onRemember({collapsed: !open})}
       folded={shown.folded}

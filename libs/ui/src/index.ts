@@ -10,7 +10,7 @@ export {
   prefersReducedMotion,
   SPRING,
 } from './utils/motion';
-export {quoted} from './utils/fonts';
+export {isInstalled, quoted} from './utils/fonts';
 export {useRoleColor, useTheme, type ThemeName} from './utils/theme';
 export * from './components/base';
 export * from './components/actions';

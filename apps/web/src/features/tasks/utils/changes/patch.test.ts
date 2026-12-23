@@ -95,6 +95,20 @@ describe('parsePatch', () => {
     ]);
   });
 
+  it('names the blobs each file’s text is in, before and after', () => {
+    expect(files().map(f => [f.path, f.blobs.before, f.blobs.after])).toEqual([
+      ['fresh.ts', null, 'd5a09df'],
+      ['gone.txt', '0d30f1c', null],
+      ['keep.txt', 'c9e9e05', '5d4832f'],
+      ['logo.png', '0f49c4a', '66bf8fd'],
+      ['renamed.txt', '71ac1b5', 'b9a82af'],
+      // Only its mode changed.
+      ['run.sh', null, null],
+      ['tail.txt', '20cbb4d', 'c4fd26e'],
+      ['with space.txt', '587be6b', 'b77b4eb'],
+    ]);
+  });
+
   it('reads each hunk with its @@ line and where it starts in the file before and after', () => {
     expect(
       file('keep.txt').hunks.map(h => [
@@ -341,6 +355,7 @@ describe('withSizes', () => {
     added: 0,
     removed: 0,
     hunks: [],
+    blobs: {before: null, after: null},
     fingerprint: path,
   });
 

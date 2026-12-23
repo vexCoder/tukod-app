@@ -54,6 +54,7 @@ function file(path: string): PatchFile {
         ],
       },
     ],
+    blobs: {before: null, after: null},
     fingerprint: path,
   };
 }

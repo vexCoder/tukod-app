@@ -38,7 +38,7 @@ describe('ChangesHead', () => {
     ).toEqual([]);
   });
 
-  it('counts the review notes, and asks for the changes they say', async () => {
+  it('says how many review notes go with asking for changes', async () => {
     const onSend = vi.fn<() => void>();
     await render(
       <ChangesHead
@@ -49,7 +49,8 @@ describe('ChangesHead', () => {
         files={1}
         added={2}
         removed={1}
-        notes={1}
+        tools={<button type="button">Code font</button>}
+        notes={3}
         onSend={onSend}
       />,
     );
@@ -57,27 +58,19 @@ describe('ChangesHead', () => {
     await expect
       .element(head())
       .toHaveTextContent(
-        'W1Google OAuth client1 file · +2 −11 noteRequest changes',
+        'W1Google OAuth client1 file · +2 −1Code fontRequest changes, 3',
       );
-    await page.getByRole('button', {name: 'Request changes'}).click();
+    await page.getByRole('button', {name: 'Request changes, 3'}).click();
     expect(onSend).toHaveBeenCalledOnce();
   });
 
   it('can ask for changes before there is any note', async () => {
     const onSend = vi.fn<() => void>();
-    await render(
-      <ChangesHead
-        kind="whole"
-        files={1}
-        added={2}
-        removed={1}
-        onSend={onSend}
-      />,
-    );
+    await render(<ChangesHead kind="whole" onSend={onSend} />);
 
     await expect
       .element(head())
-      .toHaveTextContent('All changes1 file · +2 −1Request changes');
+      .toHaveTextContent('All changesRequest changes');
     await page.getByRole('button', {name: 'Request changes'}).click();
     expect(onSend).toHaveBeenCalledOnce();
   });
@@ -108,13 +101,7 @@ describe('ChangesHead', () => {
 
   it('heads all changes with what it is against, in mono', async () => {
     await render(
-      <ChangesHead
-        kind="whole"
-        files={7}
-        added={1315}
-        removed={422}
-        line="Against dev, where it started"
-      />,
+      <ChangesHead kind="whole" line="Against dev, where it started" />,
     );
 
     await expect
@@ -122,9 +109,7 @@ describe('ChangesHead', () => {
       .toBeVisible();
     await expect
       .element(head())
-      .toHaveTextContent(
-        'All changes7 files · +1,315 −422Against dev, where it started',
-      );
+      .toHaveTextContent('All changesAgainst dev, where it started');
     const line = page.getByText('Against dev, where it started').element();
     expect(styleOf(line).color).toBe(rgb(FAINT));
     expect(styleOf(line).fontFamily).toContain('Iosevka');

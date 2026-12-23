@@ -392,6 +392,95 @@ describe('DiffFile', () => {
     expect(pickW1).not.toHaveBeenCalled();
   });
 
+  describe('its code', () => {
+    /** The class whole, before and after: a comment opened long before the hunk ends in it. */
+    const text = (type: string) =>
+      [
+        ...Array.from({length: 82}, () => ''),
+        '/* It says const',
+        '  async refresh(token: Token) {',
+        `      grant_type: '${type}',`,
+        '*/',
+      ].join('\n');
+    const roles = (row: Element) =>
+      [...row.querySelectorAll('[data-role]')].map(
+        s => `${s.getAttribute('data-role')}:${s.textContent}`,
+      );
+
+    it('is coloured as the file it is in reads, each side by its own', async () => {
+      await render(
+        file({
+          text: {
+            before: text('refresh').replace('/*', '//'),
+            after: text('refresh_token'),
+          },
+        }),
+      );
+
+      // After, it is all in the comment; before, that was one line long.
+      await expect
+        .poll(() => roles(rowOf('async refresh(')))
+        .toEqual(['comment:  async refresh(token: Token) {']);
+      await expect
+        .poll(() => roles(rowOf("'refresh',")))
+        .toEqual(["string:'refresh'"]);
+    });
+
+    it('is plain while its text isn’t known, and in a language tukod doesn’t', async () => {
+      const {rerender} = await render(file());
+      expect(roles(block().element())).toEqual([]);
+
+      await rerender(
+        file({
+          file: {...CLIENT, path: 'src/google-client.txt'},
+          text: {before: text('refresh'), after: text('refresh_token')},
+        }),
+      );
+
+      expect(roles(block('src/google-client.txt').element())).toEqual([]);
+    });
+
+    it('is quieter where nothing changed', async () => {
+      await render(file());
+
+      const shade = (text: string) =>
+        styleOf(rowOf(text).lastElementChild!.firstElementChild!).opacity;
+      expect(shade('async refresh(')).toBe('0.72');
+      expect(shade('refresh_token: token.refresh,')).toBe('1');
+    });
+
+    it('brightens the words that changed in a removed line and the added one after it', async () => {
+      await render(file());
+
+      const changed = [...block().element().querySelectorAll('[data-changed]')];
+      expect(changed.map(c => c.textContent)).toEqual(['_token']);
+      expect(changed[0]!.closest('[data-kind]')).toBe(rowOf("'refresh_token'"));
+    });
+
+    it('is in the code’s font, or the one diffs have of their own', async () => {
+      const root = document.documentElement;
+      await render(file());
+      const font = () => {
+        const style = styleOf(rowOf('async refresh('));
+        return [
+          style.fontFamily.split(',')[0],
+          style.fontSize,
+          style.fontWeight,
+        ];
+      };
+      expect(font()).toEqual(['Iosevka', '14px', '500']);
+
+      root.style.setProperty('--code-size', '12px');
+      expect(font()).toEqual(['Iosevka', '12px', '500']);
+      root.style.setProperty('--diff-font', '"JetBrains Mono"');
+      root.style.setProperty('--diff-size', '16px');
+      root.style.setProperty('--diff-weight', '400');
+
+      expect(font()).toEqual(['"JetBrains Mono"', '16px', '400']);
+      root.removeAttribute('style');
+    });
+  });
+
   describe('tinted by work item', () => {
     /** The removed line is W1's, the first added one W3's, the second both's. */
     const OWNED: DiffFileData = {
@@ -458,7 +547,9 @@ describe('DiffFile', () => {
     const square = add.element().getBoundingClientRect();
     const row = rowOf('refresh_token: token.refresh').getBoundingClientRect();
     expect([square.width, square.height]).toEqual([14, 14]);
-    expect([square.left - row.left, square.top - row.top]).toEqual([1, 2]);
+    expect(square.left - row.left).toBe(1);
+    // Halfway down the line.
+    expect(square.top - row.top).toBe((row.height - 14) / 2);
   });
 
   it('takes no notes on its lines without a way to save them', async () => {

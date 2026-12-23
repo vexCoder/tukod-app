@@ -41,6 +41,12 @@ export interface DiffFileData {
   hunks: readonly DiffHunkData[];
 }
 
+/** A file's whole text on each side of the diff: `null` where it isn't there, or isn't known. */
+export interface DiffFileText {
+  before: string | null;
+  after: string | null;
+}
+
 /** Where a review note sits: under the line with this number, before (a removed line) or after. */
 export interface NoteAnchor {
   side: 'old' | 'new';

@@ -61,7 +61,7 @@ describe('AppearancePage', () => {
     await expect
       .element(page.getByRole('region', {name: 'Text size'}))
       .toHaveTextContent(
-        'Text sizeSmallNormalLargeevery size in tukod, a pixel smaller or larger',
+        'Text sizeSmallNormalLargethe words in tukod, a pixel smaller or larger. Code has its own size',
       );
   });
 
@@ -155,6 +155,54 @@ describe('AppearancePage', () => {
       {textSize: 'normal'},
     ]);
     expect(backend.settings.textSize).toBe('normal');
+  });
+
+  it('draws all code in another font, size and weight at once, its sample too', async () => {
+    const {backend, screen} = await openPage();
+    const sample = () => {
+      const style = getComputedStyle(screen.container.querySelector('pre')!);
+      return [style.fontFamily.split(',')[0], style.fontSize, style.fontWeight];
+    };
+    await expect.poll(sample).toEqual(['Iosevka', '14px', '500']);
+
+    await page.getByRole('combobox', {name: 'Code font'}).click();
+    await page.getByRole('option', {name: 'JetBrains Mono'}).click();
+    await page
+      .getByRole('group', {name: 'Code size'})
+      .getByRole('button', {name: 'Smaller'})
+      .click();
+    await page
+      .getByRole('radiogroup', {name: 'Code weight'})
+      .getByRole('radio', {name: 'Bold'})
+      .click();
+
+    await expect.poll(sample).toEqual(['"JetBrains Mono"', '13px', '700']);
+    expect(backend.settings.codeFont).toEqual({
+      family: 'JetBrains Mono',
+      size: 13,
+      weight: 'bold',
+    });
+    // The words keep their size, and code its own as they change.
+    await size('Large').click();
+    await expect.poll(() => root.dataset['textSize']).toBe('large');
+    expect(sample()).toEqual(['"JetBrains Mono"', '13px', '700']);
+  });
+
+  it('says a font named here isn’t installed, in place of what it is for', async () => {
+    await openPage(b => {
+      b.settings.codeFont = {
+        family: 'No Such Font',
+        size: 14,
+        weight: 'medium',
+      };
+    });
+
+    await expect
+      .element(page.getByText('No Such Font isn’t installed, so Iosevka shows'))
+      .toBeVisible();
+    expect(
+      page.getByText('diffs, code blocks and what commands print').elements(),
+    ).toEqual([]);
   });
 
   it('reduces motion once turned on here, and keeps it full once turned off', async () => {

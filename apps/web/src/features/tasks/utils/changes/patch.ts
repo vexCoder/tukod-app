@@ -56,10 +56,16 @@ export interface PatchFile {
   added: number;
   removed: number;
   hunks: PatchHunk[];
+  /**
+   * The blobs git keeps its text in, before and after: `null` where it isn't
+   * there, or none of it changed.
+   */
+  blobs: {before: string | null; after: string | null};
   /** The same while its diff is, and another once it changes. */
   fingerprint: string;
 }
 
+const INDEX = /^index ([0-9a-f]+)\.\.([0-9a-f]+)/;
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const ESCAPES: Record<string, number> = {
   a: 7,
@@ -169,6 +175,7 @@ function fileOf(section: readonly string[]): PatchFile {
   let oldMode: string | null = null;
   let newMode: string | null = null;
   let binary: BinarySizes | null = null;
+  let blobs: PatchFile['blobs'] = {before: null, after: null};
   const hunks: PatchHunk[] = [];
 
   let i = 1;
@@ -189,7 +196,13 @@ function fileOf(section: readonly string[]): PatchFile {
       renamedTo = nameOf(line.slice(8));
     } else if (line.startsWith('--- ')) minus = nameOf(line.slice(4));
     else if (line.startsWith('+++ ')) plus = nameOf(line.slice(4));
-    else if (line.startsWith('Binary files '))
+    else if (line.startsWith('index ')) {
+      // All zeros is no blob.
+      const [before, after] = (INDEX.exec(line)?.slice(1) ?? []).map(blob =>
+        /^0+$/.test(blob) ? null : blob,
+      );
+      blobs = {before: before ?? null, after: after ?? null};
+    } else if (line.startsWith('Binary files '))
       binary = {oldSize: null, newSize: null};
     else if (line === 'GIT binary patch') {
       binary = {oldSize: null, newSize: null};
@@ -282,6 +295,7 @@ function fileOf(section: readonly string[]): PatchFile {
     added: lines.filter(l => l.kind === 'add').length,
     removed: lines.filter(l => l.kind === 'remove').length,
     hunks,
+    blobs,
     fingerprint: fingerprintOf(section.join('\n')),
   };
 }

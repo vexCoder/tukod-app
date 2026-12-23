@@ -170,7 +170,9 @@ const right = (name: string) => page.getByRole('region', {name, exact: true});
 const file = (path: string) => page.getByRole('region', {name: path});
 const form = () => page.getByRole('form', {name: 'Request changes'});
 const requestChanges = (side: string) =>
-  right(side).getByRole('button', {name: 'Request changes'}).first();
+  right(side)
+    .getByRole('button', {name: /^Request changes(, \d+)?$/})
+    .first();
 /** What the right side's head says now. */
 const headOf = (side: string) =>
   right(side).element().querySelector('header')?.textContent;
@@ -261,7 +263,7 @@ describe('ChangesScreen', () => {
     ]);
     expect(pickedRows()).toEqual(['All changes']);
     expect(headOf('All changes')).toBe(
-      "All changes5 files · +9 −2Request changesTUK-1's folder, against dev @ 3f9c2a1, where it started",
+      "All changesTUK-1's folder, against dev @ 3f9c2a1, where it startedRequest changes",
     );
     expect(filesIn('All changes')).toEqual([
       'README.md',
@@ -305,6 +307,72 @@ describe('ChangesScreen', () => {
       barOf('src/google-client.ts', 'refresh_token: token.refresh,'),
     ).toEqual([blue, blue, pink, pink]);
     expect(barOf('README.md', 'then sign in with Google.')).toBeNull();
+  });
+
+  it('draws every diff in the font picked by its Aa button, kept apart from other code’s until given up', async () => {
+    const {backend} = await openChanges();
+    const root = document.documentElement;
+    const size = () =>
+      getComputedStyle(
+        file('src/index.ts').element().querySelector('[data-kind]')!,
+      ).fontSize;
+    expect(size()).toBe('14px');
+
+    await page.getByRole('button', {name: 'Code font'}).click();
+    await page.getByRole('button', {name: 'Larger'}).click();
+
+    await expect.poll(size).toBe('15px');
+    expect(root.style.getPropertyValue('--code-size')).toBe('14px');
+    expect(backend.settings).toMatchObject({
+      codeFont: null,
+      diffFont: {family: 'Iosevka', size: 15, weight: 'medium'},
+    });
+
+    await page.getByRole('button', {name: 'Use default'}).click();
+
+    await expect.poll(size).toBe('14px');
+    expect(backend.settings.diffFont).toBeNull();
+  });
+
+  it('says why when the font can’t be saved, and goes back to the one that is', async () => {
+    const {backend} = await openChanges();
+    backend.api.settings.updateLook = async () => {
+      throw new Error('The settings file is locked.');
+    };
+
+    await page.getByRole('button', {name: 'Code font'}).click();
+    await page.getByRole('button', {name: 'Larger'}).click();
+
+    await expect
+      .element(right('All changes').getByRole('alert'))
+      .toHaveTextContent('The settings file is locked.');
+    await expect
+      .element(page.getByRole('group', {name: 'Size'}))
+      .toHaveTextContent('14');
+  });
+
+  it('colours each line as its whole file reads', async () => {
+    await openChanges((b, seeded) => {
+      withDiff(b, seeded);
+      b.blobs.set(
+        '5555555',
+        [
+          "export {GoogleClient} from './google-client';",
+          "export {callback} from './auth/callback';",
+          "export {start} from './start';",
+        ].join('\n'),
+      );
+    });
+
+    const roles = () =>
+      [
+        ...file('src/index.ts')
+          .element()
+          .querySelectorAll('[data-kind="add"] [data-role]'),
+      ].map(s => `${s.getAttribute('data-role')}:${s.textContent}`);
+    await expect
+      .poll(roles)
+      .toEqual(['key:export', 'key:from', "string:'./auth/callback'"]);
   });
 
   it('shows only a picked work item’s files, its lines in full colour and the rest faded', async () => {
@@ -493,7 +561,7 @@ describe('ChangesScreen', () => {
     await expect
       .element(file('src/auth/callback.ts').getByLabelText('1 review note'))
       .toBeVisible();
-    expect(headOf('All changes')).toContain('1 noteRequest changes');
+    expect(headOf('All changes')).toContain('Request changes, 1');
     await requestChanges('All changes').click();
     await expect.element(form().getByText('W1 is done again')).toBeVisible();
     await form().getByRole('button', {name: 'Request changes'}).click();
@@ -513,7 +581,7 @@ describe('ChangesScreen', () => {
     expect(page.getByRole('article', {name: 'Review note'}).elements()).toEqual(
       [],
     );
-    expect(headOf('All changes')).not.toContain('note');
+    expect(headOf('All changes')).toMatch(/Request changes$/);
     expect(backend.tasks[0]!.columnId).toBe(column.doing);
     expect(backend.workItems.map(i => [i.number, i.status])).toEqual([
       [1, 'todo'],
@@ -803,9 +871,7 @@ describe('ChangesScreen', () => {
 
     await expect
       .poll(() => headOf('All changes'))
-      .toBe(
-        "All changes0 files · +0 −0TUK-1's folder, against where it started",
-      );
+      .toBe("All changesTUK-1's folder, against where it started");
     await expect
       .element(
         page.getByText(

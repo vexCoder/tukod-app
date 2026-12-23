@@ -58,7 +58,7 @@ describe('SettingsScreen', () => {
 
     expect(shown).toEqual([
       'Worktrees',
-      'Theme, Text size, Reduce motion',
+      'Theme, Text size, Code font, Code size, Code weight, Reduce motion',
       'tukod, Database, Claude Code, Antigravity',
     ]);
   });

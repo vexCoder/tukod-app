@@ -43,6 +43,7 @@ export {
   countOf,
   type DiffFileData,
   type DiffFileStatus,
+  type DiffFileText,
   type DiffFolded,
   type DiffHunkData,
   type DiffLineData,

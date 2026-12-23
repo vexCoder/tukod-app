@@ -13,12 +13,23 @@ import {
   UnfoldVertical,
 } from 'lucide-react';
 import {motion} from 'motion/react';
-import {Fragment, type ReactNode, useEffect, useRef, useState} from 'react';
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {cn} from '../../utils/cn';
+import {type CodeLine, languageOf} from '../../utils/highlight';
 import {EASE_OUT} from '../../utils/motion';
+import {useHighlight} from '../../utils/use-highlight';
 import {TextAction} from '../actions/TextAction';
 import {Icon} from '../base/Icon';
+import {type CodeSpan, CodeText} from '../code/CodeText';
 import {type ColumnColor, ColumnMark} from '../marks/ColumnMark';
+import {changedWords} from './changed-words';
 import {PlusMinus} from './DiffMarks';
 import {NoteEditor, SavedNote} from './DiffNote';
 import {
@@ -26,6 +37,7 @@ import {
   countOf,
   type DiffFileData,
   type DiffFileStatus,
+  type DiffFileText,
   type DiffFolded,
   type DiffHunkData,
   type DiffLineData,
@@ -101,6 +113,8 @@ export interface DiffFileOwner {
 
 export interface DiffFileProps {
   file: DiffFileData;
+  /** Its whole text, to colour its lines by; they are plain without it. */
+  text?: DiffFileText;
   /** Its diff shows under its header; collapsed, only its header does. */
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -134,6 +148,7 @@ const sameAnchor = (a: NoteAnchor, b: NoteAnchor) =>
  */
 export function DiffFile({
   file,
+  text,
   open,
   onOpenChange,
   folded = null,
@@ -147,6 +162,9 @@ export function DiffFile({
 }: DiffFileProps) {
   const [writing, setWriting] = useState<Writing>(null);
   const status = STATUS[file.status];
+  const language = open && !folded ? languageOf(file.path) : null;
+  const before = useHighlight(text?.before ?? null, language);
+  const after = useHighlight(text?.after ?? null, language);
   const placed = new Set(
     file.hunks.flatMap(h =>
       h.lines.flatMap(line => {
@@ -235,7 +253,12 @@ export function DiffFile({
                     : 'An empty file'}
                 </p>
               ) : (
-                <Hunks file={file} tint={tint} {...notesProps} />
+                <Hunks
+                  file={file}
+                  tint={tint}
+                  colors={{before, after}}
+                  {...notesProps}
+                />
               )}
               {!folded && orphans.length > 0 && (
                 <div className="flex flex-col gap-6 pt-6 pr-16 pb-10 pl-52">
@@ -294,12 +317,23 @@ function useFlashes(hunks: readonly DiffHunkData[]): readonly number[] {
 /** How long a changed hunk takes to fade back, in seconds. */
 const FLASH_FADE = 2;
 
+/** The coloured parts of the file's lines on each side, in order. */
+interface Colors {
+  before: readonly CodeLine[] | null;
+  after: readonly CodeLine[] | null;
+}
+
 function Hunks({
   file,
   tint,
+  colors,
   ...notes
-}: {file: DiffFileData; tint?: DiffTint} & NotesProps) {
+}: {file: DiffFileData; tint?: DiffTint; colors: Colors} & NotesProps) {
   const flashes = useFlashes(file.hunks);
+  const changed = useMemo(
+    () => file.hunks.map(h => changedWords(h.lines)),
+    [file.hunks],
+  );
   return file.hunks.map((hunk, at) => (
     <div key={at} data-hunk className="relative">
       {(flashes[at] ?? 0) > 0 && (
@@ -321,7 +355,17 @@ function Hunks({
         {width =>
           hunk.lines.map((line, place) => (
             <Fragment key={place}>
-              <Line line={line} tint={tint} {...notes} />
+              <Line
+                line={line}
+                tint={tint}
+                parts={
+                  line.kind === 'remove'
+                    ? colors.before?.[line.oldNumber! - 1]
+                    : colors.after?.[line.newNumber! - 1]
+                }
+                changed={changed[at]?.get(place)}
+                {...notes}
+              />
               {line.noNewline && (
                 <p
                   data-no-newline
@@ -368,11 +412,13 @@ function lookOf(line: DiffLineData, tint: DiffTint | undefined) {
   const owners = line.owners ?? [];
   if (!tint || line.kind === 'context') return null;
   const {only = null} = tint;
-  if (only !== null && !owners.includes(only)) return {faded: true} as const;
+  if (only !== null && !owners.includes(only))
+    return {faded: true, hue: null} as const;
   if (owners.length === 0) return null;
   const hues = owners.map(owner => HUE[tint.colorOf(owner)]);
   return {
     faded: false,
+    hue: hues[0]!,
     label: owners.map(owner => `W${owner}`).join(', '),
     bar: stripes(hues),
     fill: stripes(
@@ -381,14 +427,28 @@ function lookOf(line: DiffLineData, tint: DiffTint | undefined) {
   } as const;
 }
 
+/** The colour a changed line's changed words are brightened with. */
+function markOf(line: DiffLineData, look: ReturnType<typeof lookOf>): string {
+  if (look?.hue) return look.hue;
+  return line.kind === 'add' ? 'var(--color-done)' : 'var(--color-failed)';
+}
+
 function Line({
   line,
   tint,
+  parts,
+  changed,
   notes: _notes,
   writing: _writing,
   setWriting,
   onAddNote,
-}: {line: DiffLineData; tint?: DiffTint} & NotesProps) {
+}: {
+  line: DiffLineData;
+  tint?: DiffTint;
+  parts?: CodeLine;
+  /** The words in it that changed. */
+  changed?: CodeSpan;
+} & NotesProps) {
   const at = anchorOf(line);
   const look = lookOf(line, tint);
   const number = line.kind === 'remove' ? line.oldNumber : line.newNumber;
@@ -400,7 +460,7 @@ function Line({
       title={look?.label}
       style={look?.fill ? {backgroundImage: look.fill} : undefined}
       className={cn(
-        'group/line relative flex gap-10 px-16 py-1 font-mono text-small whitespace-pre transition-[background-color,opacity] duration-120 hover:bg-hover',
+        'diff-text group/line relative flex gap-10 px-16 whitespace-pre text-fg transition-[background-color,opacity] duration-120 hover:bg-hover',
         look === null && LINE_LOOK[line.kind],
         look?.faded && 'opacity-40',
       )}
@@ -417,7 +477,7 @@ function Line({
         <Button
           aria-label={`Add a review note on line ${at.line}`}
           onClick={() => setWriting({at, code: line.text})}
-          className="absolute top-2 left-1 flex size-14 cursor-default items-center justify-center bg-accent text-on-accent opacity-0 outline-none transition-opacity duration-120 group-hover/line:opacity-100 focus-visible:opacity-100"
+          className="absolute inset-y-0 left-1 my-auto flex size-14 cursor-default items-center justify-center bg-accent text-on-accent opacity-0 outline-none transition-opacity duration-120 group-hover/line:opacity-100 focus-visible:opacity-100"
         >
           <Icon icon={Plus} size={12} />
         </Button>
@@ -425,15 +485,27 @@ function Line({
       <span
         aria-hidden
         data-line-number
-        className="w-26 shrink-0 text-right text-caption leading-[inherit] text-faint tabular-nums select-none"
+        className="w-26 shrink-0 text-right text-[0.857em] leading-[inherit] font-normal text-faint tabular-nums select-none"
       >
         {number}
       </span>
-      <span aria-hidden className={cn('select-none', SIGN_LOOK[line.kind])}>
+      <span
+        aria-hidden
+        className={cn('w-8 shrink-0 select-none', SIGN_LOOK[line.kind])}
+      >
         {SIGN[line.kind]}
       </span>
-      <span className={line.kind === 'context' ? 'text-muted' : 'text-fg'}>
-        {line.text}
+      <span>
+        <CodeText
+          text={line.text}
+          parts={parts}
+          mark={
+            changed && !look?.faded
+              ? {...changed, color: markOf(line, look)}
+              : null
+          }
+          dim={line.kind === 'context'}
+        />
       </span>
     </div>
   );

@@ -44,6 +44,8 @@ export type AppSettings = Outputs['settings']['getSettings'];
 export type Theme = AppSettings['theme'];
 /** How large tukod's text is, a pixel either side of Normal. */
 export type TextSize = AppSettings['textSize'];
+/** What code is drawn in: its font, size and weight. */
+export type CodeFont = AppSettings['codeFont'];
 /** tukod itself: its version and where its database is. */
 export type About = Outputs['about']['about'];
 /** What one kind of node is: its label, ways out and defaults. */

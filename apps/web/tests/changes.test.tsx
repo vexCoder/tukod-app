@@ -11,6 +11,7 @@ beforeEach(async () => {
 
 const PATCH = `diff --git a/src/client.ts b/src/client.ts
 new file mode 100644
+index 0000000..2222222
 --- /dev/null
 +++ b/src/client.ts
 @@ -0,0 +1,2 @@
@@ -69,7 +70,7 @@ const list = () => page.getByRole('navigation', {name: 'Changes', exact: true});
 const file = (path: string) => page.getByRole('region', {name: path});
 const request = () => page.getByRole('form', {name: 'Request changes'});
 const ask = () =>
-  page.getByRole('main').getByRole('button', {name: 'Request changes'});
+  page.getByRole('main').getByRole('button', {name: /^Request changes/});
 
 describe('a task’s Changes', () => {
   it('opens from the sidebar, which counts its files, on everything the task changed', async () => {
@@ -100,6 +101,39 @@ describe('a task’s Changes', () => {
       .toHaveAttribute('aria-current', 'true');
     await expect.element(file('src/route.ts')).toBeVisible();
     expect(file('src/client.ts').elements()).toEqual([]);
+  });
+
+  it('draws code in the saved font, and diffs in their own over it, coloured as their files read', async () => {
+    await openTask(
+      at => `${at}/changes`,
+      b => {
+        b.settings.codeFont = {
+          family: 'JetBrains Mono',
+          size: 16,
+          weight: 'bold',
+        };
+        b.settings.diffFont = {family: 'Iosevka', size: 12, weight: 'regular'};
+        b.blobs.set(
+          '2222222',
+          'export const TIMEOUT = 30;\nexport const swap = () => TIMEOUT;\n',
+        );
+      },
+    );
+    const line = () =>
+      file('src/client.ts').element().querySelector('[data-kind="add"]')!;
+    const font = () => {
+      const {fontFamily, fontSize, fontWeight} = getComputedStyle(line());
+      return [fontFamily.split(',')[0], fontSize, fontWeight];
+    };
+
+    await expect.poll(font).toEqual(['Iosevka', '12px', '400']);
+    await expect
+      .poll(() => line().querySelectorAll('[data-role]').length)
+      .toBeGreaterThan(0);
+    await page.getByRole('button', {name: 'Code font'}).click();
+    await page.getByRole('button', {name: 'Use default'}).click();
+
+    await expect.poll(font).toEqual(['"JetBrains Mono"', '16px', '700']);
   });
 
   it('adds a work item for what you ask of the whole task, which its page then lists, without stopping the one being done', async () => {

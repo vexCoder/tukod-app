@@ -24,7 +24,7 @@ export function createQueryClient(): QueryClient {
 
 /**
  * The query cache, the API's hooks over it, and the person's look: theme,
- * text size and motion. `loadLook` reads the look as it starts, as the app
+ * text size, code font and motion. `loadLook` reads the look as it starts, as the app
  * does; without it, the look follows the settings once a screen reads them.
  */
 export function AppProvider({
@@ -56,20 +56,14 @@ function LookProvider({load, children}: {load: boolean; children: ReactNode}) {
   const {data: look} = useQuery(
     trpc.settings.getSettings.queryOptions(undefined, {enabled: load}),
   );
-  const theme = look?.theme;
-  const textSize = look?.textSize;
-  const reduceMotion = look?.reduceMotion;
   // Before paint, so a change made inside a view transition is in its picture.
   useLayoutEffect(() => {
-    if (theme === undefined || textSize === undefined) return;
-    applyLook(document.documentElement, {
-      theme,
-      textSize,
-      reduceMotion: reduceMotion ?? null,
-    });
-  }, [theme, textSize, reduceMotion]);
+    if (look) applyLook(document.documentElement, look);
+  }, [look]);
   useLayoutEffect(() => () => clearLook(document.documentElement), []);
   return (
-    <MotionProvider reduceMotion={reduceMotion}>{children}</MotionProvider>
+    <MotionProvider reduceMotion={look?.reduceMotion}>
+      {children}
+    </MotionProvider>
   );
 }

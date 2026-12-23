@@ -1,6 +1,6 @@
 import {beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
-import {render} from 'vitest-browser-react';
+import {renderComponent} from '@/testing/render-component';
 import {parsePatch} from '../../utils/changes/patch';
 import {type OwnedFile, withOwners} from '../../utils/changes/views';
 import {FileBlock, type FileBlockProps} from './FileBlock';
@@ -46,7 +46,7 @@ const [client] = withOwners(parsePatch(CLIENT), [
 /** The file's block for task-1, with all changes shown, or as `props` says. */
 async function mountBlock(props: Partial<FileBlockProps> = {}) {
   const onRemember = vi.fn<FileBlockProps['onRemember']>();
-  await render(
+  await renderComponent(() => (
     <FileBlock
       taskId="task-1"
       file={client}
@@ -54,8 +54,8 @@ async function mountBlock(props: Partial<FileBlockProps> = {}) {
       memory={undefined}
       onRemember={onRemember}
       {...props}
-    />,
-  );
+    />
+  ));
   await expect.element(block()).toBeVisible();
   return {onRemember};
 }

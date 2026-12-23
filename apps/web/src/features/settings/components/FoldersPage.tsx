@@ -1,8 +1,9 @@
 import {Button, Icon} from '@tukod/ui';
 import {CircleX, FolderGit2, FolderOpen} from 'lucide-react';
 import {useState} from 'react';
+import {useSettings} from '@/api/settings';
 import {messageOf} from '@/lib/api';
-import {usePickFolder, useSetWorktreeRoot, useSettings} from '../api/settings';
+import {usePickFolder, useSetWorktreeRoot} from '../api/settings';
 import {MiddlePath} from './MiddlePath';
 import {SettingRow} from './SettingRow';
 

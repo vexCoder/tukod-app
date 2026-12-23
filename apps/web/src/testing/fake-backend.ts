@@ -731,6 +731,8 @@ export class FakeBackend {
   readonly onlyIsIn: string[] = [];
   /** What each task changed, by its id. Set by a test. */
   readonly diffs = new Map<string, TaskDiff>();
+  /** The files' text the diffs name, by blob. Set by a test. */
+  readonly blobs = new Map<string, string>();
   readonly tasks: TaskRecord[] = [];
   readonly questions: Question[] = [];
   readonly milestones: Milestone[] = [];
@@ -748,9 +750,18 @@ export class FakeBackend {
   readonly settings: {
     theme: AppSettings['theme'] | null;
     textSize: AppSettings['textSize'] | null;
+    codeFont: AppSettings['codeFont'] | null;
+    diffFont: AppSettings['diffFont'];
     reduceMotion: boolean | null;
     worktreeRoot: string | null;
-  } = {theme: null, textSize: null, reduceMotion: null, worktreeRoot: null};
+  } = {
+    theme: null,
+    textSize: null,
+    codeFont: null,
+    diffFont: null,
+    reduceMotion: null,
+    worktreeRoot: null,
+  };
   /** tukod's own folder for tasks' folders, as `%APPDATA%\tukod\worktrees` is. */
   readonly defaultWorktreeRoot =
     'C:\\Users\\you\\AppData\\Roaming\\tukod\\worktrees';
@@ -1705,6 +1716,11 @@ export class FakeBackend {
               files: [],
             }
           );
+        }),
+        fileText: call('tasks.fileText', ({blob}) => {
+          const text = this.blobs.get(blob);
+          if (text === undefined) throw new Error(`There is no blob ${blob}.`);
+          return text;
         }),
         listEvents: call('tasks.listEvents', ({id}) => this.eventsOf(id)),
         questions: {
@@ -3258,6 +3274,12 @@ export class FakeBackend {
     return {
       theme: this.settings.theme ?? 'dark',
       textSize: this.settings.textSize ?? 'normal',
+      codeFont: this.settings.codeFont ?? {
+        family: 'Iosevka',
+        size: 14,
+        weight: 'medium',
+      },
+      diffFont: this.settings.diffFont,
       reduceMotion: this.settings.reduceMotion,
       worktreeRoot: this.settings.worktreeRoot ?? this.defaultWorktreeRoot,
       defaultWorktreeRoot: this.defaultWorktreeRoot,
