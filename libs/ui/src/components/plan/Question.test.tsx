@@ -272,6 +272,28 @@ describe('AnsweredQuestion', () => {
   });
 });
 
+it('shows a short answer whole beside a long question', async () => {
+  await render(
+    <div style={{width: 480}}>
+      <AnsweredQuestion
+        number={4}
+        text="Which ticket number goes in the branch name? The branch it follows uses J1210."
+        answer="No ticket number"
+        onChange={() => {}}
+      />
+    </div>,
+  );
+
+  const cut = (words: string | RegExp) => {
+    const {scrollWidth, clientWidth} = page
+      .getByText(words, {exact: true})
+      .element();
+    return scrollWidth > clientWidth;
+  };
+  expect(cut(/^Which ticket number/)).toBe(true);
+  expect(cut('No ticket number')).toBe(false);
+});
+
 describe('GivenAnswers', () => {
   const lines = (container: Element) =>
     [...container.querySelectorAll('p, dt, dd')].map(line => line.textContent);

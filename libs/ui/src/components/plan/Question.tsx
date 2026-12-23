@@ -362,9 +362,14 @@ export function AnsweredQuestion({
       <div className="flex items-center gap-8">
         <Icon icon={CircleCheck} className="shrink-0 text-done" />
         <span className="font-mono text-small text-done">Q{number}</span>
-        <span className="truncate text-body text-muted">{text}</span>
+        <span title={text} className="truncate text-body text-muted">
+          {text}
+        </span>
         <Icon icon={ArrowRight} size={12} className="shrink-0 text-faint" />
-        <span className="truncate text-body font-semibold text-fg">
+        <span
+          title={answer}
+          className="max-w-[60%] shrink-0 truncate text-body font-semibold text-fg"
+        >
           {answer}
         </span>
         <span className="flex-1" />

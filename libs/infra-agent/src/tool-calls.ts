@@ -50,8 +50,10 @@ export function readToolCall(
 ): ToolReading {
   const tool = ways.toolOf(update);
   const own = ways.toolNameOf(TOOL_SERVER, '');
+  // An update that leaves its kind out may be of a command: one often says the
+  // command itself only after the call has begun.
   const command =
-    update.kind === 'execute'
+    (update.kind ?? 'execute') === 'execute'
       ? ways.commandOf({
           title: update.title ?? '',
           input: update.rawInput ?? null,

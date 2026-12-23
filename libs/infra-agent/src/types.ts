@@ -62,7 +62,7 @@ export interface ToolCall {
 export interface ToolReading {
   /** Which of tukod's own tools it calls, by its name here, like `get_board`. */
   ownTool?: string;
-  /** The command line, for an `execute` call. */
+  /** The command line, if the call is an `execute` one: not every update says its kind. */
   command?: string;
   /** What the agent says the call does, in its own words. */
   description?: string;

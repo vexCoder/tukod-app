@@ -133,17 +133,15 @@ export function MenuRow({
       className={cn(ITEM, 'text-fg-soft data-disabled:opacity-100')}
     >
       {icon}
-      <span className="max-w-[60%] flex-1 shrink-0 truncate">{children}</span>
-      {status && (
-        <span
-          className={cn(
-            'min-w-0 flex-1 truncate text-right text-small tabular-nums',
-            STATUS[tone],
-          )}
-        >
-          {status}
-        </span>
-      )}
+      <span className="max-w-[60%] shrink-0 truncate">{children}</span>
+      <span
+        className={cn(
+          'min-w-0 flex-1 truncate text-right text-small tabular-nums',
+          STATUS[tone],
+        )}
+      >
+        {status}
+      </span>
       {end && <Icon icon={end} size={12} className="fill-current text-fg" />}
     </MenuItem>
   );
@@ -248,7 +246,10 @@ export function ContextMenu({
 }: ContextMenuProps) {
   const [menu] = useState(() => createMenuController());
   const [open, setOpen] = useState(false);
-  const list = cn(LIST, rows === undefined ? 'w-208' : 'w-232');
+  const list = cn(
+    LIST,
+    rows === undefined ? 'w-208' : 'w-max max-w-320 min-w-232',
+  );
   const content = rows ?? <Entries actions={actions} />;
   if (anchor === undefined) {
     return (

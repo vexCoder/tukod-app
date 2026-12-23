@@ -268,9 +268,12 @@ describe('ContextMenu with its rows drawn by hand', () => {
     const picked = await openMenu();
     const build = row('Build running · 2:14');
 
-    await expect
-      .poll(() => box(page.getByRole('menu').element()).width)
-      .toBe(232);
+    // As wide as its longest row needs, once it has scaled in.
+    const width = () => box(page.getByRole('menu').element()).width;
+    await expect.poll(width).toBeGreaterThan(232);
+    expect(width()).toBeLessThanOrEqual(320);
+    const long = page.getByText('stopped · finished at 14:04').element();
+    expect(long.scrollWidth).toBe(long.clientWidth);
     await expect
       .element(page.getByRole('group', {name: 'Agents'}))
       .toBeVisible();

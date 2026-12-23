@@ -190,6 +190,28 @@ describe('readToolCall', () => {
     ).toEqual({});
   });
 
+  it('says the command of an update that leaves its kind out, as the call began without it', () => {
+    const reads = ways({
+      commandOf: ({title, input}) =>
+        (input as {command?: string} | null)?.command ?? (title || null),
+    });
+
+    expect(
+      readToolCall(
+        {
+          toolCallId: 'c1',
+          kind: 'execute',
+          title: 'Terminal',
+          rawInput: {},
+        },
+        reads,
+      ),
+    ).toEqual({command: 'Terminal'});
+    expect(
+      readToolCall({toolCallId: 'c1', rawInput: {command: 'ls'}}, reads),
+    ).toEqual({command: 'ls'});
+  });
+
   it("tells tukod's own tools from another server's, whatever the agent calls them", () => {
     const own = (name: string) =>
       readToolCall({toolCallId: 'c1', name}, ways());
