@@ -1,5 +1,6 @@
 // A node's ways out as it is set (core's portsOf): one, yes and no, or for a
-// switch, like Which column?, one for each choice ticked in it and `other`.
+// switch, like Which column?, one for each choice ticked in it and `other`,
+// which reads Else.
 import type {
   ColumnColor,
   NodeTypeInfo,
@@ -21,6 +22,8 @@ export interface Choice {
 
 /** What each switch goes out by, and the setting its ticked ones are in. */
 export interface Switch {
+  /** What each of its choices is, like a column. */
+  noun: string;
   setting: string;
   choices: Choice[];
 }
@@ -41,11 +44,12 @@ export function switchOf(
   switch (type) {
     case 'column_is':
       return {
+        noun: 'column',
         setting: 'columnIds',
         choices: columns.map(({id, name, color}) => ({id, label: name, color})),
       };
     case 'task_is':
-      return {setting: 'states', choices: STATUSES};
+      return {noun: 'status', setting: 'states', choices: STATUSES};
     default:
       return null;
   }
@@ -55,8 +59,12 @@ export function switchOf(
 export interface Way {
   id: string;
   label?: string;
-  /** For everything else: no, or other. */
+  /** For everything else: no, or Else. */
   rest?: boolean;
+  /** A column's colour. */
+  color?: ColumnColor;
+  /** What Else takes, like "Any other column: To do, Review". */
+  hint?: string;
 }
 
 /** The node's ways out, in order. */
@@ -67,16 +75,25 @@ export function waysOf(
 ): Way[] {
   const ports = infoOf(types, node.type)?.ports ?? [];
   const by = switchOf(node, whole.columns);
-  const ticked = by ? textsIn(node.config, by.setting) : [];
-  return [
-    ...(by?.choices ?? [])
-      .filter(c => ticked.includes(c.id))
-      .map(({id, label}) => ({id, label})),
-    ...ports.map(id => {
-      if (id === 'out') return {id};
-      return id === 'yes' ? {id, label: id} : {id, label: id, rest: true};
-    }),
-  ];
+  if (by) {
+    const ticked = textsIn(node.config, by.setting);
+    const others = by.choices.filter(c => !ticked.includes(c.id));
+    return [
+      ...by.choices.filter(c => ticked.includes(c.id)),
+      ...ports.map(id => ({
+        id,
+        label: 'Else',
+        rest: true,
+        ...(others.length > 0 && {
+          hint: `Any other ${by.noun}: ${others.map(c => c.label).join(', ')}`,
+        }),
+      })),
+    ];
+  }
+  return ports.map(id => {
+    if (id === 'out') return {id};
+    return id === 'yes' ? {id, label: id} : {id, label: id, rest: true};
+  });
 }
 
 /** The wires left once a switch is set so: one out by a choice no longer ticked goes. */

@@ -10,7 +10,7 @@ export const TASK_STATES = ['working', 'waiting', 'paused', 'idle'] as const;
 
 export type TaskStateName = (typeof TASK_STATES)[number];
 
-/** A switch's way out for everything that isn't one of its ticked choices. */
+/** A switch's way out for everything that isn't one of its ticked choices: Else in the editor. */
 export const OTHER = 'other';
 
 /** Every event a workflow's graph can start from. Its task comes out. */
@@ -173,7 +173,7 @@ export const NODE_TYPES: Readonly<Record<NodeType, NodeTypeInfo>> = {
   column_is: choice(
     'column_is',
     'Which column?',
-    'Goes out by the column the task moved to, moved from, or is in. The ones not ticked go out by other.',
+    'Goes out by the column the task moved to, moved from, or is in. The ones not ticked go out by Else.',
     {columnIds: [], which: 'in'},
   ),
   moved_by: condition(
@@ -191,7 +191,7 @@ export const NODE_TYPES: Readonly<Record<NodeType, NodeTypeInfo>> = {
   task_is: choice(
     'task_is',
     'Which status?',
-    'Goes out by what the agent it came from is doing, or all of its agents: working, waiting on you, paused, or idle. The ones not ticked go out by other.',
+    'Goes out by what the agent it came from is doing, or all of its agents: working, waiting on you, paused, or idle. The ones not ticked go out by Else.',
     {states: [...TASK_STATES]},
   ),
   work_items_done: condition(

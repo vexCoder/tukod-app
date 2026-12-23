@@ -26,15 +26,26 @@ describe('waysOf', () => {
     ]);
   });
 
-  it('goes out of Which column? by each column ticked, in the board’s order, then other', () => {
+  it('goes out of Which column? by each column ticked, in the board’s order, then Else', () => {
     expect(ways('column_is', {columnIds: ['done', 'gone', 'doing']})).toEqual([
-      {id: 'doing', label: 'In progress'},
-      {id: 'done', label: 'Done'},
-      {id: 'other', label: 'other', rest: true},
+      {id: 'doing', label: 'In progress', color: 'amber'},
+      {id: 'done', label: 'Done', color: 'gray'},
+      {id: 'other', label: 'Else', rest: true, hint: 'Any other column: To do'},
     ]);
     expect(ways('column_is')).toEqual([
-      {id: 'other', label: 'other', rest: true},
+      {
+        id: 'other',
+        label: 'Else',
+        rest: true,
+        hint: 'Any other column: To do, In progress, Done',
+      },
     ]);
+  });
+
+  it('says nothing of what goes out by Else once every choice is ticked', () => {
+    expect(
+      ways('column_is', {columnIds: ['todo', 'doing', 'done']}).at(-1),
+    ).toEqual({id: 'other', label: 'Else', rest: true});
   });
 
   it('goes out of Which status? by each status ticked, all of them on a new one', () => {
@@ -43,12 +54,17 @@ describe('waysOf', () => {
       'Waiting',
       'Paused',
       'Idle',
-      'other',
+      'Else',
     ]);
     expect(ways('task_is', {states: ['idle', 'waiting']})).toEqual([
       {id: 'waiting', label: 'Waiting'},
       {id: 'idle', label: 'Idle'},
-      {id: 'other', label: 'other', rest: true},
+      {
+        id: 'other',
+        label: 'Else',
+        rest: true,
+        hint: 'Any other status: Working, Paused',
+      },
     ]);
   });
 
@@ -62,6 +78,7 @@ describe('waysOf', () => {
 describe('switchOf', () => {
   it('gives what a switch can go out by, a column with its colour, and nothing for another node', () => {
     expect(switchOf({type: 'column_is'}, whole.columns)).toEqual({
+      noun: 'column',
       setting: 'columnIds',
       choices: [
         {id: 'todo', label: 'To do', color: 'gray'},

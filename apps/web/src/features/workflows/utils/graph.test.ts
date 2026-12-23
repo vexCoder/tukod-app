@@ -61,8 +61,13 @@ describe('nodesFrom', () => {
       'Which column? the one it moved to: In progress',
     );
     expect(into.data.ways).toEqual([
-      {id: 'doing', label: 'In progress'},
-      {id: 'other', label: 'other', rest: true},
+      {id: 'doing', label: 'In progress', color: 'gray'},
+      {
+        id: 'other',
+        label: 'Else',
+        rest: true,
+        hint: 'Any other column: To do, Done',
+      },
     ]);
     expect(into.data.kind).toBe('condition');
     expect(byId(nodes, 'do').data.ways).toEqual([{id: 'out'}]);

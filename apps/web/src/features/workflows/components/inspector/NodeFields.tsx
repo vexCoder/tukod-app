@@ -250,7 +250,7 @@ function WaysField({
       }))}
       value={textsIn(node.config, by.setting)}
       onValueChange={next => void onConfig({[by.setting]: next})}
-      hint="Each one ticked is a way out. The rest go out by other. Unticking one removes its wire."
+      hint="Each one ticked is a way out. Anything else goes out by Else. Unticking one removes its wire."
       notes={notes}
     />
   );

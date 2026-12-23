@@ -215,10 +215,10 @@ describe('WorkflowCanvas', () => {
 
     expect(
       card(INTO)
-        .getByText(/^(Done|other)$/)
+        .getByText(/^(Done|Else)$/)
         .elements()
         .map(way => way.textContent),
-    ).toEqual(['Done', 'other']);
+    ).toEqual(['Done', 'Else']);
     await drag(card(INTO).getByTitle(WAY_OUT_TITLE).last(), card(SEND));
     await drag(
       card('On task moved: A task moved to another column.').getByTitle(

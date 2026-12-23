@@ -188,7 +188,7 @@ describe('GraphNode', () => {
     }
   });
 
-  it('gives a switch a row for each choice in order, the one for the rest fainter', async () => {
+  it('gives a switch a row for each choice in order, a column’s colour before its name, and the one for the rest fainter, saying what it takes', async () => {
     await render(
       <div className="p-40">
         <GraphNode
@@ -197,9 +197,14 @@ describe('GraphNode', () => {
           name="Which column?"
           label="Which column?"
           ways={[
-            {id: 'c2', label: 'In progress'},
+            {id: 'c2', label: 'In progress', color: 'amber'},
             {id: 'c3', label: 'A column whose name is far too long for a node'},
-            {id: 'other', label: 'other', rest: true},
+            {
+              id: 'other',
+              label: 'Else',
+              rest: true,
+              hint: 'Any other column: To do',
+            },
           ]}
           input
         />
@@ -212,11 +217,26 @@ describe('GraphNode', () => {
     expect(rows.map(r => [r.getAttribute('data-way'), r.textContent])).toEqual([
       ['c2', 'In progress'],
       ['c3', 'A column whose name is far too long for a node'],
-      ['other', 'other'],
+      ['other', 'Else'],
     ]);
     expect(rows.map(r => styleOf(r).color)).toEqual(
       [MUTED, MUTED, FAINT].map(rgb),
     );
+    const marks = rows.map(r => r.querySelector('[data-color]'));
+    expect(marks.map(m => m && styleOf(m).backgroundColor)).toEqual([
+      rgb(AMBER),
+      null,
+      null,
+    ]);
+    expect(marks[0]!.getBoundingClientRect().right).toBeLessThan(
+      node('Which column?')
+        .getByText('In progress')
+        .element()
+        .getBoundingClientRect().left,
+    );
+    await expect
+      .element(node('Which column?').getByTitle('Any other column: To do'))
+      .toHaveTextContent('Else');
     // A long name is cut short, not wrapped or run over the edge.
     expect(box('Which column?').width).toBe(180);
     expect(rows[1]!.getBoundingClientRect().height).toBe(18);

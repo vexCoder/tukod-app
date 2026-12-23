@@ -123,7 +123,7 @@ describe('NodeFields', () => {
     await expect
       .element(
         columns.getByText(
-          'Each one ticked is a way out. The rest go out by other. Unticking one removes its wire.',
+          'Each one ticked is a way out. Anything else goes out by Else. Unticking one removes its wire.',
         ),
       )
       .toBeVisible();

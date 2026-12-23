@@ -529,7 +529,7 @@ export const NODE_TYPES: NodeTypeInfo[] = [
   choice(
     'column_is',
     'Which column?',
-    'Goes out by the column the task moved to, moved from, or is in. The ones not ticked go out by other.',
+    'Goes out by the column the task moved to, moved from, or is in. The ones not ticked go out by Else.',
     {columnIds: [], which: 'in'},
   ),
   condition(
@@ -547,7 +547,7 @@ export const NODE_TYPES: NodeTypeInfo[] = [
   choice(
     'task_is',
     'Which status?',
-    'Goes out by what the agent it came from is doing, or all of its agents: working, waiting on you, paused, or idle. The ones not ticked go out by other.',
+    'Goes out by what the agent it came from is doing, or all of its agents: working, waiting on you, paused, or idle. The ones not ticked go out by Else.',
     {states: ['working', 'waiting', 'paused', 'idle']},
   ),
   condition(

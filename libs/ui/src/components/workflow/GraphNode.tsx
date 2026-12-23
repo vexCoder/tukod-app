@@ -2,6 +2,7 @@ import {Lock, type LucideIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
+import {type ColumnColor, ColumnMark} from '../marks/ColumnMark';
 import {KIND_FILL, KIND_TEXT, type NodeKind} from './kinds';
 
 /** A node's way out: a row of its own when it has a label, like `yes` or `Review`. */
@@ -9,8 +10,12 @@ export interface NodeWay {
   id: string;
   /** Without one it is the node's only way out, level with its name. */
   label?: string;
-  /** The way for everything else, like `no` or `other`: fainter. */
+  /** The way for everything else, like `no` or `Else`: fainter. */
   rest?: boolean;
+  /** A column's colour, as a square before its name. */
+  color?: ColumnColor;
+  /** Said while its label is hovered, like what `Else` takes. */
+  hint?: string;
 }
 
 /**
@@ -215,11 +220,14 @@ export function GraphNode({
               key={way.id}
               data-way={way.id}
               className={cn(
-                'relative flex h-18 items-center justify-end px-10 text-caption',
+                'relative flex h-18 items-center justify-end gap-6 px-10 text-caption',
                 way.rest ? 'text-faint' : 'text-muted',
               )}
             >
-              <span className="truncate">{way.label}</span>
+              {way.color && <ColumnMark color={way.color} decorative />}
+              <span title={way.hint} className="truncate">
+                {way.label}
+              </span>
               <Port slot={way.id} className="top-5 -right-5">
                 {port?.(way.id)}
               </Port>

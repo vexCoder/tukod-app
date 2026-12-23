@@ -29,7 +29,7 @@ const nodeId = z.string().describe("The node's id, as get_workflow gives it.");
 const way = z
   .string()
   .describe(
-    "The node's way out: out; yes or no for a check; for Which column? a ticked column's name, for Which status? a ticked status, and other for the rest.",
+    "The node's way out: out; yes or no for a check; for Which column? a ticked column's name, for Which status? a ticked status, and other for the rest, which the editor calls Else.",
   );
 const category = z
   .enum(['unstarted', 'started', 'done'])
