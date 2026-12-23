@@ -751,10 +751,24 @@ export type Theme = 'dark' | 'wove';
 /** Every text size, a pixel smaller, as it is, or a pixel larger. */
 export type TextSize = 'small' | 'normal' | 'large';
 
+export type CodeWeight = 'regular' | 'medium' | 'bold';
+
+/** What code is drawn in. */
+export interface CodeFont {
+  /** The font's name, like `Iosevka`. */
+  family: string;
+  /** In pixels. */
+  size: number;
+  weight: CodeWeight;
+}
+
 /** tukod's own settings, for every project. `null` is one never set. */
 export interface AppSettingsRecord {
   theme: Theme | null;
   textSize: TextSize | null;
+  codeFont: CodeFont | null;
+  /** What diffs are drawn in; `null` is the same as other code. */
+  diffFont: CodeFont | null;
   /** `null` goes by the system's. */
   reduceMotion: boolean | null;
   /** Where new tasks' folders go; `null` is tukod's own folder. */

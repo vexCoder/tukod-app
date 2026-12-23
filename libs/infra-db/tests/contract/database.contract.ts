@@ -1973,6 +1973,8 @@ export function describeDatabaseContract(
         expect(await db.appSettings.getSettings()).toEqual({
           theme: null,
           textSize: null,
+          codeFont: null,
+          diffFont: null,
           reduceMotion: null,
           worktreeRoot: null,
         });
@@ -1980,6 +1982,8 @@ export function describeDatabaseContract(
         await db.appSettings.setSettings({theme: 'wove', reduceMotion: false});
         await db.appSettings.setSettings({
           textSize: 'large',
+          codeFont: {family: 'JetBrains Mono', size: 12, weight: 'regular'},
+          diffFont: {family: 'Iosevka', size: 16, weight: 'bold'},
           worktreeRoot: 'D:\\worktrees',
         });
         await db.appSettings.setSettings({theme: 'dark'});
@@ -1987,14 +1991,21 @@ export function describeDatabaseContract(
         expect(await db.appSettings.getSettings()).toEqual({
           theme: 'dark',
           textSize: 'large',
+          codeFont: {family: 'JetBrains Mono', size: 12, weight: 'regular'},
+          diffFont: {family: 'Iosevka', size: 16, weight: 'bold'},
           reduceMotion: false,
           worktreeRoot: 'D:\\worktrees',
         });
 
-        await db.appSettings.setSettings({worktreeRoot: null});
+        await db.appSettings.setSettings({
+          diffFont: null,
+          worktreeRoot: null,
+        });
         expect(await db.appSettings.getSettings()).toEqual({
           theme: 'dark',
           textSize: 'large',
+          codeFont: {family: 'JetBrains Mono', size: 12, weight: 'regular'},
+          diffFont: null,
           reduceMotion: false,
           worktreeRoot: null,
         });

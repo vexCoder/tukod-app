@@ -1,6 +1,7 @@
 import {isAbsolute, relative, resolve} from 'node:path';
 import type {
   AppSettingsRepository,
+  CodeFont,
   ProjectRepository,
   TextSize,
   Theme,
@@ -23,6 +24,10 @@ export interface AppSettingsServiceDeps {
 export interface AppSettings {
   theme: Theme;
   textSize: TextSize;
+  /** What all code is drawn in: diffs, code blocks and command output. */
+  codeFont: CodeFont;
+  /** What diffs are drawn in instead; `null` is the same as other code. */
+  diffFont: CodeFont | null;
   /** `null` until it's set here: the system's own applies. */
   reduceMotion: boolean | null;
   /** Where new tasks' folders go. */
@@ -31,9 +36,15 @@ export interface AppSettings {
   defaultWorktreeRoot: string;
 }
 
+/** Code until it is set. */
+const CODE_FONT: CodeFont = {family: 'Iosevka', size: 14, weight: 'medium'};
+
 /** How tukod looks, to change. */
 export type LookChanges = Partial<
-  Pick<AppSettings, 'theme' | 'textSize' | 'reduceMotion'>
+  Pick<
+    AppSettings,
+    'theme' | 'textSize' | 'codeFont' | 'diffFont' | 'reduceMotion'
+  >
 >;
 
 /** Hears the settings as they are after each change. */
@@ -62,12 +73,17 @@ export class AppSettingsService {
     this.defaultRoot = worktreeRoot;
   }
 
-  /** Each as set, or its default: Dark, Normal, and tukod's own folder. */
+  /**
+   * Each as set, or its default: Dark, Normal, Iosevka 14 medium,
+   * and tukod's own folder.
+   */
   async getSettings(): Promise<AppSettings> {
     const saved = await this.appSettingsRepository.getSettings();
     return {
       theme: saved.theme ?? 'dark',
       textSize: saved.textSize ?? 'normal',
+      codeFont: saved.codeFont ?? CODE_FONT,
+      diffFont: saved.diffFont,
       reduceMotion: saved.reduceMotion,
       worktreeRoot: saved.worktreeRoot ?? this.defaultRoot,
       defaultWorktreeRoot: this.defaultRoot,

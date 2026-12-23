@@ -26,6 +26,8 @@ function setup({writable = [] as string[]} = {}) {
   let saved: AppSettingsRecord = {
     theme: null,
     textSize: null,
+    codeFont: null,
+    diffFont: null,
     reduceMotion: null,
     worktreeRoot: null,
   };
@@ -60,12 +62,15 @@ function setup({writable = [] as string[]} = {}) {
 }
 
 describe('getSettings', () => {
-  it("is Dark, Normal and tukod's own folder until others are set, with the system's motion", async () => {
+  it("is Dark, Normal, Iosevka 14 medium and tukod's own folder until others are set, with the system's motion", async () => {
     const {service} = setup();
 
     expect(await service.getSettings()).toEqual({
       theme: 'dark',
       textSize: 'normal',
+      codeFont: {family: 'Iosevka', size: 14, weight: 'medium'},
+      // Diffs are drawn as other code is.
+      diffFont: null,
       reduceMotion: null,
       worktreeRoot: ownFolder,
       defaultWorktreeRoot: ownFolder,
@@ -88,6 +93,8 @@ describe('updateLook', () => {
     const expected = {
       theme: 'wove',
       textSize: 'normal',
+      codeFont: {family: 'Iosevka', size: 14, weight: 'medium'},
+      diffFont: null,
       reduceMotion: false,
       worktreeRoot: ownFolder,
       defaultWorktreeRoot: ownFolder,
@@ -98,6 +105,27 @@ describe('updateLook', () => {
     });
     expect(after).toEqual(expected);
     expect(heard).toHaveBeenCalledExactlyOnceWith(expected);
+  });
+
+  it("keeps diffs' own code font apart from the rest's, until it is given up", async () => {
+    const {service} = setup();
+    const small = {
+      family: 'JetBrains Mono',
+      size: 12,
+      weight: 'regular',
+    } as const;
+    const big = {family: 'Iosevka', size: 18, weight: 'bold'} as const;
+
+    await service.updateLook({diffFont: big});
+    expect(await service.updateLook({codeFont: small})).toMatchObject({
+      codeFont: small,
+      diffFont: big,
+    });
+
+    expect(await service.updateLook({diffFont: null})).toMatchObject({
+      codeFont: small,
+      diffFont: null,
+    });
   });
 
   it('stops telling a listener once it is stopped', async () => {

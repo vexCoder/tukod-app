@@ -12,6 +12,8 @@ const APP = 'app';
 const NONE: AppSettingsRecord = {
   theme: null,
   textSize: null,
+  codeFont: null,
+  diffFont: null,
   reduceMotion: null,
   worktreeRoot: null,
 };
@@ -25,6 +27,8 @@ export class DrizzleAppSettingsRepository implements AppSettingsRepository {
       .select({
         theme: appSettings.theme,
         textSize: appSettings.textSize,
+        codeFont: appSettings.codeFont,
+        diffFont: appSettings.diffFont,
         reduceMotion: appSettings.reduceMotion,
         worktreeRoot: appSettings.worktreeRoot,
       })

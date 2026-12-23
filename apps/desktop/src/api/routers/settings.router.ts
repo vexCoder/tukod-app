@@ -1,6 +1,12 @@
 import {z} from 'zod';
 import {procedure, router} from '../trpc/procedure';
 
+const codeFont = z.object({
+  family: z.string().trim().min(1),
+  size: z.number().int().min(11).max(20),
+  weight: z.enum(['regular', 'medium', 'bold']),
+});
+
 /** tukod's own settings, for every project. Each one hands off to AppSettingsService. */
 export const settingsRouter = router({
   /** Each as set, or its default. */
@@ -11,6 +17,9 @@ export const settingsRouter = router({
       z.object({
         theme: z.enum(['dark', 'wove']).optional(),
         textSize: z.enum(['small', 'normal', 'large']).optional(),
+        codeFont: codeFont.optional(),
+        /** For diffs alone; `null` draws them as other code. */
+        diffFont: codeFont.nullable().optional(),
         reduceMotion: z.boolean().optional(),
       }),
     )

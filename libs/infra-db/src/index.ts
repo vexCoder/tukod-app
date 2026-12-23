@@ -17,6 +17,8 @@ export type {
   AppSettingsRecord,
   AppSettingsRepository,
   AutoCompact,
+  CodeFont,
+  CodeWeight,
   CodingAgentChanges,
   CodingAgentDefaults,
   CodingAgentRepository,

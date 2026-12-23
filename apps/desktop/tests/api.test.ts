@@ -971,6 +971,11 @@ describe('tasks', () => {
     expect(after.live).toBe(false);
     expect(after.patch).toBe(diff.patch);
     expect(after.files).toEqual(diff.files);
+    // So can its files, by the blobs the patch names.
+    const [, blob = ''] = /^index 0+\.\.([0-9a-f]+)$/m.exec(diff.patch) ?? [];
+    expect(await api.tasks.fileText({id: taskId, blob})).toBe(
+      'retries = 3\ntimeout = 20\n',
+    );
   }, 30_000);
 
   it('does a work item again when a change to it is asked for, telling its agent in Review', async () => {
@@ -2110,12 +2115,23 @@ describe('app settings', () => {
     expect(await api.settings.getSettings()).toEqual({
       theme: 'dark',
       textSize: 'normal',
+      codeFont: {family: 'Iosevka', size: 14, weight: 'medium'},
+      diffFont: null,
       reduceMotion: null,
       worktreeRoot: own,
       defaultWorktreeRoot: own,
     });
     await api.settings.updateLook({theme: 'wove', reduceMotion: true});
     await api.settings.updateLook({textSize: 'large'});
+    const diffFont = {family: 'Fira Code', size: 16, weight: 'bold'} as const;
+    await api.settings.updateLook({diffFont});
+    expect(
+      (
+        await refusal(
+          api.settings.updateLook({diffFont: {...diffFont, size: 21}}),
+        )
+      ).code,
+    ).toBe('BAD_REQUEST');
     await api.settings.setWorktreeRoot({path: elsewhere});
     const task = await api.tasks.createTask({
       type: 'feat',
@@ -2126,6 +2142,8 @@ describe('app settings', () => {
     expect(await api.settings.getSettings()).toEqual({
       theme: 'wove',
       textSize: 'large',
+      codeFont: {family: 'Iosevka', size: 14, weight: 'medium'},
+      diffFont,
       reduceMotion: true,
       worktreeRoot: elsewhere,
       defaultWorktreeRoot: own,
