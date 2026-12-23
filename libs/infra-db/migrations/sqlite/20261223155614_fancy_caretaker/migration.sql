@@ -2,6 +2,8 @@ CREATE TABLE `app_settings` (
 	`id` text PRIMARY KEY,
 	`theme` text,
 	`text_size` text,
+	`code_font` text,
+	`diff_font` text,
 	`reduce_motion` integer,
 	`worktree_root` text,
 	`updated_at` integer NOT NULL

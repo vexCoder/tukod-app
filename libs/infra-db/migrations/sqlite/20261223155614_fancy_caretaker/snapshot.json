@@ -1,8 +1,10 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "bd68f389-e59f-44e0-9ae4-ced221a279fc",
-  "prevIds": ["00000000-0000-0000-0000-000000000000"],
+  "id": "a9eb172c-f0e1-4315-bf4b-3c11a6b51f01",
+  "prevIds": [
+    "00000000-0000-0000-0000-000000000000"
+  ],
   "ddl": [
     {
       "name": "app_settings",
@@ -115,6 +117,26 @@
     {
       "table": "app_settings",
       "name": "text_size",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_settings",
+      "name": "code_font",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "app_settings",
+      "name": "diff_font",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -2249,9 +2271,13 @@
     {
       "table": "workflow_columns",
       "name": "fk_workflow_columns_workflow_id_workflows_id_fk",
-      "columns": ["workflow_id"],
+      "columns": [
+        "workflow_id"
+      ],
       "tableTo": "workflows",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2260,9 +2286,13 @@
     {
       "table": "project_counters",
       "name": "fk_project_counters_project_id_projects_id_fk",
-      "columns": ["project_id"],
+      "columns": [
+        "project_id"
+      ],
       "tableTo": "projects",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2271,9 +2301,13 @@
     {
       "table": "fact_tags",
       "name": "fk_fact_tags_fact_id_facts_id_fk",
-      "columns": ["fact_id"],
+      "columns": [
+        "fact_id"
+      ],
       "tableTo": "facts",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2282,9 +2316,13 @@
     {
       "table": "fact_tags",
       "name": "fk_fact_tags_tag_id_tags_id_fk",
-      "columns": ["tag_id"],
+      "columns": [
+        "tag_id"
+      ],
       "tableTo": "tags",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2293,9 +2331,13 @@
     {
       "table": "facts",
       "name": "fk_facts_project_id_projects_id_fk",
-      "columns": ["project_id"],
+      "columns": [
+        "project_id"
+      ],
       "tableTo": "projects",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2304,9 +2346,13 @@
     {
       "table": "goals",
       "name": "fk_goals_task_id_tasks_id_fk",
-      "columns": ["task_id"],
+      "columns": [
+        "task_id"
+      ],
       "tableTo": "tasks",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2315,9 +2361,13 @@
     {
       "table": "milestones",
       "name": "fk_milestones_task_id_tasks_id_fk",
-      "columns": ["task_id"],
+      "columns": [
+        "task_id"
+      ],
       "tableTo": "tasks",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2326,9 +2376,13 @@
     {
       "table": "projects",
       "name": "fk_projects_workflow_id_workflows_id_fk",
-      "columns": ["workflow_id"],
+      "columns": [
+        "workflow_id"
+      ],
       "tableTo": "workflows",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "NO ACTION",
       "nameExplicit": false,
@@ -2337,9 +2391,13 @@
     {
       "table": "questions",
       "name": "fk_questions_task_id_tasks_id_fk",
-      "columns": ["task_id"],
+      "columns": [
+        "task_id"
+      ],
       "tableTo": "tasks",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2348,9 +2406,13 @@
     {
       "table": "questions",
       "name": "fk_questions_work_item_id_work_items_id_fk",
-      "columns": ["work_item_id"],
+      "columns": [
+        "work_item_id"
+      ],
       "tableTo": "work_items",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
       "nameExplicit": false,
@@ -2359,9 +2421,13 @@
     {
       "table": "questions",
       "name": "fk_questions_session_id_sessions_id_fk",
-      "columns": ["session_id"],
+      "columns": [
+        "session_id"
+      ],
       "tableTo": "sessions",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
       "nameExplicit": false,
@@ -2370,9 +2436,13 @@
     {
       "table": "session_events",
       "name": "fk_session_events_session_id_sessions_id_fk",
-      "columns": ["session_id"],
+      "columns": [
+        "session_id"
+      ],
       "tableTo": "sessions",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2381,9 +2451,13 @@
     {
       "table": "session_events",
       "name": "fk_session_events_work_item_id_work_items_id_fk",
-      "columns": ["work_item_id"],
+      "columns": [
+        "work_item_id"
+      ],
       "tableTo": "work_items",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
       "nameExplicit": false,
@@ -2392,9 +2466,13 @@
     {
       "table": "sessions",
       "name": "fk_sessions_project_id_projects_id_fk",
-      "columns": ["project_id"],
+      "columns": [
+        "project_id"
+      ],
       "tableTo": "projects",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2403,9 +2481,13 @@
     {
       "table": "sessions",
       "name": "fk_sessions_task_id_tasks_id_fk",
-      "columns": ["task_id"],
+      "columns": [
+        "task_id"
+      ],
       "tableTo": "tasks",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2414,9 +2496,13 @@
     {
       "table": "sessions",
       "name": "fk_sessions_agent_id_workflow_agents_id_fk",
-      "columns": ["agent_id"],
+      "columns": [
+        "agent_id"
+      ],
       "tableTo": "workflow_agents",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
       "nameExplicit": false,
@@ -2425,9 +2511,13 @@
     {
       "table": "tags",
       "name": "fk_tags_project_id_projects_id_fk",
-      "columns": ["project_id"],
+      "columns": [
+        "project_id"
+      ],
       "tableTo": "projects",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2436,9 +2526,13 @@
     {
       "table": "tasks",
       "name": "fk_tasks_project_id_projects_id_fk",
-      "columns": ["project_id"],
+      "columns": [
+        "project_id"
+      ],
       "tableTo": "projects",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2447,9 +2541,13 @@
     {
       "table": "tasks",
       "name": "fk_tasks_column_id_workflow_columns_id_fk",
-      "columns": ["column_id"],
+      "columns": [
+        "column_id"
+      ],
       "tableTo": "workflow_columns",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "NO ACTION",
       "nameExplicit": false,
@@ -2458,9 +2556,13 @@
     {
       "table": "tasks",
       "name": "fk_tasks_last_agent_id_workflow_agents_id_fk",
-      "columns": ["last_agent_id"],
+      "columns": [
+        "last_agent_id"
+      ],
       "tableTo": "workflow_agents",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
       "nameExplicit": false,
@@ -2469,9 +2571,13 @@
     {
       "table": "test_cases",
       "name": "fk_test_cases_work_item_id_work_items_id_fk",
-      "columns": ["work_item_id"],
+      "columns": [
+        "work_item_id"
+      ],
       "tableTo": "work_items",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2480,9 +2586,13 @@
     {
       "table": "workflow_wires",
       "name": "fk_workflow_wires_workflow_id_workflows_id_fk",
-      "columns": ["workflow_id"],
+      "columns": [
+        "workflow_id"
+      ],
       "tableTo": "workflows",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2491,9 +2601,13 @@
     {
       "table": "workflow_wires",
       "name": "fk_workflow_wires_from_node_id_workflow_nodes_id_fk",
-      "columns": ["from_node_id"],
+      "columns": [
+        "from_node_id"
+      ],
       "tableTo": "workflow_nodes",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2502,9 +2616,13 @@
     {
       "table": "workflow_wires",
       "name": "fk_workflow_wires_to_node_id_workflow_nodes_id_fk",
-      "columns": ["to_node_id"],
+      "columns": [
+        "to_node_id"
+      ],
       "tableTo": "workflow_nodes",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2513,9 +2631,13 @@
     {
       "table": "work_item_goals",
       "name": "fk_work_item_goals_work_item_id_work_items_id_fk",
-      "columns": ["work_item_id"],
+      "columns": [
+        "work_item_id"
+      ],
       "tableTo": "work_items",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2524,9 +2646,13 @@
     {
       "table": "work_item_goals",
       "name": "fk_work_item_goals_goal_id_goals_id_fk",
-      "columns": ["goal_id"],
+      "columns": [
+        "goal_id"
+      ],
       "tableTo": "goals",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2535,9 +2661,13 @@
     {
       "table": "work_item_tags",
       "name": "fk_work_item_tags_work_item_id_work_items_id_fk",
-      "columns": ["work_item_id"],
+      "columns": [
+        "work_item_id"
+      ],
       "tableTo": "work_items",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2546,9 +2676,13 @@
     {
       "table": "work_item_tags",
       "name": "fk_work_item_tags_tag_id_tags_id_fk",
-      "columns": ["tag_id"],
+      "columns": [
+        "tag_id"
+      ],
       "tableTo": "tags",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2557,9 +2691,13 @@
     {
       "table": "work_items",
       "name": "fk_work_items_task_id_tasks_id_fk",
-      "columns": ["task_id"],
+      "columns": [
+        "task_id"
+      ],
       "tableTo": "tasks",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2568,9 +2706,13 @@
     {
       "table": "work_items",
       "name": "fk_work_items_milestone_id_milestones_id_fk",
-      "columns": ["milestone_id"],
+      "columns": [
+        "milestone_id"
+      ],
       "tableTo": "milestones",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
       "nameExplicit": false,
@@ -2579,9 +2721,13 @@
     {
       "table": "workflow_agents",
       "name": "fk_workflow_agents_workflow_id_workflows_id_fk",
-      "columns": ["workflow_id"],
+      "columns": [
+        "workflow_id"
+      ],
       "tableTo": "workflows",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2590,9 +2736,13 @@
     {
       "table": "workflow_nodes",
       "name": "fk_workflow_nodes_workflow_id_workflows_id_fk",
-      "columns": ["workflow_id"],
+      "columns": [
+        "workflow_id"
+      ],
       "tableTo": "workflows",
-      "columnsTo": ["id"],
+      "columnsTo": [
+        "id"
+      ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -2601,154 +2751,201 @@
     {
       "table": "fact_tags",
       "name": "fact_tags_pk",
-      "columns": ["fact_id", "tag_id"],
+      "columns": [
+        "fact_id",
+        "tag_id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "work_item_goals",
       "name": "work_item_goals_pk",
-      "columns": ["work_item_id", "goal_id"],
+      "columns": [
+        "work_item_id",
+        "goal_id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "work_item_tags",
       "name": "work_item_tags_pk",
-      "columns": ["work_item_id", "tag_id"],
+      "columns": [
+        "work_item_id",
+        "tag_id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "app_settings",
       "name": "app_settings_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "coding_agents",
       "name": "coding_agents_pk",
-      "columns": ["agent"],
+      "columns": [
+        "agent"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "workflow_columns",
       "name": "workflow_columns_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "project_counters",
       "name": "project_counters_pk",
-      "columns": ["project_id"],
+      "columns": [
+        "project_id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "facts",
       "name": "facts_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "goals",
       "name": "goals_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "milestones",
       "name": "milestones_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "projects",
       "name": "projects_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "questions",
       "name": "questions_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "session_events",
       "name": "session_events_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "sessions",
       "name": "sessions_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "tags",
       "name": "tags_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "tasks",
       "name": "tasks_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "test_cases",
       "name": "test_cases_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "workflow_wires",
       "name": "workflow_wires_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "work_items",
       "name": "work_items_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "workflow_agents",
       "name": "workflow_agents_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "workflow_nodes",
       "name": "workflow_nodes_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "workflows",
       "name": "workflows_pk",
-      "columns": ["id"],
+      "columns": [
+        "id"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     }
