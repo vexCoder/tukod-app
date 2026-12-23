@@ -3,6 +3,7 @@ import type {
   MilestoneRepository,
   TaskRepository,
 } from '@tukod/infra-db';
+import type {BoardEvents} from '../boards/board-events';
 import {
   BlankMilestoneTitleError,
   MilestoneNotFoundError,
@@ -12,6 +13,7 @@ import {TaskNotFoundError} from './task.errors';
 export interface MilestoneServiceDeps {
   taskRepository: TaskRepository;
   milestoneRepository: MilestoneRepository;
+  boardEvents: BoardEvents;
 }
 
 /** What is given changes. A title can't be made blank. */
@@ -24,10 +26,16 @@ export interface MilestoneEdit {
 export class MilestoneService {
   private readonly taskRepository: TaskRepository;
   private readonly milestoneRepository: MilestoneRepository;
+  private readonly boardEvents: BoardEvents;
 
-  constructor({taskRepository, milestoneRepository}: MilestoneServiceDeps) {
+  constructor({
+    taskRepository,
+    milestoneRepository,
+    boardEvents,
+  }: MilestoneServiceDeps) {
     this.taskRepository = taskRepository;
     this.milestoneRepository = milestoneRepository;
+    this.boardEvents = boardEvents;
   }
 
   /** By number. */
@@ -45,11 +53,13 @@ export class MilestoneService {
     if ((await this.taskRepository.getTask(taskId)) === null) {
       throw new TaskNotFoundError(taskId);
     }
-    return this.milestoneRepository.createMilestone({
+    const added = await this.milestoneRepository.createMilestone({
       taskId,
       title: checked,
       description: description.trim(),
     });
+    this.boardEvents.changed(taskId);
+    return added;
   }
 
   async updateMilestone(
@@ -65,12 +75,14 @@ export class MilestoneService {
     };
     const milestone = await this.milestone(taskId, number);
     await this.milestoneRepository.updateMilestone(milestone.id, changes);
+    this.boardEvents.changed(taskId);
   }
 
   /** Its work items stay, in no milestone. */
   async removeMilestone(taskId: string, number: number): Promise<void> {
     const milestone = await this.milestone(taskId, number);
     await this.milestoneRepository.deleteMilestone(milestone.id);
+    this.boardEvents.changed(taskId);
   }
 
   private async milestone(

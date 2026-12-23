@@ -153,6 +153,34 @@ describe('useWatchBoard', () => {
     // The stream brings the tasks themselves.
     expect(callsTo(backend, 'tasks.board.listTasks')).toHaveLength(1);
   });
+
+  it('shows a goal and a milestone an agent adds, as soon as it adds them', async () => {
+    const {backend, result, taskId} = await mount(({projectId, taskId}) => {
+      useWatchBoard(projectId);
+      const trpc = useTRPC();
+      const goals = useQuery(trpc.tasks.goals.listGoals.queryOptions({taskId}));
+      const milestones = useQuery(
+        trpc.tasks.milestones.listMilestones.queryOptions({taskId}),
+      );
+      return {
+        goals: goals.data?.map(g => g.text),
+        milestones: milestones.data?.map(m => m.title),
+      };
+    });
+    await expect
+      .poll(() => result.current)
+      .toEqual({goals: [], milestones: []});
+    await expect
+      .poll(() => callsTo(backend, 'tasks.board.watchBoard'))
+      .toHaveLength(1);
+
+    await backend.api.tasks.goals.addGoal({taskId, text: 'Links open'});
+    await backend.api.tasks.milestones.addMilestone({taskId, title: 'Schema'});
+
+    await expect
+      .poll(() => result.current)
+      .toEqual({goals: ['Links open'], milestones: ['Schema']});
+  });
 });
 
 describe('useMoveChecks', () => {

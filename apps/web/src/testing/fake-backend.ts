@@ -1776,6 +1776,7 @@ export class FakeBackend {
                 ...this.stamps(),
               };
               this.milestones.push(milestone);
+              this.boardChanged(taskId);
               return milestone;
             },
           ),
@@ -1792,6 +1793,7 @@ export class FakeBackend {
                 throw new Error('A milestone needs a title.');
               }
               Object.assign(milestone, edit, {updatedAt: new Date()});
+              this.boardChanged(taskId);
             },
           ),
           removeMilestone: call(
@@ -1807,6 +1809,7 @@ export class FakeBackend {
               for (const item of this.workItems) {
                 if (item.milestoneId === milestone.id) item.milestoneId = null;
               }
+              this.boardChanged(taskId);
             },
           ),
         },
@@ -1828,6 +1831,7 @@ export class FakeBackend {
                 ...this.stamps(),
               };
               this.goals.push(goal);
+              this.boardChanged(taskId);
               return goal;
             },
           ),
@@ -1839,6 +1843,7 @@ export class FakeBackend {
                 throw new Error('A goal needs its text.');
               }
               Object.assign(goal, edit, {updatedAt: new Date()});
+              this.boardChanged(taskId);
             },
           ),
           removeGoal: call('tasks.goals.removeGoal', ({taskId, number}) => {
@@ -1847,6 +1852,7 @@ export class FakeBackend {
             for (const item of this.workItems) {
               item.goalIds = item.goalIds.filter(g => g !== goal.id);
             }
+            this.boardChanged(taskId);
           }),
         },
         workItems: {

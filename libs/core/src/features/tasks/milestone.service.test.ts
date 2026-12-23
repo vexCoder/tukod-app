@@ -9,6 +9,7 @@ import {
   BlankMilestoneTitleError,
   MilestoneNotFoundError,
 } from './milestone.errors';
+import type {BoardEvents} from '../boards/board-events';
 import {MilestoneService} from './milestone.service';
 import {TaskNotFoundError} from './task.errors';
 
@@ -83,12 +84,18 @@ function setup() {
         return Promise.resolve(true);
       }),
   };
+  const boardEvents = {changed: vi.fn<BoardEvents['changed']>()};
   // MilestoneService only uses these methods, so only those are mocked.
   const service = new MilestoneService({
     taskRepository: taskRepository as unknown as TaskRepository,
     milestoneRepository: milestoneRepository as unknown as MilestoneRepository,
+    boardEvents: boardEvents as unknown as BoardEvents,
   });
-  return {service, milestoneRepository};
+  return {
+    boardEvents,
+    service,
+    milestoneRepository,
+  };
 }
 
 describe('milestones', () => {
@@ -169,4 +176,21 @@ describe('milestones', () => {
     expect(milestoneRepository.updateMilestone).not.toHaveBeenCalled();
     expect(milestoneRepository.deleteMilestone).not.toHaveBeenCalled();
   });
+});
+
+it('tells the boards each time one is added, changed or removed, once it is saved', async () => {
+  const {service, boardEvents} = setup();
+  const seen: number[] = [];
+  boardEvents.changed.mockImplementation(() => {
+    void service.listMilestones('t1').then(all => seen.push(all.length));
+  });
+
+  await service.addMilestone('t1', 'Schema');
+  await service.updateMilestone('t1', 1, {description: 'All of it.'});
+  await service.removeMilestone('t1', 1);
+
+  expect(boardEvents.changed.mock.calls).toEqual([['t1'], ['t1'], ['t1']]);
+  await vi.waitFor(() => expect(seen).toEqual([1, 1, 0]));
+  await expect(service.removeMilestone('t1', 9)).rejects.toThrow();
+  expect(boardEvents.changed).toHaveBeenCalledTimes(3);
 });

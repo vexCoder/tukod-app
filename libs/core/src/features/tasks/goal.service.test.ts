@@ -6,6 +6,7 @@ import type {
 } from '@tukod/infra-db';
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {BlankGoalError, GoalNotFoundError} from './goal.errors';
+import type {BoardEvents} from '../boards/board-events';
 import {GoalService} from './goal.service';
 import {TaskNotFoundError} from './task.errors';
 
@@ -75,12 +76,18 @@ function setup() {
       return Promise.resolve(true);
     }),
   };
+  const boardEvents = {changed: vi.fn<BoardEvents['changed']>()};
   // GoalService only uses these methods, so only those are mocked.
   const service = new GoalService({
     taskRepository: taskRepository as unknown as TaskRepository,
     goalRepository: goalRepository as unknown as GoalRepository,
+    boardEvents: boardEvents as unknown as BoardEvents,
   });
-  return {service, goalRepository};
+  return {
+    boardEvents,
+    service,
+    goalRepository,
+  };
 }
 
 describe('goals', () => {
@@ -148,4 +155,21 @@ describe('goals', () => {
     expect(goalRepository.updateGoal).not.toHaveBeenCalled();
     expect(goalRepository.deleteGoal).not.toHaveBeenCalled();
   });
+});
+
+it('tells the boards each time one is added, changed or removed, once it is saved', async () => {
+  const {service, boardEvents} = setup();
+  const seen: number[] = [];
+  boardEvents.changed.mockImplementation(() => {
+    void service.listGoals('t1').then(all => seen.push(all.length));
+  });
+
+  await service.addGoal('t1', 'It works');
+  await service.updateGoal('t1', 1, {description: 'All of it.'});
+  await service.removeGoal('t1', 1);
+
+  expect(boardEvents.changed.mock.calls).toEqual([['t1'], ['t1'], ['t1']]);
+  await vi.waitFor(() => expect(seen).toEqual([1, 1, 0]));
+  await expect(service.removeGoal('t1', 9)).rejects.toThrow();
+  expect(boardEvents.changed).toHaveBeenCalledTimes(3);
 });

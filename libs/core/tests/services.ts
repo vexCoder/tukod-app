@@ -112,8 +112,11 @@ export function servicesFor(
   const factService = new FactService(repositories);
   const tagService = new TagService(repositories);
   const workflowService = new WorkflowService(repositories);
-  const milestoneService = new MilestoneService(repositories);
-  const goalService = new GoalService(repositories);
+  const milestoneService = new MilestoneService({
+    ...repositories,
+    boardEvents,
+  });
+  const goalService = new GoalService({...repositories, boardEvents});
   const appSettingsService = new AppSettingsService({
     ...repositories,
     folderAccess: new NodeFolderAccess(),

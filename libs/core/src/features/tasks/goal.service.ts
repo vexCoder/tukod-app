@@ -1,10 +1,12 @@
 import type {GoalRecord, GoalRepository, TaskRepository} from '@tukod/infra-db';
+import type {BoardEvents} from '../boards/board-events';
 import {BlankGoalError, GoalNotFoundError} from './goal.errors';
 import {TaskNotFoundError} from './task.errors';
 
 export interface GoalServiceDeps {
   taskRepository: TaskRepository;
   goalRepository: GoalRepository;
+  boardEvents: BoardEvents;
 }
 
 /** What is given changes. Its text can't be made blank. */
@@ -17,10 +19,12 @@ export interface GoalEdit {
 export class GoalService {
   private readonly taskRepository: TaskRepository;
   private readonly goalRepository: GoalRepository;
+  private readonly boardEvents: BoardEvents;
 
-  constructor({taskRepository, goalRepository}: GoalServiceDeps) {
+  constructor({taskRepository, goalRepository, boardEvents}: GoalServiceDeps) {
     this.taskRepository = taskRepository;
     this.goalRepository = goalRepository;
+    this.boardEvents = boardEvents;
   }
 
   /** By number. */
@@ -38,11 +42,13 @@ export class GoalService {
     if ((await this.taskRepository.getTask(taskId)) === null) {
       throw new TaskNotFoundError(taskId);
     }
-    return this.goalRepository.createGoal({
+    const added = await this.goalRepository.createGoal({
       taskId,
       text: checked,
       description: description.trim(),
     });
+    this.boardEvents.changed(taskId);
+    return added;
   }
 
   async updateGoal(
@@ -58,12 +64,14 @@ export class GoalService {
     };
     const goal = await this.goal(taskId, number);
     await this.goalRepository.updateGoal(goal.id, changes);
+    this.boardEvents.changed(taskId);
   }
 
   /** Also takes it off the work items that served it. */
   async removeGoal(taskId: string, number: number): Promise<void> {
     const goal = await this.goal(taskId, number);
     await this.goalRepository.deleteGoal(goal.id);
+    this.boardEvents.changed(taskId);
   }
 
   private async goal(taskId: string, number: number): Promise<GoalRecord> {
