@@ -7,12 +7,18 @@
  * This is Dark; another theme, like Wove below, sets the same role names to
  * other values on the page's `data-theme`.
  */
-/* Both fonts ship with the app, so it looks the same on every computer. */
+/* The fonts ship with the app, so it looks the same on every computer. */
 @import '@fontsource/inter/400.css';
 @import '@fontsource/inter/400-italic.css';
 @import '@fontsource/inter/600.css';
 @import '@fontsource/iosevka/latin-400.css';
 @import '@fontsource/iosevka/latin-600.css';
+/* What only code is drawn in: the other weights, and the other font. */
+@import '@fontsource/iosevka/latin-500.css';
+@import '@fontsource/iosevka/latin-700.css';
+@import '@fontsource/jetbrains-mono/latin-400.css';
+@import '@fontsource/jetbrains-mono/latin-500.css';
+@import '@fontsource/jetbrains-mono/latin-700.css';
 
 @source "./";
 
@@ -93,6 +99,13 @@
   --color-approved: var(--color-hue-indigo);
   /* A diff's hunk band and the board's faint fill. */
   --color-hunk: #ffffff06;
+  /* Code: few and soft, 4.5:1 or more on every work item's tint. The rest
+     of it is the text's own colour. */
+  --color-syn-key: #c4a2f5; /* keywords */
+  --color-syn-string: #7fd1a4;
+  --color-syn-fn: #82b4ff; /* functions */
+  --color-syn-type: #62cccc;
+  --color-syn-comment: #9a9ba2;
 
   /* Type: Inter for the interface, Iosevka for code, ids and keys. */
   --font-*: initial;
@@ -234,6 +247,29 @@
   }
 }
 
+/* Code's own font, size and weight, whatever the text size: diffs, code
+   blocks and command output. The person's settings go on the page's root;
+   a diff takes its own ones over them, where they are set. */
+:root {
+  --code-font: 'Iosevka';
+  --code-size: 14px;
+  --code-weight: 500;
+  --code-dim: 0.72; /* a line that didn't change */
+}
+@utility code-text {
+  font-family: var(--code-font), 'Iosevka', ui-monospace, monospace;
+  font-size: var(--code-size);
+  font-weight: var(--code-weight);
+  line-height: round(1.57em, 1px);
+}
+@utility diff-text {
+  font-family:
+    var(--diff-font, var(--code-font)), 'Iosevka', ui-monospace, monospace;
+  font-size: var(--diff-size, var(--code-size));
+  font-weight: var(--diff-weight, var(--code-weight));
+  line-height: round(1.57em, 1px);
+}
+
 /* The shadows themselves, apart: Tailwind writes a theme's shadow into each
    class as it is, so a variable in it is what another theme can set. */
 :root {
@@ -301,6 +337,13 @@
   --lift-menu: 0 1px 2px #28231414, 0 10px 28px #2823141a;
   --lift-drag: 0 1px 2px #28231414, 0 24px 64px #2823142e;
   --color-hunk: #28231408;
+  /* Code */
+  --color-syn-key: #5a3190;
+  --color-syn-string: #1a4f30;
+  --color-syn-fn: #1b4377;
+  --color-syn-type: #114f4d;
+  --color-syn-comment: #4f4b43;
+  --code-dim: 0.84;
 }
 
 /* Text size: every size in the type scale a pixel smaller or larger. Space

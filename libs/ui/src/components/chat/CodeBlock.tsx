@@ -3,10 +3,11 @@ import {Check, Copy} from 'lucide-react';
 import {useState} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
+import {CodeLines} from '../code/CodeLines';
 
 export interface CodeBlockProps {
   code: string;
-  /** Its language, like `ts`, faint in its head. */
+  /** Its language, like `ts`, faint in its head: its code is in colours. */
   language?: string;
   /** The file it is from, like `src/google-client.ts`. */
   path?: string;
@@ -20,7 +21,7 @@ export function CodeBlock({
   code,
   language,
   path,
-  added = [],
+  added,
   className,
 }: CodeBlockProps) {
   const [copied, setCopied] = useState(false);
@@ -41,19 +42,12 @@ export function CodeBlock({
           <Icon icon={copied ? Check : Copy} size={12} />
         </Button>
       </figcaption>
-      <pre className="overflow-x-auto px-10 py-8 font-mono text-small text-fg-soft">
-        <code>
-          {code.split('\n').map((line, at) => (
-            <span
-              key={`${at}:${line}`}
-              data-added={added.includes(at + 1) ? '' : undefined}
-              className="block data-added:text-done"
-            >
-              {line || ' '}
-            </span>
-          ))}
-        </code>
-      </pre>
+      <CodeLines
+        code={code}
+        language={language}
+        added={added}
+        className="px-10 py-8"
+      />
     </figure>
   );
 }

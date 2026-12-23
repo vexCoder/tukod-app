@@ -31,6 +31,8 @@ export interface SelectProps {
    * head, like All sessions ▾. Its label names it for screen readers.
    */
   quiet?: boolean;
+  /** In an outline, in a row that says its label already: that names it for screen readers. */
+  boxed?: boolean;
   /** Nothing is picked and something must be: its underline turns red. */
   invalid?: boolean;
   name?: string;
@@ -46,6 +48,7 @@ export function Select({
   hint,
   placeholder = 'Pick one',
   quiet,
+  boxed,
   invalid,
   name,
   className,
@@ -53,7 +56,7 @@ export function Select({
   const picked = options.find(o => o.value === value);
   return (
     <Field name={name} className={cn('flex flex-col gap-4', className)}>
-      {!quiet && (
+      {!quiet && !boxed && (
         <FieldLabel className="text-caption text-faint">{label}</FieldLabel>
       )}
       <Base
@@ -64,13 +67,15 @@ export function Select({
         items={options.map(o => ({value: o.value, label: o.label}))}
       >
         <SelectTrigger
-          aria-label={quiet ? label : undefined}
+          aria-label={quiet || boxed ? label : undefined}
           className={cn(
             'flex cursor-default items-center text-left outline-none',
             quiet
               ? 'gap-6 self-end text-small text-muted transition-colors duration-120 hover:text-fg-soft focus-visible:text-fg data-open:text-fg-soft'
               : cn(
-                  'w-full gap-8 border-b pt-4 pb-6 text-body text-fg focus-visible:border-accent-ink data-open:border-accent-ink',
+                  'w-full gap-8 text-body text-fg',
+                  boxed ? 'h-control border px-10' : 'border-b pt-4 pb-6',
+                  'focus-visible:border-accent-ink data-open:border-accent-ink',
                   invalid ? 'border-failed' : 'border-edge',
                 ),
           )}

@@ -23,6 +23,8 @@ export default defineConfig({
       ),
       '@ui-sdk/react/primitive',
       '@ui-sdk/core',
+      'highlight.js/lib/languages/*',
+      'lowlight',
       'lucide-react',
       'react-markdown',
       'remark-breaks',

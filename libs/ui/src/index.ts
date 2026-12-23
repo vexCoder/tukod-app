@@ -10,6 +10,7 @@ export {
   prefersReducedMotion,
   SPRING,
 } from './utils/motion';
+export {quoted} from './utils/fonts';
 export {useRoleColor, useTheme, type ThemeName} from './utils/theme';
 export * from './components/base';
 export * from './components/actions';
@@ -20,6 +21,7 @@ export * from './components/lists';
 export * from './components/navigation';
 export * from './components/board';
 export * from './components/chat';
+export * from './components/code';
 export * from './components/plan';
 export * from './components/work-item';
 export * from './components/overview';

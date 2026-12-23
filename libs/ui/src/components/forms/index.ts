@@ -19,6 +19,7 @@ export {
   type SegmentedProps,
 } from './Segmented';
 export {Select, type SelectOption, type SelectProps} from './Select';
+export {Stepper, type StepperProps} from './Stepper';
 export {
   LockedField,
   type LockedFieldProps,
