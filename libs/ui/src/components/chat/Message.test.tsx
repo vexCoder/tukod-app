@@ -59,6 +59,24 @@ describe('Message', () => {
     await expect.element(page.getByText('Auth settings')).toBeVisible();
   });
 
+  it('has yours on the others’ side, over the whole width, in a thread', async () => {
+    await render(
+      <div style={{width: 600}}>
+        <Message kind="you" author="You" inThread>
+          Is it kept?
+        </Message>
+      </div>,
+    );
+
+    const message = page.getByRole('article', {name: 'You'}).element();
+    const [avatar, box] = message.children;
+    expect(avatar!.getBoundingClientRect().left).toBe(
+      message.getBoundingClientRect().left,
+    );
+    expect(box!.getBoundingClientRect().width).toBe(600 - 26 - 10);
+    expect(styleOf(box!).backgroundColor).toBe(rgb(YOU));
+  });
+
   it('copies its Markdown as written, from its right-click menu', async () => {
     const writeText = vi
       .spyOn(navigator.clipboard, 'writeText')

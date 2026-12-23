@@ -164,7 +164,8 @@ async function editTask() {
   await page.getByRole('menuitem', {name: 'Edit task'}).click();
 }
 
-const section = (name: string) => page.getByRole('region', {name});
+const section = (name: string) =>
+  page.getByRole('article', {name: /^TUK-/}).getByRole('region', {name});
 
 /** The names of a section's questions, in the order shown. */
 const questionNames = () =>

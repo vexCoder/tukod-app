@@ -124,10 +124,10 @@ describe('TaskActivity', () => {
     await expect
       .element(thread().getByText('Keep the old provider.'))
       .toBeVisible();
-    expect(authors()).toEqual(['Build · Claude Code', 'You']);
+    expect(authors()).toEqual(['You', 'Build · Claude Code']);
     expect(rail()).toEqual([
-      'You moved itTo doIn progress',
       'Workflow → BuildDo the work items of TUK-1.',
+      'You moved itTo doIn progress',
     ]);
     await expect
       .element(thread().getByText('The client is built.'))
@@ -211,10 +211,10 @@ describe('TaskActivity', () => {
 
     await expect.element(thread().getByText('Thanks.')).toBeVisible();
     expect(logos()).toEqual([
+      ['You', null],
       ['Reviewer', 'antigravity'],
       ['Build', 'claude-code'],
       ['Reviewer', 'antigravity'],
-      ['You', null],
     ]);
   });
 
@@ -259,11 +259,11 @@ describe('TaskActivity', () => {
 
     await expect.element(thread().getByText('You moved it')).toBeVisible();
     expect(rail()).toEqual([
-      'You moved itTo doIn progress',
-      'Build moved itIn progressReview',
       'Workflow moved itReviewIn progress',
+      'Build moved itIn progressReview',
+      'You moved itTo doIn progress',
     ]);
-    // The first says its columns' colours.
+    // The oldest says its columns' colours.
     expect(
       [...thread().element().querySelectorAll('[data-color]')].map(mark =>
         mark.getAttribute('data-color'),
@@ -382,13 +382,13 @@ describe('TaskActivity', () => {
     await expect.element(thread().getByText('Fix the redirect.')).toBeVisible();
     expect(authors()).toEqual(['Build · Claude Code']);
     expect(rail()).toEqual([
+      'Workflow → BuildReview it again.new conversation',
       'Workflow → BuildReview it.',
       "Workflow ended Build's conversationthe next message to it starts a new one",
-      'Workflow → BuildReview it again.new conversation',
     ]);
     expect(
       sent('Build')
-        .last()
+        .first()
         .getByText('new conversation', {exact: true})
         .element()
         .querySelector('svg')?.classList,
@@ -431,6 +431,101 @@ describe('TaskActivity', () => {
         .elements()
         .map(e => e.textContent),
     ).toEqual(['First.', 'Second.']);
+  });
+
+  it('has its comment box on top, then a step for each comment, message of the workflow and move, the newest first, 32 apart', async () => {
+    await openActivity((b, {taskId}) => {
+      const build = b.workflowSent(taskId, 'n1', 'Do the work items.');
+      b.startItem(taskId, 1);
+      b.agentDoes(build.id, {type: 'message', text: 'The client is built.'});
+      b.taskSays(taskId, 'comment', {text: 'Is the token kept?'});
+      b.agentDoes(build.id, {type: 'message', text: 'In the keychain.'});
+    });
+    await expect.element(thread().getByText('In the keychain.')).toBeVisible();
+    const box = (of: Element) => of.getBoundingClientRect();
+    const steps = [...thread().element().children];
+
+    expect(box(composer().element()).bottom).toBeLessThan(box(steps[0]!).top);
+    expect(
+      steps.map(step => step.textContent.replace(/\d\d:\d\d/g, '')),
+    ).toEqual([
+      'YouIs the token kept?Build · Claude CodeIn the keychain.',
+      'Workflow → BuildDo the work items.Build startedW1Google OAuth clientBuild · Claude CodeThe client is built.',
+    ]);
+    expect(box(steps[1]!).top - box(steps[0]!).bottom).toBe(32);
+    // Yours is on the agents' side, as wide as theirs.
+    const [yours, theirs] = steps[0]!.querySelectorAll('article');
+    expect(box(yours!.querySelector('[role=img]')!).left).toBe(
+      box(theirs!.querySelector('[role=img]')!).left,
+    );
+    expect(box(yours!.lastElementChild!).right).toBe(
+      box(theirs!.lastElementChild!).right,
+    );
+  });
+
+  it('joins what happened and what an agent did in a row on one rail', async () => {
+    await openActivity((b, {taskId}) => {
+      const build = b.workflowSent(taskId, 'n1', 'Do the work items.');
+      b.startItem(taskId, 1);
+      b.agentDoes(build.id, {
+        type: 'event',
+        event: 'thought',
+        data: {text: 'Look at the routes'},
+      });
+      b.finishItem(taskId, 1);
+    });
+    await expect.element(thread().getByText('Done with')).toBeVisible();
+
+    const rails = [...thread().element().querySelectorAll('[data-rail]')];
+
+    expect(rails.length).toBe(4);
+    // One goes down from each to the next, and none from the last.
+    expect(
+      rails.map(line => getComputedStyle(line).display !== 'none'),
+    ).toEqual([true, true, true, false]);
+  });
+
+  describe('a comment while Build works', () => {
+    const stopped = {
+      type: 'event',
+      event: 'stop',
+      data: {stopReason: 'cancelled'},
+    } as const;
+
+    it('says you interrupted it, which then goes on', async () => {
+      await openActivity((b, {taskId}) => {
+        const build = b.workflowSent(taskId, 'n1', 'Do the work items.');
+        b.taskSays(taskId, 'comment', {text: 'Use port 80.'});
+        b.agentDoes(build.id, stopped);
+        b.workflowSent(taskId, null, 'The person commented: Use port 80.', {
+          event: 'comment_added',
+        });
+        b.agentDoes(build.id, {type: 'message', text: 'It does now.'});
+      });
+
+      await expect.element(thread().getByText('It does now.')).toBeVisible();
+      expect(rail()).toEqual([
+        'You interrupted',
+        'Workflow → BuildDo the work items.',
+      ]);
+      expect(thread().getByText('Stopped').elements()).toEqual([]);
+    });
+
+    it('says it stopped when it really did, though you comment later', async () => {
+      await openActivity((b, {taskId}) => {
+        const build = b.workflowSent(taskId, 'n1', 'Do the work items.');
+        b.agentDoes(build.id, stopped);
+        b.taskSays(taskId, 'comment', {text: 'Use port 80.'});
+        b.workflowSent(taskId, null, 'The person commented: Use port 80.', {
+          event: 'comment_added',
+        });
+        b.agentDoes(build.id, {type: 'message', text: 'It does now.'});
+      });
+
+      await expect.element(thread().getByText('It does now.')).toBeVisible();
+      await expect.element(thread().getByText('Stopped')).toBeVisible();
+      expect(thread().getByText('You interrupted').elements()).toEqual([]);
+    });
   });
 
   describe('who answers a comment', () => {

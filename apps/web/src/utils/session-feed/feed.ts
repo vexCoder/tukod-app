@@ -91,6 +91,8 @@ export type ActivityItem =
       kind: 'end';
       id: string;
       stopped: boolean;
+      /** Stopped only for the person's comment, which the agent then read and went on. */
+      interrupted?: boolean;
       ms: number | null;
       tools: number;
       at: Date;
@@ -646,6 +648,7 @@ export function feedOf(
           kind: 'end',
           id: event.id,
           stopped: text(data, 'stopReason') === 'cancelled',
+          ...(data['interrupted'] === true && {interrupted: true}),
           ms: turnStart
             ? event.createdAt.getTime() - turnStart.getTime()
             : null,

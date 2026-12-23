@@ -26,6 +26,7 @@ import {
   Brain,
   CircleCheck,
   CircleHelp,
+  CirclePause,
   CircleStop,
   CircleX,
   FileText,
@@ -390,6 +391,13 @@ function Line({item, onAnswer}: {item: ActivityItem; onAnswer?: Answer}) {
         </ChatEvent>
       );
     case 'end':
+      if (item.interrupted) {
+        return (
+          <ChatEvent icon={CirclePause} time={time}>
+            <span className="text-muted">You interrupted</span>
+          </ChatEvent>
+        );
+      }
       return (
         <ChatEvent
           icon={item.stopped ? CircleStop : CircleCheck}
@@ -454,10 +462,31 @@ function Line({item, onAnswer}: {item: ActivityItem; onAnswer?: Answer}) {
   }
 }
 
-type Answer = (toolCallId: string, decision: 'allow' | 'reject') => unknown;
+export type Answer = (
+  toolCallId: string,
+  decision: 'allow' | 'reject',
+) => unknown;
 
-export interface ChatFeedProps {
-  items: readonly FeedItem[];
+/** What an agent did between messages. */
+type Lines = Extract<FeedItem, {kind: 'activity' | 'thinking'}>;
+
+/** Whether an item is lines on the rail, not a message. */
+export const isLines = (item: FeedItem): item is Lines =>
+  item.kind === 'activity' || item.kind === 'thinking';
+
+/** An item's lines, to join on one rail: an Activity goes around them. */
+export function FeedLines({item, onAnswer}: {item: Lines; onAnswer?: Answer}) {
+  if (item.kind === 'thinking') {
+    return <ThinkingNow since={item.since} thought={item.text} />;
+  }
+  return linesOf(item.items).map(line => (
+    <Fragment key={line.id}>
+      <ActivityLineView line={line} onAnswer={onAnswer} />
+    </Fragment>
+  ));
+}
+
+interface Speaker {
   /** Who the agent is, like `Claude Code`. */
   agent?: string;
   /** The coding agent it runs on, like `claude-code`, for its logo. */
@@ -467,104 +496,89 @@ export interface ChatFeedProps {
    * item's: its words read as another agent's, like `Claude Code on W1`.
    */
   workItem?: number;
+}
+
+/** Something said: by you, the workflow or the agent. */
+export function FeedMessage({
+  item,
+  agent = 'Claude Code',
+  agentId,
+  workItem,
+}: Speaker & {item: Exclude<FeedItem, Lines>}) {
+  switch (item.kind) {
+    case 'you': {
+      // Only a fact asked about shows; the page went to the agent unseen.
+      const fact = item.where === null ? null : factOf(item.where);
+      return (
+        <Message
+          kind="you"
+          author="You"
+          time={clockOf(item.at)}
+          where={fact === null ? undefined : <FactTag factKey={fact} />}
+        >
+          {item.answers ? (
+            <GivenAnswers answers={item.answers} />
+          ) : (
+            item.text !== '' && (
+              <p className="whitespace-pre-wrap">{item.text}</p>
+            )
+          )}
+          {item.images && (
+            <Pictures sources={item.images.map(sourceOf)} className="mt-6" />
+          )}
+        </Message>
+      );
+    }
+    case 'board':
+      return (
+        <Message
+          kind="board"
+          author={item.from}
+          about="instructions"
+          markdown={item.text}
+          time={clockOf(item.at)}
+        >
+          <Markdown text={item.text} />
+          {item.images && (
+            <Pictures sources={item.images.map(sourceOf)} className="mt-6" />
+          )}
+        </Message>
+      );
+    case 'agent':
+      return (
+        <Message
+          kind={workItem === undefined ? 'agent' : 'other'}
+          author={workItem === undefined ? agent : `${agent} on W${workItem}`}
+          agent={agentId}
+          time={item.at ? clockOf(item.at) : undefined}
+          thinking={item.streaming}
+          markdown={item.text}
+        >
+          <Markdown text={item.text} />
+        </Message>
+      );
+  }
+}
+
+export interface ChatFeedProps extends Speaker {
+  items: readonly FeedItem[];
   /** Answers a permission question the agent waits on. */
   onAnswer?: Answer;
 }
 
 /** A chat's messages and the activity between them, oldest first. */
-export function ChatFeed({
-  items,
-  agent = 'Claude Code',
-  agentId,
-  workItem,
-  onAnswer,
-}: ChatFeedProps) {
+export function ChatFeed({items, onAnswer, ...speaker}: ChatFeedProps) {
   return (
     <>
-      {shownFeed(items).map(item => {
-        switch (item.kind) {
-          case 'you':
-            return (
-              <Message
-                key={item.id}
-                kind="you"
-                author="You"
-                time={clockOf(item.at)}
-                // Only a fact asked about shows; the page went to the agent unseen.
-                where={
-                  item.where !== null && factOf(item.where) !== null ? (
-                    <FactTag factKey={factOf(item.where)!} />
-                  ) : undefined
-                }
-              >
-                {item.answers ? (
-                  <GivenAnswers answers={item.answers} />
-                ) : (
-                  item.text !== '' && (
-                    <p className="whitespace-pre-wrap">{item.text}</p>
-                  )
-                )}
-                {item.images && (
-                  <Pictures
-                    sources={item.images.map(sourceOf)}
-                    className="mt-6"
-                  />
-                )}
-              </Message>
-            );
-          case 'board':
-            return (
-              <Message
-                key={item.id}
-                kind="board"
-                author={item.from}
-                about="instructions"
-                markdown={item.text}
-                time={clockOf(item.at)}
-              >
-                <Markdown text={item.text} />
-                {item.images && (
-                  <Pictures
-                    sources={item.images.map(sourceOf)}
-                    className="mt-6"
-                  />
-                )}
-              </Message>
-            );
-          case 'agent':
-            return (
-              <Message
-                key={item.id}
-                kind={workItem === undefined ? 'agent' : 'other'}
-                author={
-                  workItem === undefined ? agent : `${agent} on W${workItem}`
-                }
-                agent={agentId}
-                time={item.at ? clockOf(item.at) : undefined}
-                thinking={item.streaming}
-                markdown={item.text}
-              >
-                <Markdown text={item.text} />
-              </Message>
-            );
-          case 'thinking':
-            return (
-              <Activity key={item.id}>
-                <ThinkingNow since={item.since} thought={item.text} />
-              </Activity>
-            );
-          case 'activity':
-            return (
-              <Activity key={item.id}>
-                {linesOf(item.items).map(line => (
-                  <Fragment key={line.id}>
-                    <ActivityLineView line={line} onAnswer={onAnswer} />
-                  </Fragment>
-                ))}
-              </Activity>
-            );
-        }
-      })}
+      {shownFeed(items).map(item =>
+        isLines(item) ? (
+          <Activity key={item.id}>
+            <FeedLines item={item} onAnswer={onAnswer} />
+          </Activity>
+        ) : (
+          <FeedMessage key={item.id} item={item} {...speaker} />
+        ),
+      )}
     </>
   );
 }

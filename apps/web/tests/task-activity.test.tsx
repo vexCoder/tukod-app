@@ -251,37 +251,61 @@ describe('a task’s activity', () => {
       .toBeVisible();
   });
 
-  it('follows what comes in only once you are at the bottom of the page', async () => {
-    const {backend, build} = await openTask((b, {build: session}) => {
-      for (let step = 1; step <= 30; step += 1) {
-        says(b, session, `Step ${step} is done.`);
+  it('keeps what you read where it is as more comes on top, and says how much is new, to go up to it', async () => {
+    const {backend, build, taskId} = await openTask((b, {taskId: id}) => {
+      for (let n = 1; n <= 20; n += 1) {
+        b.taskSays(id, 'comment', {text: `Comment ${n}, which says a bit.`});
       }
     });
     const main = page.getByRole('main').element() as HTMLElement;
-    const fromBottom = () =>
-      main.scrollHeight - main.scrollTop - main.clientHeight;
-    await expect
-      .element(thread().getByText('Step 30 is done.'))
-      .toBeInTheDocument();
+    const read = thread().getByText('Comment 8, which says a bit.');
+    const top = (of: Element) => of.getBoundingClientRect().top;
+    const news = activity().getByRole('button', {name: /^\d+ new$/});
+    await expect.element(read).toBeInTheDocument();
+    // It opens at the top of the page, not at what is newest or oldest.
     expect(main.scrollTop).toBe(0);
 
-    // At the top, it stays put.
-    says(backend, build, 'Step 31 is done.');
-    await expect
-      .element(thread().getByText('Step 31 is done.'))
-      .toBeInTheDocument();
-    await new Promise(resolve => setTimeout(resolve, 100));
-    expect(main.scrollTop).toBe(0);
+    const settled = () => new Promise(resolve => setTimeout(resolve, 300));
+    // What was just drawn slides in.
+    await settled();
+    main.scrollTop += top(read.element()) - 400;
+    await expect.poll(() => Math.round(top(read.element()))).toBe(400);
+    expect(news.elements()).toEqual([]);
+    // The page has heard of the scroll.
+    await settled();
 
-    // At the bottom, it follows.
-    main.scrollTop = main.scrollHeight;
-    await expect.poll(fromBottom).toBeLessThan(24);
-    await new Promise(resolve => setTimeout(resolve, 100));
-    says(backend, build, 'Step 32 is done.');
+    backend.taskSays(taskId, 'comment', {text: 'Comment 21, on top.'});
+    says(backend, build, 'An answer to it.');
+
+    await expect.element(news).toHaveTextContent('2 new');
     await expect
-      .element(thread().getByText('Step 32 is done.'))
+      .element(thread().getByText('An answer to it.'))
       .toBeInTheDocument();
-    await expect.poll(fromBottom).toBeLessThan(24);
+    // To the pixel the page can scroll to.
+    expect(Math.abs(top(read.element()) - 400)).toBeLessThan(1.5);
+
+    await news.click();
+
+    await expect
+      .poll(() => {
+        const at = top(thread().getByText('Comment 21, on top.').element());
+        return at > 48 && at < 900;
+      })
+      .toBe(true);
+    await expect.element(news).not.toBeInTheDocument();
+  });
+
+  it('says nothing is new while the newest shows', async () => {
+    const {backend, taskId} = await openTask();
+    const main = page.getByRole('main').element() as HTMLElement;
+
+    backend.taskSays(taskId, 'comment', {text: 'Look at this.'});
+
+    await expect.element(thread().getByText('Look at this.')).toBeVisible();
+    expect(main.scrollTop).toBe(0);
+    expect(activity().getByRole('button', {name: /new$/}).elements()).toEqual(
+      [],
+    );
   });
 });
 
@@ -523,8 +547,8 @@ describe('a task whose agent’s conversation the workflow ended', () => {
     await expect
       .poll(sends)
       .toEqual([
-        'Workflow → BuildDo the work items of TUK-1.',
         'Workflow → BuildReview it again.new conversation',
+        'Workflow → BuildDo the work items of TUK-1.',
       ]);
   });
 });

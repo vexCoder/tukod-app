@@ -87,6 +87,38 @@ describe('activityOf', () => {
     expect(activityOf([passed])).toEqual([]);
   });
 
+  describe('a turn stopped', () => {
+    const stop = () => event('Build', 'stop', {stopReason: 'cancelled'});
+    const comment = () => event('tukod', 'comment', {text: 'Use port 80.'});
+    const passed = () =>
+      event('Build', 'prompt', {
+        text: 'The person commented on TUK-12: Use port 80.',
+        source: {from: 'Workflow'},
+        cause: {event: 'comment_added', byPerson: true},
+      });
+    /** What the end of Build's turn says of itself, once these happened. */
+    const interrupted = (...events: TaskEvent[]) =>
+      activityOf(events)
+        .flatMap(entry => (entry.kind === 'agent' ? entry.events : []))
+        .filter(e => e.type === 'stop')
+        .map(e => (e.data as {interrupted?: boolean}).interrupted ?? false);
+
+    it('is interrupted when it is to read your comment', () => {
+      expect(interrupted(comment(), stop(), passed())).toEqual([true]);
+    });
+
+    it('isn’t when it was stopped before you commented, or is told nothing', () => {
+      expect(interrupted(stop(), comment(), passed())).toEqual([false]);
+      expect(interrupted(comment(), stop())).toEqual([false]);
+    });
+
+    it('isn’t when only another agent is told', () => {
+      const other = {...passed(), author: 'Reviewer', sessionId: 's-Reviewer'};
+
+      expect(interrupted(comment(), stop(), other)).toEqual([false]);
+    });
+  });
+
   it('says what a Send of the workflow made of your comment, as any other Send', () => {
     const sent = event('Reviewer', 'prompt', {
       text: 'Look at what the person said.',

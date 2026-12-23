@@ -11,6 +11,14 @@ import type {ColumnRef} from '@/utils/session-feed/feed';
 /** Who the task's story is from, as listEvents names it. */
 export const STORY = 'tukod';
 
+/** What in the story may be yours, and interrupt an agent. */
+const YOURS: ReadonlySet<string> = new Set([
+  'comment',
+  'changes_requested',
+  'moved',
+  'kept_going',
+]);
+
 /** Who a prompt a Send of the workflow sent is from. */
 const WORKFLOW = 'Workflow';
 
@@ -298,9 +306,13 @@ export function activityOf(
   const cleared = new Set<string>();
   /** The stretch each tool call is in, by its session and its id. */
   const calls = new Map<string, SessionEvent[]>();
+  /** Where each session's last turn was stopped, until you do or it is told something. */
+  const stops = new Map<string, {run: SessionEvent[]; at: number}>();
   for (const event of events) {
     const data = dataOf(event);
     if (event.author === STORY) {
+      // It was stopped before this, so not for it.
+      if (YOURS.has(event.type)) stops.clear();
       if (event.type === 'comment') {
         entries.push({
           kind: 'said',
@@ -338,6 +350,8 @@ export function activityOf(
       continue;
     }
     if (event.type === 'prompt') {
+      const stop = stops.get(event.sessionId);
+      stops.delete(event.sessionId);
       const from = textOf((data['source'] ?? {}) as Data, 'from');
       const said = {
         id: event.id,
@@ -346,7 +360,10 @@ export function activityOf(
         ...withPictures(data),
       };
       const fresh = from === WORKFLOW && cleared.delete(event.author);
-      if (passedOn(data)) continue;
+      if (passedOn(data)) {
+        if (stop) stoppedToRead(stop);
+        continue;
+      }
       entries.push(
         from === WORKFLOW
           ? {kind: 'sent', to: event.author, fresh, ...said}
@@ -385,6 +402,9 @@ export function activityOf(
       });
     }
     if (callId !== '') calls.set(call, run);
+    if (event.type === 'stop' && data['stopReason'] === 'cancelled') {
+      stops.set(event.sessionId, {run, at: run.length - 1});
+    }
   }
   if (draft) {
     const last = entries.at(-1);
@@ -402,6 +422,12 @@ export function activityOf(
     }
   }
   return entries;
+}
+
+/** Its turn was stopped only to read your comment, so its end says that. */
+function stoppedToRead({run, at}: {run: SessionEvent[]; at: number}): void {
+  const stop = run[at]!;
+  run[at] = {...stop, data: {...dataOf(stop), interrupted: true}};
 }
 
 /** The pictures an event carried, as an entry keeps them: left out if none. */

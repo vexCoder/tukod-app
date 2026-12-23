@@ -19,6 +19,11 @@ export interface MessageProps {
   time?: string;
   /** Its agent is still thinking: its avatar breathes. */
   thinking?: boolean;
+  /**
+   * Yours is on the same side as the others', and as wide: in a thread read
+   * from the top, not a chat.
+   */
+  inThread?: boolean;
   /** What was said, as it was written: its right-click menu copies it. */
   markdown?: string;
   /** What was said. */
@@ -38,6 +43,7 @@ export function Message({
   where,
   time,
   thinking,
+  inThread = false,
   markdown,
   children,
   className,
@@ -64,7 +70,7 @@ export function Message({
       aria-label={`${author}${time ? ` at ${time}` : ''}`}
       className={cn(
         'flex gap-10 py-8 transition duration-180 starting:opacity-0 motion-safe:starting:translate-y-2',
-        yours && 'flex-row-reverse',
+        yours && !inThread && 'flex-row-reverse',
         className,
       )}
     >
@@ -72,7 +78,8 @@ export function Message({
       <div
         className={cn(
           'flex min-w-0 flex-col gap-6',
-          yours ? 'max-w-[82%] bg-you px-12 pt-10 pb-12' : 'flex-1 pt-4',
+          yours ? 'bg-you px-12 pt-10 pb-12' : 'pt-4',
+          yours && !inThread ? 'max-w-[82%]' : 'flex-1',
         )}
       >
         {head}
