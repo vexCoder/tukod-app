@@ -414,7 +414,9 @@ function setup({
     }
     next.startedAt = new Date();
     running.set(id, next);
-    const {source, cause, note, images = [], workItemId = null} = next.options;
+    const {source, cause, images = [], workItemId = null} = next.options;
+    // Always given here as it is.
+    const note = next.options.note as string | undefined;
     save(
       id,
       'prompt',

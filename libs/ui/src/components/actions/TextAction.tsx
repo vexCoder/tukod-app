@@ -9,8 +9,9 @@ import {Icon} from '../base/Icon';
  * go: the main one in an editor, like Save, in the accent, an arrow after.
  * add: adds something, like Add goal, faint with a + before.
  * link: goes somewhere onward, like All 23 facts, muted with an arrow after.
+ * quiet: does something small, like Change, muted with no mark.
  */
-export type TextActionKind = 'go' | 'add' | 'link';
+export type TextActionKind = 'go' | 'add' | 'link' | 'quiet';
 
 const LOOK: Record<
   TextActionKind,
@@ -33,6 +34,12 @@ const LOOK: Record<
     text: 'text-muted hover:text-fg',
     size: 12,
     after: true,
+  },
+  quiet: {
+    icon: null,
+    text: 'text-muted hover:text-fg',
+    size: 12,
+    after: false,
   },
 };
 

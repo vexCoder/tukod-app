@@ -191,6 +191,8 @@ it('tells the boards each time one is added, changed or removed, once it is save
 
   expect(boardEvents.changed.mock.calls).toEqual([['t1'], ['t1'], ['t1']]);
   await vi.waitFor(() => expect(seen).toEqual([1, 1, 0]));
-  await expect(service.removeMilestone('t1', 9)).rejects.toThrow();
+  await expect(service.removeMilestone('t1', 9)).rejects.toStrictEqual(
+    new MilestoneNotFoundError(9),
+  );
   expect(boardEvents.changed).toHaveBeenCalledTimes(3);
 });

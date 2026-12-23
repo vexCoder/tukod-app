@@ -1,11 +1,21 @@
 import {Input} from '@ui-sdk/react/input';
 import {Textarea} from '@ui-sdk/react/textarea';
-import {ArrowRight, CircleCheck, CircleHelp, Plus, X} from 'lucide-react';
-import {type FormEvent, useRef, useState} from 'react';
+import {
+  ArrowDown,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  CircleCheck,
+  CircleHelp,
+  Plus,
+  X,
+} from 'lucide-react';
+import {useRef, useState} from 'react';
 import {cn} from '../../utils/cn';
+import {IconButton} from '../actions/IconButton';
 import {TextAction} from '../actions/TextAction';
 import {Icon} from '../base/Icon';
-import {Checkbox, RadioOptions} from '../forms/Choice';
+import {Checkbox, PickOption} from '../forms/Choice';
 import {EditPanel, Refusal} from '../forms/EditPanel';
 import {SlideIn, SlideList} from '../lists/SlideList';
 
@@ -25,6 +35,18 @@ export interface QuestionAnswer {
   words: string;
 }
 
+/** Where a question is among those shown one at a time. */
+export interface QuestionSteps {
+  /** What they are about, faint at the left, like `For TUK-12 · 1 answered`. */
+  about: string;
+  /** Its place, from 1. */
+  at: number;
+  of: number;
+  /** Goes to the one before; none before the first. */
+  onBack?: () => void;
+  onNext?: () => void;
+}
+
 export interface OpenQuestionProps {
   /** Its number, like 2 for Q2. */
   number: number;
@@ -32,78 +54,110 @@ export interface OpenQuestionProps {
   /** Any of its options can be picked, not only one. */
   multiple?: boolean;
   options: readonly QuestionOption[];
-  /** Who asked it, like `Claude Code on W3` or `chat`. */
-  askedBy: string;
   /** When it was asked, like `14:04`. */
   time?: string;
-  /** Who hears the answer, like `Claude Code on W3`. */
-  answersTo: string;
-  /** Runs on Answer, once an option is picked or words are written. */
+  /** The answer it has, while that is being changed. */
+  answer?: QuestionAnswer;
+  /** Faint under it, like who hears the answer. */
+  hint?: string;
+  /**
+   * Runs as an option is picked. When several can be, or with only the
+   * person's own words, it runs on Done or Enter.
+   */
   onAnswer: (answer: QuestionAnswer) => unknown;
+  /** Leaves it for later. */
+  onSkip?: () => unknown;
+  /** Keeps the answer it has, while that is being changed. */
+  onKeep?: () => void;
+  /** Talks it over with whoever asked, before it is answered. */
+  onDiscuss?: () => void;
+  /** Its place among several, shown one at a time. */
+  steps?: QuestionSteps;
   /** Why the answer was refused, in red over its actions. */
   error?: string | null;
-  /** Leaves out its head, as under its event in a work item's comments. */
-  bare?: boolean;
-  /**
-   * It can't be answered now, as on a cancelled task: nothing can be picked
-   * or written, and Answer is dimmed.
-   */
+  /** It can't be answered now, as on a cancelled task. */
   disabled?: boolean;
   className?: string;
 }
 
-/** A question still open: pick one or any of its options, or answer in your own words. */
+/**
+ * A question to answer. Picking its option answers it, with no button to
+ * press; one that takes several, or the person's own words, has Done.
+ */
 export function OpenQuestion({
   number,
   text,
-  multiple,
+  multiple = false,
   options,
-  askedBy,
   time,
-  answersTo,
+  answer,
+  hint,
   onAnswer,
+  onSkip,
+  onKeep,
+  onDiscuss,
+  steps,
   error,
-  bare,
-  disabled,
+  disabled = false,
   className,
 }: OpenQuestionProps) {
-  const [chosen, setChosen] = useState<number[]>([]);
-  const [words, setWords] = useState('');
+  const [chosen, setChosen] = useState<readonly number[]>(answer?.chosen ?? []);
+  const [words, setWords] = useState(answer?.words ?? '');
   const [busy, setBusy] = useState(false);
+  const off = disabled || busy;
   const empty = chosen.length === 0 && words.trim() === '';
+  // One option answers as it is picked, so Done is for the rest.
+  const needsDone = multiple || words.trim() !== (answer?.words ?? '');
 
-  async function submit(event: FormEvent): Promise<void> {
-    event.preventDefault();
+  async function send(picked: readonly number[]): Promise<void> {
     setBusy(true);
     try {
-      await onAnswer({chosen, words: words.trim()});
+      await onAnswer({chosen: [...picked], words: words.trim()});
     } finally {
       setBusy(false);
     }
   }
 
+  function pick(at: number): void {
+    // The one it has already: nothing changes.
+    if (onKeep && chosen[0] === at && !needsDone) {
+      onKeep();
+      return;
+    }
+    setChosen([at]);
+    void send([at]);
+  }
+
   return (
     <form
       aria-label={`Q${number} ${text}`}
-      onSubmit={event => void submit(event)}
-      className={cn('flex flex-col gap-10 bg-raised px-14 py-12', className)}
+      onSubmit={event => {
+        event.preventDefault();
+        if (!off && !empty) void send(chosen);
+      }}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !onKeep) return;
+        event.stopPropagation();
+        onKeep();
+      }}
+      className={cn('flex flex-col gap-10 px-14 py-12', className)}
     >
-      {!bare && (
-        <div className="flex items-center gap-6">
-          <Icon icon={CircleHelp} className="text-needs-you" />
-          <span className="font-mono text-small text-needs-you">Q{number}</span>
-          <span className="min-w-0 flex-1 truncate text-body text-fg">
-            {text}
-          </span>
-          <span className="text-caption text-faint">
-            {multiple ? 'Pick any' : 'Pick one'}
-          </span>
-          <span className="text-caption text-faint">
-            {askedBy}
-            {time && ` · ${time}`}
-          </span>
-        </div>
-      )}
+      {steps && <Steps {...steps} />}
+      <div className="flex items-start gap-6">
+        <Icon icon={CircleHelp} className="mt-3 shrink-0 text-needs-you" />
+        <span className="font-mono text-small leading-20 text-needs-you">
+          Q{number}
+        </span>
+        <span className="min-w-0 flex-1 text-body break-words text-fg">
+          {text}
+        </span>
+        <span className="shrink-0 text-caption leading-20 text-faint">
+          {[
+            ...(options.length > 0 ? [multiple ? 'Pick any' : 'Pick one'] : []),
+            ...(time ? [time] : []),
+          ].join(' · ')}
+        </span>
+      </div>
       {options.length > 0 &&
         (multiple ? (
           <div
@@ -115,7 +169,7 @@ export function OpenQuestion({
               <Checkbox
                 key={option.label}
                 className="py-4"
-                disabled={disabled}
+                disabled={off}
                 description={option.description}
                 checked={chosen.includes(at)}
                 onCheckedChange={on =>
@@ -131,18 +185,23 @@ export function OpenQuestion({
             ))}
           </div>
         ) : (
-          <RadioOptions
-            className={ONE_BY_ONE}
-            label={text}
-            options={options.map((option, at) => ({
-              value: String(at),
-              label: option.label,
-              description: option.description,
-            }))}
-            value={chosen[0] === undefined ? null : String(chosen[0])}
-            onValueChange={value => setChosen([Number(value)])}
-            disabled={disabled}
-          />
+          <div
+            role="group"
+            aria-label={text}
+            className={cn('flex flex-col gap-6', ONE_BY_ONE)}
+          >
+            {options.map((option, at) => (
+              <PickOption
+                key={option.label}
+                description={option.description}
+                picked={chosen.includes(at)}
+                onPick={() => pick(at)}
+                disabled={off}
+              >
+                {option.label}
+              </PickOption>
+            ))}
+          </div>
         ))}
       {/* It grows with what is typed. Enter answers; Shift+Enter starts a line. */}
       <Textarea
@@ -154,7 +213,7 @@ export function OpenQuestion({
             : 'Answer in your own words…'
         }
         value={words}
-        disabled={disabled}
+        disabled={off}
         onValueChange={next => setWords(next)}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey) {
@@ -165,21 +224,100 @@ export function OpenQuestion({
         className="field-sizing-content max-h-200 resize-none border-b border-edge bg-transparent py-6 text-body text-fg outline-none placeholder:text-faint focus:border-accent-ink"
       />
       {error && <Refusal>{error}</Refusal>}
-      <div className="flex items-center gap-8">
-        <span className="flex-1 text-caption text-faint">
-          The answer goes to {answersTo}
-        </span>
-        <TextAction
-          type="submit"
-          spark
-          disabled={disabled || busy || empty}
-          // It can't be answered now: dimmed further than while it waits for an answer.
-          className={disabled ? 'data-disabled:opacity-35' : undefined}
-        >
-          Answer
-        </TextAction>
+      <div className="flex min-h-20 items-center gap-14">
+        <span className="min-w-0 flex-1 text-caption text-faint">{hint}</span>
+        {onDiscuss && (
+          <TextAction kind="quiet" disabled={off} onClick={onDiscuss}>
+            Discuss
+          </TextAction>
+        )}
+        {onKeep && (
+          <TextAction kind="quiet" disabled={busy} onClick={onKeep}>
+            Keep it
+          </TextAction>
+        )}
+        {onSkip && !onKeep && (
+          <TextAction kind="quiet" disabled={off} onClick={onSkip}>
+            Skip for now
+          </TextAction>
+        )}
+        {needsDone && (
+          // React Bits: Click Spark, square sparks as it is pressed.
+          <TextAction type="submit" spark disabled={off || empty}>
+            Done
+          </TextAction>
+        )}
       </div>
     </form>
+  );
+}
+
+/** Which of several questions this is, with ways to the others. */
+function Steps({about, at, of, onBack, onNext}: QuestionSteps) {
+  return (
+    <div className="flex items-center gap-6 text-caption text-faint">
+      <span className="min-w-0 flex-1 truncate">{about}</span>
+      {of > 1 && (
+        <>
+          <IconButton
+            icon={ChevronLeft}
+            label="Question before"
+            size={12}
+            disabled={!onBack}
+            onClick={onBack}
+          />
+          <span>
+            {at} of {of}
+          </span>
+          <IconButton
+            icon={ChevronRight}
+            label="Next question"
+            size={12}
+            disabled={!onNext}
+            onClick={onNext}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+export interface WaitingQuestionProps {
+  number: number;
+  text: string;
+  /** Faint at the right, like `Build is waiting`. */
+  note?: string;
+  /** Goes to where it is answered. */
+  onAnswer: () => void;
+  className?: string;
+}
+
+/** An open question on one line, that is answered further down the page. */
+export function WaitingQuestion({
+  number,
+  text,
+  note,
+  onAnswer,
+  className,
+}: WaitingQuestionProps) {
+  return (
+    <article
+      aria-label={`Q${number} ${text}`}
+      className={cn('flex items-center gap-8 bg-raised px-14 py-10', className)}
+    >
+      <Icon icon={CircleHelp} className="shrink-0 text-needs-you" />
+      <span className="font-mono text-small text-needs-you">Q{number}</span>
+      <span className="min-w-0 flex-1 truncate text-body text-fg">{text}</span>
+      {note && <span className="shrink-0 text-small text-faint">{note}</span>}
+      <TextAction
+        kind="quiet"
+        onClick={onAnswer}
+        className="shrink-0 font-semibold text-fg"
+      >
+        Answer
+        <Icon icon={ArrowDown} size={12} />
+      </TextAction>
+    </article>
   );
 }
 
@@ -190,7 +328,8 @@ export interface AnsweredQuestionProps {
   answer: string;
   /** The person's own words, when there were options too. */
   words?: string;
-  askedBy: string;
+  /** Opens it again to answer otherwise. Left out, it can't be. */
+  onChange?: () => void;
   className?: string;
 }
 
@@ -200,7 +339,7 @@ export function AnsweredQuestion({
   text,
   answer,
   words,
-  askedBy,
+  onChange,
   className,
 }: AnsweredQuestionProps) {
   return (
@@ -209,7 +348,7 @@ export function AnsweredQuestion({
       className={cn('flex flex-col gap-4 bg-raised px-14 py-10', className)}
     >
       <div className="flex items-center gap-8">
-        <Icon icon={CircleCheck} className="text-done" />
+        <Icon icon={CircleCheck} className="shrink-0 text-done" />
         <span className="font-mono text-small text-done">Q{number}</span>
         <span className="truncate text-body text-muted">{text}</span>
         <Icon icon={ArrowRight} size={12} className="shrink-0 text-faint" />
@@ -217,10 +356,68 @@ export function AnsweredQuestion({
           {answer}
         </span>
         <span className="flex-1" />
-        <span className="shrink-0 text-small text-faint">{askedBy}</span>
+        {onChange && (
+          <TextAction kind="quiet" onClick={onChange} className="shrink-0">
+            Change
+          </TextAction>
+        )}
       </div>
       {words && <p className="pl-20 text-small text-fg-soft">“{words}”</p>}
     </article>
+  );
+}
+
+/** One of the answers a message tells. */
+export interface GivenAnswer {
+  question: string;
+  /** `null` for one skipped for now. */
+  answer: string | null;
+  /** What it was before, when this one changes it. */
+  was?: string;
+}
+
+/**
+ * The person's answers as a message of theirs: each question small, its
+ * answer under it. Several are counted first. One that changed has what it
+ * was fainter before it.
+ */
+export function GivenAnswers({answers}: {answers: readonly GivenAnswer[]}) {
+  const given = answers.filter(({answer}) => answer !== null).length;
+  return (
+    <div className="flex flex-col gap-8">
+      {answers.length > 1 && (
+        <p className="text-body text-muted">
+          {given === 0
+            ? `Skipped ${answers.length} questions`
+            : `Answered ${given} ${given === 1 ? 'question' : 'questions'}`}
+        </p>
+      )}
+      <dl className="flex flex-col gap-6">
+        {answers.map(({question, answer, was}, at) => (
+          <div key={`${at} ${question}`}>
+            <dt className="text-small text-muted">{question}</dt>
+            <dd
+              className={cn(
+                'text-body whitespace-pre-wrap',
+                answer === null ? 'text-faint' : 'text-fg',
+              )}
+            >
+              {was !== undefined && (
+                <>
+                  <span className="text-faint">{was}</span>
+                  <Icon
+                    icon={ArrowRight}
+                    size={12}
+                    className="mx-6 inline text-faint"
+                  />
+                </>
+              )}
+              {answer ?? 'Skipped for now'}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }
 

@@ -4,7 +4,13 @@ import {EditPanel, TitleInput} from '../forms/EditPanel';
 import {Segmented} from '../forms/Segmented';
 import {TextField} from '../forms/TextField';
 import {GoalItem, MilestoneItem, PlanWorkItem} from './PlanItems';
-import {AnsweredQuestion, AskQuestion, OpenQuestion} from './Question';
+import {
+  AnsweredQuestion,
+  AskQuestion,
+  GivenAnswers,
+  OpenQuestion,
+  WaitingQuestion,
+} from './Question';
 
 const meta = {
   title: 'Plan/Question',
@@ -22,9 +28,9 @@ const meta = {
         description: 'For the calendar sync planned in TUK-15.',
       },
     ],
-    askedBy: 'Claude Code on W3',
     time: '14:04',
-    answersTo: 'Claude Code on W3',
+    hint: 'The answer goes to Claude Code on W3',
+    className: 'bg-raised',
     onAnswer: () => {},
   },
   decorators: Story => (
@@ -48,8 +54,7 @@ export const PickAny: Story = {
       {label: 'pnpm lint'},
       {label: 'pnpm build', description: 'Slow: about two minutes.'},
     ],
-    askedBy: 'chat',
-    answersTo: 'Claude Code in the chat',
+    hint: 'The answer goes to Claude Code in the chat',
   },
 };
 export const Answered: Story = {
@@ -59,16 +64,55 @@ export const Answered: Story = {
         number={1}
         text="Where do tokens live?"
         answer="The OS keychain"
-        askedBy="Claude Code on W3"
+        onChange={() => {}}
       />
       <AnsweredQuestion
         number={3}
         text="Which OAuth library?"
         answer="openid-client"
         words="It already handles PKCE."
-        askedBy="chat"
+        onChange={() => {}}
       />
     </div>
+  ),
+};
+/** As in a chat: one of four, over the message box. */
+export const OneOfFour: Story = {
+  args: {
+    className: 'border-t border-line',
+    hint: 'Type below to talk about it first',
+    onSkip: () => {},
+    steps: {
+      about: 'For TUK-12 · 1 answered',
+      at: 2,
+      of: 4,
+      onBack: () => {},
+      onNext: () => {},
+    },
+  },
+};
+export const Changing: Story = {
+  args: {answer: {chosen: [0], words: ''}, onKeep: () => {}},
+};
+export const Waiting: Story = {
+  render: () => (
+    <WaitingQuestion
+      number={2}
+      text="Which scopes do we ask for?"
+      note="Build is waiting"
+      onAnswer={() => {}}
+    />
+  ),
+};
+export const Given: Story = {
+  render: () => (
+    <GivenAnswers
+      answers={[
+        {question: 'Where do tokens live?', answer: 'The OS keychain'},
+        {question: 'Which library?', answer: null},
+        {question: 'Ticket number?', answer: 'No ticket number', was: 'J1210'},
+      ]}
+    />
   ),
 };
 export const Asking: Story = {

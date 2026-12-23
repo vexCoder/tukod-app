@@ -2,6 +2,8 @@ export {
   Checkbox,
   type CheckboxProps,
   type RadioOption,
+  PickOption,
+  type PickOptionProps,
   RadioOptions,
   type RadioOptionsProps,
 } from './Choice';

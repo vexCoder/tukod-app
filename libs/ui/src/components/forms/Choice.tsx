@@ -117,3 +117,63 @@ export function RadioOptions({
     </RadioGroup>
   );
 }
+
+export interface PickOptionProps {
+  children: ReactNode;
+  /** A line saying more, under it. */
+  description?: ReactNode;
+  /** It is the one picked. */
+  picked: boolean;
+  onPick: () => void;
+  disabled?: boolean;
+}
+
+/**
+ * An option that acts as it is pressed, like a question's when only one can
+ * be picked. It looks as RadioOptions do, but moving between them with the
+ * keyboard picks none.
+ */
+export function PickOption({
+  children,
+  description,
+  picked,
+  onPick,
+  disabled,
+}: PickOptionProps) {
+  return (
+    <button
+      type="button"
+      aria-pressed={picked}
+      disabled={disabled}
+      onClick={onPick}
+      className={cn(
+        'group/pick py-4 text-left outline-none disabled:opacity-50',
+        ROW,
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          BOX,
+          'group-hover/pick:border-accent-ink group-focus-visible/pick:outline-1 group-focus-visible/pick:outline-offset-2 group-focus-visible/pick:outline-accent-ink',
+          picked && 'border-accent-ink',
+        )}
+      >
+        {picked && <span className="size-6 bg-accent" />}
+      </span>
+      <span className="flex flex-col gap-2">
+        <span
+          className={cn(
+            'group-hover/pick:text-fg',
+            picked ? 'text-fg' : 'text-fg-soft',
+          )}
+        >
+          {children}
+        </span>
+        {description && (
+          <span className="text-small text-muted">{description}</span>
+        )}
+      </span>
+    </button>
+  );
+}
