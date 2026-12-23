@@ -1,8 +1,10 @@
 // What a search looks in of a task's activity, in the order its page draws it.
+import type {Question} from '@/lib/api';
 import type {SearchPart} from '@/utils/search/matches';
-import {linePart, partsOfFeed} from '@/utils/session-feed/search';
+import {answersText, linePart, partsOfFeed} from '@/utils/session-feed/search';
 import type {ActivityEntry, StoryEvent} from './activity';
-import {stretchOf} from './asks';
+import {type AsksNow, stretchOf} from './asks';
+import {waitingPart} from './questions';
 import type {Step} from './steps';
 
 /** What a story event's line says, each piece on a line of its own. */
@@ -33,10 +35,11 @@ function storyText(event: StoryEvent): string[] {
 function partsOfEntry(
   entry: ActivityEntry,
   words: (markdown: string) => string,
-  readOnly: boolean,
+  now: AsksNow,
 ): SearchPart[] {
   switch (entry.kind) {
     case 'said':
+      if (entry.answers) return linePart(entry.id, answersText(entry.answers));
       return linePart(entry.id, entry.mine ? entry.text : words(entry.text));
     case 'sent':
       // Its line starts what it opens to, so that is found there.
@@ -50,17 +53,28 @@ function partsOfEntry(
           : undefined,
       );
     case 'agent':
-      return partsOfFeed(stretchOf(entry, readOnly), words);
+      return partsOfFeed(stretchOf(entry, now), words);
   }
+}
+
+/** What a question that waits over the thread asks, and the options it has. */
+export function partsOfQuestion(question: Question): SearchPart[] {
+  return linePart(
+    waitingPart(question),
+    question.text,
+    question.options
+      .flatMap(({label, description}) => [label, description ?? []].flat())
+      .join('\n'),
+  );
 }
 
 /** Everything there is to find in the steps, from the top. */
 export function partsOfSteps(
   steps: readonly Step[],
   words: (markdown: string) => string,
-  readOnly: boolean,
+  now: AsksNow,
 ): SearchPart[] {
   return steps.flatMap(step =>
-    step.entries.flatMap(entry => partsOfEntry(entry, words, readOnly)),
+    step.entries.flatMap(entry => partsOfEntry(entry, words, now)),
   );
 }

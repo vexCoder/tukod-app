@@ -14,6 +14,7 @@ import {useRef, useState} from 'react';
 import {cn} from '../../utils/cn';
 import {IconButton} from '../actions/IconButton';
 import {TextAction} from '../actions/TextAction';
+import {detailOf, usePart} from '../chat/Part';
 import {Icon} from '../base/Icon';
 import {Checkbox, PickOption} from '../forms/Choice';
 import {EditPanel, Refusal} from '../forms/EditPanel';
@@ -104,6 +105,7 @@ export function OpenQuestion({
   const [chosen, setChosen] = useState<readonly number[]>(answer?.chosen ?? []);
   const [words, setWords] = useState(answer?.words ?? '');
   const [busy, setBusy] = useState(false);
+  const {id: part} = usePart();
   const off = disabled || busy;
   const empty = chosen.length === 0 && words.trim() === '';
   // One option answers as it is picked, so Done is for the rest.
@@ -148,7 +150,10 @@ export function OpenQuestion({
         <span className="font-mono text-small leading-20 text-needs-you">
           Q{number}
         </span>
-        <span className="min-w-0 flex-1 text-body break-words text-fg select-text">
+        <span
+          data-part={part}
+          className="min-w-0 flex-1 text-body break-words text-fg select-text"
+        >
           {text}
         </span>
         <span className="shrink-0 text-caption leading-20 text-faint">
@@ -163,6 +168,7 @@ export function OpenQuestion({
           <div
             role="group"
             aria-label={text}
+            data-part={part && detailOf(part)}
             className={cn('flex flex-col gap-6', ONE_BY_ONE)}
           >
             {options.map((option, at) => (
@@ -188,6 +194,7 @@ export function OpenQuestion({
           <div
             role="group"
             aria-label={text}
+            data-part={part && detailOf(part)}
             className={cn('flex flex-col gap-6', ONE_BY_ONE)}
           >
             {options.map((option, at) => (

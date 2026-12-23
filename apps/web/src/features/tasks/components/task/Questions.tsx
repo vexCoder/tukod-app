@@ -30,7 +30,6 @@ import {
   askerOf,
   inOrder,
   nextNumber,
-  questionAnchor,
   questionsMeta,
 } from '../../utils/task/questions';
 
@@ -45,12 +44,15 @@ export function Questions({
   task,
   sessions,
   agents,
+  onGoTo,
 }: {
   task: Task;
   /** Its named agents' sessions, which may have asked. */
   sessions: BoardTask['sessions'];
   /** Its board's named agents, to say whose question waits. */
   agents: NamedAgents;
+  /** Goes to where one an agent stopped at is answered, in the Activity. */
+  onGoTo: (question: Question) => void;
 }) {
   const {data: questions} = useQuestions(task.id);
   const {data: chats} = useChats(task.projectId);
@@ -71,12 +73,16 @@ export function Questions({
     >
       <SlideList>
         {inOrder(questions).map(question => (
-          <SlideIn key={question.id} className="flex flex-col gap-6">
+          <SlideIn
+            key={question.id}
+            className="not-last:mb-6 flex flex-col gap-6"
+          >
             <QuestionItem
               task={task}
               question={question}
               asker={askerOf(question, [...sessions, ...chats])}
               agents={agents}
+              onGoTo={onGoTo}
             />
           </SlideIn>
         ))}
@@ -104,11 +110,13 @@ function QuestionItem({
   question,
   asker,
   agents,
+  onGoTo,
 }: {
   task: Task;
   question: Question;
   asker: Asker<Pick<Chat, 'id' | 'agent' | 'agentId'>>;
   agents: NamedAgents;
+  onGoTo: (question: Question) => void;
 }) {
   const answerQuestion = useAnswerQuestion(task.id);
   const discuss = useChatDock(s => s.discuss);
@@ -141,7 +149,7 @@ function QuestionItem({
         })}
         onAnswer={() => {
           if (question.skippedAt !== null) setOpen(true);
-          else goTo(question);
+          else onGoTo(question);
         }}
       />
     );
@@ -186,13 +194,4 @@ function heardBy(asker: Asker<Pick<Chat, 'agent'>>): string {
     case 'person':
       return 'The answer goes to whoever works this task';
   }
-}
-
-/** Brings the question into view in the Activity, ready to answer. */
-function goTo(question: Question): void {
-  const at = document.getElementById(questionAnchor(question));
-  at?.scrollIntoView({block: 'center', behavior: 'smooth'});
-  at?.querySelector<HTMLElement>('button, input, textarea')?.focus({
-    preventScroll: true,
-  });
 }

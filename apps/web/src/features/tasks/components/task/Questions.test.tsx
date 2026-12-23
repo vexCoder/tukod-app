@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vite-plus/test';
+import {beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import type {Task} from '@/lib/api';
 import type {FakeBackend} from '@/testing/fake-backend';
@@ -27,13 +27,24 @@ async function openQuestions(
     const {sessions} = cards.find(c => c.id === id)!;
     return (
       <ReadOnly value={locked}>
-        <Questions task={task} sessions={sessions} agents={backend.agents} />
+        <Questions
+          task={task}
+          sessions={sessions}
+          agents={backend.agents}
+          onGoTo={({id: at}) => wentTo.push(at)}
+        />
       </ReadOnly>
     );
   });
   await expect.element(section()).toBeVisible();
   return {...mounted, task};
 }
+
+/** The questions it went to, to answer in the Activity. */
+const wentTo: string[] = [];
+beforeEach(() => {
+  wentTo.length = 0;
+});
 
 const section = () => page.getByRole('region', {name: 'Questions'});
 const callsTo = (backend: FakeBackend, path: string) =>
@@ -143,16 +154,11 @@ describe('Questions', () => {
 
     it('is a line that says who waits, and goes to where it is answered', async () => {
       const {backend} = await openQuestions(byBuild);
-      const answer = document.createElement('div');
-      answer.id = `asked-${question(backend, 1).id}`;
-      answer.innerHTML = '<button>3000</button>';
-      document.body.append(answer);
 
       await expect.element(line().getByText('Build is waiting')).toBeVisible();
       await line().getByRole('button', {name: 'Answer'}).click();
 
-      expect(document.activeElement).toBe(answer.firstChild);
-      answer.remove();
+      expect(wentTo).toEqual([question(backend, 1).id]);
     });
 
     it('is answered here once it was skipped', async () => {

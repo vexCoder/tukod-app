@@ -201,7 +201,7 @@ describe('reading a task’s page', () => {
     await expect.element(page.getByText(SCOPE)).toBeVisible();
   });
 
-  it('lists the open questions first, to answer, then the answered ones folded to a line', async () => {
+  it('lists the questions by number: the one Build stopped at goes to its Activity, the answered ones are folded', async () => {
     await openTask(designedTask);
     const questions = section('Questions');
 
@@ -209,35 +209,34 @@ describe('reading a task’s page', () => {
       .element(questions.getByText('1 open · 2 answered'))
       .toBeVisible();
     expect(questionNames()).toEqual([
-      'Q2 Which scopes do we ask for?',
       'Q1 Where do tokens live?',
+      'Q2 Which scopes do we ask for?',
       'Q3 Which OAuth library?',
     ]);
 
-    const q2 = page.getByRole('form', {name: 'Q2 Which scopes do we ask for?'});
-    await expect.element(q2.getByText('Pick one')).toBeVisible();
+    const q2 = section('Questions').getByRole('article', {
+      name: 'Q2 Which scopes do we ask for?',
+    });
+    await expect.element(q2.getByText('Build is waiting')).toBeVisible();
+    await q2.getByRole('button', {name: 'Answer'}).click();
+    const form = section('Activity').getByRole('form', {
+      name: 'Q2 Which scopes do we ask for?',
+    });
+    await expect.element(form.getByText('Pick one · 14:04')).toBeInViewport();
     await expect
-      .element(q2.getByText('Claude Code on W3 · 14:04'))
-      .toBeVisible();
+      .element(form.getByRole('button', {name: /openid email profile/}))
+      .toHaveFocus();
     await expect
-      .element(q2.getByRole('radio', {name: /openid email profile/}))
-      .toBeVisible();
-    await expect
-      .element(q2.getByText('For the calendar sync planned in TUK-15.'))
-      .toBeVisible();
-    await expect
-      .element(q2.getByText('The answer goes to Claude Code on W3'))
+      .element(form.getByText('For the calendar sync planned in TUK-15.'))
       .toBeVisible();
 
     const q1 = page.getByRole('article', {name: 'Q1 Where do tokens live?'});
     await expect.element(q1.getByText('The OS keychain')).toBeVisible();
-    await expect.element(q1.getByText('Claude Code on W3')).toBeVisible();
     const q3 = page.getByRole('article', {name: 'Q3 Which OAuth library?'});
     await expect.element(q3.getByText('openid-client')).toBeVisible();
     await expect
       .element(q3.getByText('“It already handles PKCE.”'))
       .toBeVisible();
-    await expect.element(q3.getByText(/^chat\b/)).toBeVisible();
   });
 
   it('lists the goals, each with what it means under it', async () => {
@@ -605,7 +604,9 @@ describe('asking a question', () => {
     const q4 = page.getByRole('form', {
       name: 'Q4 Which sign-in providers come after Google?',
     });
-    await expect.element(q4.getByRole('radio', {name: /GitHub/})).toBeVisible();
+    await expect
+      .element(q4.getByRole('button', {name: /GitHub/}))
+      .toBeVisible();
     await expect
       .element(q4.getByText('The answer goes to whoever works this task'))
       .toBeVisible();
@@ -613,10 +614,10 @@ describe('asking a question', () => {
       .element(section('Questions').getByText('2 open · 2 answered'))
       .toBeVisible();
     expect(questionNames()).toEqual([
-      'Q2 Which scopes do we ask for?',
-      'Q4 Which sign-in providers come after Google?',
       'Q1 Where do tokens live?',
+      'Q2 Which scopes do we ask for?',
       'Q3 Which OAuth library?',
+      'Q4 Which sign-in providers come after Google?',
     ]);
   });
 
@@ -637,15 +638,16 @@ describe('asking a question', () => {
 });
 
 describe('answering a question', () => {
-  it('answers with an option and the person’s words, and folds it to its line', async () => {
+  it('answers what Build stopped at with an option and the person’s words, and folds it to its line', async () => {
     const {backend, taskId} = await openTask(designedTask);
-    const q2 = page.getByRole('form', {name: 'Q2 Which scopes do we ask for?'});
+    const q2 = section('Activity').getByRole('form', {
+      name: 'Q2 Which scopes do we ask for?',
+    });
 
-    await q2.getByRole('radio', {name: /calendar\.readonly/}).click();
     await q2
       .getByRole('textbox', {name: 'Your own words'})
       .fill('We will need the calendar soon.');
-    await q2.getByRole('button', {name: 'Answer'}).click();
+    await q2.getByRole('button', {name: /calendar\.readonly/}).click();
 
     await expect.element(q2).not.toBeInTheDocument();
     expect(callsTo(backend, 'tasks.questions.answerQuestion')).toEqual([
@@ -655,7 +657,7 @@ describe('answering a question', () => {
         answer: {options: [1], text: 'We will need the calendar soon.'},
       },
     ]);
-    const answered = page.getByRole('article', {
+    const answered = section('Questions').getByRole('article', {
       name: 'Q2 Which scopes do we ask for?',
     });
     await expect
@@ -664,7 +666,6 @@ describe('answering a question', () => {
     await expect
       .element(answered.getByText('“We will need the calendar soon.”'))
       .toBeVisible();
-    await expect.element(answered.getByText('Claude Code on W3')).toBeVisible();
     await expect
       .element(section('Questions').getByText('3 answered'))
       .toBeVisible();
@@ -688,13 +689,10 @@ describe('answering a question', () => {
       name: 'Q1 What do we call the menu item?',
     });
 
-    await expect
-      .element(q1.getByRole('button', {name: 'Answer'}))
-      .toBeDisabled();
     await q1
       .getByRole('textbox', {name: 'Your own words'})
       .fill('Sign out everywhere');
-    await q1.getByRole('button', {name: 'Answer'}).click();
+    await q1.getByRole('button', {name: 'Done'}).click();
 
     await expect
       .poll(() => callsTo(backend, 'tasks.questions.answerQuestion'))
@@ -705,7 +703,6 @@ describe('answering a question', () => {
     await expect
       .element(answered.getByText('Sign out everywhere'))
       .toBeVisible();
-    await expect.element(answered.getByText('You')).toBeVisible();
   });
 
   it('takes any of the options of a question that takes several', async () => {
@@ -725,10 +722,10 @@ describe('answering a question', () => {
     });
     const q1 = page.getByRole('form', {name: 'Q1 Which checks run on Review?'});
 
-    await expect.element(q1.getByText('Pick any')).toBeVisible();
+    await expect.element(q1.getByText(/^Pick any/)).toBeVisible();
     await q1.getByRole('checkbox', {name: 'pnpm test'}).click();
     await q1.getByRole('checkbox', {name: 'pnpm build'}).click();
-    await q1.getByRole('button', {name: 'Answer'}).click();
+    await q1.getByRole('button', {name: 'Done'}).click();
 
     await expect
       .element(
@@ -744,18 +741,20 @@ describe('answering a question', () => {
 
   it('says why an answer is refused, keeping the question open', async () => {
     const {backend, taskId} = await openTask(designedTask);
-    const q2 = page.getByRole('form', {name: 'Q2 Which scopes do we ask for?'});
+    const q2 = section('Activity').getByRole('form', {
+      name: 'Q2 Which scopes do we ask for?',
+    });
 
-    await q2.getByRole('radio', {name: /openid email profile/}).click();
+    await expect.element(q2).toBeVisible();
     // An agent removed the question, and the screen hasn't heard yet.
     backend.questions.splice(
       backend.questions.findIndex(q => q.taskId === taskId && q.number === 2),
       1,
     );
-    await q2.getByRole('button', {name: 'Answer'}).click();
+    await q2.getByRole('button', {name: /openid email profile/}).click();
 
     await expect
-      .element(section('Questions').getByRole('alert'))
+      .element(q2.getByRole('alert'))
       .toHaveTextContent('The task has no question Q2.');
     await expect.element(q2).toBeVisible();
   });

@@ -71,6 +71,25 @@ export function waitingFrom(
   );
 }
 
-/** Where the Activity shows a question, for a link to it to go to. */
-export const questionAnchor = (question: Pick<Question, 'id'>): string =>
-  `asked-${question.id}`;
+/** Which waiting question is up in the Activity, and whether to go to it. */
+export interface QuestionUp {
+  id: string;
+  /** It is brought into view, ready to answer. */
+  goTo: boolean;
+}
+
+/** The waiting question that shows: the one picked, else the first. */
+export const upOf = (
+  waiting: readonly Question[],
+  up: QuestionUp | null,
+): Question | undefined => waiting.find(q => q.id === up?.id) ?? waiting[0];
+
+/** The id a search knows a question that waits over the thread by. */
+export const waitingPart = (question: Pick<Question, 'id'>): string =>
+  `waits-${question.id}`;
+
+/** The answer a line of the thread says: the options picked and the person's words, together. */
+export function saidOf(question: Question): string {
+  const {answer, words} = answerOf(question);
+  return words === undefined ? answer : `${answer}, ${words}`;
+}

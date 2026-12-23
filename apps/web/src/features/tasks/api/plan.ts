@@ -78,6 +78,20 @@ export function useAnswerQuestion(taskId: string) {
   );
 }
 
+/** Leaves a question for later: it stays open on the task. */
+export function useSkipQuestion(taskId: string) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  return useMutation(
+    trpc.tasks.questions.skipQuestion.mutationOptions({
+      onSuccess: () =>
+        queryClient.invalidateQueries({
+          queryKey: trpc.tasks.questions.listQuestions.queryKey({taskId}),
+        }),
+    }),
+  );
+}
+
 // Goals.
 
 export function useAddGoal(taskId: string) {

@@ -64,7 +64,7 @@ describe('partsOfFeed', () => {
     ]);
   });
 
-  it('has a thought, a question answered and why it failed', () => {
+  it('has a thought, a question with its answer and why it failed', () => {
     expect(
       parts(
         activity(
@@ -73,16 +73,22 @@ describe('partsOfFeed', () => {
             kind: 'note',
             id: 'n1',
             tone: 'quiet',
-            text: 'Q1 answered',
+            text: 'Asked Q1: Where?',
             at,
-            shows: {kind: 'answered', number: 1, answer: 'The keychain'},
+            shows: {
+              kind: 'asked',
+              taskId: 't1',
+              number: 1,
+              question: 'Where?',
+              answer: 'The keychain',
+            },
           },
           {kind: 'failed', id: 'f1', message: 'It crashed', at},
         ),
       ).filter(p => p.text !== ''),
     ).toEqual([
       {id: 'h1 detail', text: 'Maybe the token', inside: ['h1']},
-      {id: 'n1', text: 'Q1 answered →\nThe keychain', inside: []},
+      {id: 'n1', text: 'Asked\nQ1\nWhere?\nThe keychain', inside: []},
       {id: 'f1', text: 'It crashed', inside: []},
     ]);
   });
@@ -94,7 +100,13 @@ describe('partsOfFeed', () => {
       tone: 'quiet' as const,
       text: `Asked Q${number}: Where?`,
       at,
-      shows: {kind: 'asked' as const, number, question: 'Where?', answer},
+      shows: {
+        kind: 'asked' as const,
+        taskId: 't1',
+        number,
+        question: 'Where?',
+        answer,
+      },
     });
     expect(
       parts(activity(asked('n1', 1, 'The keychain'), asked('n2', 2, null))),

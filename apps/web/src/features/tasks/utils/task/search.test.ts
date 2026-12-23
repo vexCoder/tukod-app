@@ -1,12 +1,16 @@
 import {describe, expect, it} from 'vite-plus/test';
 import type {ActivityEntry} from './activity';
-import {partsOfSteps} from './search';
+import type {AsksNow} from './asks';
+import {question} from '../../testing/records';
+import {partsOfQuestion, partsOfSteps} from './search';
 
 const at = new Date('2026-11-30T14:04:00');
 const words = (markdown: string) => markdown.replaceAll('*', '');
 
+const NOW: AsksNow = {readOnly: false, questions: [], waiting: []};
+
 const parts = (...entries: ActivityEntry[]) =>
-  partsOfSteps([{id: 's1', entries}], words, false);
+  partsOfSteps([{id: 's1', entries}], words, NOW);
 
 describe('partsOfSteps', () => {
   it('has the steps from the top, each in its own order', () => {
@@ -26,7 +30,7 @@ describe('partsOfSteps', () => {
           {id: 'c1', entries: [said('c1')]},
         ],
         words,
-        false,
+        NOW,
       ).map(p => p.id),
     ).toEqual(['c3', 'c4', 'c1']);
   });
@@ -87,5 +91,30 @@ describe('partsOfSteps', () => {
         ],
       }),
     ).toEqual([{id: 'm1', text: 'It is in.', inside: []}]);
+  });
+});
+
+describe('partsOfQuestion', () => {
+  it('has what it asks, and its options in a part of their own', () => {
+    expect(
+      partsOfQuestion(
+        question({
+          number: 1,
+          id: 'q1',
+          text: 'Where?',
+          options: [
+            {label: 'Here', description: 'Close by'},
+            {label: 'There', description: null},
+          ],
+        }),
+      ),
+    ).toEqual([
+      {id: 'waits-q1', text: 'Where?', inside: []},
+      {
+        id: 'waits-q1 detail',
+        text: 'Here\nClose by\nThere',
+        inside: ['waits-q1'],
+      },
+    ]);
   });
 });

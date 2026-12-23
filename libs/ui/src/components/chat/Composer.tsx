@@ -76,7 +76,7 @@ export interface ComposerProps {
 const WORD: Record<ChatStatus, string> = {
   idle: 'idle',
   working: 'working',
-  waiting: 'waiting for you',
+  waiting: 'waiting on you',
 };
 
 /** The pictures among `files`. */
@@ -391,7 +391,14 @@ export function Composer({
               />
             </>
           )}
-          <span className="text-caption text-muted">{WORD[status]}</span>
+          <span
+            className={cn(
+              'text-caption',
+              status === 'waiting' ? 'text-needs-you' : 'text-muted',
+            )}
+          >
+            {WORD[status]}
+          </span>
           <span className="flex-1 truncate text-caption text-faint">
             {hint}
           </span>

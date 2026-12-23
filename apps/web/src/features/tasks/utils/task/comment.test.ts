@@ -41,6 +41,21 @@ describe('interruptedBy', () => {
     expect(interruptedBy('', agents, undefined).status).toBe('idle');
   });
 
+  it('interrupts no one that waits for an answer, saying it waits on you', () => {
+    const asks = {...build, running: false, why: 'question' as const};
+
+    expect(interruptedBy('', [asks], 'Build')).toEqual({
+      status: 'waiting',
+      hint: 'Enter to send · Shift+Enter for a new line',
+    });
+    expect(
+      interruptedBy('@Build and @Reviewer', [asks, reviewer], null),
+    ).toEqual({
+      status: 'waiting',
+      hint: 'Enter interrupts Reviewer and sends it',
+    });
+  });
+
   it('says it waits on you while whom it goes to asks for your OK', () => {
     const asks = {...build, running: false, why: 'permission' as const};
 

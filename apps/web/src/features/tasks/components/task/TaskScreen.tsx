@@ -7,6 +7,7 @@ import {
   StopBox,
 } from '@tukod/ui';
 import {FileX} from 'lucide-react';
+import {useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import type {BoardTask, Task, Workflow} from '@/lib/api';
 import {TASKS_PAGES, tasksPageOf, usePlaces} from '@/stores/places';
@@ -14,6 +15,7 @@ import {useBoard, useBoardTasks, useWatchBoard} from '../../api/board';
 import {useCleanTask, useTask} from '../../api/tasks';
 import {lockedBy, ReadOnly} from '../../hooks/read-only';
 import {useSessionFeeds} from '../../hooks/use-session-feeds';
+import type {QuestionUp} from '../../utils/task/questions';
 import {TaskBanner} from '../TaskBanner';
 import {Goals} from './Goals';
 import {Milestones} from './Milestones';
@@ -75,6 +77,7 @@ function TaskPage({
 }) {
   const {feeds, listeners} = useSessionFeeds(onBoard.sessions.map(s => s.id));
   const locked = lockedBy(task);
+  const [up, setUp] = useState<QuestionUp | null>(null);
   return (
     <ReadOnly value={locked}>
       {listeners}
@@ -89,6 +92,7 @@ function TaskPage({
           task={task}
           sessions={onBoard.sessions}
           agents={board?.agents ?? []}
+          onGoTo={({id}) => setUp({id, goTo: true})}
         />
         <Goals taskId={task.id} />
         <TaskTestCases task={task} />
@@ -97,6 +101,8 @@ function TaskPage({
           task={onBoard}
           agents={board?.agents ?? []}
           feeds={feeds}
+          up={up}
+          onUp={setUp}
         />
       </SplitLayout>
     </ReadOnly>

@@ -6,7 +6,11 @@ import {type Picture, picturesOf} from '@/utils/pictures/pictures';
 // task's story (author `tukod`) holds the comments, the moves, and which work
 // item was done when.
 import type {ColumnColor, SessionEvent, TaskEvent, TextChunk} from '@/lib/api';
-import type {ColumnRef} from '@/utils/session-feed/feed';
+import {
+  answersOf,
+  type ColumnRef,
+  type ToldAnswer,
+} from '@/utils/session-feed/feed';
 
 /** Who the task's story is from, as listEvents names it. */
 export const STORY = 'tukod';
@@ -54,6 +58,8 @@ export type ActivityEntry =
       at: Date;
       /** It asks for changes to what was done. */
       asks?: boolean;
+      /** The answers it told, when that is what it is: they show in place of its text. */
+      answers?: ToldAnswer[];
       /** The pictures that went with it, if any. */
       images?: Picture[];
     }
@@ -359,6 +365,7 @@ export function activityOf(
         at: event.createdAt,
         ...withPictures(data),
       };
+      const answers = answersOf(data['answers']);
       const fresh = from === WORKFLOW && cleared.delete(event.author);
       if (passedOn(data)) {
         if (stop) stoppedToRead(stop);
@@ -371,6 +378,7 @@ export function activityOf(
               kind: 'said',
               author: from || 'You',
               mine: from === '',
+              ...(answers.length > 0 && {answers}),
               ...said,
             },
       );

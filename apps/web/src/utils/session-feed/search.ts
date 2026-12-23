@@ -45,8 +45,6 @@ function noteText(shows: NoteShows, text: string): string {
       return lines(shows.from.name, shows.to.name, text);
     case 'check':
       return shows.command;
-    case 'answered':
-      return lines(`Q${shows.number} answered →`, shows.answer);
     case 'asked':
       return shows.answer === null
         ? text

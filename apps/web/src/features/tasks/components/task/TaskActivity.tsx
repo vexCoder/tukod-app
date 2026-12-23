@@ -8,20 +8,23 @@ import {
   SearchBar,
 } from '@tukod/ui';
 import {useRef, useState} from 'react';
-import {type SessionFeed, useAnswerPermission} from '@/api/sessions';
+import {type SessionFeed, useAnswerPermission, useChats} from '@/api/sessions';
 import {usePictureDraft} from '@/hooks/use-picture-draft';
 import {useSearch} from '@/hooks/use-search';
 import {type BoardTask, messageOf, type WorkflowAgent} from '@/lib/api';
 import {agentName} from '@/utils/context/who';
 import {useAnswerer, useCommentOnTask, useTaskEvents} from '../../api/activity';
+import {useQuestions} from '../../api/plan';
 import {useLockedBy} from '../../hooks/read-only';
 import {useNews} from '../../hooks/use-news';
 import {activityOf, mergedEvents} from '../../utils/task/activity';
 import {interruptedBy} from '../../utils/task/comment';
 import {agentOf} from '../../utils/task/properties';
-import {partsOfSteps} from '../../utils/task/search';
+import {type QuestionUp, upOf, waitingFrom} from '../../utils/task/questions';
+import {partsOfQuestion, partsOfSteps} from '../../utils/task/search';
 import {stepsOf} from '../../utils/task/steps';
 import {ActivityStep} from './ActivitySteps';
+import {AgentQuestion} from './AgentQuestion';
 
 export interface TaskActivityProps {
   task: BoardTask;
@@ -29,6 +32,9 @@ export interface TaskActivityProps {
   agents: ReadonlyArray<Pick<WorkflowAgent, 'id' | 'name' | 'agent'>>;
   /** What each of its sessions' streams has told so far. */
   feeds: Readonly<Record<string, SessionFeed>>;
+  /** Which of its agents' questions is up; the first when none is picked. */
+  up: QuestionUp | null;
+  onUp: (up: QuestionUp) => void;
 }
 
 /** What the comment box says: who will answer, and how to ask another. */
@@ -43,11 +49,20 @@ function placeholderFor(answerer: string | null | undefined): string {
  * The task's activity, in the chat's style: what was said to its agents and
  * by whom (your comments as You, what the workflow sent as a line), each
  * named agent's work as itself, like `Build · Claude Code`, its moves and
- * its work items on the rail. A box to comment, which says who answers, and
- * under it its steps, the newest on top.
+ * its work items on the rail. A box to comment, which says who answers; under
+ * it the question an agent stopped at, if one waits, then its steps, the
+ * newest on top.
  */
-export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
+export function TaskActivity({
+  task,
+  agents,
+  feeds,
+  up,
+  onUp,
+}: TaskActivityProps) {
   const {data: listed} = useTaskEvents(task.id);
+  const {data: questions} = useQuestions(task.id);
+  const {data: chats} = useChats(task.projectId);
   const comment = useCommentOnTask(task.id);
   const answerer = useAnswerer(task.id);
   const answerPermission = useAnswerPermission();
@@ -93,12 +108,19 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
         : null,
     }),
   );
+  const waiting =
+    locked === null ? waitingFrom(questions, [...task.sessions, ...chats]) : [];
+  const asked = upOf(waiting, up);
+  const now = {readOnly: locked !== null, questions, waiting};
   const news = useNews(thread, steps);
   const search = useSearch({
     // All of the task's page is its activity's to search.
     area: () => section.current?.closest('main') ?? null,
     drawn: thread,
-    partsOf: words => partsOfSteps(steps, words, locked !== null),
+    partsOf: words => [
+      ...(asked ? partsOfQuestion(asked) : []),
+      ...partsOfSteps(steps, words, now),
+    ],
     newest: 'first',
     first: true,
     onOpen: () => {
@@ -217,7 +239,17 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
         aria-label="Thread"
         className="flex flex-col gap-32 pt-14"
       >
-        {steps.length === 0 ? (
+        {asked && (
+          <AgentQuestion
+            task={task}
+            agents={agents}
+            waiting={waiting}
+            shown={asked}
+            up={up}
+            onUp={onUp}
+          />
+        )}
+        {steps.length === 0 && !asked ? (
           <p className="text-small text-faint">
             Nothing yet: what its agents do shows here once one starts on it.
           </p>
@@ -228,7 +260,7 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
                 key={step.id}
                 step={step}
                 agentIdOf={agentIdOf}
-                readOnly={locked !== null}
+                now={now}
                 onAnswer={(toolCallId, decision) => {
                   const sessionId = askerOf(toolCallId);
                   if (!sessionId) return;

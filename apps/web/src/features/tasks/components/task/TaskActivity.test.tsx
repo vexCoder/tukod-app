@@ -1,3 +1,4 @@
+import {useState} from 'react';
 import {beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import type {BoardTask, Workflow} from '@/lib/api';
@@ -12,6 +13,7 @@ import {
   seedTask,
   WithTask,
 } from '../../testing/seed';
+import type {QuestionUp} from '../../utils/task/questions';
 import {TaskActivity} from './TaskActivity';
 
 beforeEach(async () => {
@@ -21,10 +23,17 @@ beforeEach(async () => {
 /** The activity fed by the streams of the task's sessions, as its page feeds it. */
 function Fed({card, board}: {card: BoardTask; board: Workflow}) {
   const {feeds, listeners} = useSessionFeeds(card.sessions.map(s => s.id));
+  const [up, setUp] = useState<QuestionUp | null>(null);
   return (
     <>
       {listeners}
-      <TaskActivity task={card} agents={board.agents} feeds={feeds} />
+      <TaskActivity
+        task={card}
+        agents={board.agents}
+        feeds={feeds}
+        up={up}
+        onUp={setUp}
+      />
     </>
   );
 }
@@ -528,6 +537,120 @@ describe('TaskActivity', () => {
     });
   });
 
+  describe('a question an agent stopped at', () => {
+    const form = (name: RegExp) => thread().getByRole('form', {name});
+    const asks = (b: FakeBackend, {taskId}: Seeded, ...texts: string[]) => {
+      const {id} = b.addAgentSession(taskId);
+      for (const text of texts) {
+        b.agentAsks(id, taskId, {
+          text,
+          options: [{label: 'Yes'}, {label: 'No'}],
+        });
+      }
+      return id;
+    };
+
+    it('shows several one at a time, with ways to the others, by number', async () => {
+      const {backend, taskId} = await openActivity((b, seeded) => {
+        asks(b, seeded, 'Keep the cookie?', 'Rotate the keys?');
+      });
+
+      await expect.element(form(/^Q1/).getByText('1 of 2')).toBeVisible();
+      await expect
+        .element(form(/^Q1/).getByText('Build asks', {exact: true}))
+        .toBeVisible();
+      expect(form(/^Q2/).elements()).toEqual([]);
+      await thread().getByRole('button', {name: 'Next question'}).click();
+      await expect.element(form(/^Q2/).getByText('2 of 2')).toBeVisible();
+      await form(/^Q2/).getByRole('button', {name: 'No'}).click();
+
+      // The one left has nothing to go to.
+      await expect.element(form(/^Q1/)).toBeVisible();
+      expect(thread().getByText('1 of 1').elements()).toEqual([]);
+      expect(callsTo(backend, 'tasks.questions.answerQuestion')).toEqual([
+        {taskId, number: 2, answer: {options: [1]}},
+      ]);
+    });
+
+    it('leaves the thread for a line once it is skipped', async () => {
+      const {backend, taskId} = await openActivity((b, seeded) => {
+        asks(b, seeded, 'Keep the cookie?');
+      });
+
+      await form(/^Q1/).getByRole('button', {name: 'Skip for now'}).click();
+
+      await expect.element(form(/^Q1/)).not.toBeInTheDocument();
+      await expect
+        .element(thread().getByText('Asked Q1: Keep the cookie?'))
+        .toBeVisible();
+      expect(callsTo(backend, 'tasks.questions.skipQuestion')).toEqual([
+        {taskId, number: 1},
+      ]);
+    });
+
+    it('says a comment goes to one that waits on you, without interrupting it', async () => {
+      await openActivity((b, seeded) => {
+        asks(b, seeded, 'Keep the cookie?');
+        b.changeTask(seeded.taskId, {lastAgentId: seeded.buildId});
+      });
+
+      await expect
+        .element(activity().getByText('waiting on you', {exact: true}))
+        .toBeVisible();
+      await expect
+        .element(
+          activity().getByText('Enter to send · Shift+Enter for a new line'),
+        )
+        .toBeVisible();
+    });
+
+    it('says what a changed answer was before, as you said it', async () => {
+      await openActivity(async (b, seeded) => {
+        asks(b, seeded, 'Keep the cookie?');
+        const {questions} = b.api.tasks;
+        const at = {taskId: seeded.taskId, number: 1};
+        await questions.answerQuestion({...at, answer: {options: [0]}});
+        await questions.answerQuestion({...at, answer: {options: [1]}});
+      });
+
+      await expect.poll(authors).toEqual(['You', 'You']);
+      const [changed, first] = thread().getByRole('article').elements();
+      expect(changed!.querySelector('dl')!.textContent).toBe(
+        'Keep the cookie?YesNo',
+      );
+      expect(first!.querySelector('dl')!.textContent).toBe(
+        'Keep the cookie?Yes',
+      );
+      // Its line has the answer it has now.
+      expect(rail()).toContain('AskedQ1Keep the cookie?No');
+    });
+
+    it('has none to answer on a task that can only be read', async () => {
+      await openActivity((b, seeded) => {
+        asks(b, seeded, 'Keep the cookie?');
+      }, 'cancelled');
+
+      await expect
+        .element(thread().getByText('Asked Q1: Keep the cookie?'))
+        .toBeVisible();
+      expect(form(/^Q1/).elements()).toEqual([]);
+    });
+
+    it('is found by a search, with its options', async () => {
+      await openActivity((b, seeded) => {
+        asks(b, seeded, 'Keep the cookie?');
+      });
+      await expect.element(form(/^Q1/)).toBeVisible();
+
+      await userEvent.keyboard('{Control>}f{/Control}');
+      const search = page.getByRole('textbox', {name: 'Search the activity'});
+      await search.fill('cookie');
+      await expect.element(activity().getByText('1 of 1')).toBeVisible();
+      await search.fill('yes');
+      await expect.element(activity().getByText('1 of 1')).toBeVisible();
+    });
+  });
+
   describe('who answers a comment', () => {
     const BUILD =
       'Leave a comment: Build will answer. @name another agent to ask them…';
@@ -742,7 +865,7 @@ describe('TaskActivity', () => {
 
     await expect.element(hint('Reviewer')).toBeVisible();
     await expect
-      .element(activity().getByText('waiting for you', {exact: true}))
+      .element(activity().getByText('waiting on you', {exact: true}))
       .toBeVisible();
   });
 

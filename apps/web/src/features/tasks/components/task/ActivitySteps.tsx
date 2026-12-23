@@ -1,4 +1,11 @@
-import {Activity, Markdown, Message, Part, Pictures} from '@tukod/ui';
+import {
+  Activity,
+  GivenAnswers,
+  Markdown,
+  Message,
+  Part,
+  Pictures,
+} from '@tukod/ui';
 import {Fragment, type ReactNode} from 'react';
 import {
   type Answer,
@@ -9,7 +16,7 @@ import {
 } from '@/components/chat-feed/ChatFeed';
 import {sourceOf} from '@/utils/pictures/pictures';
 import type {ActivityEntry} from '../../utils/task/activity';
-import {stretchOf} from '../../utils/task/asks';
+import {type AsksNow, stretchOf} from '../../utils/task/asks';
 import type {Step} from '../../utils/task/steps';
 import {SentLine, StoryLine} from './StoryLine';
 
@@ -17,7 +24,7 @@ interface StepProps {
   step: Step;
   /** The coding agent a session runs on, for its logo. */
   agentIdOf: (sessionId: string) => string | undefined;
-  readOnly: boolean;
+  now: AsksNow;
   onAnswer: Answer;
 }
 
@@ -39,7 +46,9 @@ function Said({said}: {said: Extract<ActivityEntry, {kind: 'said'}>}) {
       time={clockOf(said.at)}
       {...(!said.mine && {markdown: said.text})}
     >
-      {said.mine ? (
+      {said.answers ? (
+        <GivenAnswers answers={said.answers} />
+      ) : said.mine ? (
         said.text !== '' && <p className="whitespace-pre-wrap">{said.text}</p>
       ) : (
         <Markdown text={said.text} />
@@ -57,7 +66,7 @@ function Said({said}: {said: Extract<ActivityEntry, {kind: 'said'}>}) {
  */
 function drawnOf(
   entry: ActivityEntry,
-  {agentIdOf, readOnly, onAnswer}: Omit<StepProps, 'step'>,
+  {agentIdOf, now, onAnswer}: Omit<StepProps, 'step'>,
 ): Drawn[] {
   const {id} = entry;
   switch (entry.kind) {
@@ -74,7 +83,7 @@ function drawnOf(
         },
       ];
     case 'agent': {
-      return stretchOf(entry, readOnly).map(item => ({
+      return stretchOf(entry, now).map(item => ({
         id: `${id} ${item.id}`,
         lines: isLines(item),
         node: isLines(item) ? (
@@ -99,6 +108,7 @@ export function ActivityStep({step, ...how}: StepProps) {
     if (drawn.lines && last?.[0]!.lines) last.push(drawn);
     else blocks.push([drawn]);
   }
+  if (blocks.length === 0) return null;
   return (
     <div data-step={step.id} className="flex flex-col gap-12">
       {blocks.map(block => {

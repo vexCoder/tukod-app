@@ -1,36 +1,18 @@
 import {describe, expect, it} from 'vite-plus/test';
-import type {Chat, Question} from '@/lib/api';
+import type {Chat} from '@/lib/api';
 import {
   answerOf,
   askerOf,
   inOrder,
   nextNumber,
   questionsMeta,
+  saidOf,
+  upOf,
   waitingFrom,
 } from './questions';
-import {agentSession} from '../../testing/records';
+import {agentSession, question} from '../../testing/records';
 
 const at = new Date('2026-11-30T14:04:00');
-
-function question(fields: Partial<Question> & Pick<Question, 'number'>) {
-  return {
-    id: `q${fields.number}`,
-    taskId: 'task-1',
-    text: `Question ${fields.number}`,
-    options: [],
-    multiple: false,
-    chosenOptions: [],
-    customAnswer: null,
-    answeredAt: null,
-    skippedAt: null,
-    toldAnswer: null,
-    workItemId: null,
-    sessionId: null,
-    createdAt: at,
-    updatedAt: at,
-    ...fields,
-  } satisfies Question;
-}
 
 const SCOPES = [
   {label: 'openid email profile', description: 'Sign-in only.'},
@@ -172,5 +154,27 @@ describe('waitingFrom', () => {
         session('chat-1'),
       ]).map(q => q.number),
     ).toEqual([2, 5]);
+  });
+});
+
+describe('upOf', () => {
+  const [two, five] = [question({number: 2}), question({number: 5})];
+
+  it('is the one picked, or the first when it waits no more', () => {
+    expect(upOf([two, five], {id: five.id, goTo: true})).toBe(five);
+    expect(upOf([two, five], {id: 'gone', goTo: false})).toBe(two);
+    expect(upOf([two, five], null)).toBe(two);
+    expect(upOf([], null)).toBeUndefined();
+  });
+});
+
+describe('saidOf', () => {
+  it('has the options picked and the words together', () => {
+    const given = {number: 1, options: SCOPES, chosenOptions: [0]};
+
+    expect(saidOf(question(given))).toBe('openid email profile');
+    expect(saidOf(question({...given, customAnswer: 'for now'}))).toBe(
+      'openid email profile, for now',
+    );
   });
 });

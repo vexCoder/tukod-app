@@ -589,67 +589,59 @@ describe('what its agent asks', () => {
       .toHaveTextContent('StatusIn progress· Working');
   });
 
-  it('answers the question its agent asked, and the agent hears it', async () => {
-    const {backend, taskId} = await openTask((b, {taskId: task, build}) => {
-      const options = [
-        {
-          label: 'openid email profile',
-          description: 'Sign-in only: the least we need.',
-        },
-        {
-          label: '…plus calendar.readonly',
-          description: 'For the calendar sync planned in TUK-15.',
-        },
-      ];
-      b.questions.push({
-        id: 'question-1',
-        taskId: task,
-        number: 1,
-        text: 'Which scopes do we ask for?',
-        options,
-        multiple: false,
-        chosenOptions: [],
-        customAnswer: null,
-        answeredAt: null,
-        skippedAt: null,
-        toldAnswer: null,
-        workItemId: b.workItems[0]!.id,
-        sessionId: build,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-      b.agentDoes(build, {
-        type: 'event',
-        event: 'question_asked',
-        data: {
-          number: 1,
+  it('answers the question its agent stopped at, and the agent goes on', async () => {
+    const {backend, taskId, build} = await openTask(
+      (b, {taskId: task, build: session}) => {
+        says(b, session, 'The client is in.');
+        b.agentAsks(session, task, {
           text: 'Which scopes do we ask for?',
-          options,
-          multiple: false,
-        },
-      });
-    });
-    const question = page.getByRole('form', {
+          options: [
+            {
+              label: 'openid email profile',
+              description: 'Sign-in only: the least we need.',
+            },
+            {label: '…plus calendar.readonly'},
+          ],
+        });
+      },
+    );
+    const question = thread().getByRole('form', {
       name: 'Q1 Which scopes do we ask for?',
     });
     await expect
       .element(property('Status'))
       .toHaveTextContent('StatusIn progress· Waiting');
     await expect
-      .element(question.getByText('The answer goes to Claude Code on W1'))
+      .element(
+        question.getByText(
+          'Build stopped here and goes on once you answer. A comment talks it over first.',
+        ),
+      )
       .toBeVisible();
+    // It is up to answer, so not a line too.
+    expect(
+      thread()
+        .getByText(/^Asked/)
+        .elements(),
+    ).toEqual([]);
 
-    await question.getByRole('radio', {name: /openid email profile/}).click();
-    await question.getByRole('button', {name: 'Answer'}).click();
+    backend.agentWill(build, {type: 'message', text: 'Asking for those.'});
+    await question.getByRole('button', {name: /openid email profile/}).click();
 
     await expect.element(question).not.toBeInTheDocument();
-    await expect.element(thread().getByText('Q1 answered →')).toBeVisible();
-    await expect
-      .element(thread().getByText('openid email profile', {exact: true}))
-      .toBeVisible();
+    await expect.element(thread().getByText('Asking for those.')).toBeVisible();
     expect(callsTo(backend, 'tasks.questions.answerQuestion')).toEqual([
       {taskId, number: 1, answer: {options: [0]}},
     ]);
+    // Worked, asked, answered, carried on: the newest on top.
+    const asked = thread().getByText('Asked', {exact: true}).element();
+    expect(asked.parentElement!.textContent).toBe(
+      'AskedQ1Which scopes do we ask for?openid email profile',
+    );
+    const words = thread().element().textContent;
+    expect(words.indexOf('Asking for those.')).toBeLessThan(
+      words.indexOf('The client is in.'),
+    );
   });
 });
 

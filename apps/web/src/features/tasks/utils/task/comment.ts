@@ -26,7 +26,8 @@ function mentioned<A extends Pick<TaskAgent, 'name'>>(
 
 /**
  * What sending the comment interrupts: the agents it goes to that are on a
- * turn now, and what the comment box says of them.
+ * turn now, and what the comment box says of them. One that waits for an
+ * answer isn't interrupted: the comment talks it over.
  */
 export function interruptedBy(
   text: string,
@@ -35,11 +36,13 @@ export function interruptedBy(
 ): {status: SessionStatus; hint: string} {
   const named = mentioned(text, agents);
   const to = named.length > 0 ? named : agents.filter(a => a.name === answerer);
-  const asks = to.filter(a => a.why === 'permission');
+  const asks = to.filter(a => a.why === 'permission' || a.why === 'question');
   const busy = to.filter(a => a.running || a.why === 'permission');
   return {
-    status:
-      busy.length === 0 ? 'idle' : asks.length > 0 ? 'waiting' : 'working',
-    hint: `Enter interrupts ${busy.map(a => a.name).join(' and ')} and sends it`,
+    status: asks.length > 0 ? 'waiting' : busy.length > 0 ? 'working' : 'idle',
+    hint:
+      busy.length === 0
+        ? 'Enter to send · Shift+Enter for a new line'
+        : `Enter interrupts ${busy.map(a => a.name).join(' and ')} and sends it`,
   };
 }

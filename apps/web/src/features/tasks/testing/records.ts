@@ -1,7 +1,13 @@
 // Records as the API sends them, for the tasks feature's unit tests: a task
 // on its board, a work item, one of its named agents' sessions, and a column.
 // Each is what the backend would send with nothing set, changed as asked.
-import type {BoardTask, Column, SessionStatus, WorkItem} from '@/lib/api';
+import type {
+  BoardTask,
+  Column,
+  Question,
+  SessionStatus,
+  WorkItem,
+} from '@/lib/api';
 
 const at = new Date('2026-11-30T14:04:00');
 
@@ -128,4 +134,25 @@ export function boardColumn(
     updatedAt: at,
     ...fields,
   };
+}
+
+/** A question on task-1, open and asked by the person, unless it says otherwise. */
+export function question(fields: Partial<Question> & Pick<Question, 'number'>) {
+  return {
+    id: `q${fields.number}`,
+    taskId: 'task-1',
+    text: `Question ${fields.number}`,
+    options: [],
+    multiple: false,
+    chosenOptions: [],
+    customAnswer: null,
+    answeredAt: null,
+    skippedAt: null,
+    toldAnswer: null,
+    workItemId: null,
+    sessionId: null,
+    createdAt: at,
+    updatedAt: at,
+    ...fields,
+  } satisfies Question;
 }
