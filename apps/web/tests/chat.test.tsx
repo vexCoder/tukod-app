@@ -227,7 +227,9 @@ describe('the chat dock', () => {
       .nth(1)
       .getByRole('button', {name: 'Remove from the queue'})
       .click();
-    await expect.element(log().getByText('And the tests')).not.toBeInTheDocument();
+    await expect
+      .element(log().getByText('And the tests'))
+      .not.toBeInTheDocument();
     await queued().nth(1).getByRole('button', {name: 'Send now'}).click();
 
     await expect.poll(waiting).toEqual(['Then update the docs']);
@@ -418,11 +420,7 @@ describe('the chat dock', () => {
         .getByRole('button')
         .elements()
         .map(e => e.getAttribute('aria-label')),
-    ).toEqual([
-      'Mode: Auto mode',
-      'Model: Auto model',
-      'Effort: Auto effort',
-    ]);
+    ).toEqual(['Mode: Auto mode', 'Model: Auto model', 'Effort: Auto effort']);
   });
 
   it('changes the mode and model between messages, applied from the next', async () => {
@@ -530,7 +528,9 @@ describe('which chats the dock holds', () => {
     await expect
       .element(dock().getByRole('note', {name: 'Where this chat runs'}))
       .not.toBeInTheDocument();
-    await expect.element(dock().getByRole('log', {name: 'New chat'})).toBeVisible();
+    await expect
+      .element(dock().getByRole('log', {name: 'New chat'}))
+      .toBeVisible();
     // An empty chat is opened again rather than another made.
     await composer().fill('Shape a workflow');
     await userEvent.keyboard('{Enter}');
@@ -579,7 +579,9 @@ describe('which chats the dock holds', () => {
     const {backend} = await openDock();
     const pick = async (chip: string, choice: string) => {
       await dock().getByRole('button', {name: chip}).click();
-      await page.getByRole('menuitemradio', {name: choice, exact: true}).click();
+      await page
+        .getByRole('menuitemradio', {name: choice, exact: true})
+        .click();
     };
     const chips = () =>
       dock()
@@ -609,9 +611,7 @@ describe('which chats the dock holds', () => {
     await userEvent.keyboard('{Enter}');
     await expect.element(log().getByText('Shape a workflow')).toBeVisible();
     await page.getByRole('link', {name: 'linkhq'}).click();
-    await expect
-      .poll(chips)
-      .toEqual(picked.with(2, 'Model: Gemini 4 Carbon'));
+    await expect.poll(chips).toEqual(picked.with(2, 'Model: Gemini 4 Carbon'));
     await pick('Effort: Auto effort', 'High');
     await page.getByRole('link', {name: 'Workflows'}).click();
     await expect.element(log().getByText('Shape a workflow')).toBeVisible();

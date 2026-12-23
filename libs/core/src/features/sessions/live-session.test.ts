@@ -231,7 +231,9 @@ function hear(live: LiveSession, afterSeq?: number) {
     } else if (update.type === 'text') {
       heard.push(`text ${update.chunk.text}`);
     } else {
-      heard.push(`status ${update.status} [${update.queued.map(q => q.text).join(', ')}]`);
+      heard.push(
+        `status ${update.status} [${update.queued.map(q => q.text).join(', ')}]`,
+      );
     }
   }, afterSeq);
   return {heard, unwatch};
@@ -796,7 +798,10 @@ describe('stop', () => {
 
       await live.stop({running: false, queued: isWork});
 
-      expect(live.status).toEqual({status: 'working', queued: [waiting('one'), waiting('two')]});
+      expect(live.status).toEqual({
+        status: 'working',
+        queued: [waiting('one'), waiting('two')],
+      });
       expect(log()).toEqual(['prompt']);
       agent.sessions[0]?.finish();
       expect(await Promise.all(turns)).toEqual([

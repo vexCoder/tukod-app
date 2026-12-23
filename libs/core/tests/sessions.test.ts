@@ -529,9 +529,9 @@ describe('queueing, interrupting and stopping', () => {
     const first = sessions.send(id, 'wait');
     await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
     const later = sessions.send(id, 'later');
-    expect(
-      (await sessions.getSession(id)).queued.map(q => q.text),
-    ).toEqual(['later']);
+    expect((await sessions.getSession(id)).queued.map(q => q.text)).toEqual([
+      'later',
+    ]);
 
     const now = sessions.send(id, 'now', {whenBusy: 'interrupt'});
 
