@@ -2,6 +2,7 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, sameColor, styleOf} from '../../test-utils';
+import {ChangesFiles} from './ChangesLayout';
 import {DiffFile, type DiffFileProps} from './DiffFile';
 import type {DiffFileData} from './types';
 
@@ -72,6 +73,25 @@ describe('DiffFile', () => {
     await expect.poll(() => block().element().textContent).toContain('+2−1');
     const letter = block().element().querySelector('[data-letter]')!;
     expect(sameColor(styleOf(letter).color, AMBER)).toBe(true);
+  });
+
+  it('touches the file under it, with one line between their headers', async () => {
+    await render(
+      <ChangesFiles>
+        {file({open: false})}
+        {file({open: false, file: {...CLIENT, path: 'src/index.ts'}})}
+      </ChangesFiles>,
+    );
+
+    const [first, second] = ['src/google-client.ts', 'src/index.ts'].map(path =>
+      block(path).element().getBoundingClientRect(),
+    );
+    expect(second!.top - first!.bottom).toBe(0);
+    const [one, two] = ['src/google-client.ts', 'src/index.ts'].map(path =>
+      styleOf(header(path).element().parentElement!),
+    );
+    expect(one!.borderBottomWidth).toBe('1px');
+    expect(two!.borderTopWidth).toBe('0px');
   });
 
   it('marks each kind of change by its letter and colour', async () => {

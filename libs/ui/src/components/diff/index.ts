@@ -10,6 +10,7 @@ export {
 } from './ChangesLayout';
 export {ChangesHead, type ChangesHeadProps} from './ChangesHead';
 export {
+  type ChangesListFile,
   type ChangesListItem,
   type ChangesListPick,
   ChangesList,

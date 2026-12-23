@@ -64,7 +64,7 @@ describe('ChangesLayout', () => {
 });
 
 describe('ChangesFiles', () => {
-  it('stacks the files 12 apart', async () => {
+  it('stacks the files with no space between them', async () => {
     await render(
       <ChangesFiles>
         <p>One</p>
@@ -74,7 +74,7 @@ describe('ChangesFiles', () => {
 
     const one = page.getByText('One').element().getBoundingClientRect();
     const two = page.getByText('Two').element().getBoundingClientRect();
-    expect(two.top - one.bottom).toBe(12);
+    expect(two.top - one.bottom).toBe(0);
   });
 });
 

@@ -171,7 +171,7 @@ export function DiffFile({
     <section aria-label={file.path} data-status={file.status}>
       <div className="transition-[opacity,translate] duration-180 ease-out starting:opacity-0 motion-safe:starting:-translate-y-4">
         <Collapsible open={open} onOpenChange={next => onOpenChange(next)}>
-          <div className="flex flex-wrap items-center gap-x-10 gap-y-4 border-y border-line bg-band px-16 py-8">
+          <div className="flex flex-wrap items-center gap-x-10 gap-y-4 border-b border-line bg-band px-16 py-8">
             <CollapsibleTrigger
               aria-label={file.path}
               className="group flex min-w-0 cursor-default items-center gap-10 text-left outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink"

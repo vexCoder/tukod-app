@@ -76,19 +76,33 @@ export function filesOf(
   return files.filter(file => file.owners.includes(number));
 }
 
+/** Each file a work item changed, with how many lines of its own are in it. */
+export function countsOfItem(
+  files: readonly OwnedFile[],
+  number: number,
+): Array<{path: string; added: number; removed: number}> {
+  return filesOf(files, number).map(({path, hunks}) => {
+    const lines = hunks
+      .flatMap(h => h.lines)
+      .filter(line => line.owners?.includes(number));
+    return {
+      path,
+      added: lines.filter(l => l.kind === 'add').length,
+      removed: lines.filter(l => l.kind === 'remove').length,
+    };
+  });
+}
+
 /** How many files a work item changed, and how many lines of its own. */
 export function totalOfItem(
   files: readonly OwnedFile[],
   number: number,
 ): {files: number; added: number; removed: number} {
-  const its = filesOf(files, number);
-  const lines = its
-    .flatMap(f => f.hunks.flatMap(h => h.lines))
-    .filter(line => line.owners?.includes(number));
+  const its = countsOfItem(files, number);
   return {
     files: its.length,
-    added: lines.filter(l => l.kind === 'add').length,
-    removed: lines.filter(l => l.kind === 'remove').length,
+    added: its.reduce((sum, f) => sum + f.added, 0),
+    removed: its.reduce((sum, f) => sum + f.removed, 0),
   };
 }
 

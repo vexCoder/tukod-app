@@ -250,13 +250,14 @@ describe('ChangesScreen', () => {
       .toBe('TUK-1Changes5 files · +9 −2');
     expect(rows()).toEqual([
       'All changes+9−2',
-      'W1Google OAuth client',
-      'callback.tssrc/auth/',
-      'google-client.tssrc/',
-      'W2Callback route',
-      'pnpm-lock.yaml',
-      'google-client.tssrc/',
-      'index.tssrc/',
+      'W1Google OAuth client+5−1',
+      'callback.tssrc/auth/+3−0',
+      'google-client.tssrc/+2−1',
+      // The line both changed counts for both.
+      'W2Callback route+4−0',
+      'pnpm-lock.yaml+2−0',
+      'google-client.tssrc/+1−0',
+      'index.tssrc/+1−0',
     ]);
     expect(pickedRows()).toEqual(['All changes']);
     expect(headOf('All changes')).toBe(

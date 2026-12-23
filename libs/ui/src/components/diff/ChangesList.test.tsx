@@ -20,14 +20,17 @@ const ITEMS: ChangesListItem[] = [
     title: 'Google OAuth client',
     color: 'blue',
     working: false,
-    files: ['src/google-client.ts', 'package.json'],
+    files: [
+      {path: 'src/google-client.ts', added: 1200, removed: 4},
+      {path: 'package.json', added: 3, removed: 1},
+    ],
   },
   {
     number: 3,
     title: 'Callback route',
     color: 'pink',
     working: true,
-    files: ['src/google-client.ts'],
+    files: [{path: 'src/google-client.ts', added: 8, removed: 0}],
   },
   {
     number: 5,
@@ -95,6 +98,79 @@ describe('ChangesList', () => {
     await expect
       .element(row('W5 Add sign-out to the menu'))
       .toHaveTextContent('W5Add sign-out to the menu—');
+  });
+
+  it('counts each work item’s own lines, and each of its files’, in one column', async () => {
+    await render(<Picking />);
+
+    await expect
+      .element(row('W1 Google OAuth client'))
+      .toHaveTextContent('W1Google OAuth client+1,203−5');
+    await expect
+      .element(row('src/google-client.ts in W1'))
+      .toHaveTextContent('google-client.tssrc/+1,200−4');
+    await expect
+      .element(row('package.json in W1'))
+      .toHaveTextContent('package.json+3−1');
+    await expect
+      .element(row('src/google-client.ts in W3'))
+      .toHaveTextContent('google-client.tssrc/+8−0');
+    // The one being done keeps its loader beside its count.
+    await expect
+      .element(row('W3 Callback route'))
+      .toHaveTextContent('W3Callback route+8−0');
+    const ends = page
+      .getByRole('button')
+      .elements()
+      .flatMap(b => [...b.querySelectorAll('[data-plus-minus]')])
+      .map(count => count.getBoundingClientRect().right);
+    expect(ends).toHaveLength(6);
+    expect(new Set(ends).size).toBe(1);
+  });
+
+  it('cuts a long title or folder off before its count, the whole one showing on hover', async () => {
+    await render(
+      <div style={{width: 280}}>
+        <ChangesList
+          whole={{added: 1, removed: 0}}
+          items={[
+            {
+              number: 1,
+              title: 'Callback route and state check for every provider',
+              color: 'blue',
+              working: false,
+              files: [
+                {
+                  path: 'libs/infra-auth/src/providers/google/callback.ts',
+                  added: 1,
+                  removed: 0,
+                },
+              ],
+            },
+          ]}
+          picked="whole"
+          onPick={() => {}}
+          onPickFile={() => {}}
+        />
+      </div>,
+    );
+
+    for (const [name, title] of [
+      [
+        'W1 Callback route and state check for every provider',
+        'W1 Callback route and state check for every provider',
+      ],
+      [
+        'libs/infra-auth/src/providers/google/callback.ts in W1',
+        'libs/infra-auth/src/providers/google/callback.ts',
+      ],
+    ] as const) {
+      const element = row(name).element();
+      expect(element.getAttribute('title')).toBe(title);
+      expect(element.scrollWidth).toBe(element.clientWidth);
+      const cut = element.querySelector('.truncate')!;
+      expect(cut.scrollWidth).toBeGreaterThan(cut.clientWidth);
+    }
   });
 
   it('marks each work item with its colour, and the one being done with a turning amber loader', async () => {

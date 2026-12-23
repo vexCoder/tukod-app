@@ -24,6 +24,7 @@ import {isWorking, workingNames} from '../../utils/board/board';
 import {totalOf} from '../../utils/changes/patch';
 import {
   type ChangesPick,
+  countsOfItem,
   filesOf,
   itemColor,
   liveLine,
@@ -133,7 +134,7 @@ function TaskChanges({
     title: i.title,
     color: itemColor(i.number),
     working: working && i.status === 'active',
-    files: filesOf(files, i.number).map(f => f.path),
+    files: countsOfItem(files, i.number),
   }));
 
   const visible = typeof pick === 'number' ? filesOf(files, pick) : files;

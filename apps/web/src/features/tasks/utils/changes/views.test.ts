@@ -9,6 +9,7 @@ import {
   ownerOfLine,
   shortCommit,
   startOf,
+  countsOfItem,
   totalOfItem,
   unchangedLine,
   wholeLine,
@@ -125,6 +126,18 @@ describe('filesOf', () => {
   it('keeps the files the work item changed', () => {
     expect(filesOf(OWNED, 3).map(f => f.path)).toEqual(['src/auth.ts']);
     expect(filesOf(OWNED, 2)).toEqual([]);
+  });
+});
+
+describe('countsOfItem', () => {
+  it('counts only its own lines in each file it changed, a shared line for both', () => {
+    expect(countsOfItem(OWNED, 1)).toEqual([
+      {path: 'src/auth.ts', added: 2, removed: 0},
+    ]);
+    expect(countsOfItem(OWNED, 3)).toEqual([
+      {path: 'src/auth.ts', added: 1, removed: 1},
+    ]);
+    expect(countsOfItem(OWNED, 2)).toEqual([]);
   });
 });
 

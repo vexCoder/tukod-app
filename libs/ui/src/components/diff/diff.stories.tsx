@@ -135,14 +135,17 @@ export const Page: Story = {
                 title: 'Google OAuth client',
                 color: 'blue',
                 working: false,
-                files: ['src/google-client.ts', 'package.json'],
+                files: [
+                  {path: 'src/google-client.ts', added: 1, removed: 1},
+                  {path: 'package.json', added: 1, removed: 0},
+                ],
               },
               {
                 number: 3,
                 title: 'Callback route',
                 color: 'pink',
                 working: true,
-                files: ['src/google-client.ts'],
+                files: [{path: 'src/google-client.ts', added: 1, removed: 0}],
               },
               {
                 number: 5,

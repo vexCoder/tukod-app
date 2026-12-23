@@ -67,10 +67,10 @@ export interface ChangesFilesProps {
   className?: string;
 }
 
-/** The files, one block under another, edge to edge. */
+/** The files, one block right under another, edge to edge, with a line over the first. */
 export function ChangesFiles({children, className}: ChangesFilesProps) {
   return (
-    <div className={cn('flex flex-col gap-12 pt-12 pb-24', className)}>
+    <div className={cn('mt-12 mb-24 border-t border-line', className)}>
       {children}
     </div>
   );
@@ -109,7 +109,7 @@ export function ChangesSection({
         <span className="flex-1" />
         {action}
       </div>
-      <div className="flex flex-col gap-12">{children}</div>
+      <ChangesFiles className="my-0">{children}</ChangesFiles>
     </section>
   );
 }
