@@ -27,6 +27,7 @@ import {useLockedBy} from '../../hooks/read-only';
 import {useApproval} from '../../hooks/use-approval';
 import {refusalWords, statusWord} from '../../utils/board/board';
 import {agentRows} from '../../utils/task/agents';
+import {SideWorkItems} from './SideWorkItems';
 import {TaskContext} from './TaskContext';
 
 export interface TaskPropertiesProps {
@@ -39,8 +40,8 @@ export interface TaskPropertiesProps {
 
 /**
  * Beside its page: the column it is in and what it is doing, where it can
- * go, its named agents with what stops or continues each, its folder and its agents'
- * context.
+ * go, its named agents with what stops or continues each, its work items, its
+ * folder and its agents' context.
  */
 export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
   const move = useMoveTask(task.projectId);
@@ -113,6 +114,7 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
       </Property>
 
       <Agents task={task} named={named} />
+      <SideWorkItems task={task} />
 
       <Property label="Folder">
         {task.worktreePath !== null ? (

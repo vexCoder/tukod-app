@@ -45,6 +45,27 @@ export function groupByMilestone(
   return none.length > 0 ? [...groups, group(null, none)] : groups;
 }
 
+/** How many work items show beside the page before the rest are folded away. */
+const BESIDE = 6;
+
+/**
+ * The work items beside the page, in order: all of up to six; of more, the
+ * one being done, or next to do, and those after it, and how many are left
+ * out.
+ */
+export function besideItems<Item extends Pick<WorkItem, 'number' | 'status'>>(
+  items: readonly Item[],
+): {shown: Item[]; more: number} {
+  const byNumber = [...items].sort((a, b) => a.number - b.number);
+  if (byNumber.length <= BESIDE) return {shown: byNumber, more: 0};
+  const active = byNumber.findIndex(item => item.status === 'active');
+  const next = byNumber.findIndex(item => item.status !== 'done');
+  // All done: from the first.
+  const from = Math.max(active === -1 ? next : active, 0);
+  const shown = byNumber.slice(from, from + BESIDE);
+  return {shown, more: byNumber.length - shown.length};
+}
+
 /** What the Work items head says, like `3 of 7 done`. Nothing when there are none. */
 export function workMeta(items: ReadonlyArray<Pick<WorkItem, 'status'>>) {
   if (items.length === 0) return '';

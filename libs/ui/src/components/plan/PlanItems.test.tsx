@@ -4,7 +4,7 @@ import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
 import {SlideIn, SlideList} from '../lists/SlideList';
-import {GoalItem, MilestoneItem, PlanWorkItem} from './PlanItems';
+import {GoalItem, MilestoneItem, PlanWorkItem, SideWorkItem} from './PlanItems';
 
 /** The lowest opacity the element is seen at over the next `ms`, frame by frame. */
 function lowestOpacity(find: () => Element, ms = 400): Promise<number> {
@@ -271,5 +271,48 @@ describe('GoalItem in a SlideList', () => {
     expect(await lowestOpacity(goal('People sign in'))).toBe(1);
     await screen.rerender(<Goals texts={['People sign in', 'Tokens kept']} />);
     expect(await lowestOpacity(goal('Tokens kept'))).toBeLessThan(1);
+  });
+});
+
+describe('SideWorkItem', () => {
+  it('is one line that opens it, its title cut to fit with the whole one in its tooltip', async () => {
+    const title = 'Callback route and state check, with a long name';
+    await render(
+      <div style={{width: 200}}>
+        <SideWorkItem
+          number={2}
+          title={title}
+          status="active"
+          render={<a href="#w2" />}
+        />
+      </div>,
+    );
+
+    const line = page.getByRole('link', {name: /W2/});
+    await expect.element(line).toHaveAttribute('href', '#w2');
+    await expect.element(line).toHaveAttribute('title', title);
+    await expect
+      .element(line.getByRole('img', {name: 'Being done'}))
+      .toBeVisible();
+    const text = page.getByText(title).element();
+    expect(text.scrollWidth).toBeGreaterThan(text.clientWidth);
+    expect(line.element().getBoundingClientRect().width).toBeLessThanOrEqual(
+      200,
+    );
+  });
+
+  it('is faint once done', async () => {
+    await render(
+      <SideWorkItem
+        number={1}
+        title="Google OAuth client"
+        status="done"
+        render={<a href="#w1" />}
+      />,
+    );
+
+    expect(styleOf(page.getByText('Google OAuth client').element()).color).toBe(
+      styleOf(page.getByText('W1').element()).color,
+    );
   });
 });

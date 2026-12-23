@@ -10,7 +10,8 @@ export interface SplitLayoutProps {
   notice?: ScreenNotice;
   /** The main column, top to bottom. It scrolls with the page. */
   children: ReactNode;
-  /** Beside it, like a work item's properties; it stays in view as the page scrolls. */
+  /** Beside it, like a work item's properties; it stays in view as the page scrolls,
+   * and scrolls on its own when it is taller than the window. */
   side: ReactNode;
 }
 
@@ -37,7 +38,8 @@ export function SplitLayout({
           <NoticeLines notice={notice} />
           {children}
         </article>
-        <div className="sticky top-0 flex w-320 shrink-0 flex-col self-start px-20 py-24">
+        {/* As tall as the page's room at most, then it scrolls on its own. */}
+        <div className="sticky top-0 flex max-h-[calc(100dvh-var(--spacing-bar))] w-320 shrink-0 flex-col self-start overflow-y-auto px-20 py-24">
           {side}
         </div>
       </div>

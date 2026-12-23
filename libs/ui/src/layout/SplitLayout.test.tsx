@@ -52,6 +52,34 @@ describe('SplitLayout', () => {
     expect(box(byText('Status').parentElement!).top).toBe(top);
   });
 
+  it('scrolls a panel taller than the window on its own, all of it in view', async () => {
+    await page.viewport(1200, 500);
+    await render(
+      <div className="flex h-screen flex-col">
+        <div className="h-bar shrink-0" />
+        <main className="min-h-0 flex-1 overflow-auto">
+          <SplitLayout
+            label="W1"
+            side={<div style={{height: 900, flexShrink: 0}}>Status</div>}
+          >
+            <div style={{height: 2000}}>Comments</div>
+          </SplitLayout>
+        </main>
+      </div>,
+    );
+    const scroller = document.querySelector('main')!;
+    scroller.scrollTop = 1000;
+    await expect.poll(() => scroller.scrollTop).toBe(1000);
+
+    const panel = byText('Status').parentElement!;
+    expect(box(panel).top).toBe(48);
+    expect(box(panel).bottom).toBe(500);
+    panel.scrollTop = 10_000;
+    // Its end can be reached.
+    await expect.poll(() => box(byText('Status')).bottom).toBeLessThan(500);
+    expect(scroller.scrollTop).toBe(1000);
+  });
+
   it('puts a banner across the top, over both columns', async () => {
     await render(
       <Area width={1152}>

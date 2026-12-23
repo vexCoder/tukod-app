@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vite-plus/test';
 import type {Milestone} from '@/lib/api';
 import {workItem} from '../../testing/records';
-import {groupByMilestone, workMeta} from './milestones';
+import {besideItems, groupByMilestone, workMeta} from './milestones';
 
 const at = new Date('2026-11-30T14:04:00');
 
@@ -81,5 +81,38 @@ describe('workMeta', () => {
 
   it('says nothing with no work items', () => {
     expect(workMeta([])).toBe('');
+  });
+});
+
+describe('besideItems', () => {
+  /** W1 on, one for each letter: done, active or to do. */
+  const items = (states: string) =>
+    states.split('').map((state, at) =>
+      workItem(at + 1, {
+        status: state === 'd' ? 'done' : state === 'a' ? 'active' : 'todo',
+      }),
+    );
+  const beside = (states: string) => {
+    const {shown, more} = besideItems(items(states).reverse());
+    return {shown: shown.map(i => i.number), more};
+  };
+
+  it('shows all of up to six, by number', () => {
+    expect(beside('ddattt')).toEqual({shown: [1, 2, 3, 4, 5, 6], more: 0});
+    expect(beside('')).toEqual({shown: [], more: 0});
+  });
+
+  it('shows the one being done and those after it, of more', () => {
+    expect(beside('dddddattttt')).toEqual({
+      shown: [6, 7, 8, 9, 10, 11],
+      more: 5,
+    });
+    expect(beside('attttttttt')).toEqual({shown: [1, 2, 3, 4, 5, 6], more: 4});
+    expect(beside('dddddddda')).toEqual({shown: [9], more: 8});
+  });
+
+  it('starts at the next to do when none is being done, and at the first once all are', () => {
+    expect(beside('ddtttttt')).toEqual({shown: [3, 4, 5, 6, 7, 8], more: 2});
+    expect(beside('ddddddd')).toEqual({shown: [1, 2, 3, 4, 5, 6], more: 1});
   });
 });

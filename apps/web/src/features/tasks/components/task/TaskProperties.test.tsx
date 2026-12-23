@@ -474,6 +474,79 @@ describe('TaskProperties', () => {
     });
   });
 
+  describe('Work items', () => {
+    const lines = () =>
+      property('Work items')
+        .getByRole('link')
+        .elements()
+        .map(line => [
+          line.querySelector('[role=img]')!.getAttribute('aria-label'),
+          line.textContent,
+        ]);
+
+    it('isn’t there while the task has none', async () => {
+      await openProperties();
+
+      await expect.element(property('Work items')).not.toBeInTheDocument();
+    });
+
+    it('lists each on a line that opens it, and how many are done, between the agents and the folder', async () => {
+      const {projectId, taskId} = await openProperties(async (b, seeded) => {
+        await addItem(b, seeded, 'Google OAuth client', {status: 'done'});
+        await addItem(b, seeded, 'Callback route', {status: 'active'});
+        await addItem(b, seeded, 'Store refresh tokens');
+        b.setStatus(b.addAgentSession(seeded.taskId).id, 'working');
+      });
+
+      expect(lines()).toEqual([
+        ['Done', 'W1Google OAuth client'],
+        ['Being done', 'W2Callback route'],
+        ['To do', 'W3Store refresh tokens'],
+      ]);
+      await expect
+        .element(property('Work items').getByText('1 of 3 done'))
+        .toBeVisible();
+      await expect
+        .element(property('Work items').getByRole('link', {name: /W2/}))
+        .toHaveAttribute(
+          'href',
+          expect.stringContaining(
+            `/projects/${projectId}/tasks/${taskId}/items/2`,
+          ),
+        );
+      expect(
+        page
+          .getByRole('complementary', {name: 'Properties'})
+          .getByRole('region')
+          .elements()
+          .map(r => r.getAttribute('aria-label'))
+          .slice(2, 5),
+      ).toEqual(['Agents', 'Work items', 'Folder']);
+    });
+
+    it('shows the one being done and those after it of more than six, and the rest once asked', async () => {
+      await openProperties(async (b, seeded) => {
+        for (let n = 1; n <= 11; n += 1) {
+          await addItem(b, seeded, `Step ${n}`, {
+            status: n < 6 ? 'done' : n === 6 ? 'active' : 'todo',
+          });
+        }
+      });
+
+      expect(lines().map(([, text]) => text)).toEqual(
+        [6, 7, 8, 9, 10, 11].map(n => `W${n}Step ${n}`),
+      );
+      await property('Work items')
+        .getByRole('button', {name: '5 more'})
+        .click();
+
+      await expect.poll(() => lines().length).toBe(11);
+      await expect
+        .element(property('Work items').getByRole('button'))
+        .not.toBeInTheDocument();
+    });
+  });
+
   it('moves nothing while the task is cancelled', async () => {
     await openProperties((b, {taskId}) => b.api.tasks.cancelTask({id: taskId}));
 

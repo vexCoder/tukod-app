@@ -1,7 +1,7 @@
 import {Button} from '@ui-sdk/react/button';
 import {Milestone as MilestoneIcon, Pencil, Target, X} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
-import StatusMark from '../../bits/StatusMark';
+import StatusMark, {type StatusMarkProps} from '../../bits/StatusMark';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {useEntering} from '../lists/SlideList';
@@ -180,14 +180,56 @@ const STATES: Record<PlanItemStatus, {label: string; tone: string}> = {
 
 export interface WorkItemMarkProps {
   status: PlanItemStatus;
+  size?: StatusMarkProps['size'];
   className?: string;
 }
 
 /** Where a work item is, as its mark: React Bits' Status Mark in the status's colour. */
-export function WorkItemMark({status, className}: WorkItemMarkProps) {
+export function WorkItemMark({status, size, className}: WorkItemMarkProps) {
   const {label, tone} = STATES[status];
   return (
-    <StatusMark status={status} label={label} className={cn(tone, className)} />
+    <StatusMark
+      status={status}
+      label={label}
+      size={size}
+      className={cn(tone, className)}
+    />
+  );
+}
+
+export interface SideWorkItemProps {
+  number: number;
+  title: string;
+  status: PlanItemStatus;
+  /** Opens it, as a router's link. */
+  render: Render;
+}
+
+const SIDE_TITLE: Record<PlanItemStatus, string> = {
+  todo: 'text-fg-soft',
+  active: 'text-fg',
+  done: 'text-faint',
+};
+
+/** A work item beside the page: where it is, and its number and title on one line. */
+export function SideWorkItem({
+  number,
+  title,
+  status,
+  render,
+}: SideWorkItemProps) {
+  return (
+    <Button
+      render={render}
+      title={title}
+      className="flex cursor-default items-center gap-8 text-body outline-none hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent-ink"
+    >
+      <WorkItemMark status={status} size={14} />
+      <span className="font-mono text-small text-faint">W{number}</span>
+      <span className={cn('min-w-0 flex-1 truncate', SIDE_TITLE[status])}>
+        {title}
+      </span>
+    </Button>
   );
 }
 

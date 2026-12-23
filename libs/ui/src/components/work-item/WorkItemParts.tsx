@@ -26,14 +26,20 @@ export function Properties({children}: {children: ReactNode}) {
 /** One property: its name faint above, then what it is. */
 export function Property({
   label,
+  count,
   children,
 }: {
   label: string;
+  /** How much of it there is, after its name, like `1 of 3 done`. */
+  count?: string;
   children: ReactNode;
 }) {
   return (
     <section aria-label={label} className="flex flex-col gap-8">
-      <h3 className="text-caption text-faint">{label}</h3>
+      <h3 className="flex items-center gap-6 text-caption text-faint">
+        {label}
+        {count && <span>{count}</span>}
+      </h3>
       {children}
     </section>
   );
