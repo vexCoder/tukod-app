@@ -378,10 +378,10 @@ describe('searching a task’s activity', () => {
     await expect.element(search()).toHaveTextContent('3 of 4');
     await expect.poll(on).toEqual(['refreshes an expired token, 2']);
     await expect.poll(() => inView('refreshes an expired token, 2')).toBe(true);
-    // Only the call it is in is open.
-    expect(
-      thread().getByText('refreshes an expired token, 1').elements(),
-    ).toEqual([]);
+    // Only the call it is in is open, once the one before has folded.
+    await expect
+      .element(thread().getByText('refreshes an expired token, 1'))
+      .not.toBeInTheDocument();
     // The search stays in view that far down.
     expect(
       search().element().getBoundingClientRect().top -

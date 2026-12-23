@@ -23,19 +23,14 @@ function Shown({
 }) {
   const [shown, setShown] = useState<BoardToastValue | null>(toast);
   return (
-    <>
-      <button type="button" onClick={() => setShown({...toast, id: 'r2'})}>
-        Again
-      </button>
-      <BoardToast
-        toast={shown}
-        duration={duration}
-        onClose={() => {
-          onClose?.();
-          setShown(null);
-        }}
-      />
-    </>
+    <BoardToast
+      toast={shown}
+      duration={duration}
+      onClose={() => {
+        onClose?.();
+        setShown(null);
+      }}
+    />
   );
 }
 
@@ -79,14 +74,22 @@ describe('BoardToast', () => {
   });
 
   it('starts its time again for a new one', async () => {
+    vi.useFakeTimers();
     const onClose = vi.fn<() => void>();
-    await render(<Shown toast={REFUSED} duration={400} onClose={onClose} />);
-
-    await new Promise(resolve => setTimeout(resolve, 250));
-    await page.getByRole('button', {name: 'Again'}).click();
-    await new Promise(resolve => setTimeout(resolve, 250));
-
-    expect(onClose).not.toHaveBeenCalled();
-    await expect.poll(() => onClose.mock.calls.length).toBe(1);
+    try {
+      const {rerender} = await render(
+        <BoardToast toast={REFUSED} onClose={onClose} />,
+      );
+      vi.advanceTimersByTime(3000);
+      await rerender(
+        <BoardToast toast={{...REFUSED, id: 'r2'}} onClose={onClose} />,
+      );
+      vi.advanceTimersByTime(3999);
+      expect(onClose).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onClose).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

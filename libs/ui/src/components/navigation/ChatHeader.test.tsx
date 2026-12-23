@@ -168,10 +168,14 @@ describe('ChatHeader', () => {
     const dock = box(page.getByTestId('dock').element());
     const head = box(page.getByRole('banner').element());
     const list = () => box(switcher().element());
-    // Once it has scaled out.
-    await expect.poll(() => list().width).toBe(344);
-    expect(list().left - dock.left).toBe(8);
-    expect(list().top - head.bottom).toBe(4);
+    // Once it has been placed and has scaled out.
+    await expect
+      .poll(() => ({
+        width: list().width,
+        left: list().left - dock.left,
+        top: list().top - head.bottom,
+      }))
+      .toEqual({width: 344, left: 8, top: 4});
   });
 
   it('swaps a lit row’s time for its …, whose menu acts on that chat and leaves the shown one', async () => {

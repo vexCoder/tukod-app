@@ -48,7 +48,7 @@ describe('Segmented', () => {
     };
     await expect.element(repo).toBeChecked();
     expect(styleOf(fill()).backgroundColor).toBe(rgb(HOVER));
-    expect(under(repo.element())).toBe(true);
+    await expect.poll(() => under(repo.element())).toBe(true);
     await fresh.click();
 
     expect(onChange).toHaveBeenCalledWith('new');
