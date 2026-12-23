@@ -41,6 +41,7 @@ import {
 } from '../../utils/task/activity';
 import {withoutAsks} from '../../utils/task/asks';
 import {interruptedBy} from '../../utils/task/comment';
+import {firstSentence} from '../../utils/task/first-sentence';
 import {agentOf} from '../../utils/task/properties';
 
 export interface TaskActivityProps {
@@ -179,8 +180,8 @@ function StoryLine({event, at}: {event: StoryEvent; at: Date}) {
 }
 
 /**
- * What the workflow sent an agent, as one line: whom it went to and how it
- * starts, and, on the first after its conversation was ended, that it starts
+ * What the workflow sent an agent, as one line: whom it went to and its first
+ * sentence, and, on the first after its conversation was ended, that it starts
  * a new one. It opens to all of it.
  */
 function SentLine({sent}: {sent: Extract<ActivityEntry, {kind: 'sent'}>}) {
@@ -199,7 +200,7 @@ function SentLine({sent}: {sent: Extract<ActivityEntry, {kind: 'sent'}>}) {
     >
       <Verb>{`Workflow → ${sent.to}`}</Verb>
       <span className="truncate text-body text-fg-soft">
-        {sent.text.trim().split('\n')[0]}
+        {firstSentence(sent.text)}
       </span>
       {sent.fresh && (
         <span className="flex shrink-0 items-center gap-6 border border-edge px-6 py-1 text-caption text-muted">

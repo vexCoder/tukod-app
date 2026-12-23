@@ -140,7 +140,7 @@ describe('TaskActivity', () => {
         type: 'event',
         event: 'prompt',
         data: {
-          text: 'Look at the redirect.\n\nIt drops the state on the way back.',
+          text: 'Look at the redirect in callback.ts. It fails.\n\nIt drops the state on the way back.',
           images: [{mimeType: 'image/png', data: DOT}],
           source: {from: 'Workflow', nodeId: 'n1'},
           cause: {event: 'task_moved', byPerson: false},
@@ -151,7 +151,9 @@ describe('TaskActivity', () => {
     const picture = thread().getByRole('img', {name: 'Picture 1'});
 
     await expect.element(sent('Build')).toBeVisible();
-    expect(rail()).toEqual(['Workflow → BuildLook at the redirect.']);
+    expect(rail()).toEqual([
+      'Workflow → BuildLook at the redirect in callback.ts.',
+    ]);
     expect(authors()).toEqual([]);
     expect(rest.elements()).toEqual([]);
     expect(picture.elements()).toEqual([]);
