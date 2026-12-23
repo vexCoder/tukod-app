@@ -57,6 +57,9 @@ export type Task = Outputs['tasks']['listTasks'][number];
 export type TaskType = Task['type'];
 export type TaskStatus = Task['status'];
 export type Question = Outputs['tasks']['questions']['listQuestions'][number];
+/** A question a chat asked that the person still has in front of them there. */
+export type ChatQuestion =
+  Outputs['tasks']['questions']['listChatQuestions'][number];
 export type Milestone =
   Outputs['tasks']['milestones']['listMilestones'][number];
 export type Goal = Outputs['tasks']['goals']['listGoals'][number];

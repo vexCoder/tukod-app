@@ -27,6 +27,11 @@ interface ChatDockState {
    * chat drops it into the composer.
    */
   asking: Record<string, string>;
+  /**
+   * The question each project's chat has up, picked with Discuss. It stays
+   * until it is answered, or the person goes to another.
+   */
+  discussing: Record<string, {taskId: string; number: number}>;
   /** How wide the dock is, one width for every project, kept across restarts. */
   width: number;
   /**
@@ -44,6 +49,17 @@ interface ChatDockState {
   ask: (owner: ChatOwner, factKey: string) => void;
   /** The next message is about no fact. */
   stopAsking: (owner: ChatOwner) => void;
+  /** Shows the chat that asked the question, with that question up. */
+  discuss: (
+    owner: ChatOwner,
+    sessionId: string,
+    question: {taskId: string; number: number},
+  ) => void;
+  /** Brings a question up in the chat; with none, the first that waits is. */
+  bringUp: (
+    owner: ChatOwner,
+    question: {taskId: string; number: number} | undefined,
+  ) => void;
   /** The chat was seen at `at`, in ms. */
   markSeen: (chatId: string, at: number) => void;
   /** The chat shows, running on this. */
@@ -57,6 +73,7 @@ export const useChatDock = create<ChatDockState>()(
       open: false,
       chats: {},
       asking: {},
+      discussing: {},
       width: DOCK.default,
       seen: {},
       last: null,
@@ -76,6 +93,30 @@ export const useChatDock = create<ChatDockState>()(
         set(state => {
           const {[ownerKey(owner)]: _, ...rest} = state.asking;
           return {asking: rest};
+        }),
+      discuss: (owner, sessionId, {taskId, number}) =>
+        set(state => ({
+          open: true,
+          chats: {...state.chats, [ownerKey(owner)]: sessionId},
+          discussing: {
+            ...state.discussing,
+            [ownerKey(owner)]: {taskId, number},
+          },
+        })),
+      bringUp: (owner, question) =>
+        set(state => {
+          const {[ownerKey(owner)]: _, ...rest} = state.discussing;
+          return {
+            discussing: question
+              ? {
+                  ...rest,
+                  [ownerKey(owner)]: {
+                    taskId: question.taskId,
+                    number: question.number,
+                  },
+                }
+              : rest,
+          };
         }),
       markSeen: (chatId, at) =>
         set(state => ({seen: {...state.seen, [chatId]: at}})),

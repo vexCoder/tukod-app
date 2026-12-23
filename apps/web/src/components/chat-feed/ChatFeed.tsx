@@ -8,6 +8,7 @@ import {
   Command,
   FactTag,
   Folded,
+  GivenAnswers,
   Markdown,
   Message,
   Output,
@@ -24,6 +25,7 @@ import {sourceOf} from '@/utils/pictures/pictures';
 import {
   Brain,
   CircleCheck,
+  CircleHelp,
   CircleStop,
   CircleX,
   FileText,
@@ -31,7 +33,6 @@ import {
   Globe,
   ListTodo,
   type LucideIcon,
-  MessageCircleQuestion,
   Pencil,
   Search,
   ShieldCheck,
@@ -51,6 +52,7 @@ import type {
 } from '@/utils/session-feed/feed';
 import {
   type ActivityLine,
+  type AskedFold,
   linesOf,
   shownFeed,
   type ToolFold,
@@ -172,13 +174,24 @@ function ShownNote({
         </ChatEvent>
       );
     }
-    case 'answered':
-      return (
-        <ChatEvent icon={MessageCircleQuestion} time={time}>
-          <span className="shrink-0 font-semibold text-fg-soft">
-            {`Q${shows.number} answered →`}
+    case 'asked':
+      return shows.answer === null ? (
+        <ChatEvent icon={CircleHelp} tone="text-needs-you" time={time}>
+          <span className="truncate text-body text-needs-you">{item.text}</span>
+        </ChatEvent>
+      ) : (
+        <ChatEvent icon={CircleCheck} tone="text-done" time={time}>
+          <Verb>Asked</Verb>
+          <span className="shrink-0 font-mono text-small text-faint">
+            Q{shows.number}
           </span>
-          <span className="truncate text-muted">{shows.answer}</span>
+          <span className="truncate text-body text-fg-soft">
+            {shows.question}
+          </span>
+          <ArrowRight size={12} aria-hidden className="shrink-0 text-faint" />
+          <span className="truncate text-body font-semibold text-fg">
+            {shows.answer}
+          </span>
         </ChatEvent>
       );
     case 'marked':
@@ -267,6 +280,33 @@ function FoldLine({fold}: {fold: ToolFold}) {
   );
 }
 
+/** Questions asked in a row, as one line that opens to each. Orange while one is open. */
+function AskedLine({asked}: {asked: AskedFold}) {
+  const open = asked.questions.some(({shows}) => shows.answer === null);
+  return (
+    <ChatEvent
+      icon={open ? CircleHelp : CircleCheck}
+      tone={open ? 'text-needs-you' : 'text-done'}
+      time={clockOf(asked.at)}
+      detail={
+        <Folded>
+          {asked.questions.map(question => (
+            <Fragment key={question.id}>
+              <Line item={question} />
+            </Fragment>
+          ))}
+        </Folded>
+      }
+    >
+      <span
+        className={open ? 'text-body text-needs-you' : 'text-body text-fg-soft'}
+      >
+        {`Asked ${asked.questions.length} questions`}
+      </span>
+    </ChatEvent>
+  );
+}
+
 /** One line of an activity, whatever it is. */
 function ActivityLineView({
   line,
@@ -277,6 +317,7 @@ function ActivityLineView({
 }) {
   if (line.kind === 'fold') return <FoldLine fold={line} />;
   if (line.kind === 'run') return <RunLine run={line} />;
+  if (line.kind === 'asked') return <AskedLine asked={line} />;
   return <Line item={line} onAnswer={onAnswer} />;
 }
 
@@ -385,7 +426,7 @@ function Line({item, onAnswer}: {item: ActivityItem; onAnswer?: Answer}) {
             item.tone === 'failed'
               ? CircleX
               : item.tone === 'needs-you'
-                ? MessageCircleQuestion
+                ? CircleHelp
                 : ArrowRight
           }
           tone={
@@ -456,8 +497,12 @@ export function ChatFeed({
                   ) : undefined
                 }
               >
-                {item.text !== '' && (
-                  <p className="whitespace-pre-wrap">{item.text}</p>
+                {item.answers ? (
+                  <GivenAnswers answers={item.answers} />
+                ) : (
+                  item.text !== '' && (
+                    <p className="whitespace-pre-wrap">{item.text}</p>
+                  )
                 )}
                 {item.images && (
                   <Pictures

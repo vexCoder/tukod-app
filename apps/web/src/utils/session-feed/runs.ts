@@ -39,8 +39,22 @@ export interface ToolFold {
   lines: Array<ActivityItem | ToolRun>;
 }
 
+type Note = Extract<ActivityItem, {kind: 'note'}>;
+type Asked = Note & {
+  shows: Extract<NonNullable<Note['shows']>, {kind: 'asked'}>;
+};
+
+/** Questions an agent asked one after another, as one line. */
+export interface AskedFold {
+  kind: 'asked';
+  id: string;
+  questions: Asked[];
+  /** When the last was asked. */
+  at: Date;
+}
+
 /** One line of an activity: an event, a run of calls to one tool, or a fold. */
-export type ActivityLine = ActivityItem | ToolRun | ToolFold;
+export type ActivityLine = ActivityItem | ToolRun | ToolFold | AskedFold;
 
 /** How many calls in a row fold. */
 const FOLDS = 3;
@@ -139,7 +153,8 @@ const between = (item: ActivityItem) =>
  * with what the agent thought between them, as one fold. One or two stay
  * lines of their own, and so does one that failed: it never hides in a fold.
  */
-export function linesOf(items: readonly ActivityItem[]): ActivityLine[] {
+export function linesOf(all: readonly ActivityItem[]): ActivityLine[] {
+  const items = askedOnce(all);
   const lines: ActivityLine[] = [];
   let group: ActivityItem[] = [];
   const end = () => {
@@ -155,10 +170,35 @@ export function linesOf(items: readonly ActivityItem[]): ActivityLine[] {
       continue;
     }
     end();
-    lines.push(item);
+    const before = lines.at(-1);
+    if (!isAsked(item)) lines.push(item);
+    else if (before?.kind === 'asked') {
+      before.questions.push(item);
+      before.at = item.at;
+    } else if (before?.kind === 'note' && isAsked(before)) {
+      const id = `asked-${before.id}`;
+      const questions = [before, item];
+      lines[lines.length - 1] = {kind: 'asked', id, questions, at: item.at};
+    } else lines.push(item);
   }
   end();
   return lines;
+}
+
+const isAsked = (item: ActivityItem): item is Asked =>
+  item.kind === 'note' && item.shows?.kind === 'asked';
+
+/** Without the calls that asked its questions: each question says it. */
+function askedOnce(items: readonly ActivityItem[]): readonly ActivityItem[] {
+  if (!items.some(isAsked)) return items;
+  return items.filter(
+    item =>
+      !(
+        item.kind === 'tool' &&
+        item.own === 'ask_question' &&
+        item.status === 'done'
+      ),
+  );
 }
 
 /** One group's lines: a fold and what stays out of it, or each on its own. */

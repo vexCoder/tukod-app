@@ -32,7 +32,7 @@ const marksBy = (text: string) =>
 /** A note the board logged, which says more than its words. */
 const note = (
   id: string,
-  tone: 'failed' | 'quiet',
+  tone: Extract<ActivityItem, {kind: 'note'}>['tone'],
   text: string,
   shows: Extract<ActivityItem, {kind: 'note'}>['shows'],
 ): ActivityItem => ({kind: 'note', id, tone, text, at: AT, shows});
@@ -399,27 +399,79 @@ describe('ChatFeed', () => {
     await expect.element(page.getByText('2 passed')).toBeVisible();
   });
 
-  it('reads a question answered in bold, with its answer after', async () => {
+  const question = (number: number, text: string, answer: string | null) =>
+    note(
+      `q${number}`,
+      answer === null ? 'needs-you' : 'quiet',
+      `Asked Q${number}: ${text}`,
+      {kind: 'asked', taskId: 't1', number, question: text, answer},
+    );
+
+  it('reads a question answered as one line, its answer in bold after it', async () => {
+    await render(
+      <ChatFeed
+        items={[activity(question(1, 'Which pages?', 'Sign-in only'))]}
+      />,
+    );
+
+    const said = page.getByText('Sign-in only', {exact: true});
+    await expect.element(said).toBeVisible();
+    expect(getComputedStyle(said.element()).fontWeight).toBe('600');
+    expect(railLine('Which pages?')?.textContent).toBe(
+      'AskedQ1Which pages?Sign-in only14:07',
+    );
+  });
+
+  it('says questions asked in a row in one line, which opens to each', async () => {
     await render(
       <ChatFeed
         items={[
           activity(
-            note('q1', 'quiet', 'Q1 answered: Sign-in only', {
-              kind: 'answered',
-              number: 1,
-              answer: 'Sign-in only',
-            }),
+            question(1, 'Which pages?', 'Sign-in only'),
+            question(2, 'Which name?', null),
           ),
         ]}
       />,
     );
 
-    const said = page.getByText('Q1 answered →', {exact: true});
-    await expect.element(said).toBeVisible();
-    expect(getComputedStyle(said.element()).fontWeight).toBe('600');
-    expect(railLine('Q1 answered →')?.textContent).toBe(
-      'Q1 answered →Sign-in only14:07',
+    const line = page.getByRole('button', {name: /Asked 2 questions/});
+    await expect.element(line).toBeVisible();
+    await expect
+      .element(page.getByText('Asked Q2: Which name?'))
+      .not.toBeInTheDocument();
+
+    await line.click();
+
+    await expect.element(page.getByText('Asked Q2: Which name?')).toBeVisible();
+    await expect.element(page.getByText('Sign-in only')).toBeVisible();
+  });
+
+  it('shows the answers a message told, not the words its agent read', async () => {
+    await render(
+      <ChatFeed
+        items={[
+          {
+            kind: 'you',
+            id: 'm1',
+            text: 'Your questions on TUK-12. The person: …',
+            where: null,
+            at: AT,
+            answers: [
+              {question: 'Which pages?', answer: 'Sign-in only'},
+              {question: 'Which name?', answer: 'users'},
+            ],
+          },
+        ]}
+      />,
     );
+
+    await expect.element(page.getByText('Answered 2 questions')).toBeVisible();
+    await expect
+      .element(page.getByRole('definition').nth(1))
+      .toHaveTextContent('users');
+    await expect
+      .element(page.getByText('Your questions on'))
+      .not.toBeInTheDocument();
   });
 
   it('says which test case its agent marked, and how', async () => {

@@ -370,6 +370,7 @@ describe('questions an agent asks', () => {
         'build',
         'question_asked',
         {
+          taskId: 't1',
           number: 1,
           text: 'Which table?',
           options: [{label: 'facts', description: null}],
@@ -494,13 +495,13 @@ describe('questions an agent asks', () => {
       [
         'build',
         'question_answered',
-        {number: 1, answer: 'The OS keychain, for now'},
+        {taskId: 't1', number: 1, answer: 'The OS keychain, for now'},
         'w3',
       ],
       [
         'build',
         'question_answered',
-        {number: 2, answer: 'In the database'},
+        {taskId: 't1', number: 2, answer: 'In the database'},
         null,
       ],
     ]);
@@ -1202,7 +1203,7 @@ describe('an answer the agent that asked records itself', () => {
     expect(log.at(-1)).toEqual([
       'build',
       'question_answered',
-      {number: 1, answer: 'This one'},
+      {taskId: 't1', number: 1, answer: 'This one'},
       'w3',
     ]);
     expect(graphRunner.personActed).not.toHaveBeenCalled();

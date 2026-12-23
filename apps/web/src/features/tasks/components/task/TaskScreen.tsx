@@ -84,7 +84,11 @@ function TaskPage({
       >
         <TaskHead task={task} />
         {locked === null && <HeldBack task={onBoard} />}
-        <Questions task={task} sessions={onBoard.sessions} />
+        <Questions
+          task={task}
+          sessions={onBoard.sessions}
+          agents={board?.agents ?? []}
+        />
         <Goals taskId={task.id} />
         <TaskTestCases task={task} />
         <Milestones task={task} waits={onBoard.attention !== null} />

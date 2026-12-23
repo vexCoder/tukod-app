@@ -4,6 +4,7 @@ import type {Task} from '@/lib/api';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {withProject} from '@/testing/render-app';
 import {renderComponent} from '@/testing/render-component';
+import {useChatDock} from '@/stores/chat-dock';
 import {type LockedBy, ReadOnly} from '../../hooks/read-only';
 import {Questions} from './Questions';
 
@@ -26,7 +27,7 @@ async function openQuestions(
     const {sessions} = cards.find(c => c.id === id)!;
     return (
       <ReadOnly value={locked}>
-        <Questions task={task} sessions={sessions} />
+        <Questions task={task} sessions={sessions} agents={backend.agents} />
       </ReadOnly>
     );
   });
@@ -89,16 +90,16 @@ describe('Questions', () => {
     expect(names()).toEqual([]);
   });
 
-  it('counts the open and the answered, listing the open ones first, by number', async () => {
+  it('counts the open and the answered, listing them by number', async () => {
     await openQuestions(fourQuestions);
 
     await expect
       .element(section().getByText('2 open · 2 answered'))
       .toBeVisible();
     expect(names()).toEqual([
+      'Q1 Where do tokens live?',
       'Q2 Which scopes do we ask for?',
       'Q3 What is the menu item called?',
-      'Q1 Where do tokens live?',
       'Q4 Which OAuth library?',
     ]);
   });
@@ -113,7 +114,7 @@ describe('Questions', () => {
     await expect.element(q4.getByText('“It handles PKCE.”')).toBeVisible();
   });
 
-  it('shows an open one with its options, when it was asked, and that the person asked it', async () => {
+  it('shows an open one with its options and when it was asked', async () => {
     await openQuestions(async (backend, task) => {
       await fourQuestions(backend, task);
       question(backend, 2).createdAt = new Date(2026, 10, 30, 14, 4);
@@ -121,90 +122,131 @@ describe('Questions', () => {
 
     const q2 = page.getByRole('form', {name: 'Q2 Which scopes do we ask for?'});
     await expect
-      .element(q2.getByRole('radio', {name: /openid email profile/}))
+      .element(q2.getByRole('button', {name: /openid email profile/}))
       .toBeVisible();
     await expect.element(q2.getByText('The least we need.')).toBeVisible();
-    await expect.element(q2.getByText('You · 14:04')).toBeVisible();
+    await expect.element(q2.getByText('Pick one · 14:04')).toBeVisible();
     await expect
       .element(q2.getByText('The answer goes to whoever works this task'))
       .toBeVisible();
   });
 
-  it('says a work item’s agent asked, and hears the answer', async () => {
-    await openQuestions(async (backend, task) => {
-      await backend.api.tasks.workItems.addWorkItem({
-        taskId: task.id,
-        title: 'Users table',
-      });
-      const item = await backend.api.tasks.workItems.addWorkItem({
-        taskId: task.id,
-        title: 'Callback route',
-      });
+  describe('one an agent of the task asked', () => {
+    const line = () => page.getByRole('article', {name: 'Q1 Which port?'});
+    const byBuild = async (backend: FakeBackend, task: Task) => {
       const session = backend.addAgentSession(task.id);
-      await backend.api.tasks.questions.askQuestion({
-        taskId: task.id,
+      backend.agentAsks(session.id, task.id, {
         text: 'Which port?',
+        options: [{label: '3000'}, {label: '8080'}],
       });
-      Object.assign(question(backend, 1), {
-        workItemId: item.id,
-        sessionId: session.id,
-        createdAt: new Date(2026, 10, 30, 9, 30),
-      });
+    };
+
+    it('is a line that says who waits, and goes to where it is answered', async () => {
+      const {backend} = await openQuestions(byBuild);
+      const answer = document.createElement('div');
+      answer.id = `asked-${question(backend, 1).id}`;
+      answer.innerHTML = '<button>3000</button>';
+      document.body.append(answer);
+
+      await expect.element(line().getByText('Build is waiting')).toBeVisible();
+      await line().getByRole('button', {name: 'Answer'}).click();
+
+      expect(document.activeElement).toBe(answer.firstChild);
+      answer.remove();
     });
 
-    const q1 = page.getByRole('form', {name: 'Q1 Which port?'});
-    await expect
-      .element(q1.getByText('Claude Code on W2 · 09:30'))
-      .toBeVisible();
-    await expect
-      .element(q1.getByText('The answer goes to Claude Code on W2'))
-      .toBeVisible();
+    it('is answered here once it was skipped', async () => {
+      const {backend, task} = await openQuestions(async (b, t) => {
+        await byBuild(b, t);
+        await b.api.tasks.questions.skipQuestion({taskId: t.id, number: 1});
+      });
+
+      await line().getByRole('button', {name: 'Answer'}).click();
+      await page
+        .getByRole('form', {name: 'Q1 Which port?'})
+        .getByRole('button', {name: '8080'})
+        .click();
+
+      await expect.element(line().getByText('8080')).toBeVisible();
+      expect(callsTo(backend, 'tasks.questions.answerQuestion')).toEqual([
+        {taskId: task.id, number: 1, answer: {options: [1]}},
+      ]);
+    });
   });
 
-  it('doesn’t say the chat asked what one of the task’s agents asked outside a work item', async () => {
-    await openQuestions(async (backend, task) => {
-      const session = backend.addAgentSession(task.id);
-      await backend.api.tasks.questions.askQuestion({
-        taskId: task.id,
-        text: 'Which port?',
-      });
-      // As when it asks in answer to a comment.
-      question(backend, 1).sessionId = session.id;
+  it('is talked over in the chat that asked it, with it up there', async () => {
+    let chatId = '';
+    const {task} = await openQuestions(async (backend, {id, projectId}) => {
+      const chat = await backend.api.sessions.createProjectSession({projectId});
+      chatId = chat.id;
+      backend.agentAsks(chatId, id, {text: 'Which port?'});
     });
 
     const q1 = page.getByRole('form', {name: 'Q1 Which port?'});
-    await expect.element(q1).toBeVisible();
-    expect(q1.element().textContent).not.toContain('chat');
-  });
-
-  it('says the chat asked, and that its agent hears the answer', async () => {
-    await openQuestions(async (backend, task) => {
-      const chat = await backend.api.sessions.createProjectSession({
-        projectId: task.projectId,
-      });
-      await backend.api.tasks.questions.askQuestion({
-        taskId: task.id,
-        text: 'Which port?',
-      });
-      Object.assign(question(backend, 1), {
-        sessionId: chat.id,
-        createdAt: new Date(2026, 10, 30, 9, 30),
-      });
-    });
-
-    const q1 = page.getByRole('form', {name: 'Q1 Which port?'});
-    await expect.element(q1.getByText('chat · 09:30')).toBeVisible();
     await expect
       .element(q1.getByText('The answer goes to Claude Code in the chat'))
       .toBeVisible();
+    await q1.getByRole('button', {name: 'Discuss'}).click();
+
+    const {open, chats, discussing} = useChatDock.getState();
+    expect(open).toBe(true);
+    expect(chats[task.projectId]).toBe(chatId);
+    expect(discussing[task.projectId]).toEqual({taskId: task.id, number: 1});
+  });
+
+  it('offers no talking over for one the person added', async () => {
+    await openQuestions(fourQuestions);
+
+    await expect.element(page.getByRole('form', {name: /^Q3/})).toBeVisible();
+    expect(page.getByRole('button', {name: 'Discuss'}).elements()).toEqual([]);
+  });
+
+  it('opens an answered one again with its answer, and sends what it is changed to', async () => {
+    const {backend, task} = await openQuestions(fourQuestions);
+
+    await page
+      .getByRole('article', {name: 'Q4 Which OAuth library?'})
+      .getByRole('button', {name: 'Change'})
+      .click();
+    const q4 = page.getByRole('form', {name: 'Q4 Which OAuth library?'});
+    await expect
+      .element(q4.getByRole('button', {name: 'openid-client'}))
+      .toHaveAttribute('aria-pressed', 'true');
+    await q4.getByRole('button', {name: 'oauth4webapi'}).click();
+
+    await expect.element(q4).not.toBeInTheDocument();
+    await expect
+      .element(
+        page
+          .getByRole('article', {name: 'Q4 Which OAuth library?'})
+          .getByText('oauth4webapi'),
+      )
+      .toBeVisible();
+    expect(callsTo(backend, 'tasks.questions.answerQuestion')).toEqual([
+      {
+        taskId: task.id,
+        number: 4,
+        answer: {options: [1], text: 'It handles PKCE.'},
+      },
+    ]);
+  });
+
+  it('keeps an answer that is opened and left', async () => {
+    const {backend} = await openQuestions(fourQuestions);
+    const q1 = page.getByRole('article', {name: 'Q1 Where do tokens live?'});
+
+    await q1.getByRole('button', {name: 'Change'}).click();
+    await page.getByRole('button', {name: 'Keep it'}).click();
+
+    await expect.element(q1.getByText('The OS keychain')).toBeVisible();
+    expect(callsTo(backend, 'tasks.questions.answerQuestion')).toEqual([]);
   });
 
   it('answers with the option picked alone', async () => {
     const {backend, task} = await openQuestions(fourQuestions);
     const q2 = page.getByRole('form', {name: 'Q2 Which scopes do we ask for?'});
 
-    await q2.getByRole('radio', {name: /plus calendar\.readonly/}).click();
-    await q2.getByRole('button', {name: 'Answer'}).click();
+    await q2.getByRole('button', {name: /plus calendar\.readonly/}).click();
 
     await expect.element(q2).not.toBeInTheDocument();
     expect(callsTo(backend, 'tasks.questions.answerQuestion')).toEqual([
@@ -237,11 +279,17 @@ describe('Questions', () => {
     await expect
       .poll(names)
       .toEqual([
-        'Q2 Which scopes do we ask for?',
         'Q1 Where do tokens live?',
+        'Q2 Which scopes do we ask for?',
         'Q3 What is the menu item called?',
         'Q4 Which OAuth library?',
       ]);
+    // Folded where it is.
+    expect(
+      page
+        .getByRole('article', {name: 'Q3 What is the menu item called?'})
+        .elements(),
+    ).toHaveLength(1);
   });
 
   it('answers one that takes several with any of its options', async () => {
@@ -259,10 +307,10 @@ describe('Questions', () => {
     });
     const q1 = page.getByRole('form', {name: 'Q1 Which checks run on Review?'});
 
-    await expect.element(q1.getByText('Pick any')).toBeVisible();
+    await expect.element(q1.getByText(/^Pick any/)).toBeVisible();
     await q1.getByRole('checkbox', {name: 'pnpm build'}).click();
     await q1.getByRole('checkbox', {name: 'pnpm test'}).click();
-    await q1.getByRole('button', {name: 'Answer'}).click();
+    await q1.getByRole('button', {name: 'Done'}).click();
 
     await expect
       .poll(() => callsTo(backend, 'tasks.questions.answerQuestion'))
@@ -280,7 +328,7 @@ describe('Questions', () => {
     });
 
     await q3.getByRole('textbox', {name: 'Your own words'}).fill('Sign out');
-    await q3.getByRole('button', {name: 'Answer'}).click();
+    await q3.getByRole('button', {name: 'Done'}).click();
 
     await expect
       .element(section().getByRole('alert'))
@@ -348,7 +396,7 @@ describe('Questions', () => {
       },
     ]);
     const q1 = page.getByRole('form', {name: 'Q1 Which providers next?'});
-    await expect.element(q1.getByText('Pick any')).toBeVisible();
+    await expect.element(q1.getByText(/^Pick any/)).toBeVisible();
     await expect
       .element(q1.getByRole('checkbox', {name: 'Microsoft'}))
       .toBeVisible();
@@ -402,14 +450,14 @@ describe('Questions', () => {
         name: 'Q2 Which scopes do we ask for?',
       });
       await expect
-        .element(q2.getByRole('radio', {name: /openid email profile/}))
+        .element(q2.getByRole('button', {name: /openid email profile/}))
         .toBeDisabled();
       await expect
         .element(q2.getByRole('textbox', {name: 'Your own words'}))
         .toBeDisabled();
-      await expect
-        .element(q2.getByRole('button', {name: 'Answer'}))
-        .toBeDisabled();
+      expect(
+        section().getByRole('button', {name: 'Change'}).elements(),
+      ).toEqual([]);
     },
   );
 

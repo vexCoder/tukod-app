@@ -478,3 +478,174 @@ describe('ChatDock', () => {
     ]);
   });
 });
+
+describe('the questions a chat asked', () => {
+  const card = () => page.getByRole('group', {name: 'Questions'});
+  const form = (name: string) => card().getByRole('form', {name});
+  const callsTo = (backend: FakeBackend, path: string) =>
+    backend.calls.filter(c => c.path === path).map(c => c.input);
+  let taskId = '';
+  let chatId = '';
+  /** What the chat was told, in its log. */
+  const prompts = (backend: FakeBackend) =>
+    backend.events.filter(e => e.sessionId === chatId && e.type === 'prompt');
+
+  /** TUK-1 made in the chat, which then asked where, which scopes and what name. */
+  async function asking(b: FakeBackend, projectId: string) {
+    const chat = await b.api.sessions.createProjectSession({projectId});
+    chatId = chat.id;
+    await b.api.sessions.sendMessage({sessionId: chatId, text: 'Google auth'});
+    const task = await b.api.tasks.createTask({
+      projectId,
+      title: 'Google auth',
+      type: 'feat',
+    });
+    taskId = task.id;
+    b.agentAsks(chatId, taskId, {
+      text: 'Where do tokens live?',
+      options: [{label: 'The OS keychain'}, {label: 'A file'}],
+    });
+    b.agentAsks(chatId, taskId, {
+      text: 'Which scopes?',
+      options: [{label: 'openid'}, {label: 'plus calendar'}],
+    });
+    b.agentAsks(chatId, taskId, {text: 'What is it called?'});
+  }
+
+  it('come one by one over the message box, and are told together after the last', async () => {
+    const {backend} = await mountDock(asking);
+
+    await expect.element(card().getByText('1 of 3')).toBeVisible();
+    await expect.element(card().getByText(/^For [A-Z]+-1$/)).toBeVisible();
+    await expect
+      .element(page.getByRole('button', {name: /Asked 3 questions/}))
+      .toBeVisible();
+
+    await form('Q1 Where do tokens live?')
+      .getByRole('button', {name: 'The OS keychain'})
+      .click();
+    await expect.element(card().getByText('2 of 3')).toBeVisible();
+    await expect.element(card().getByText(/ · 1 answered$/)).toBeVisible();
+    await form('Q2 Which scopes?')
+      .getByRole('button', {name: 'Skip for now'})
+      .click();
+    await expect.element(form('Q3 What is it called?')).toBeVisible();
+    // Nothing is told while one waits.
+    expect(prompts(backend)).toHaveLength(1);
+    await form('Q3 What is it called?')
+      .getByRole('textbox', {name: 'Your own words'})
+      .fill('Sign out');
+    await userEvent.keyboard('{Enter}');
+
+    await expect.element(card()).not.toBeInTheDocument();
+    await expect.element(page.getByText('Answered 2 questions')).toBeVisible();
+    expect(
+      page
+        .getByRole('definition')
+        .elements()
+        .map(e => e.textContent),
+    ).toEqual(['The OS keychain', 'Skipped for now', 'Sign out']);
+    expect(callsTo(backend, 'tasks.questions.answerQuestion')).toEqual([
+      {taskId, number: 1, answer: {options: [0]}, together: true},
+      {taskId, number: 3, answer: {text: 'Sign out'}, together: true},
+    ]);
+    expect(callsTo(backend, 'tasks.questions.skipQuestion')).toEqual([
+      {taskId, number: 2},
+    ]);
+  });
+
+  it('go back to one answered, to change it before it is told', async () => {
+    const {backend} = await mountDock(asking);
+    await form('Q1 Where do tokens live?')
+      .getByRole('button', {name: 'The OS keychain'})
+      .click();
+    await expect.element(form('Q2 Which scopes?')).toBeVisible();
+
+    await card().getByRole('button', {name: 'Question before'}).click();
+    const first = form('Q1 Where do tokens live?');
+    await expect
+      .element(first.getByRole('button', {name: 'The OS keychain'}))
+      .toHaveAttribute('aria-pressed', 'true');
+    await first.getByRole('button', {name: 'A file'}).click();
+
+    // On to the one that waits.
+    await expect.element(form('Q2 Which scopes?')).toBeVisible();
+    expect(backend.questions[0]?.chosenOptions).toEqual([1]);
+    expect(prompts(backend)).toHaveLength(1);
+  });
+
+  it('are talked over in the box: the question stays, and the agent hears which is up', async () => {
+    const {backend} = await mountDock(asking);
+    await card().getByRole('button', {name: 'Next question'}).click();
+    await expect.element(form('Q2 Which scopes?')).toBeVisible();
+
+    await say('Why not calendar too?');
+
+    await expect.element(page.getByText('Why not calendar too?')).toBeVisible();
+    await expect.element(form('Q2 Which scopes?')).toBeVisible();
+    expect(sent(backend)).toMatchObject([
+      {text: 'Why not calendar too?', question: {taskId, number: 2}},
+    ]);
+    expect(backend.questions[1]?.answeredAt).toBeNull();
+  });
+
+  it('moves on when the agent records what was agreed', async () => {
+    const {backend} = await mountDock(asking);
+    await expect.element(form('Q1 Where do tokens live?')).toBeVisible();
+
+    await backend.api.tasks.questions.answerQuestion({
+      taskId,
+      number: 1,
+      answer: {options: [1]},
+      together: true,
+    });
+
+    await expect.element(form('Q2 Which scopes?')).toBeVisible();
+  });
+
+  it('shows the one brought up from the ticket', async () => {
+    const {projectId} = await mountDock(asking);
+
+    useChatDock.getState().discuss(projectId, chatId, {taskId, number: 3});
+
+    await expect.element(form('Q3 What is it called?')).toBeVisible();
+    await expect.element(card().getByText('3 of 3')).toBeVisible();
+  });
+
+  it('says why an answer was refused, keeping the question up', async () => {
+    const {backend} = await mountDock(asking);
+    await expect.element(form('Q1 Where do tokens live?')).toBeVisible();
+    backend.questions.splice(0, 1);
+
+    await form('Q1 Where do tokens live?')
+      .getByRole('button', {name: 'A file'})
+      .click();
+
+    await expect
+      .element(card().getByRole('alert'))
+      .toHaveTextContent('The task has no question Q1.');
+  });
+
+  it('shows answers that wait for the turn to end as answers, not as what the agent reads', async () => {
+    const {backend} = await mountDock(asking);
+    backend.agentHolds(chatId);
+    await say('One moment');
+    for (const number of [1, 2]) {
+      await backend.api.tasks.questions.answerQuestion({
+        taskId,
+        number,
+        answer: {options: [0]},
+        together: true,
+      });
+    }
+    await backend.api.tasks.questions.skipQuestion({taskId, number: 3});
+
+    await expect.element(page.getByText('Answered 2 questions')).toBeVisible();
+    await expect
+      .element(page.getByRole('button', {name: 'Send now'}))
+      .toBeInTheDocument();
+    await expect
+      .element(page.getByText(/^The person answered/))
+      .not.toBeInTheDocument();
+  });
+});

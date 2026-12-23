@@ -283,6 +283,52 @@ describe('linesOf', () => {
   });
 });
 
+describe('linesOf, with questions', () => {
+  const asked = (number: number): ActivityItem => ({
+    kind: 'note',
+    id: `q${number}`,
+    tone: 'needs-you',
+    text: `Asked Q${number}: ?`,
+    at: new Date(AT.getTime() + number * 1000),
+    shows: {
+      kind: 'asked',
+      taskId: 't1',
+      number,
+      question: '?',
+      answer: null,
+    },
+  });
+  const ask = (
+    id: string,
+    status: 'running' | 'done' | 'failed' = 'done',
+  ): ActivityItem => ({
+    ...tool(id, {tool: 'other', status}),
+    own: 'ask_question',
+  });
+
+  it('makes the questions asked in a row one line, without the calls that asked them', () => {
+    const [q1, q2, q3] = [asked(1), asked(2), asked(3)] as const;
+
+    expect(
+      linesOf([ask('a'), q1, ask('b'), q2, ask('c'), q3, tool('d')]),
+    ).toEqual([
+      {
+        kind: 'asked',
+        id: 'asked-q1',
+        questions: [q1, q2, q3],
+        at: new Date(AT.getTime() + 3000),
+      },
+      tool('d'),
+    ]);
+  });
+
+  it('leaves a lone question a line of its own, and shows a call that failed', () => {
+    const failed = ask('b', 'failed');
+
+    expect(linesOf([ask('a'), asked(1), failed])).toEqual([asked(1), failed]);
+  });
+});
+
 describe('summaryOf', () => {
   const edit = (id: string, ...files: string[]) =>
     tool(id, {tool: 'edit', files});

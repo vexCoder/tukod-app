@@ -37,8 +37,15 @@ export type NoteShows =
       timedOut: boolean;
       output: string;
     }
-  /** A question the person answered, and their answer. */
-  | {kind: 'answered'; number: number; answer: string}
+  /** A question its agent asked, and its answer once it has one. */
+  | {
+      kind: 'asked';
+      /** The task it is on, when the event says. */
+      taskId: string | null;
+      number: number;
+      question: string;
+      answer: string | null;
+    }
   /** A test case its agent marked: passed or failed, with its note. */
   | {kind: 'marked'; number: number; passed: boolean; note: string | null};
 
@@ -99,11 +106,23 @@ export type ActivityItem =
       shows?: NoteShows;
     };
 
+/** One of the person's answers to an agent's questions, as a message tells it. */
+export interface ToldAnswer {
+  question: string;
+  /** `null` for one skipped for now. */
+  answer: string | null;
+  /** What it was before, when this changes it. */
+  was?: string;
+}
+
 export type FeedItem =
   | {
       kind: 'you';
       id: string;
+      /** What it said; what its agent read, when it is answers. */
       text: string;
+      /** The answers it told, when that is what it is. */
+      answers?: ToldAnswer[];
       where: string | null;
       at: Date;
       /** The pictures sent with it, if any. */
@@ -324,6 +343,21 @@ function moveOf(data: Data): NoteShows | undefined {
   };
 }
 
+/** The answers a message told, as its event or the queue keeps them. */
+export function answersOf(told: unknown): ToldAnswer[] {
+  if (!Array.isArray(told)) return [];
+  return told.map(one => {
+    const answer = (one ?? {}) as Data;
+    const said = answer['answer'];
+    const was = answer['was'];
+    return {
+      question: text(answer, 'question'),
+      answer: typeof said === 'string' ? said : null,
+      ...(typeof was === 'string' && {was}),
+    };
+  });
+}
+
 /** What the board or a check said about a work item, in a line. */
 function noteOf(event: SessionEvent): ActivityItem | null {
   const data = (event.data ?? {}) as Data;
@@ -380,18 +414,13 @@ function noteOf(event: SessionEvent): ActivityItem | null {
         kind: 'note',
         tone: 'needs-you',
         text: `Asked Q${String(data['number'])}: ${text(data, 'text')}`,
-      };
-    case 'question_answered':
-      return {
-        ...base,
-        kind: 'note',
-        tone: 'quiet',
-        text: `Q${String(data['number'])} answered: ${text(data, 'answer')}`,
         ...(typeof data['number'] === 'number' && {
           shows: {
-            kind: 'answered',
+            kind: 'asked',
+            taskId: text(data, 'taskId') || null,
             number: data['number'],
-            answer: text(data, 'answer'),
+            question: text(data, 'text'),
+            answer: null,
           },
         }),
       };
@@ -471,6 +500,7 @@ export function feedOf(
           break;
         }
         const said = whereOf(text(data, 'context'));
+        const answers = answersOf(data['answers']);
         const where =
           said ??
           [...items]
@@ -485,10 +515,15 @@ export function feedOf(
           text: text(data, 'text'),
           where,
           at: event.createdAt,
+          ...(answers.length > 0 && {answers}),
           ...withImages,
         });
         break;
       }
+      // It shows with the question, wherever that was asked.
+      case 'question_answered':
+        answerIn(items, data);
+        break;
       case 'message':
         end();
         items.push({
@@ -650,6 +685,23 @@ export function feedOf(
     items.push({kind: 'thinking', id: 'working', text: '', since: last});
   }
   return items;
+}
+
+/** Puts an answer with the question it is to: the last one asked by that number. */
+function answerIn(items: readonly FeedItem[], data: Data): void {
+  const taskId = text(data, 'taskId') || null;
+  const asked = items
+    .flatMap(item => (item.kind === 'activity' ? item.items : []))
+    .map(item => (item.kind === 'note' ? item : null))
+    .findLast(
+      note =>
+        note?.shows?.kind === 'asked' &&
+        note.shows.taskId === taskId &&
+        note.shows.number === data['number'],
+    );
+  if (asked?.shows?.kind !== 'asked') return;
+  asked.shows.answer = text(data, 'answer');
+  asked.tone = 'quiet';
 }
 
 /** A tool still runs at the end of this activity: its spinner shows the agent works. */

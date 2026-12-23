@@ -14,6 +14,7 @@ import type {
   Milestone,
   Project,
   Question,
+  QueuedMessage,
   RunningSession,
   SessionEvent,
   SessionStatus,
@@ -154,6 +155,30 @@ interface SentMessage {
   view?: string | undefined;
   images?: Array<{mimeType: string; data: string}> | undefined;
   id?: string | undefined;
+  question?: {taskId: string; number: number} | undefined;
+  answers?: QueuedMessage['answers'];
+}
+
+/** A question as an agent, or the person, asks it. */
+interface AskedQuestion {
+  text: string;
+  options?: Array<{label: string; description?: string | null}> | undefined;
+  multiple?: boolean | undefined;
+}
+
+/** A question's answer in words. */
+function saidOf(question: Question): string {
+  return [
+    ...question.chosenOptions.flatMap(at => question.options[at]?.label ?? []),
+    ...(question.customAnswer === null ? [] : [question.customAnswer]),
+  ].join(', ');
+}
+
+/** Its asker hasn't heard what became of it. */
+function isNews(question: Question): boolean {
+  if (question.answeredAt === null && question.skippedAt === null) return false;
+  const heard = question.answeredAt === null ? '' : saidOf(question);
+  return heard !== question.toldAnswer;
 }
 
 /** A message that waits for its session's turn to end. */
@@ -1671,39 +1696,38 @@ export class FakeBackend {
           ),
           askQuestion: call(
             'tasks.questions.askQuestion',
-            ({taskId, ...input}) => {
-              this.task(taskId);
-              if (input.text.trim() === '')
-                throw new Error('A question needs its text.');
-              const options = (input.options ?? []).map(o => ({
-                label: o.label,
-                description: o.description ?? null,
-              }));
-              if (options.some(o => o.label.trim() === '')) {
-                throw new Error('Every option needs a label.');
-              }
-              const question: Question = {
-                id: this.id('question'),
+            ({taskId, ...input}) => this.newQuestion(taskId, input),
+          ),
+          listChatQuestions: call(
+            'tasks.questions.listChatQuestions',
+            ({sessionId}) =>
+              this.questions
+                .filter(q => q.sessionId === sessionId)
+                .filter(q => q.answeredAt === null || isNews(q))
+                .map(q => {
+                  const task = this.task(q.taskId);
+                  const {key} = this.project(task.projectId);
+                  return {...q, taskKey: `${key}-${task.number}`};
+                }),
+          ),
+          skipQuestion: call(
+            'tasks.questions.skipQuestion',
+            ({taskId, number}) => {
+              const question = this.numbered(
+                this.questions,
                 taskId,
-                number: this.nextNumber(this.questions, taskId),
-                text: input.text.trim(),
-                options,
-                multiple: input.multiple ?? false,
-                chosenOptions: [],
-                customAnswer: null,
-                answeredAt: null,
-                workItemId: null,
-                sessionId: null,
-                ...this.stamps(),
-              };
-              this.questions.push(question);
+                number,
+                'question Q',
+              );
+              if (question.answeredAt !== null) return;
+              question.skippedAt = new Date();
               this.boardChanged(taskId);
-              return question;
+              this.tellTogether(question.sessionId);
             },
           ),
           answerQuestion: call(
             'tasks.questions.answerQuestion',
-            ({taskId, number, answer}) => {
+            ({taskId, number, answer, together}) => {
               const question = this.numbered(
                 this.questions,
                 taskId,
@@ -1729,18 +1753,19 @@ export class FakeBackend {
                 chosenOptions: options,
                 customAnswer: text,
                 answeredAt: new Date(),
+                skippedAt: null,
                 updatedAt: new Date(),
               });
-              // As the real one, the session that asked hears the answer.
+              // As the real one: the session that asked hears the answer at
+              // once, or a chat hears all of its own together.
               if (question.sessionId !== null) {
-                const said = [
-                  ...options.flatMap(at => question.options[at]?.label ?? []),
-                  ...(text === null ? [] : [text]),
-                ].join(', ');
                 this.log(question.sessionId, 'question_answered', {
+                  taskId,
                   number,
-                  answer: said,
+                  answer: saidOf(question),
                 });
+                if (together) this.tellTogether(question.sessionId);
+                else this.tell(question.sessionId, [question]);
               }
               this.boardChanged(taskId);
               return question;
@@ -3399,9 +3424,95 @@ export class FakeBackend {
     }
   }
 
+  private newQuestion(
+    taskId: string,
+    input: AskedQuestion,
+    asker: Pick<Question, 'sessionId' | 'workItemId'> = {
+      sessionId: null,
+      workItemId: null,
+    },
+  ): Question {
+    this.task(taskId);
+    if (input.text.trim() === '') throw new Error('A question needs its text.');
+    const options = (input.options ?? []).map(o => ({
+      label: o.label,
+      description: o.description ?? null,
+    }));
+    if (options.some(o => o.label.trim() === '')) {
+      throw new Error('Every option needs a label.');
+    }
+    const question: Question = {
+      id: this.id('question'),
+      taskId,
+      number: this.nextNumber(this.questions, taskId),
+      text: input.text.trim(),
+      options,
+      multiple: input.multiple ?? false,
+      chosenOptions: [],
+      customAnswer: null,
+      answeredAt: null,
+      skippedAt: null,
+      toldAnswer: null,
+      ...asker,
+      ...this.stamps(),
+    };
+    this.questions.push(question);
+    this.boardChanged(taskId);
+    return question;
+  }
+
+  /** A session's agent asks a question on the task, as with ask_question. */
+  agentAsks(
+    sessionId: string,
+    taskId: string,
+    input: AskedQuestion,
+    workItemId: string | null = null,
+  ): Question {
+    const question = this.newQuestion(taskId, input, {sessionId, workItemId});
+    const {number, text, options, multiple} = question;
+    this.log(sessionId, 'question_asked', {
+      taskId,
+      number,
+      text,
+      options,
+      multiple,
+    });
+    return question;
+  }
+
+  /** Tells a chat its answers once none of its questions waits. */
+  private tellTogether(sessionId: string | null): void {
+    const asked = this.questions.filter(
+      q => q.sessionId !== null && q.sessionId === sessionId,
+    );
+    if (asked.some(q => q.answeredAt === null && q.skippedAt === null)) return;
+    const news = asked.filter(isNews);
+    if (sessionId !== null && news.length > 0) this.tell(sessionId, news);
+  }
+
+  private tell(sessionId: string, questions: readonly Question[]): void {
+    const answers = questions.map(q => ({
+      taskId: q.taskId,
+      number: q.number,
+      question: q.text,
+      answer: q.answeredAt === null ? null : saidOf(q),
+      ...(q.toldAnswer && {was: q.toldAnswer}),
+    }));
+    for (const q of questions) {
+      q.toldAnswer = q.answeredAt === null ? '' : saidOf(q);
+    }
+    void this.send({
+      sessionId,
+      text: answers
+        .map(a => `The person answered Q${a.number}: ${a.answer}`)
+        .join('\n'),
+      answers,
+    });
+  }
+
   /** As the real one: on a turn, it waits for that to end, or stops it and goes next. */
   private async send(input: SentMessage): Promise<'end_turn' | 'cancelled'> {
-    const {sessionId, text, images = [], id} = input;
+    const {sessionId, text, images = [], id, answers} = input;
     const session = this.session(sessionId);
     // Its first message starts the agent's conversation.
     session.agentSessionId ??= `agent-${sessionId}`;
@@ -3413,6 +3524,7 @@ export class FakeBackend {
         text,
         images,
         at: new Date(),
+        ...(answers !== undefined && {answers}),
       };
       const waiting = this.waiting.get(sessionId) ?? [];
       const now = input.whenBusy === 'interrupt';
@@ -3429,7 +3541,7 @@ export class FakeBackend {
 
   /** One turn on a message, then the next that waits. */
   private async turn(input: SentMessage): Promise<'end_turn' | 'cancelled'> {
-    const {sessionId, text, view, images = [], id} = input;
+    const {sessionId, text, view, images = [], id, answers} = input;
     const at = (this.turnsBegun.get(sessionId) ?? 0) + 1;
     this.turnsBegun.set(sessionId, at);
     const over = () =>
@@ -3445,6 +3557,7 @@ export class FakeBackend {
       ...(tell && {context: `The person is looking at ${view}.`}),
       ...(images.length > 0 && {images}),
       ...(id !== undefined && {id}),
+      ...(answers !== undefined && {answers}),
     });
     const turn = this.turns.get(sessionId)?.shift() ?? {steps: [], held: false};
     for (const step of turn.steps) {

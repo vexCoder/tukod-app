@@ -164,6 +164,7 @@ export class QuestionService {
         asker.sessionId,
         'question_asked',
         {
+          taskId,
           number: question.number,
           text,
           options,
@@ -233,7 +234,7 @@ export class QuestionService {
       await this.sessionService.log(
         question.sessionId,
         'question_answered',
-        {number, answer: said},
+        {taskId, number, answer: said},
         question.workItemId,
       );
       if (!itself && !together && said !== question.toldAnswer) {

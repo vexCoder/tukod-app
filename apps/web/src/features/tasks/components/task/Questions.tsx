@@ -3,40 +3,56 @@ import {
   AskQuestion,
   OpenQuestion,
   OverviewSection,
-  type QuestionAnswer,
   SlideIn,
   SlideList,
+  WaitingQuestion,
 } from '@tukod/ui';
 import {useState} from 'react';
 import {useChats} from '@/api/sessions';
 import {clockOf} from '@/components/chat-feed/ChatFeed';
-import {type BoardTask, messageOf, type Question, type Task} from '@/lib/api';
 import {
-  useAnswerQuestion,
-  useAskQuestion,
-  useQuestions,
-  useWorkItems,
-} from '../../api/plan';
+  type BoardTask,
+  type Chat,
+  messageOf,
+  type Question,
+  type Task,
+  type WorkflowAgent,
+} from '@/lib/api';
+import {useChatDock} from '@/stores/chat-dock';
+import {agentName} from '@/utils/context/who';
+import {formOf, givenOf} from '@/utils/questions/questions';
+import {useAnswerQuestion, useAskQuestion, useQuestions} from '../../api/plan';
 import {useReadOnly} from '../../hooks/read-only';
+import {agentOf} from '../../utils/task/properties';
 import {
   answerOf,
+  type Asker,
   askerOf,
   inOrder,
   nextNumber,
+  questionAnchor,
   questionsMeta,
 } from '../../utils/task/questions';
 
-/** What is still to be decided: open questions to answer, answered ones folded, and asking one. */
+type NamedAgents = ReadonlyArray<Pick<WorkflowAgent, 'id' | 'name'>>;
+
+/**
+ * What is still to be decided, by number: open questions to answer, or for an
+ * agent's own a way to where it stopped; answered ones folded, each to change;
+ * and asking one.
+ */
 export function Questions({
   task,
   sessions,
+  agents,
 }: {
   task: Task;
   /** Its named agents' sessions, which may have asked. */
   sessions: BoardTask['sessions'];
+  /** Its board's named agents, to say whose question waits. */
+  agents: NamedAgents;
 }) {
   const {data: questions} = useQuestions(task.id);
-  const {data: items} = useWorkItems(task.id);
   const {data: chats} = useChats(task.projectId);
   const ask = useAskQuestion(task.id);
   const readOnly = useReadOnly();
@@ -59,7 +75,8 @@ export function Questions({
             <QuestionItem
               task={task}
               question={question}
-              {...askerOf(question, items, [...sessions, ...chats])}
+              asker={askerOf(question, [...sessions, ...chats])}
+              agents={agents}
             />
           </SlideIn>
         ))}
@@ -85,61 +102,97 @@ export function Questions({
 function QuestionItem({
   task,
   question,
-  askedBy,
-  answersTo,
+  asker,
+  agents,
 }: {
   task: Task;
   question: Question;
-  askedBy: string;
-  answersTo: string;
+  asker: Asker<Pick<Chat, 'id' | 'agent' | 'agentId'>>;
+  agents: NamedAgents;
 }) {
   const answerQuestion = useAnswerQuestion(task.id);
+  const discuss = useChatDock(s => s.discuss);
   const readOnly = useReadOnly();
   const [refusal, setRefusal] = useState<string | null>(null);
-  if (question.answeredAt !== null) {
-    // React Bits: Animated Content — the answered question folds into its
-    // one-line row here, rather than swapping at once.
+  /** Its form is open here: to change its answer, or to answer one skipped. */
+  const [open, setOpen] = useState(false);
+  const close = () => {
+    setOpen(false);
+    setRefusal(null);
+  };
+  if (question.answeredAt !== null && !open) {
     return (
       <AnsweredQuestion
         number={question.number}
         text={question.text}
-        askedBy={askedBy}
         {...answerOf(question)}
+        {...(!readOnly && {onChange: () => setOpen(true)})}
       />
     );
   }
-  const answer = ({chosen, words}: QuestionAnswer) =>
-    answerQuestion
-      .mutateAsync({
-        taskId: task.id,
-        number: question.number,
-        answer: {
-          ...(chosen.length > 0 && {options: chosen}),
-          ...(words !== '' && {text: words}),
-        },
-      })
-      .then(
-        () => setRefusal(null),
-        (error: unknown) => setRefusal(messageOf(error)),
-      );
+  // An agent's own is answered where it stopped, in the Activity.
+  if (asker.kind === 'agent' && !open && !readOnly) {
+    return (
+      <WaitingQuestion
+        number={question.number}
+        text={question.text}
+        {...(asker.session && {
+          note: `${agentOf(asker.session, agents)} is waiting`,
+        })}
+        onAnswer={() => {
+          if (question.skippedAt !== null) setOpen(true);
+          else goTo(question);
+        }}
+      />
+    );
+  }
   return (
-    // React Bits: Click Spark — square sparks on Answer as it is pressed.
     <OpenQuestion
-      number={question.number}
-      text={question.text}
-      multiple={question.multiple}
-      options={question.options.map(option => ({
-        label: option.label,
-        ...(option.description !== null && {
-          description: option.description,
-        }),
-      }))}
-      askedBy={askedBy}
+      {...formOf(question)}
       time={clockOf(question.createdAt)}
-      answersTo={answersTo}
-      onAnswer={answer}
+      {...(question.answeredAt === null && {hint: heardBy(asker)})}
+      onAnswer={given =>
+        answerQuestion
+          .mutateAsync({
+            taskId: task.id,
+            number: question.number,
+            answer: givenOf(given),
+          })
+          .then(close, (error: unknown) => setRefusal(messageOf(error)))
+      }
+      {...(open && {onKeep: close})}
+      {...(asker.kind === 'chat' &&
+        question.answeredAt === null && {
+          onDiscuss: () =>
+            discuss(task.projectId, asker.session.id, {
+              taskId: task.id,
+              number: question.number,
+            }),
+        })}
       error={refusal}
       disabled={readOnly}
+      className="bg-raised"
     />
   );
+}
+
+/** Who the answer goes to, as its form says it. */
+function heardBy(asker: Asker<Pick<Chat, 'agent'>>): string {
+  switch (asker.kind) {
+    case 'chat':
+      return `The answer goes to ${agentName(asker.session.agent)} in the chat`;
+    case 'agent':
+      return 'The answer goes to the agent that asked';
+    case 'person':
+      return 'The answer goes to whoever works this task';
+  }
+}
+
+/** Brings the question into view in the Activity, ready to answer. */
+function goTo(question: Question): void {
+  const at = document.getElementById(questionAnchor(question));
+  at?.scrollIntoView({block: 'center', behavior: 'smooth'});
+  at?.querySelector<HTMLElement>('button, input, textarea')?.focus({
+    preventScroll: true,
+  });
 }

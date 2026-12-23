@@ -6,8 +6,9 @@ import {
   inOrder,
   nextNumber,
   questionsMeta,
+  waitingFrom,
 } from './questions';
-import {agentSession, workItem} from '../../testing/records';
+import {agentSession} from '../../testing/records';
 
 const at = new Date('2026-11-30T14:04:00');
 
@@ -21,6 +22,8 @@ function question(fields: Partial<Question> & Pick<Question, 'number'>) {
     chosenOptions: [],
     customAnswer: null,
     answeredAt: null,
+    skippedAt: null,
+    toldAnswer: null,
     workItemId: null,
     sessionId: null,
     createdAt: at,
@@ -47,7 +50,7 @@ function session(id: string, agent = 'claude-code'): Chat {
 }
 
 describe('inOrder', () => {
-  it('puts the open questions first, then the answered ones, each by number', () => {
+  it('goes by number, one answered staying where it is', () => {
     const questions = [
       question({number: 3, answeredAt: at}),
       question({number: 4}),
@@ -55,7 +58,7 @@ describe('inOrder', () => {
       question({number: 2}),
     ];
 
-    expect(inOrder(questions).map(q => q.number)).toEqual([2, 4, 1, 3]);
+    expect(inOrder(questions).map(q => q.number)).toEqual([1, 2, 3, 4]);
   });
 });
 
@@ -133,64 +136,41 @@ describe('answerOf', () => {
 });
 
 describe('askerOf', () => {
-  it('is the work item’s agent when one asked, and it hears the answer', () => {
-    expect(
-      askerOf(
-        question({number: 2, workItemId: 'item-3', sessionId: 's3'}),
-        [workItem(1), workItem(3)],
-        [agentSession('s3', 'idle')],
-      ),
-    ).toEqual({
-      askedBy: 'Claude Code on W3',
-      answersTo: 'Claude Code on W3',
-    });
+  const build = agentSession('s3', 'idle');
+  const chat = session('chat-1');
+
+  it('is the task’s agent, the chat, or the person, by the session that asked', () => {
+    const from = (sessionId: string | null) =>
+      askerOf(question({number: 1, sessionId}), [build, chat]);
+
+    expect(from('s3')).toEqual({kind: 'agent', session: build});
+    expect(from('chat-1')).toEqual({kind: 'chat', session: chat});
+    expect(from(null)).toEqual({kind: 'person'});
   });
 
-  it('is the chat when its agent asked', () => {
+  it('is an agent whose conversation is over when its session is gone', () => {
     expect(
-      askerOf(
-        question({number: 3, sessionId: 'chat-1'}),
-        [workItem(1)],
-        [session('chat-1')],
-      ),
-    ).toEqual({
-      askedBy: 'chat',
-      answersTo: 'Claude Code in the chat',
-    });
+      askerOf(question({number: 1, sessionId: 'gone'}), [build, chat]),
+    ).toEqual({kind: 'agent', session: undefined});
   });
+});
 
-  it('is the person for one they asked, the answer going to whoever works the task', () => {
-    expect(
-      askerOf(question({number: 4}), [workItem(1)], [session('chat-1')]),
-    ).toEqual({askedBy: 'You', answersTo: 'whoever works this task'});
-  });
+describe('waitingFrom', () => {
+  it('is what the task’s agents asked that is open and not skipped, by number', () => {
+    const questions = [
+      question({number: 5, sessionId: 's3'}),
+      question({number: 4, sessionId: 's3', skippedAt: at}),
+      question({number: 3, sessionId: 'chat-1'}),
+      question({number: 2, sessionId: 's3'}),
+      question({number: 1, sessionId: 's3', answeredAt: at}),
+      question({number: 6}),
+    ];
 
-  it('is an agent, unnamed, when its session is in neither', () => {
     expect(
-      askerOf(question({number: 5, sessionId: 'gone'}), [workItem(1)], []),
-    ).toEqual({askedBy: 'Claude Code', answersTo: 'Claude Code'});
-  });
-
-  it('says which coding agent asked about a work item', () => {
-    expect(
-      askerOf(
-        question({number: 2, workItemId: 'item-3', sessionId: 's3'}),
-        [workItem(3)],
-        [agentSession('s3', 'idle', {agent: 'antigravity'})],
-      ),
-    ).toEqual({
-      askedBy: 'Antigravity on W3',
-      answersTo: 'Antigravity on W3',
-    });
-  });
-
-  it('isn’t the chat when one of the task’s agents asked about no work item', () => {
-    expect(
-      askerOf(
-        question({number: 6, sessionId: 's3'}),
-        [workItem(3)],
-        [agentSession('s3', 'idle')],
-      ),
-    ).toEqual({askedBy: 'Claude Code', answersTo: 'Claude Code'});
+      waitingFrom(questions, [
+        agentSession('s3', 'idle'),
+        session('chat-1'),
+      ]).map(q => q.number),
+    ).toEqual([2, 5]);
   });
 });

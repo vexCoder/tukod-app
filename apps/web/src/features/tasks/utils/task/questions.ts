@@ -1,15 +1,10 @@
-// A task's questions as its page shows them: open ones first, what each
-// answer says in short, and who asked and hears it.
-import type {Chat, Question, WorkItem} from '@/lib/api';
-import {agentName} from '@/utils/context/who';
+// A task's questions as its page shows them: in what order, what each answer
+// says in short, and who asked.
+import type {Chat, Question} from '@/lib/api';
 
-/** The open questions, then the answered ones, each by number. */
+/** By number: one answered stays where it is. */
 export function inOrder(questions: readonly Question[]): Question[] {
-  const byNumber = [...questions].sort((a, b) => a.number - b.number);
-  return [
-    ...byNumber.filter(q => q.answeredAt === null),
-    ...byNumber.filter(q => q.answeredAt !== null),
-  ];
+  return [...questions].sort((a, b) => a.number - b.number);
 }
 
 /** What the Questions head says, like `1 open · 2 answered`. Nothing when there are none. */
@@ -43,41 +38,39 @@ export function answerOf(question: Question): {answer: string; words?: string} {
   };
 }
 
-/** Who asked a question, and who hears its answer. */
-export interface Asker {
-  /** Like `Claude Code on W3`, `chat` or `You`. */
-  askedBy: string;
-  /** Like `Claude Code on W3`, as in “The answer goes to …”. */
-  answersTo: string;
+/** Who asked a question: one of the task's agents, a chat, or the person. */
+export type Asker<Session> =
+  /** Its session, unless the workflow ended it since. */
+  | {kind: 'agent'; session: Session | undefined}
+  | {kind: 'chat'; session: Session}
+  | {kind: 'person'};
+
+/** Who asked, among the task's sessions and the project's chats. */
+export function askerOf<Session extends Pick<Chat, 'id' | 'agentId'>>(
+  question: Question,
+  sessions: readonly Session[],
+): Asker<Session> {
+  if (question.sessionId === null) return {kind: 'person'};
+  const session = sessions.find(s => s.id === question.sessionId);
+  // A named agent's session is the task's, not a chat.
+  return session && session.agentId === null
+    ? {kind: 'chat', session}
+    : {kind: 'agent', session};
 }
 
-/**
- * Who asked: one of the task's agents, about a work item or not, the
- * chat's, or the person. An agent hears the answer to its own; one the
- * person asked is for whoever works the task.
- */
-export function askerOf(
-  question: Question,
-  items: ReadonlyArray<Pick<WorkItem, 'id' | 'number'>>,
-  sessions: ReadonlyArray<Pick<Chat, 'id' | 'agent' | 'agentId'>>,
-): Asker {
-  const item = items.find(i => i.id === question.workItemId);
-  if (item) {
-    const session = sessions.find(s => s.id === question.sessionId);
-    const who = `${agentName(session?.agent ?? 'claude-code')} on W${item.number}`;
-    return {askedBy: who, answersTo: who};
-  }
-  if (question.sessionId !== null) {
-    const session = sessions.find(s => s.id === question.sessionId);
-    // A named agent's session is the task's, not a chat.
-    if (session && session.agentId === null) {
-      return {
-        askedBy: 'chat',
-        answersTo: `${agentName(session.agent)} in the chat`,
-      };
-    }
-    const agent = agentName(session?.agent ?? 'claude-code');
-    return {askedBy: agent, answersTo: agent};
-  }
-  return {askedBy: 'You', answersTo: 'whoever works this task'};
+/** The open questions the task's agents asked that wait in its Activity, by number: not one skipped. */
+export function waitingFrom(
+  questions: readonly Question[],
+  sessions: ReadonlyArray<Pick<Chat, 'id' | 'agentId'>>,
+): Question[] {
+  return inOrder(questions).filter(
+    q =>
+      q.answeredAt === null &&
+      q.skippedAt === null &&
+      askerOf(q, sessions).kind === 'agent',
+  );
 }
+
+/** Where the Activity shows a question, for a link to it to go to. */
+export const questionAnchor = (question: Pick<Question, 'id'>): string =>
+  `asked-${question.id}`;

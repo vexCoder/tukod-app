@@ -595,22 +595,62 @@ describe('feedOf', () => {
     ]);
   });
 
-  it('reads a question answered as its number and the answer', () => {
-    expect(
-      feedOf([ev('question_answered', {number: 2, answer: 'Sign-in only'})]),
-    ).toMatchObject([
+  it('puts an answer with the question it is to, on the task it was asked on', () => {
+    const asked = (taskId: string, question: string) =>
+      ev('question_asked', {taskId, number: 1, text: question});
+    const items = feedOf([
+      asked('t1', 'Which pages?'),
+      asked('t2', 'Which name?'),
+      ev('prompt', {text: 'One moment'}),
+      ev('question_answered', {taskId: 't1', number: 1, answer: 'Sign-in'}),
+      ev('question_answered', {taskId: 't1', number: 1, answer: 'All'}),
+    ]);
+
+    const shown = (
+      taskId: string,
+      question: string,
+      answer: string | null,
+    ) => ({kind: 'asked', taskId, number: 1, question, answer});
+    expect(items).toMatchObject([
       {
         kind: 'activity',
         items: [
-          {
-            kind: 'note',
-            tone: 'quiet',
-            text: 'Q2 answered: Sign-in only',
-            shows: {kind: 'answered', number: 2, answer: 'Sign-in only'},
-          },
+          {tone: 'quiet', shows: shown('t1', 'Which pages?', 'All')},
+          {tone: 'needs-you', shows: shown('t2', 'Which name?', null)},
         ],
       },
+      {kind: 'you'},
     ]);
+    // It says nothing on its own.
+    expect(items).toHaveLength(2);
+  });
+
+  it('reads a message that told answers as the answers', () => {
+    const [item] = feedOf([
+      ev('prompt', {
+        text: 'Your questions on TUK-12. The person: …',
+        answers: [
+          {taskId: 't1', number: 1, question: 'Where?', answer: 'Here'},
+          {taskId: 't1', number: 2, question: 'When?', answer: null},
+          {
+            taskId: 't1',
+            number: 3,
+            question: 'Who?',
+            answer: 'Me',
+            was: 'You',
+          },
+        ],
+      }),
+    ]);
+
+    expect(item).toMatchObject({
+      kind: 'you',
+      answers: [
+        {question: 'Where?', answer: 'Here'},
+        {question: 'When?', answer: null},
+        {question: 'Who?', answer: 'Me', was: 'You'},
+      ],
+    });
   });
 
   it('says which test case its agent marked, and how', () => {

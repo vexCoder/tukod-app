@@ -5,6 +5,7 @@ import {
   ChatScroll,
   Composer,
   FactTag,
+  GivenAnswers,
   Pictures,
   QueuedMessage,
   TextAction,
@@ -32,7 +33,7 @@ import {useTRPC} from '@/lib/trpc';
 import {ownerKey, useChatDock} from '@/stores/chat-dock';
 import {ageOf} from '@/utils/age';
 import {type Picture, sourceOf} from '@/utils/pictures/pictures';
-import {type FeedItem, feedOf} from '@/utils/session-feed/feed';
+import {answersOf, type FeedItem, feedOf} from '@/utils/session-feed/feed';
 import {aboutFact} from '@/utils/session-feed/where';
 import {
   type ChatChanges,
@@ -42,14 +43,17 @@ import {
   useSendQueuedNow,
   useUpdateChat,
 } from '../api/chats';
+import {useChatQuestions} from '../api/questions';
 import {useCarriedSettings} from '../hooks/use-carried-settings';
 import {useChatDeletion} from '../hooks/use-chat-deletion';
 import {useView} from '../hooks/use-view';
 import {activityOf, newestFirst} from '../utils/activity';
 import {blankChat, chatName} from '../utils/name';
+import {cardOf} from '../utils/questions';
 import {ChatContext} from './ChatContext';
 import {ChatOptions} from './ChatOptions';
 import {ChatPlace} from './ChatPlace';
+import {ChatQuestions, usePickedQuestion} from './ChatQuestions';
 
 /** The chat with the project's agent, or with no project's, docked on the right of every screen. */
 export function ChatDock({projectId}: {projectId: string | null}) {
@@ -84,6 +88,8 @@ function DockedChat({projectId}: {projectId: string | null}) {
   const chat = chats.find(c => c.id === picked) ?? chats.at(-1)!;
   const name = chatName(chat);
   const feed = useSessionFeed(chat.id, projectId);
+  const questions = useChatQuestions(chat.id, feed.events);
+  const card = cardOf(questions, usePickedQuestion(projectId));
   const createChat = useCreateChat(projectId);
   // While the switcher shows, or a chat is about to be deleted, each other
   // chat's log says when it last did something; what they said is kept.
@@ -237,7 +243,7 @@ function DockedChat({projectId}: {projectId: string | null}) {
               .catch(fail)
           }
         />
-        {feed.queued.map(({id, text: words, images}) => (
+        {feed.queued.map(({id, text: words, images, answers}) => (
           <QueuedMessage
             key={id}
             onSendNow={() =>
@@ -252,7 +258,11 @@ function DockedChat({projectId}: {projectId: string | null}) {
                 .catch(fail);
             }}
           >
-            {words !== '' && <p className="whitespace-pre-wrap">{words}</p>}
+            {answers ? (
+              <GivenAnswers answers={answersOf(answers)} />
+            ) : (
+              words !== '' && <p className="whitespace-pre-wrap">{words}</p>
+            )}
             {images.length > 0 && (
               <Pictures sources={images.map(sourceOf)} className="mt-6" />
             )}
@@ -263,6 +273,13 @@ function DockedChat({projectId}: {projectId: string | null}) {
         <p role="alert" className="px-14 pb-6 text-small text-failed">
           {error}
         </p>
+      )}
+      {card && (
+        <ChatQuestions
+          projectId={projectId}
+          questions={questions}
+          card={card}
+        />
       )}
       {started && agent && unusable(agent) ? (
         <p className="flex flex-wrap items-center gap-x-8 gap-y-4 border-t border-line px-14 py-12 text-small text-muted">
@@ -326,6 +343,13 @@ function DockedChat({projectId}: {projectId: string | null}) {
                 whenBusy: now ? 'interrupt' : 'queue',
                 ...(view !== undefined && {view}),
                 ...(images.length > 0 && {images}),
+                // What it is said over, which its agent is told.
+                ...(card && {
+                  question: {
+                    taskId: card.shown.taskId,
+                    number: card.shown.number,
+                  },
+                }),
               })
               .catch(fail)
               // The log has it by now, unless it was dropped or refused.
