@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vite-plus/test';
 import type {TaskEvent} from '@/lib/api';
-import {activityOf, mergedEvents} from './activity';
+import {activityOf, doersOf, mergedEvents} from './activity';
 
 let seq = 0;
 
@@ -576,5 +576,28 @@ describe('mergedEvents', () => {
       early.id,
       late.id,
     ]);
+  });
+});
+
+describe('doersOf', () => {
+  it('is the agent that last started each work item', () => {
+    const started = (number: number, agent?: string) =>
+      event('tukod', 'item_started', {number, title: 'Users table', agent});
+
+    expect(
+      doersOf([
+        started(1, 'Build'),
+        started(2, 'Build'),
+        event('tukod', 'item_finished', {number: 1, agent: 'Reviewer'}),
+        started(1, 'Docs'),
+        // One logged before events said who.
+        started(2),
+      ]),
+    ).toEqual(
+      new Map([
+        [1, 'Docs'],
+        [2, 'Build'],
+      ]),
+    );
   });
 });

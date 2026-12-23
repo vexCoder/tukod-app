@@ -1,8 +1,9 @@
-// Review notes: drafts the person writes under lines of a task's changes,
+// Review notes: drafts the person writes about lines of a task's changes,
 // until they ask for them all at once. One on a work item's line is asked
 // of that work item; the rest are asked of the task as a whole.
 
 import type {NotedLines} from '@tukod/ui';
+import {listed} from './views';
 
 /** A note, with the lines it is about as they were when it was written. */
 export interface ReviewNote extends NotedLines {
@@ -96,17 +97,42 @@ export function changesOf(
   };
 }
 
-/** What asking does, in words, like `W1 and W3 are done again`. */
-export function willDo({items = [], text}: AskedChanges): string {
-  const names = items.map(i => `W${i.number}`);
-  const last = names.at(-1);
-  const again =
-    last === undefined
-      ? null
-      : names.length === 1
-        ? `${last} is done again`
-        : `${names.slice(0, -1).join(', ')} and ${last} are done again`;
-  const added = text === undefined ? null : 'a new work item is added';
-  const both = [again, added].filter(part => part !== null).join(', and ');
-  return both === '' ? '' : both[0]!.toUpperCase() + both.slice(1);
+/**
+ * The agents that are told what is asked, by name: for a work item the one
+ * that last did it, by `doers`, and for the rest `answerer`, as for a comment.
+ */
+export function toldOf(
+  {items = [], text}: AskedChanges,
+  doers: ReadonlyMap<number, string>,
+  answerer: string | null,
+): string[] {
+  const names = items.map(i => doers.get(i.number) ?? answerer);
+  if (text !== undefined) names.push(answerer);
+  return [...new Set(names.filter(name => name !== null))];
+}
+
+/**
+ * What asking does, in words, like `Sends 3 comments to Build. W1 and W3 are
+ * done again.` `told` is the agents it goes to, or `null` when none can be
+ * told yet. Empty while nothing is asked.
+ */
+export function willDo(
+  {items = [], text}: AskedChanges,
+  {
+    notes,
+    written,
+    told,
+  }: {notes: number; written: boolean; told: readonly string[] | null},
+): string {
+  if (items.length === 0 && text === undefined) return '';
+  if (told === null) return 'Kept until work starts.';
+  const what = [
+    ...(written ? ['what you wrote'] : []),
+    ...(notes > 0 ? [`${notes} ${notes === 1 ? 'comment' : 'comments'}`] : []),
+  ].join(' and ');
+  const to = told.length > 0 ? ` to ${listed(told)}` : '';
+  const sends = `Sends ${what}${to}.`;
+  if (items.length === 0) return sends;
+  const names = listed(items.map(i => `W${i.number}`));
+  return `${sends} ${names} ${items.length === 1 ? 'is' : 'are'} done again.`;
 }

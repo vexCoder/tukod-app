@@ -108,7 +108,7 @@ function TaskChanges({
   const removeNotes = useReview(s => s.removeNotes);
   const remember = useReview(s => s.remember);
   const [asking, setAsking] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [fontFailure, setFontFailure] = useState<string | null>(null);
   // The file pressed in the list, to scroll to once it shows.
   const [target, setTarget] = useState<{path: string} | null>(null);
   const shown = useRef<HTMLDivElement>(null);
@@ -118,6 +118,10 @@ function TaskChanges({
   const pick: ChangesPick = item ?? 'whole';
   const picked = items.find(i => i.number === pick);
   const names = workingNames(onBoard, board?.agents ?? []);
+  // Until then, what is asked for waits for the work to start.
+  const column = board?.columns.find(c => c.id === onBoard.columnId);
+  const started =
+    onBoard.lastAgentId !== null && column?.category !== 'unstarted';
   const canAsk = !readOnly && (files.length > 0 || notes.length > 0);
 
   useEffect(() => {
@@ -184,25 +188,22 @@ function TaskChanges({
       notes={notes}
       paths={files.map(f => f.path)}
       items={items.map(i => i.number)}
-      onAsked={why => {
+      started={started}
+      onAsked={() => {
         removeNotes(
           task.id,
           notes.map(n => n.id),
         );
-        setRefusal(why);
         setAsking(false);
       }}
       onCancel={() => setAsking(false)}
     />
   );
   const head = {
-    tools: files.length > 0 && <DiffFont onRefused={setRefusal} />,
+    tools: files.length > 0 && <DiffFont onFailure={setFontFailure} />,
     notes: notes.length,
     ...(canAsk && {
-      onSend: () => {
-        setRefusal(null);
-        setAsking(true);
-      },
+      onSend: () => setAsking(true),
     }),
   };
 
@@ -295,7 +296,7 @@ function TaskChanges({
         }
         label={label}
         view={viewOf(pick)}
-        notice={refusal ?? failure}
+        notice={fontFailure ?? failure}
       >
         {loaded && right}
       </ChangesLayout>
@@ -304,11 +305,13 @@ function TaskChanges({
 }
 
 /** The Aa button: what every diff is drawn in, Settings' own until it is changed here. */
-function DiffFont({onRefused}: {onRefused: (why: string) => void}) {
+function DiffFont({onFailure}: {onFailure: (why: string | null) => void}) {
   const {data: settings} = useSettings();
   const updateLook = useUpdateLook();
-  const change = (diffFont: CodeFont | null) =>
-    void updateLook({diffFont}).catch((e: unknown) => onRefused(messageOf(e)));
+  const change = (diffFont: CodeFont | null) => {
+    onFailure(null);
+    void updateLook({diffFont}).catch((e: unknown) => onFailure(messageOf(e)));
+  };
   return (
     <CodeFontButton
       font={settings.diffFont ?? settings.codeFont}

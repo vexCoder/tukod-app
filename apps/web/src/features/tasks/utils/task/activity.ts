@@ -262,6 +262,20 @@ function passedOn(data: Data): boolean {
   );
 }
 
+/** The agent that last started each work item, by the item's number. */
+export function doersOf(
+  events: readonly TaskEvent[],
+): ReadonlyMap<number, string> {
+  const doers = new Map<number, string>();
+  for (const event of events) {
+    if (event.type !== 'item_started') continue;
+    const data = dataOf(event);
+    const agent = textOf(data, 'agent');
+    if (agent !== '') doers.set(numberOf(data, 'number'), agent);
+  }
+  return doers;
+}
+
 /**
  * The task's activity from its events, oldest first: comments as messages,
  * what the workflow sent, its moves on the rail, and each stretch of

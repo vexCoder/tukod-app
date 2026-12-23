@@ -6,8 +6,10 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query';
+import {useMemo} from 'react';
 import type {Task} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
+import {doersOf} from '../utils/task/activity';
 import {useRefreshTask} from './tasks';
 
 /**
@@ -23,6 +25,13 @@ export function useTaskEvents(taskId: string) {
 export function useAnswerer(taskId: string) {
   const trpc = useTRPC();
   return useQuery(trpc.tasks.board.answererOf.queryOptions({taskId})).data;
+}
+
+/** The agent that last did each work item, by the item's number, as far as is known. */
+export function useDoers(taskId: string): ReadonlyMap<number, string> {
+  const trpc = useTRPC();
+  const {data} = useQuery(trpc.tasks.listEvents.queryOptions({id: taskId}));
+  return useMemo(() => doersOf(data ?? []), [data]);
 }
 
 /** A comment: it goes in the activity, and an agent answers it. */

@@ -251,7 +251,7 @@ describe('a task’s Changes', () => {
       .getByRole('textbox', {name: 'What should change'})
       .fill('Name the timeouts');
     await expect
-      .element(request().getByText('A new work item is added'))
+      .element(request().getByText('Sends what you wrote to Build.'))
       .toBeVisible();
     await request().getByRole('button', {name: 'Request changes'}).click();
 

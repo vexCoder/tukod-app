@@ -1,8 +1,13 @@
 import {EditPanel, TextField} from '@tukod/ui';
 import {useState} from 'react';
 import {messageOf, type Task} from '@/lib/api';
-import {useRequestChanges} from '../../api/activity';
-import {changesOf, type ReviewNote, willDo} from '../../utils/changes/notes';
+import {useAnswerer, useDoers, useRequestChanges} from '../../api/activity';
+import {
+  changesOf,
+  type ReviewNote,
+  toldOf,
+  willDo,
+} from '../../utils/changes/notes';
 
 export interface RequestPanelProps {
   task: Pick<Task, 'id' | 'projectId'>;
@@ -14,14 +19,17 @@ export interface RequestPanelProps {
   paths: readonly string[];
   /** The task's work items, by number. */
   items: readonly number[];
-  /** It was asked for: why the work didn't start again, if it didn't. */
-  onAsked: (refusal: string | null) => void;
+  /** An agent has worked on the task, and it is in a column where it can be told more. */
+  started: boolean;
+  /** It was asked for. */
+  onAsked: () => void;
   onCancel: () => void;
 }
 
 /**
  * Asks for changes: a few words about the work item picked, or the whole
- * task, with every review note. It says what that does before it's sent.
+ * task, with every review note on the task's changes. It says who that goes to
+ * and what they do again before it's sent.
  */
 export function RequestPanel({
   task,
@@ -29,6 +37,7 @@ export function RequestPanel({
   notes,
   paths,
   items,
+  started,
   onAsked,
   onCancel,
 }: RequestPanelProps) {
@@ -36,22 +45,29 @@ export function RequestPanel({
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const asked = changesOf(notes, text, about, {paths, items});
-  const does = willDo(asked);
+  const doers = useDoers(task.id);
+  const answerer = useAnswerer(task.id) ?? null;
+  const does = willDo(asked, {
+    notes: notes.length,
+    written: text.trim() !== '',
+    told: started ? toldOf(asked, doers, answerer) : null,
+  });
   return (
     <EditPanel
       label="Request changes"
-      confirmLabel="Request changes"
+      confirmLabel={
+        notes.length > 0
+          ? `Request changes, ${notes.length}`
+          : 'Request changes'
+      }
       hint={does || 'Write what should change, or add notes on the lines'}
       confirmDisabled={does === ''}
       error={error}
       onConfirm={async () => {
         setError(null);
         try {
-          const outcome = await request.mutateAsync({
-            taskId: task.id,
-            ...asked,
-          });
-          onAsked(outcome.refusal);
+          await request.mutateAsync({taskId: task.id, ...asked});
+          onAsked();
         } catch (e) {
           setError(messageOf(e));
         }

@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vite-plus/test';
 import {aboutLine} from '../../testing/notes';
-import {changesOf, inDiffOrder, type ReviewNote, willDo} from './notes';
+import {changesOf, inDiffOrder, type ReviewNote, toldOf, willDo} from './notes';
 
 function note(
   id: string,
@@ -177,28 +177,62 @@ describe('changesOf', () => {
   });
 });
 
+describe('toldOf', () => {
+  const doers = new Map([
+    [1, 'Build'],
+    [2, 'Docs'],
+  ]);
+  const items = (...numbers: number[]) =>
+    numbers.map(number => ({number, text: 'Rename it.'}));
+
+  it('is the agent that last did each work item, each once', () => {
+    expect(toldOf({items: items(1, 2)}, doers, 'Reviewer')).toEqual([
+      'Build',
+      'Docs',
+    ]);
+    expect(toldOf({items: items(1)}, doers, 'Reviewer')).toEqual(['Build']);
+  });
+
+  it('is the one that answers for the task as a whole, and for a work item none did', () => {
+    expect(toldOf({text: 'Hm.'}, doers, 'Reviewer')).toEqual(['Reviewer']);
+    expect(toldOf({items: items(1, 3), text: 'Hm.'}, doers, 'Build')).toEqual([
+      'Build',
+    ]);
+    expect(toldOf({items: items(3)}, doers, null)).toEqual([]);
+  });
+});
+
 describe('willDo', () => {
   const items = (...numbers: number[]) =>
     numbers.map(number => ({number, text: 'Rename it.'}));
 
-  it('names the work items that are done again', () => {
-    expect(willDo({items: items(1)})).toBe('W1 is done again');
-    expect(willDo({items: items(1, 3)})).toBe('W1 and W3 are done again');
-    expect(willDo({items: items(1, 2, 3)})).toBe(
-      'W1, W2 and W3 are done again',
+  it('says what is sent to whom, and which work items are done again', () => {
+    expect(
+      willDo({items: items(1, 3)}, {notes: 3, written: false, told: ['Build']}),
+    ).toBe('Sends 3 comments to Build. W1 and W3 are done again.');
+    expect(
+      willDo(
+        {items: items(1), text: 'Hm.'},
+        {notes: 1, written: true, told: ['Build', 'Docs']},
+      ),
+    ).toBe(
+      'Sends what you wrote and 1 comment to Build and Docs. W1 is done again.',
     );
   });
 
-  it('says a new work item is added for what is asked of the whole task', () => {
-    expect(willDo({text: 'Say it in the README.'})).toBe(
-      'A new work item is added',
-    );
-    expect(willDo({items: items(2), text: 'And the README.'})).toBe(
-      'W2 is done again, and a new work item is added',
-    );
+  it('names no work item for what is asked of the whole task', () => {
+    expect(
+      willDo({text: 'Hm.'}, {notes: 0, written: true, told: ['Build']}),
+    ).toBe('Sends what you wrote to Build.');
+  });
+
+  it('says it is kept while no agent can be told', () => {
+    expect(
+      willDo({items: items(1)}, {notes: 1, written: false, told: null}),
+    ).toBe('Kept until work starts.');
   });
 
   it('says nothing when nothing is asked', () => {
-    expect(willDo({})).toBe('');
+    expect(willDo({}, {notes: 0, written: false, told: ['Build']})).toBe('');
   });
 });

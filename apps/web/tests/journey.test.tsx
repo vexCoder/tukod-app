@@ -203,10 +203,12 @@ describe('a task, from the idea to approved', () => {
       'Read it from the settings.',
     );
     await page.getByRole('button', {name: 'Save note'}).click();
-    await main().getByRole('button', {name: 'Request changes'}).click();
+    await main().getByRole('button', {name: 'Request changes, 1'}).click();
     const panel = page.getByRole('form', {name: 'Request changes'});
-    await expect.element(panel.getByText('W1 is done again')).toBeVisible();
-    await panel.getByRole('button', {name: 'Request changes'}).click();
+    await expect
+      .element(panel.getByText('Sends 1 comment to Build. W1 is done again.'))
+      .toBeVisible();
+    await panel.getByRole('button', {name: 'Request changes, 1'}).click();
     await expect.element(panel).not.toBeInTheDocument();
     expect(callsTo(backend, 'tasks.board.requestChanges')).toEqual([
       {
@@ -214,7 +216,7 @@ describe('a task, from the idea to approved', () => {
         items: [
           {
             number: 1,
-            text: 'Read it from the settings.\n\nsrc/auth/google.ts, line 1:\n> export const TIMEOUT = 30;',
+            text: 'Read it from the settings.\n\nsrc/auth/google.ts, line 1:\n```diff\n+export const TIMEOUT = 30;\n```',
           },
         ],
       },

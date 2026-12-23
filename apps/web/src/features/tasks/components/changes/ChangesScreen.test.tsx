@@ -563,8 +563,12 @@ describe('ChangesScreen', () => {
       .toBeVisible();
     expect(headOf('All changes')).toContain('Request changes, 1');
     await requestChanges('All changes').click();
-    await expect.element(form().getByText('W1 is done again')).toBeVisible();
-    await form().getByRole('button', {name: 'Request changes'}).click();
+    await expect
+      .element(form().getByText('Kept until work starts.'))
+      .toBeVisible();
+    await form()
+      .getByRole('button', {name: /^Request changes/})
+      .click();
 
     await expect.element(form()).not.toBeInTheDocument();
     expect(requests(backend)).toEqual([
@@ -595,7 +599,10 @@ describe('ChangesScreen', () => {
   });
 
   it('asks the last work item that changed a line, or the picked one if it did too', async () => {
-    const {backend} = await openChanges();
+    const {backend} = await openChanges((b, seeded) => {
+      withDiff(b, seeded);
+      b.workflowSent(seeded.taskId, null, 'Do the work items of TUK-1.');
+    });
     const path = 'src/google-client.ts';
     const line = 'refresh_token: token.refresh,';
 
@@ -605,9 +612,15 @@ describe('ChangesScreen', () => {
     await note(path, line, 86, 'From W1.');
     await requestChanges(W1).click();
     await expect
-      .element(form().getByText('W1 and W2 are done again'))
+      .element(
+        form().getByText(
+          'Sends 2 comments to Build. W1 and W2 are done again.',
+        ),
+      )
       .toBeVisible();
-    await form().getByRole('button', {name: 'Request changes'}).click();
+    await form()
+      .getByRole('button', {name: /^Request changes/})
+      .click();
 
     await expect.poll(() => requests(backend)).toHaveLength(1);
     expect(requests(backend)[0]).toMatchObject({
@@ -618,15 +631,17 @@ describe('ChangesScreen', () => {
     });
   });
 
-  it('adds a new work item from words about the whole task, without a note', async () => {
+  it('asks for changes from words about the whole task, without a note', async () => {
     const {backend, taskId} = await openChanges();
 
     await requestChanges('All changes').click();
     await form().getByLabelText('What should change').fill('Add sign-out');
     await expect
-      .element(form().getByText('A new work item is added'))
+      .element(form().getByText('Kept until work starts.'))
       .toBeVisible();
-    await form().getByRole('button', {name: 'Request changes'}).click();
+    await form()
+      .getByRole('button', {name: /^Request changes/})
+      .click();
 
     await expect.element(row('W3 Add sign-out')).toBeVisible();
     expect(requests(backend)).toEqual([{taskId, text: 'Add sign-out'}]);
@@ -641,35 +656,13 @@ describe('ChangesScreen', () => {
     await form()
       .getByLabelText('What W2 should change')
       .fill('Check the state');
-    await form().getByRole('button', {name: 'Request changes'}).click();
+    await form()
+      .getByRole('button', {name: /^Request changes/})
+      .click();
 
     await expect
       .poll(() => requests(backend))
       .toEqual([{taskId, items: [{number: 2, text: 'Check the state'}]}]);
-  });
-
-  it('says why the work didn’t start again, its notes gone as they were asked for', async () => {
-    await openChanges((b, seeded) => {
-      withDiff(b, seeded);
-      b.refusals.set(seeded.column.doing, '3 at a time');
-    });
-    await note('src/auth/callback.ts', 'return null;', 2, 'Again.');
-
-    await requestChanges('All changes').click();
-    await form().getByRole('button', {name: 'Request changes'}).click();
-
-    await expect
-      .element(right('All changes').getByRole('alert'))
-      .toHaveTextContent('3 at a time');
-    expect(form().elements()).toEqual([]);
-    expect(page.getByRole('article', {name: 'Review note'}).elements()).toEqual(
-      [],
-    );
-    // Asking again starts afresh.
-    await requestChanges('All changes').click();
-    await expect
-      .element(right('All changes').getByRole('alert'))
-      .not.toBeInTheDocument();
   });
 
   it('keeps the notes, and says why, when they couldn’t be sent', async () => {
@@ -680,7 +673,9 @@ describe('ChangesScreen', () => {
     await note('src/auth/callback.ts', 'return null;', 2, 'Keep this.');
 
     await requestChanges('All changes').click();
-    await form().getByRole('button', {name: 'Request changes'}).click();
+    await form()
+      .getByRole('button', {name: /^Request changes/})
+      .click();
 
     await expect
       .element(form().getByRole('alert'))
