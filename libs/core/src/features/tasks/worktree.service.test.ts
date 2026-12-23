@@ -207,6 +207,9 @@ function fakeGit() {
       .mockImplementation((_, from, to) =>
         Promise.resolve(diffs.get(`${from}..${to}`) ?? ''),
       ),
+    blobText: vi
+      .fn<Git['blobText']>()
+      .mockImplementation((_, blob) => Promise.resolve(`text of ${blob}`)),
     changedBetween: vi
       .fn<Git['changedBetween']>()
       .mockImplementation((_, from, to) =>
@@ -709,6 +712,23 @@ describe('taskDiff', () => {
     });
     expect(git.diff).not.toHaveBeenCalled();
     expect(lineOwners).not.toHaveBeenCalled();
+  });
+});
+
+describe('fileText', () => {
+  it("reads the blob from the project's repo, once the task's folder is gone too", async () => {
+    const {service, git} = setup({stored: task({worktreePath: null})});
+
+    expect(await service.fileText('t1', 'abc123')).toBe('text of abc123');
+    expect(git.blobText).toHaveBeenCalledExactlyOnceWith(repo, 'abc123');
+  });
+
+  it('refuses a task that is gone', async () => {
+    const {service} = setup();
+
+    await expect(service.fileText('t9', 'abc123')).rejects.toThrow(
+      TaskNotFoundError,
+    );
   });
 });
 

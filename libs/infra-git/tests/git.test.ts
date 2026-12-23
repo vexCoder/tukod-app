@@ -432,6 +432,22 @@ describe('patches', () => {
     expect(now).toBe(between);
   });
 
+  it('reads a changed file as it was at either side of a diff, even once it has changed since', async () => {
+    const folder = repoWithUser('app');
+    writeFileSync(join(folder, 'a.txt'), 'one\nñ\n');
+    commit(folder, 'Start');
+    writeFileSync(join(folder, 'a.txt'), 'two\nñ\n');
+    const snap = await git.snapshot(folder, 'refs/tukod/x');
+    writeFileSync(join(folder, 'a.txt'), 'three\n');
+
+    const patch = await git.diff(folder, 'HEAD', snap);
+    const [, before = '', after = ''] =
+      /^index ([0-9a-f]{40})\.\.([0-9a-f]{40})/m.exec(patch) ?? [];
+
+    expect(await git.blobText(folder, before)).toBe('one\nñ\n');
+    expect(await git.blobText(folder, after)).toBe('two\nñ\n');
+  });
+
   it('gives the sizes of the binary files that changed, before and after, none for one that was not there', async () => {
     const folder = repoWithUser('app');
     writeFileSync(join(folder, 'logo.png'), Buffer.alloc(300, 0));

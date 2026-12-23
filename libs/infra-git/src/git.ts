@@ -315,7 +315,8 @@ export class Git {
 
   /**
    * What changed from `from` to `to`, as a unified diff: commits, or the
-   * folder as it is now when `to` is left out. Renames are found.
+   * folder as it is now when `to` is left out. Renames are found. Each
+   * file's `index` line names its blobs in full, for `blobText`.
    */
   async diff(folder: string, from: string, to?: string): Promise<string> {
     return gitIn(
@@ -326,9 +327,15 @@ export class Git {
       '--no-color',
       '--no-ext-diff',
       '--find-renames',
+      '--full-index',
       from,
       ...(to === undefined ? [] : [to]),
     );
+  }
+
+  /** The text of a file as git keeps it, by its blob. */
+  async blobText(repo: string, blob: string): Promise<string> {
+    return gitIn(repo, 'cat-file', 'blob', blob);
   }
 
   /** The binary files that changed from `from` to `to`, with their sizes in bytes: `null` where one isn't there. */

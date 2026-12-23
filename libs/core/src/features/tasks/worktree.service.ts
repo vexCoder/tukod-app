@@ -206,6 +206,12 @@ export class WorktreeService {
     };
   }
 
+  /** A file's text at one side of the task's diff, by the blob its patch names. */
+  async fileText(taskId: string, blob: string): Promise<string> {
+    const {project} = await this.scope(taskId);
+    return this.git.blobText(project.path, blob);
+  }
+
   /** The files the task's changes touch now. */
   async changedFiles(taskId: string): Promise<string[]> {
     const {project, task} = await this.scope(taskId);

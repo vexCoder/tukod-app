@@ -86,6 +86,12 @@ export const taskRouter = router({
   taskDiff: procedure
     .input(byId)
     .query(({ctx, input}) => ctx.worktreeService.taskDiff(input.id)),
+  /** A file's text as it is at one side of the task's diff, by its blob there. */
+  fileText: procedure
+    .input(z.object({id: z.string(), blob: z.string().regex(/^[0-9a-f]+$/)}))
+    .query(({ctx, input}) =>
+      ctx.worktreeService.fileText(input.id, input.blob),
+    ),
   /**
    * Everything that happened in the task, from all its sessions, each with
    * who it's from: a named agent's name, or tukod.
