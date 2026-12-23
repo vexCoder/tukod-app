@@ -1242,6 +1242,24 @@ describe('afterTurn', () => {
   });
 });
 
+describe('endConversation', () => {
+  it('closes its conversation with the agent once, and the next prompt picks it up again', async () => {
+    const {live, agent} = setup();
+    await live.endConversation();
+    await live.send('one');
+
+    await live.endConversation();
+    await live.endConversation();
+    expect(agent.sessions.map(s => s.closed)).toEqual([1]);
+
+    await live.send('two');
+    expect(agent.started.map(({how, id}) => [how, id])).toEqual([
+      ['new', 'acp-1'],
+      ['resume', 'acp-1'],
+    ]);
+  });
+});
+
 describe('close', () => {
   it('drops what is queued, and logs no failure when the program closes after', async () => {
     const {live, agent, log} = setup();

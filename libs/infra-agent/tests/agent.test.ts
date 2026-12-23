@@ -885,6 +885,19 @@ describe('infra-agent', () => {
     await agent.close();
   });
 
+  it('closes a session with the agent, and nothing goes wrong if it is closed already or its program is gone', async () => {
+    const {agent, seen} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    await agent.newSession({cwd: '/work'});
+
+    await session.close();
+    expect(seen.closed).toEqual(['session-1']);
+
+    await agent.close();
+    await session.close();
+    expect(seen.closed).toEqual(['session-1']);
+  });
+
   it('logs the whole turn as events, in order, with chunks merged', async () => {
     const {agent} = await setup();
     const session = await agent.newSession({cwd: '/work'});

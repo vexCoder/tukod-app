@@ -106,6 +106,9 @@ function liveMock(status: StatusUpdate = {status: 'idle', queued: []}) {
         }),
       ),
     afterTurn: vi.fn<LiveSession['afterTurn']>().mockResolvedValue(),
+    endConversation: vi
+      .fn<LiveSession['endConversation']>()
+      .mockResolvedValue(),
     close: vi.fn<LiveSession['close']>(),
     readContext: vi
       .fn<LiveSession['readContext']>()
@@ -1187,6 +1190,65 @@ describe('onStatus', () => {
 
     await vi.waitFor(() => expect(later).toEqual(['s1', 's1', 's2', 's2']));
     expect(heard).toHaveLength(2);
+  });
+});
+
+describe('endSession', () => {
+  it('stops its turn, and once that is saved lets its conversation go, keeping the session as it is', async () => {
+    const {service, lives, agentHost, sessionRepository} = setup([
+      taskSession('s1'),
+    ]);
+    const live = liveMock({status: 'working', queued: []});
+    let ended!: () => void;
+    live.afterTurn.mockReturnValue(
+      new Promise<void>(resolve => {
+        ended = resolve;
+      }),
+    );
+    lives.set('s1', live);
+
+    const ending = service.endSession('s1');
+    await vi.waitFor(() => expect(live.afterTurn).toHaveBeenCalledOnce());
+    expect(live.stop).toHaveBeenCalledOnce();
+    expect(live.endConversation).not.toHaveBeenCalled();
+    ended();
+    await ending;
+
+    expect(live.endConversation).toHaveBeenCalledOnce();
+    expect(agentHost.forget.mock.calls).toEqual([['s1']]);
+    expect(live.endConversation.mock.invocationCallOrder[0]).toBeLessThan(
+      agentHost.forget.mock.invocationCallOrder[0] ?? Number.NaN,
+    );
+    expect(sessionRepository.updateSession).not.toHaveBeenCalled();
+  });
+
+  it("lets an agent go that doesn't stop, or answer, within ten seconds each", async () => {
+    vi.useFakeTimers();
+    try {
+      const {service, lives, agentHost} = setup([taskSession('s1')]);
+      const live = liveMock({status: 'working', queued: []});
+      live.afterTurn.mockReturnValue(new Promise(() => {}));
+      live.endConversation.mockReturnValue(new Promise(() => {}));
+      lives.set('s1', live);
+
+      const ending = service.endSession('s1');
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(agentHost.forget).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await ending;
+
+      expect(agentHost.forget).toHaveBeenCalledWith('s1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does nothing for one that is not running', async () => {
+    const {service, agentHost} = setup([taskSession('s1')]);
+
+    await service.endSession('s1');
+
+    expect(agentHost.forget).not.toHaveBeenCalled();
   });
 });
 

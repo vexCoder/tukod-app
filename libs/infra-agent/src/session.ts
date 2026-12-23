@@ -228,6 +228,12 @@ export function createSession(
       await peer.notify('session/cancel', {sessionId});
     },
 
+    async close() {
+      // One that can't close a session, or whose program is gone, has
+      // nothing more to end.
+      await peer.request('session/close', {sessionId}).catch(() => {});
+    },
+
     async set(settingId, value) {
       const response = await peer.request(
         'session/set_config_option',

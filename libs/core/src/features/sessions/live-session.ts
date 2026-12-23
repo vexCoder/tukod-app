@@ -502,6 +502,18 @@ export class LiveSession {
     if (mode !== undefined) await session.setMode(mode).catch(() => {});
   }
 
+  /**
+   * Lets its conversation go with the agent, which ends what it runs for it.
+   * Its turn should have ended first.
+   */
+  async endConversation(): Promise<void> {
+    const conversation = this.conversation;
+    this.conversation = null;
+    if (conversation && !conversation.run.hasExited) {
+      await conversation.session.close();
+    }
+  }
+
   /** The app is closing: queued prompts resolve `cancelled`, and no failure is logged. */
   close(): void {
     this.closing = true;

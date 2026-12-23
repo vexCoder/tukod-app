@@ -400,6 +400,14 @@ export class FakeSession implements Session {
     return Promise.resolve();
   }
 
+  /** How many times it was closed. */
+  closed = 0;
+
+  close(): Promise<void> {
+    this.closed += 1;
+    return Promise.resolve();
+  }
+
   /** The agent program is gone: the running turn fails. */
   crash(): void {
     this.turn?.abort(new Error('The agent exited.'));

@@ -193,6 +193,11 @@ export interface Session {
   send(text: string, options?: PromptOptions): Promise<StopReason>;
   /** Cancels the current turn. A permission request still waiting is answered as cancelled. */
   stop(): Promise<void>;
+  /**
+   * Lets the conversation go: the agent ends whatever it runs for it, and
+   * nothing can be sent anymore. An agent that has no way to is left as it is.
+   */
+  close(): Promise<void>;
   set(settingId: string, value: string | boolean): Promise<void>;
   /** Changes the mode it runs in, like `auto` or `plan`. */
   setMode(modeId: string): Promise<void>;

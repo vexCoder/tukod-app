@@ -103,6 +103,9 @@ export type StatusListener = (sessionId: string, status: StatusUpdate) => void;
 
 const IDLE: StatusUpdate = {status: 'idle', queued: []};
 
+/** How long an agent gets to stop, and to let a conversation go. */
+const END_WAIT_MS = 10_000;
+
 /**
  * Conversations with an agent, kept across restarts. It holds nothing
  * itself: what is saved is in the repositories, and what a session is doing
@@ -223,11 +226,7 @@ export class SessionService {
     const session = await this.sessionRepository.getSession(sessionId);
     if (session === null) throw new SessionNotFoundError(sessionId);
     if (session.taskId !== null) throw new NotAChatError(sessionId);
-    const live = this.agentHost.findLiveSession(sessionId);
-    await live?.stop();
-    // What the stopped turn says last is saved before the chat goes.
-    await live?.afterTurn();
-    this.agentHost.forget(sessionId);
+    await this.endSession(sessionId);
     await this.sessionRepository.deleteSession(sessionId);
   }
 
@@ -239,11 +238,26 @@ export class SessionService {
   async clearSession(sessionId: string): Promise<void> {
     const session = await this.sessionRepository.getSession(sessionId);
     if (session === null) throw new SessionNotFoundError(sessionId);
-    await this.agentHost.findLiveSession(sessionId)?.stop();
-    this.agentHost.forget(sessionId);
+    await this.endSession(sessionId);
     await this.sessionRepository.updateSession(sessionId, {
       clearedAt: new Date(),
     });
+  }
+
+  /**
+   * Stops the session's turn and lets its conversation go, so its agent
+   * runs nothing for it anymore. Its log stays. One not running is left as
+   * it is.
+   */
+  async endSession(sessionId: string): Promise<void> {
+    const live = this.agentHost.findLiveSession(sessionId);
+    if (!live) return;
+    await live.stop();
+    // What the stopped turn says last is saved first. An agent that doesn't
+    // stop, or answer, is let go all the same.
+    await atMost(END_WAIT_MS, live.afterTurn());
+    await atMost(END_WAIT_MS, live.endConversation());
+    this.agentHost.forget(sessionId);
   }
 
   /** Keeps what a named agent was told last of its rules and its task. */
@@ -532,5 +546,18 @@ export class SessionService {
   private stateOf(record: SessionRecord): SessionState {
     const live = this.agentHost.findLiveSession(record.id);
     return {...record, ...(live?.status ?? IDLE)};
+  }
+}
+
+/** Resolves once `work` is over, or after `ms` if it still isn't. */
+async function atMost(ms: number, work: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<void>(resolve => {
+    timer = setTimeout(resolve, ms);
+  });
+  try {
+    await Promise.race([work, waited]);
+  } finally {
+    clearTimeout(timer);
   }
 }
