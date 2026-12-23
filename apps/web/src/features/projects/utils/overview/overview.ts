@@ -76,6 +76,30 @@ export function overviewItem(
   return {label, ...(value ? {value} : {}), ...(code ? {mono: true} : {})};
 }
 
+/** The facts with one label, like the two databases of a stack. */
+export interface LabelledFacts<T> {
+  /** As its first fact has it. */
+  label: string;
+  facts: T[];
+}
+
+/**
+ * Facts by label, whatever its case: a label is where its first fact was,
+ * its facts in their own order.
+ */
+export function byLabel<T extends Pick<Fact, 'label'>>(
+  facts: readonly T[],
+): Array<LabelledFacts<T>> {
+  const rows = new Map<string, LabelledFacts<T>>();
+  for (const fact of facts) {
+    const label = fact.label.trim();
+    const row = rows.get(label.toLowerCase());
+    if (row) row.facts.push(fact);
+    else rows.set(label.toLowerCase(), {label, facts: [fact]});
+  }
+  return [...rows.values()];
+}
+
 export interface FieldNames {
   /** What the label's field is called, like `Rule`. */
   label: string;

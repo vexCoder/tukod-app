@@ -193,6 +193,92 @@ export function OverviewItem({
   );
 }
 
+export interface OverviewRowProps {
+  icon: LucideIcon;
+  /** What its values are, like `Framework`. */
+  label: string;
+  /** Its values, one under the other: each an `OverviewValue`. */
+  children: ReactNode;
+}
+
+/**
+ * The facts of a section that share a label: the label once, fainter, and
+ * its values down beside it, all starting at the same place; under it where
+ * there is no room beside.
+ */
+export function OverviewRow({icon, label, children}: OverviewRowProps) {
+  return (
+    <div role="group" aria-label={label} className="@container">
+      <div className="flex flex-col gap-x-8 gap-y-2 py-6 @min-[400px]:flex-row">
+        <span className="flex min-h-22 w-142 shrink-0 items-start gap-8 pt-1 text-body text-muted">
+          <Icon icon={icon} size={14} className="mt-3 shrink-0" />
+          <span className="min-w-0 wrap-anywhere">{label}</span>
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-6 pl-22 @min-[400px]:pl-0">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface OverviewValueProps {
+  /** Its row's label, which names its actions with it. */
+  label: string;
+  /** What it says, wrapping: `code` reads as code. */
+  value: string;
+  /** Its own tags, quiet after it. */
+  tags?: readonly string[];
+  /** Hands it to the chat, as a fact tag in the composer. */
+  onAsk?: () => unknown;
+  onEdit?: () => unknown;
+  onRemove?: () => unknown;
+}
+
+/** One value of an overview row, bright, with its own tags, and its actions while it is hovered. */
+export function OverviewValue({
+  label,
+  value,
+  tags = [],
+  onAsk,
+  onEdit,
+  onRemove,
+}: OverviewValueProps) {
+  const name = value ? `${label}: ${value}` : label;
+  const actions = [
+    {icon: MessageSquarePlus, does: 'Ask the chat', run: onAsk},
+    {icon: Pencil, does: `Edit ${name}`, run: onEdit},
+    {icon: X, does: `Remove ${name}`, run: onRemove},
+  ];
+  return (
+    <div className="group flex min-h-22 flex-wrap items-center gap-x-8 gap-y-4">
+      <span className="min-w-0 text-body wrap-anywhere text-fg">
+        <WithCode text={value} />
+      </span>
+      {tags.map(tag => (
+        <Tag key={tag} name={tag} quiet />
+      ))}
+      <span className="flex shrink-0 items-center gap-8 pl-2 opacity-0 transition-opacity duration-120 group-focus-within:opacity-100 group-hover:opacity-100">
+        {actions.map(
+          ({icon, does, run}) =>
+            run && (
+              <Button
+                key={does}
+                aria-label={does}
+                title={does}
+                onClick={run}
+                className="relative inline-flex cursor-default text-muted outline-none hover:text-fg-soft focus-visible:text-fg"
+              >
+                {run === onAsk && <ClickSpark />}
+                <Icon icon={icon} size={12} />
+              </Button>
+            ),
+        )}
+      </span>
+    </div>
+  );
+}
+
 /** Words with their `code` spans as inline code, as in a chat message. */
 export function WithCode({text}: {text: string}) {
   const parts = text.split(/(`[^`]+`)/g);

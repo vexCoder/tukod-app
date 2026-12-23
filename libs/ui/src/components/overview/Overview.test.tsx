@@ -1,11 +1,17 @@
-import {ScrollText, Terminal} from 'lucide-react';
+import {Layers, ScrollText, Terminal} from 'lucide-react';
 import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {styleOf} from '../../test-utils';
 import {SlideIn, SlideList} from '../lists/SlideList';
-import {FileTree, OverviewItem, OverviewSection} from './Overview';
+import {
+  FileTree,
+  OverviewItem,
+  OverviewRow,
+  OverviewSection,
+  OverviewValue,
+} from './Overview';
 
 /** The lowest opacity the element is seen at over the next `ms`, frame by frame. */
 function lowestOpacity(find: () => Element, ms = 400): Promise<number> {
@@ -129,6 +135,95 @@ describe('OverviewSection and OverviewItem', () => {
     await ask.click();
     await page.getByRole('button', {name: /^Edit /}).click();
     await page.getByRole('button', {name: /^Remove /}).click();
+
+    expect([onAsk, onEdit, onRemove].map(f => f.mock.calls.length)).toEqual([
+      1, 1, 1,
+    ]);
+  });
+});
+
+describe('OverviewRow and OverviewValue', () => {
+  const at = (text: string) =>
+    page.getByText(text, {exact: true}).element().getBoundingClientRect();
+  const row = (width: number) => (
+    <div style={{width}}>
+      <OverviewRow icon={Layers} label="Framework">
+        <OverviewValue label="Framework" value="Angular 20.3" tags={['web']} />
+        <OverviewValue label="Framework" value="NestJS 10" />
+      </OverviewRow>
+    </div>
+  );
+
+  it('shows a label once, fainter, with its values down beside it, each with its own tags after it', async () => {
+    await render(row(600));
+
+    const [label, first, second] = [
+      at('Framework'),
+      at('Angular 20.3'),
+      at('NestJS 10'),
+    ];
+    expect(first.left).toBe(second.left);
+    expect(second.top).toBeGreaterThan(first.bottom);
+    expect(first.left).toBeGreaterThan(label.right);
+    expect(at('web').left).toBeGreaterThan(first.right);
+    expect(at('web').top).toBeLessThan(first.bottom);
+    const color = (text: string) =>
+      styleOf(page.getByText(text, {exact: true}).element()).color;
+    expect(color('Framework')).toBe('rgb(138, 139, 145)');
+    expect(color('Angular 20.3')).toBe('rgb(230, 230, 232)');
+  });
+
+  it('puts the label over its values where there is no room beside', async () => {
+    await render(row(300));
+
+    expect(at('Angular 20.3').top).toBeGreaterThan(at('Framework').bottom);
+    expect(at('NestJS 10').left).toBe(at('Angular 20.3').left);
+  });
+
+  it('wraps a long value on its own lines, never past the page', async () => {
+    const long = 'Angular with signals and no zone, '.repeat(8);
+    await render(
+      <div style={{width: 420}} data-testid="page">
+        <OverviewRow icon={Layers} label="Framework">
+          <OverviewValue label="Framework" value={long} />
+        </OverviewRow>
+      </div>,
+    );
+
+    const area = page.getByTestId('page').element();
+    expect(area.scrollWidth).toBe(area.clientWidth);
+    expect(at(long.trim()).height).toBeGreaterThan(40);
+  });
+
+  it('shows a value’s actions while it is hovered, for that value only', async () => {
+    const onAsk = vi.fn<() => void>();
+    const onEdit = vi.fn<() => void>();
+    const onRemove = vi.fn<() => void>();
+    await render(
+      <OverviewRow icon={Layers} label="Database">
+        <OverviewValue
+          label="Database"
+          value="Postgres"
+          onEdit={() => undefined}
+        />
+        <OverviewValue
+          label="Database"
+          value="MongoDB"
+          onAsk={onAsk}
+          onEdit={onEdit}
+          onRemove={onRemove}
+        />
+      </OverviewRow>,
+    );
+    const shown = (name: string) =>
+      styleOf(page.getByTitle(name).element().parentElement!).opacity;
+
+    await page.getByText('MongoDB').hover();
+    await expect.poll(() => shown('Edit Database: MongoDB')).toBe('1');
+    expect(shown('Edit Database: Postgres')).toBe('0');
+    await page.getByRole('button', {name: 'Ask the chat'}).click();
+    await page.getByRole('button', {name: 'Edit Database: MongoDB'}).click();
+    await page.getByRole('button', {name: 'Remove Database: MongoDB'}).click();
 
     expect([onAsk, onEdit, onRemove].map(f => f.mock.calls.length)).toEqual([
       1, 1, 1,

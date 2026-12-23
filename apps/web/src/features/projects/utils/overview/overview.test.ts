@@ -14,6 +14,7 @@ import {
 import {describe, expect, it} from 'vite-plus/test';
 import {
   allFactsLabel,
+  byLabel,
   editorHint,
   factIcon,
   fieldNamesOf,
@@ -88,6 +89,30 @@ describe('overviewItem', () => {
     expect(
       overviewItem({key: 'command.lint', label: 'pnpm lint', value: ' '}),
     ).toEqual({label: 'pnpm lint', mono: true});
+  });
+});
+
+describe('byLabel', () => {
+  const fact = (id: string, label: string) => ({id, label});
+
+  it('puts each label where its first fact is, with all of its facts in their order', () => {
+    const rows = byLabel([
+      fact('1', 'Framework'),
+      fact('2', 'Database'),
+      fact('3', ' framework '),
+      fact('4', 'Language'),
+      fact('5', 'DATABASE'),
+    ]);
+
+    expect(rows.map(r => [r.label, r.facts.map(f => f.id)])).toEqual([
+      ['Framework', ['1', '3']],
+      ['Database', ['2', '5']],
+      ['Language', ['4']],
+    ]);
+  });
+
+  it('gives no rows for no facts', () => {
+    expect(byLabel([])).toEqual([]);
   });
 });
 

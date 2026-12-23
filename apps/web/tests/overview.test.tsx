@@ -105,7 +105,7 @@ describe('the overview', () => {
     await expect
       .element(section('Stack'))
       .toHaveTextContent(
-        'Stack2LanguageAsk the chatTypeScript, strict, ESMPackage managerAsk the chatpnpm workspaces',
+        'Stack2LanguageTypeScript, strict, ESMPackage managerpnpm workspaces',
       );
     await expect
       .element(section('Rules'))
@@ -136,6 +136,69 @@ describe('the overview', () => {
     await expect
       .element(tree.getByRole('treeitem', {name: /^CLAUDE\.md/}))
       .toHaveTextContent('CLAUDE.mdthe rules every agent reads');
+  });
+
+  it('shows the stack’s facts by label, each value edited and removed on its own', async () => {
+    const {backend} = await openOverview(async (b, id) => {
+      const {api} = await someFacts(b, id);
+      const set = (
+        key: string,
+        label: string,
+        value: string,
+        tagIds: string[] = [],
+      ) =>
+        b.api.projects.facts.setFact({
+          projectId: id,
+          key,
+          label,
+          value,
+          tagIds,
+        });
+      await set('glance.framework-nest', 'Framework', 'NestJS 10', [api.id]);
+      await set('glance.language-py', 'language', 'Python 3.14');
+      await set('glance.framework-ng', 'Framework', 'Angular 20.3');
+    });
+    const stack = section('Stack');
+    const rows = () =>
+      stack
+        .getByRole('group')
+        .elements()
+        .map(row => row.textContent);
+
+    await expect.element(stack.getByText('5', {exact: true})).toBeVisible();
+    expect(rows()).toEqual([
+      'LanguageTypeScript, strict, ESMPython 3.14',
+      'Package managerpnpm workspaces',
+      'FrameworkNestJS 10apiAngular 20.3',
+    ]);
+    await stack.getByText('NestJS 10').hover();
+    await stack
+      .getByRole('button', {name: 'Edit Framework: NestJS 10'})
+      .click();
+    await expect.element(stack.getByText('Angular 20.3')).toBeVisible();
+    await stack.getByLabelText('Value').fill('NestJS 11');
+    await stack.getByRole('button', {name: 'Save'}).click();
+    await expect.element(stack.getByText('NestJS 11')).toBeVisible();
+    await stack.getByText('Python 3.14').hover();
+    await stack
+      .getByRole('button', {name: 'Remove Language: Python 3.14'})
+      .click();
+
+    await expect
+      .poll(rows)
+      .toEqual([
+        'LanguageTypeScript, strict, ESM',
+        'Package managerpnpm workspaces',
+        'FrameworkNestJS 11apiAngular 20.3',
+      ]);
+    expect(
+      backend.facts.filter(f => f.key.startsWith('glance')).map(f => f.value),
+    ).toEqual([
+      'TypeScript, strict, ESM',
+      'pnpm workspaces',
+      'NestJS 11',
+      'Angular 20.3',
+    ]);
   });
 
   it('edits the project’s name and what it is in place, its key fixed', async () => {
@@ -360,12 +423,14 @@ describe('the overview', () => {
   it('removes a fact from its section', async () => {
     const {backend} = await openOverview(someFacts);
 
-    await section('Stack').getByText('Package manager').hover();
-    await page.getByRole('button', {name: 'Remove Package manager'}).click();
+    await section('Stack').getByText('pnpm workspaces').hover();
+    await page
+      .getByRole('button', {name: 'Remove Package manager: pnpm workspaces'})
+      .click();
 
     await expect
       .element(section('Stack'))
-      .toHaveTextContent('Stack1LanguageAsk the chatTypeScript, strict, ESM');
+      .toHaveTextContent('Stack1LanguageTypeScript, strict, ESM');
     expect(backend.facts.map(f => f.key)).not.toContain('glance.packages');
   });
 

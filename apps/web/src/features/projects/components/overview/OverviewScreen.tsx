@@ -4,7 +4,9 @@ import {
   EmptyState,
   FileTree,
   OverviewItem,
+  OverviewRow,
   OverviewSection,
+  OverviewValue,
   PageTitle,
   SlideIn,
   SlideList,
@@ -20,6 +22,7 @@ import {useTags} from '../../api/tags';
 import {groupFacts, type Section} from '../../utils/facts/sections';
 import {
   ABOUT_KEY,
+  byLabel,
   factIcon,
   fieldNamesOf,
   folderTree,
@@ -103,6 +106,18 @@ function Overview({project, facts, tags}: OverviewProps) {
     />
   );
 
+  /** Whether the fact is open in its editor, in its own place. */
+  const editing = (fact: Fact) =>
+    open !== null && 'fact' in open && open.fact === fact.id;
+  /** What a fact offers while it is hovered. */
+  const actionsOf = (fact: Fact) => ({
+    // Drops the fact into the composer as its where-tag, with React Bits'
+    // Click Spark.
+    onAsk: () => askChat(project.id, fact.key),
+    onEdit: () => setOpen({fact: fact.id}),
+    onRemove: () => removeFact(fact),
+  });
+
   return (
     <DocumentLayout
       notice={error}
@@ -135,24 +150,45 @@ function Overview({project, facts, tags}: OverviewProps) {
             addLabel={fieldNamesOf(section.id).add}
           >
             <SlideList>
-              {inSection.map(fact => (
-                <SlideIn key={fact.id}>
-                  {open !== null && 'fact' in open && open.fact === fact.id ? (
-                    editor(section, fact)
-                  ) : (
-                    <OverviewItem
-                      icon={factIcon(fact)}
-                      {...overviewItem(fact)}
-                      tags={tagNames(fact)}
-                      // Drops the fact into the composer as its where-tag,
-                      // with React Bits' Click Spark.
-                      onAsk={() => askChat(project.id, fact.key)}
-                      onEdit={() => setOpen({fact: fact.id})}
-                      onRemove={() => removeFact(fact)}
-                    />
-                  )}
-                </SlideIn>
-              ))}
+              {/* A stack fact's label is what kind of piece it is, which
+                  several can share; any other's is its own name. */}
+              {section.id === 'glance'
+                ? byLabel(inSection).map(({label, facts: labelled}) => (
+                    <SlideIn key={label.toLowerCase()}>
+                      <OverviewRow icon={factIcon(labelled[0]!)} label={label}>
+                        <SlideList>
+                          {labelled.map(fact => (
+                            <SlideIn key={fact.id}>
+                              {editing(fact) ? (
+                                editor(section, fact)
+                              ) : (
+                                <OverviewValue
+                                  label={label}
+                                  value={fact.value.trim()}
+                                  tags={tagNames(fact)}
+                                  {...actionsOf(fact)}
+                                />
+                              )}
+                            </SlideIn>
+                          ))}
+                        </SlideList>
+                      </OverviewRow>
+                    </SlideIn>
+                  ))
+                : inSection.map(fact => (
+                    <SlideIn key={fact.id}>
+                      {editing(fact) ? (
+                        editor(section, fact)
+                      ) : (
+                        <OverviewItem
+                          icon={factIcon(fact)}
+                          {...overviewItem(fact)}
+                          tags={tagNames(fact)}
+                          {...actionsOf(fact)}
+                        />
+                      )}
+                    </SlideIn>
+                  ))}
             </SlideList>
             {adding(section) && editor(section)}
           </OverviewSection>

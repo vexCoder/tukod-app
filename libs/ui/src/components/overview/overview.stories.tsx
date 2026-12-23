@@ -4,11 +4,16 @@ import {
   Code,
   Database,
   FlaskConical,
-  Package,
   ScrollText,
   Terminal,
 } from 'lucide-react';
-import {FileTree, OverviewItem, OverviewSection} from './Overview';
+import {
+  FileTree,
+  OverviewItem,
+  OverviewRow,
+  OverviewSection,
+  OverviewValue,
+} from './Overview';
 
 const meta = {
   title: 'Overview/Sections',
@@ -27,19 +32,19 @@ type Story = StoryObj<typeof meta>;
 export const Stack: Story = {
   render: () => (
     <OverviewSection title="Stack" count={5} onAdd={() => {}}>
-      <OverviewItem icon={Code} label="TypeScript" value="strict, ESM" />
-      <OverviewItem icon={Package} label="pnpm" value="workspaces" />
-      <OverviewItem
-        icon={FlaskConical}
-        label="Vitest"
-        value="through vp test"
-      />
-      <OverviewItem icon={AppWindow} label="Electron" value="React 19" />
-      <OverviewItem
-        icon={Database}
-        label="SQLite"
-        value="one migration until the first release"
-      />
+      <OverviewRow icon={Code} label="Language">
+        <OverviewValue label="Language" value="TypeScript, strict, ESM" />
+      </OverviewRow>
+      <OverviewRow icon={AppWindow} label="Framework">
+        <OverviewValue label="Framework" value="React 19" tags={['frontend']} />
+        <OverviewValue label="Framework" value="Electron" tags={['desktop']} />
+      </OverviewRow>
+      <OverviewRow icon={Database} label="Database">
+        <OverviewValue label="Database" value="SQLite" onEdit={() => {}} />
+      </OverviewRow>
+      <OverviewRow icon={FlaskConical} label="Tests">
+        <OverviewValue label="Tests" value="Vitest, through `vp test`" />
+      </OverviewRow>
     </OverviewSection>
   ),
 };
