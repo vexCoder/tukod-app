@@ -3,7 +3,9 @@ import {
   Ban,
   CircleHelp,
   CircleStop,
+  CircleX,
   Hammer,
+  LoaderCircle,
   type LucideIcon,
   TriangleAlert,
 } from 'lucide-react';
@@ -14,7 +16,8 @@ const ICONS: Record<LineAbout, LucideIcon> = {
   permission: TriangleAlert,
   refused: Ban,
   stopped: CircleStop,
-  would_lose: TriangleAlert,
+  going: LoaderCircle,
+  not_gone: CircleX,
   working: Hammer,
 };
 
@@ -24,6 +27,7 @@ export function TaskLine({line}: {line: CardLine}) {
     <EventLine
       tone={line.tone}
       icon={ICONS[line.about]}
+      spins={line.about === 'going'}
       of={line.of}
       id={line.id}
     >

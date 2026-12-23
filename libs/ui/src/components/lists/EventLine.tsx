@@ -23,6 +23,8 @@ const TONE: Record<EventTone, {mark: string; text: string}> = {
 export interface EventLineProps {
   tone: EventTone;
   icon?: LucideIcon;
+  /** Its icon turns, as while a folder is deleted. */
+  spins?: boolean;
   /** Whose it is, like `W1` or `Q2`, in mono before it. */
   of?: string;
   children: ReactNode;
@@ -40,6 +42,7 @@ export interface EventLineProps {
 export function EventLine({
   tone,
   icon,
+  spins = false,
   of,
   children,
   code,
@@ -75,6 +78,7 @@ export function EventLine({
               size={12}
               className={cn(
                 mark,
+                spins && 'animate-spin-slow',
                 tone === 'needs-you' && 'motion-safe:animate-pulse-once',
               )}
             />

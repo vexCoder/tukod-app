@@ -38,7 +38,7 @@ describe('ownWords', () => {
   });
 
   it('says a tool it doesn’t know by its name', () => {
-    expect(ownWords('archive_task', {})).toBe('Used archive task');
+    expect(ownWords('polish_task', {})).toBe('Used polish task');
   });
 });
 

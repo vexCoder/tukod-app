@@ -243,7 +243,7 @@ describe('a task’s Changes', () => {
     ]);
   });
 
-  it('adds a work item for what you ask of the whole task, which its page then lists, without stopping the one being done', async () => {
+  it('sends what you ask of the whole task to the agent on it, adding no work item and stopping nothing', async () => {
     const {backend, taskId} = await openTask(at => `${at}/changes`);
 
     await ask().click();
@@ -259,25 +259,26 @@ describe('a task’s Changes', () => {
     expect(callsTo(backend, 'tasks.board.requestChanges')).toEqual([
       {taskId, text: 'Name the timeouts'},
     ]);
-    await page.getByRole('link', {name: 'Back to TUK-1'}).click();
-    await expect
-      .element(page.getByRole('link', {name: 'Name the timeouts'}))
-      .toBeVisible();
+    expect(
+      backend.events
+        .filter(e => e.type === 'prompt')
+        .map(e => (e.data as {text: string}).text)
+        .at(-1),
+    ).toBe('Name the timeouts');
     expect(backend.workItems.map(i => [i.number, i.title, i.status])).toEqual([
       [1, 'Google OAuth client', 'done'],
       [2, 'Callback route', 'active'],
-      [3, 'Name the timeouts', 'todo'],
     ]);
   });
 
-  it('can only be read once the task is approved: nothing asks for changes', async () => {
+  it('can only be read once the task is archived: nothing asks for changes', async () => {
     await openTask(
       at => `${at}/changes`,
-      (b, taskId) => b.approve(taskId),
+      (b, taskId) => b.archive(taskId),
     );
 
     await expect
-      .element(page.getByRole('region', {name: 'Approved'}))
+      .element(page.getByRole('region', {name: 'Archived'}))
       .toBeVisible();
     await expect.element(file('src/client.ts')).toBeVisible();
     expect(ask().elements()).toEqual([]);

@@ -6,7 +6,7 @@ export type CardStatus =
   | 'waiting'
   | 'paused'
   | 'idle'
-  | 'approved'
+  | 'archived'
   | 'cancelled';
 
 /** What the window bar's filters pick. Each empty one leaves every card. */

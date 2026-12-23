@@ -6,9 +6,10 @@ import {
   TextField,
   TitleInput,
 } from '@tukod/ui';
-import {BadgeCheck, CircleX} from 'lucide-react';
+import {Archive, CircleX} from 'lucide-react';
 import {useEffect, useState} from 'react';
 import {useUpdateTask} from '../../api/tasks';
+import {lockedBy} from '../../hooks/read-only';
 import {useTaskActions} from '../../hooks/use-task-actions';
 import {messageOf, type Task, type TaskType} from '@/lib/api';
 import {useTaskEditor} from '@/stores/task-editor';
@@ -19,9 +20,9 @@ const TYPE_OPTIONS = TASK_TYPES.map(type => ({value: type, label: type}));
 
 /**
  * The task at the top of its page: its key and type, title, goal and scope,
- * edited in place, and its menu: Edit task, Cancel task… and Remove
- * task…; once cancelled, Restore task and Remove task…; once
- * approved, Remove task….
+ * edited in place, and its menu: Edit task, Cancel task…, Archive… and
+ * Delete task…; once cancelled, Restore task in place of the first two; once
+ * archived, only Delete task….
  */
 export function TaskHead({task}: {task: Task}) {
   // Edit task, from its card's or its row's menu.
@@ -35,27 +36,21 @@ export function TaskHead({task}: {task: Task}) {
   }, [asked, answered]);
   const actions = useTaskActions(
     task,
-    task.cancelledAt === null && task.approvedAt === null
-      ? {onEdit: () => setEditing(true)}
-      : {},
+    lockedBy(task) === null ? {onEdit: () => setEditing(true)} : {},
   );
   return (
     <header className="flex flex-col gap-10">
       <div className="flex items-center gap-8 font-mono text-small">
         <span className="text-faint">{task.key}</span>
         <span className="text-accent-ink">{task.type}</span>
-        {task.cancelledAt !== null ? (
+        {(task.archivedAt !== null || task.cancelledAt !== null) && (
           <span className="flex items-center gap-4 font-sans text-caption text-faint">
-            <Icon icon={CircleX} size={12} />
-            Cancelled
+            <Icon
+              icon={task.archivedAt !== null ? Archive : CircleX}
+              size={12}
+            />
+            {task.archivedAt !== null ? 'Archived' : 'Cancelled'}
           </span>
-        ) : (
-          task.approvedAt !== null && (
-            <span className="flex items-center gap-4 font-sans text-caption text-approved">
-              <Icon icon={BadgeCheck} size={12} />
-              Approved
-            </span>
-          )
         )}
       </div>
       <InPlace state={editing ? 'editing' : 'reading'} className="gap-10">
@@ -67,10 +62,12 @@ export function TaskHead({task}: {task: Task}) {
               <h1 className="min-w-0 flex-1 text-display font-semibold text-fg">
                 {task.title}
               </h1>
-              <MoreMenu
-                label={`${task.key}'s actions`}
-                actions={actions.items}
-              />
+              {actions.items.length > 0 && (
+                <MoreMenu
+                  label={`${task.key}'s actions`}
+                  actions={actions.items}
+                />
+              )}
             </div>
             {task.goal && (
               <dl className="flex flex-col gap-4">

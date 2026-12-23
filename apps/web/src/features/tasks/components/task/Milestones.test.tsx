@@ -198,7 +198,7 @@ describe('Milestones', () => {
     expect(page.getByText('Changes asked for').elements()).toHaveLength(1);
   });
 
-  it.each(['cancelled', 'approved'] as const)(
+  it.each(['cancelled', 'archived'] as const)(
     'can only be read on a task that is %s: nothing is added, edited or removed, and nothing waits',
     async locked => {
       await openMilestones(planned, {waits: true, locked});

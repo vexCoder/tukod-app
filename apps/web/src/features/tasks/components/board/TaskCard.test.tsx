@@ -60,12 +60,6 @@ const stuck = async (b: FakeBackend, seeded: Seeded) => {
 /** A loop to Build, held back after 5 rounds. */
 const looped = (b: FakeBackend, {taskId}: Seeded) =>
   b.stopLoop(taskId, nodeOf(b, 'send'));
-/** Moved to Done, but its folder holds a commit no branch has. */
-const wouldLose = (b: FakeBackend, {taskId, column}: Seeded) => {
-  b.changeTask(taskId, {columnId: column.done});
-  b.taskSays(taskId, 'would_lose', {message: '1 commit is on no branch.'});
-};
-
 describe('TaskCard', () => {
   it('opens the task’s page from its title, with its type and its goal’s first line', async () => {
     const {projectId, taskId} = await mountCard((b, seeded) =>
@@ -285,27 +279,32 @@ describe('TaskCard', () => {
     await expect.element(button('Continue Build')).not.toBeInTheDocument();
   });
 
-  it('asks before approving it when its folder still holds something, saying what', async () => {
-    const {backend, taskId} = await mountCard(wouldLose);
-    const dialog = page.getByRole('alertdialog', {
-      name: 'Approve TUK-1 anyway?',
+  it('says it is being archived, faint, with nothing to do, before what waits', async () => {
+    await mountCard(async (b, seeded) => {
+      await stuck(b, seeded);
+      b.changeTask(seeded.taskId, {cleaning: {kind: 'archive', error: null}});
     });
+
+    expect(line()).toEqual(['quiet', 'Archiving']);
+    expect(card().getByRole('button').elements()).toEqual([]);
+  });
+
+  it('says why it couldn’t be deleted, and tries again', async () => {
+    const {backend, taskId} = await mountCard((b, seeded) =>
+      b.changeTask(seeded.taskId, {
+        cleaning: {kind: 'delete', error: 'A program is using its folder.'},
+      }),
+    );
     expect(line()).toEqual([
-      'needs-you',
-      'Needs you: 1 commit is on no branch.',
+      'failed',
+      'Not deleted: A program is using its folder.',
     ]);
 
-    await button('Approve anyway').click();
-    await expect
-      .element(dialog.getByText('1 commit is on no branch.'))
-      .toBeVisible();
-    expect(callsTo(backend, 'tasks.board.approveAnyway')).toEqual([]);
-    await dialog.getByRole('button', {name: 'Approve anyway'}).click();
+    await button('Try again').click();
 
-    await expect.element(dialog).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.board.approveAnyway')).toEqual([{taskId}]);
-    await expect.element(button('Approve anyway')).not.toBeInTheDocument();
-    expect(backend.tasks[0]!.approvedAt).toBeInstanceOf(Date);
+    await expect
+      .poll(() => callsTo(backend, 'tasks.deleteTask'))
+      .toEqual([{id: taskId}]);
   });
 
   it.each([
@@ -313,7 +312,7 @@ describe('TaskCard', () => {
       'cancelled',
       (b: FakeBackend, taskId: string) => b.api.tasks.cancelTask({id: taskId}),
     ],
-    ['approved', async (b: FakeBackend, taskId: string) => b.approve(taskId)],
+    ['archived', async (b: FakeBackend, taskId: string) => b.archive(taskId)],
   ])('is faint once %s, with nothing waiting or to do', async (_, close) => {
     await mountCard(async (b, seeded) => {
       await stuck(b, seeded);

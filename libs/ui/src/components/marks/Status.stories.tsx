@@ -21,7 +21,7 @@ export const All: Story = {
           'planning',
           'in_progress',
           'done',
-          'approved',
+          'archived',
           'cancelled',
           'working',
           'waiting',

@@ -255,7 +255,7 @@ interface ColumnEditorProps {
 
 /**
  * A column opened in place: its name, its colour, and whether new tasks
- * start in it or moving one in approves it. There is always one of each:
+ * start in it or are done in it. There is always one of each:
  * ticking either moves it here, and it can't be unticked, only moved on.
  */
 function ColumnEditor({whole, column, onDone}: ColumnEditorProps) {
@@ -316,7 +316,7 @@ function ColumnEditor({whole, column, onDone}: ColumnEditorProps) {
           draft={draft}
           column={column}
           onDraft={setDraft}
-          description="Moving a task here approves it. Always one column. Tick it on another to move it."
+          description="What is in it counts as done. Always one column. Tick it on another to move it."
         >
           Done
         </OnlyOne>

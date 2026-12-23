@@ -5,13 +5,13 @@ import {Button} from '../actions/Button';
 import {Icon} from '../base/Icon';
 
 export interface StopBoxProps {
-  /** What stopped, like `Not approved yet`. */
+  /** What stopped, like `Not archived`. */
   title: string;
   /** What happened, in words. */
   children: ReactNode;
   /** Faint under the button: what it does. */
   note?: ReactNode;
-  /** The button's words, like `Approve anyway`. */
+  /** The button's words, like `Try again`. */
   goLabel: string;
   /** Goes on with it. */
   onGo: () => unknown;

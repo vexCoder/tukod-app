@@ -36,15 +36,29 @@ export function tasksByColumn(
     .filter(group => group.tasks.length > 0);
 }
 
-/** How many of the tasks are still to do: neither in a done column nor cancelled. */
+/** The archived tasks the list shows under its columns, the newest first: none while only some columns or statuses are picked. */
+export function archivedTasks(
+  tasks: readonly BoardTask[],
+  filters: BoardFilters,
+): BoardTask[] {
+  if (filters.columns.length > 0) return [];
+  return tasks
+    .filter(task => task.archivedAt !== null && passes(task, filters))
+    .sort(
+      (a, b) => (b.archivedAt?.getTime() ?? 0) - (a.archivedAt?.getTime() ?? 0),
+    );
+}
+
+/** How many of the tasks are still to do: neither in a done column, cancelled nor archived. */
 export function openTasks(
   columns: ReadonlyArray<Pick<Column, 'id' | 'category'>>,
-  tasks: ReadonlyArray<Pick<Task, 'columnId' | 'cancelledAt'>>,
+  tasks: ReadonlyArray<Pick<Task, 'columnId' | 'cancelledAt' | 'archivedAt'>>,
 ): number {
   const done = columns.filter(c => c.category === 'done').map(c => c.id);
   return tasks.filter(
     task =>
       task.cancelledAt === null &&
+      task.archivedAt === null &&
       !(task.columnId !== null && done.includes(task.columnId)),
   ).length;
 }
@@ -67,13 +81,6 @@ export function firstColumn<C extends Pick<Column, 'category'>>(
   columns: readonly C[],
 ): C | undefined {
   return columns.find(c => c.category === 'unstarted') ?? columns[0];
-}
-
-/** The column that approves a task: the first that counts as done. */
-export function doneColumn<C extends Pick<Column, 'category'>>(
-  columns: readonly C[],
-): C | undefined {
-  return columns.find(c => c.category === 'done');
 }
 
 /** What a refused move says: on the column while dragging, on its card, and in the toast. */
@@ -109,7 +116,9 @@ export type LineAbout =
   | 'permission'
   | 'refused'
   | 'stopped'
-  | 'would_lose'
+  /** Being archived or deleted, or that failed. */
+  | 'going'
+  | 'not_gone'
   | 'working';
 
 /** A card's one line: what failed, what waits on the person, or what is being done. */
@@ -134,7 +143,7 @@ export interface Refused {
 
 type Working = Pick<
   BoardTask,
-  'agents' | 'heldSends' | 'workItems' | 'attention'
+  'agents' | 'heldSends' | 'workItems' | 'attention' | 'cleaning'
 >;
 
 /** One of the task's agents is on a turn now. */
@@ -154,8 +163,8 @@ export function workingNames(
 }
 
 /**
- * What a task's card says: a move just refused first, then what waits on
- * the person or stopped, then the work item being done or who works. `null`
+ * What a task's card says: a move just refused first, then that it is being
+ * archived or deleted, or couldn't be, then what waits on the person or stopped, then the work item being done or who works. `null`
  * for nothing.
  */
 export function cardLineOf(
@@ -165,7 +174,23 @@ export function cardLineOf(
   if (refused) {
     return {tone: 'failed', about: 'refused', ...refused};
   }
-  const {attention} = task;
+  const {attention, cleaning} = task;
+  if (cleaning) {
+    const deletes = cleaning.kind === 'delete';
+    return cleaning.error === null
+      ? {
+          tone: 'quiet',
+          about: 'going',
+          text: deletes ? 'Deleting' : 'Archiving',
+          id: `going-${cleaning.kind}`,
+        }
+      : {
+          tone: 'failed',
+          about: 'not_gone',
+          text: `${deletes ? 'Not deleted' : 'Not archived'}: ${cleaning.error}`,
+          id: `not-gone-${cleaning.kind}`,
+        };
+  }
   if (attention) {
     const id = `${attention.kind}-${attention.at.getTime()}`;
     if (attention.kind === 'stopped') {
@@ -230,25 +255,24 @@ export const CARD_STATUSES: ReadonlyArray<{value: CardStatus; label: string}> =
     {value: 'waiting', label: 'Waiting'},
     {value: 'paused', label: 'Paused'},
     {value: 'idle', label: 'Idle'},
-    {value: 'approved', label: 'Approved'},
     {value: 'cancelled', label: 'Cancelled'},
   ];
 
-/** What needs the person of an open task though no agent of its waits: a question in its plan, or what approving it would lose. */
-const NEEDS: ReadonlySet<string> = new Set(['question', 'would_lose']);
-
 /** Whether the task is closed, else what it is doing: waiting on the person first. */
 export function cardStatusOf(
-  task: Pick<BoardTask, 'state' | 'attention' | 'cancelledAt' | 'approvedAt'>,
+  task: Pick<BoardTask, 'state' | 'attention' | 'cancelledAt' | 'archivedAt'>,
 ): CardStatus {
+  if (task.archivedAt !== null) return 'archived';
   if (task.cancelledAt !== null) return 'cancelled';
-  if (task.approvedAt !== null) return 'approved';
-  return NEEDS.has(task.attention?.kind ?? '') ? 'waiting' : task.state;
+  // A question in its plan needs the person, though no agent of its waits.
+  return task.attention?.kind === 'question' ? 'waiting' : task.state;
 }
 
 /** The task's status in a word, like `Paused`. */
 export function statusWord(task: Parameters<typeof cardStatusOf>[0]): string {
   const status = cardStatusOf(task);
+  // It isn't offered as a filter: the list has them under Archived.
+  if (status === 'archived') return 'Archived';
   return CARD_STATUSES.find(s => s.value === status)!.label;
 }
 

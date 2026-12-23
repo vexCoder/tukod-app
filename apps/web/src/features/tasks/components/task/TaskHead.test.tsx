@@ -15,7 +15,7 @@ function Head({taskId}: {taskId: string}) {
 /** TUK-1, a fix, with the goal and scope given, closed as `closed` says. */
 async function openHead(
   fields: {goal?: string; scope?: string} = {},
-  closed: 'approved' | 'cancelled' | null = null,
+  closed: 'archived' | 'cancelled' | null = null,
 ) {
   let taskId = '';
   const mounted = await renderComponent(async (backend: FakeBackend) => {
@@ -26,7 +26,7 @@ async function openHead(
       type: 'fix',
       ...fields,
     }));
-    if (closed === 'approved') backend.approve(taskId);
+    if (closed === 'archived') backend.archive(taskId);
     if (closed === 'cancelled') {
       await backend.api.tasks.cancelTask({id: taskId});
     }
@@ -80,16 +80,14 @@ describe('TaskHead', () => {
       .toBeVisible();
   });
 
-  it('says Approved beside its key once approved, in indigo, and offers no editing', async () => {
-    await openHead({}, 'approved');
+  it('says Archived beside its key once archived, faint, and offers only to delete it', async () => {
+    await openHead({}, 'archived');
 
     const head = page.getByRole('banner').last();
-    const approved = head.getByText('Approved', {exact: true});
-    await expect.element(approved).toBeVisible();
-    expect(getComputedStyle(approved.element()).color).toBe(
-      'rgb(107, 118, 219)',
-    );
-    expect(await menu()).toEqual(['Remove task…']);
+    const archived = head.getByText('Archived', {exact: true});
+    await expect.element(archived).toBeVisible();
+    expect(getComputedStyle(archived.element()).color).toBe('rgb(90, 91, 97)');
+    expect(await menu()).toEqual(['Delete task…']);
   });
 
   it('says Cancelled beside its key once cancelled, and offers to restore it, not to edit it', async () => {
@@ -100,13 +98,18 @@ describe('TaskHead', () => {
         page.getByRole('banner').last().getByText('Cancelled', {exact: true}),
       )
       .toBeVisible();
-    expect(await menu()).toEqual(['Restore task', 'Remove task…']);
+    expect(await menu()).toEqual(['Restore task', 'Archive…', 'Delete task…']);
   });
 
-  it('offers to edit, cancel and remove an open task, not to start or approve it: moving it does', async () => {
+  it('offers to edit, cancel, archive and delete an open task, not to start it: moving it does', async () => {
     await openHead();
 
-    expect(await menu()).toEqual(['Edit task', 'Cancel task…', 'Remove task…']);
+    expect(await menu()).toEqual([
+      'Edit task',
+      'Cancel task…',
+      'Archive…',
+      'Delete task…',
+    ]);
   });
 
   it('says nothing beside its key and type while the task is open', async () => {

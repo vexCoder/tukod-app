@@ -177,7 +177,7 @@ describe('WorkItemProperties', () => {
       await b.api.projects.tags.addTag({projectId, name: 'api'});
       const db = await b.api.projects.tags.addTag({projectId, name: 'db'});
       await addItem(b, seeded, 'Google OAuth client', {tagIds: [db.id]});
-    }, 'approved');
+    }, 'archived');
 
     await expect.element(property('Tags')).toHaveTextContent('Tagsdb');
     expect(property('Tags').getByRole('button').elements()).toEqual([]);

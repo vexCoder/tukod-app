@@ -1,24 +1,26 @@
 // Whether the task shown can only be read, and why: a cancelled task's pages
-// and an approved one's can. Nothing on them is added, edited, moved,
-// started or answered.
+// and an archived one's can, and those of one on its way out. Nothing on them
+// is added, edited, moved, started or answered.
 import {createContext, useContext} from 'react';
 import type {Task} from '@/lib/api';
 
 /**
  * Why the task shown can only be read: it was cancelled (it can come back),
- * or approved (its folder is gone). `null` while it can be changed.
+ * it is archived (its folder is gone), or it is being archived or deleted.
+ * `null` while it can be changed.
  */
-export type LockedBy = 'cancelled' | 'approved' | null;
+export type LockedBy = 'cancelled' | 'archived' | 'cleaning' | null;
 
 /** Set around a task's pages: why they can only be read, if they can. */
 export const ReadOnly = createContext<LockedBy>(null);
 
-/** Why the task's pages can only be read: cancelled first, as it says more. */
+/** Why the task's pages can only be read. One that couldn't be archived is open again. */
 export function lockedBy(
-  task: Pick<Task, 'cancelledAt' | 'approvedAt'>,
+  task: Pick<Task, 'cancelledAt' | 'archivedAt' | 'cleaning'>,
 ): LockedBy {
-  if (task.cancelledAt !== null) return 'cancelled';
-  return task.approvedAt !== null ? 'approved' : null;
+  if (task.archivedAt !== null) return 'archived';
+  if (task.cleaning !== null && task.cleaning.error === null) return 'cleaning';
+  return task.cancelledAt !== null ? 'cancelled' : null;
 }
 
 /** The task shown can only be read. */

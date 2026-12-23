@@ -60,8 +60,6 @@ const heads = () =>
     .getByRole('heading', {level: 2})
     .elements()
     .map(h => h.getAttribute('aria-label'));
-const approval = (key: string) =>
-  page.getByRole('alertdialog', {name: `Approve ${key}?`});
 const picker = () => page.getByRole('combobox', {name: 'Workflow'});
 
 /** Picks a card up with Space, moves it with the arrows, and drops it. */
@@ -229,53 +227,37 @@ describe('BoardScreen', () => {
     expect(cardsIn('To do')).toEqual([AUTH]);
   });
 
-  it('asks before a card moves to Done, which approves it, and leaves it on Not yet', async () => {
+  it('moves a card to Done like to any other column, asking nothing', async () => {
     const {backend, signOutId, column: ids} = await mountBoard();
 
     await moveByKeys(SIGN_OUT, 'ArrowRight');
-    await expect
-      .element(
-        approval('TUK-2').getByText(
-          'It moves to Done and its folder is deleted.',
-        ),
-      )
-      .toBeVisible();
-    await approval('TUK-2').getByRole('button', {name: 'Not yet'}).click();
-    await expect.element(approval('TUK-2')).not.toBeInTheDocument();
-    expect(cardsIn('Review')).toEqual([SIGN_OUT]);
-    expect(moves(backend)).toEqual([]);
-
-    await moveByKeys(SIGN_OUT, 'ArrowRight');
-    await approval('TUK-2').getByRole('button', {name: 'Approve'}).click();
 
     await expect.poll(() => cardsIn('Done')).toEqual([SIGN_OUT]);
     expect(moves(backend)).toEqual([{taskId: signOutId, to: ids.done}]);
-    await expect.element(approval('TUK-2')).not.toBeInTheDocument();
+    expect(page.getByRole('alertdialog').elements()).toEqual([]);
   });
 
-  it('says in the asking why the workflow refused to approve it', async () => {
-    await mountBoard((b, seeded) => {
-      b.refusals.set(seeded.column.done, 'its tests must pass');
-    });
+  it('leaves an archived task off, and doesn’t count it', async () => {
+    await mountBoard((b, {signOutId}) => b.archive(signOutId));
 
-    await moveByKeys(SIGN_OUT, 'ArrowRight');
-    await approval('TUK-2').getByRole('button', {name: 'Approve'}).click();
-
-    await expect
-      .element(approval('TUK-2').getByRole('alert'))
-      .toHaveTextContent('Move to Done refused: its tests must pass');
-    expect(cardsIn('Review')).toEqual([SIGN_OUT]);
+    expect(cardsIn('Review')).toEqual([]);
+    await page.getByRole('button', {name: 'Status'}).click();
+    expect(
+      page
+        .getByRole('option')
+        .elements()
+        .map(o => o.textContent),
+    ).not.toContain('Archived1');
   });
 
-  it('keeps an approved task’s card in Done, where it can’t be moved', async () => {
-    const {backend} = await mountBoard((b, {signOutId, column: ids}) => {
-      b.changeTask(signOutId, {columnId: ids.done});
-      b.approve(signOutId);
-    });
+  it('keeps the card of a task being archived where it is', async () => {
+    const {backend} = await mountBoard((b, {signOutId}) =>
+      b.changeTask(signOutId, {cleaning: {kind: 'archive', error: null}}),
+    );
 
     await moveByKeys(SIGN_OUT, 'ArrowLeft');
 
-    expect(cardsIn('Done')).toEqual([SIGN_OUT]);
+    expect(cardsIn('Review')).toEqual([SIGN_OUT]);
     expect(moves(backend)).toEqual([]);
   });
 

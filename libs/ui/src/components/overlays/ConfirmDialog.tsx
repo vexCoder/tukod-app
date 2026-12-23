@@ -6,6 +6,7 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
 } from '@ui-sdk/react/alert-dialog';
+import {TriangleAlert} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {cn} from '../../utils/cn';
 import {
@@ -14,6 +15,7 @@ import {
   type ButtonKind,
   keyClass,
 } from '../actions/Button';
+import {Icon} from '../base/Icon';
 import {Key} from '../marks/Key';
 import {DIVIDER, FOOTER, PANEL, SCRIM} from './Dialog';
 
@@ -24,6 +26,8 @@ export interface ConfirmDialogProps {
   title: string;
   /** What happens, and what can't be undone. */
   children: ReactNode;
+  /** What would be lost, under what happens: an orange triangle before it. */
+  warning?: ReactNode;
   /** What stays as it is, fainter, in a paragraph under what happens. */
   keeps?: ReactNode;
   /** A last faint line under them, like who is stopped first. */
@@ -46,6 +50,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   children,
+  warning,
   keeps,
   note,
   aside,
@@ -74,6 +79,15 @@ export function ConfirmDialog({
           className="flex flex-col gap-16 px-24 pt-20 pb-24 text-body leading-[1.5]"
         >
           <p className="text-muted">{children}</p>
+          {warning && (
+            <div className="flex items-start gap-8 text-fg-soft">
+              <Icon
+                icon={TriangleAlert}
+                className="mt-3 shrink-0 text-needs-you"
+              />
+              <p>{warning}</p>
+            </div>
+          )}
           {keeps && <p className="text-faint">{keeps}</p>}
           {note && (
             <div className="flex items-center gap-8 text-faint">{note}</div>

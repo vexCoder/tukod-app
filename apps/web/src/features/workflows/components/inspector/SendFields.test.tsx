@@ -43,9 +43,9 @@ async function onSaved({
   return {...mounted, nodeId};
 }
 
-/** What the Default tells Build once a task is approved. */
+/** What the Default tells Build once a task is moved to Done. */
 const HAND_OVER =
-  "The person approved {task.key}. Commit its changes and hand them over the way the project's rules say. If they don't say how, commit them on a new branch named {task.type}/{task.slug} and leave it there. The task's folder is deleted once you are done, so nothing may be left only in it.";
+  "The person approved {task.key}. Commit its changes and hand them over the way the project's rules say. If they don't say how, commit them on a new branch named {task.type}/{task.slug} and leave it there.";
 /** What it tells Build when work items are left once it finished. */
 const CARRY_ON = 'Carry on with the rest of the work items.';
 

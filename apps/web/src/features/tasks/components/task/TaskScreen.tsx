@@ -11,10 +11,9 @@ import {ScreenBar} from '@/components/layout/bar-slots';
 import type {BoardTask, Task, Workflow} from '@/lib/api';
 import {TASKS_PAGES, tasksPageOf, usePlaces} from '@/stores/places';
 import {useBoard, useBoardTasks, useWatchBoard} from '../../api/board';
-import {useTask} from '../../api/tasks';
+import {useCleanTask, useTask} from '../../api/tasks';
 import {lockedBy, ReadOnly} from '../../hooks/read-only';
 import {useSessionFeeds} from '../../hooks/use-session-feeds';
-import {useWouldLose} from '../../hooks/use-would-lose';
 import {TaskBanner} from '../TaskBanner';
 import {Goals} from './Goals';
 import {Milestones} from './Milestones';
@@ -29,7 +28,7 @@ import {TaskProperties} from './TaskProperties';
  * A task's page: what it is, what waits on the person, its goals, its test
  * cases, its milestones with their work items, and everything said and done in it, with
  * a box to comment; beside it, where it is and who works on it. A cancelled
- * or approved task can only be read, under its banner.
+ * or archived task can only be read, under its banner.
  */
 export function TaskScreen({
   projectId,
@@ -55,7 +54,7 @@ export function TaskScreen({
       {!task || !onBoard ? (
         <EmptyLayout>
           <EmptyState icon={FileX} title="This task is gone">
-            It was removed, or its link is from somewhere else.
+            It was deleted, or its link is from somewhere else.
           </EmptyState>
         </EmptyLayout>
       ) : (
@@ -104,24 +103,22 @@ function TaskPage({
   );
 }
 
-/** Why it isn't approved yet, with the way on; or why it didn't move. */
+/** Why it couldn't be archived or deleted, with a way to try again; or why it didn't move. */
 function HeldBack({task}: {task: BoardTask}) {
-  const {loses, approve, error, dialog} = useWouldLose(task);
-  const {attention} = task;
+  const clean = useCleanTask(task);
+  const {attention, cleaning} = task;
   return (
     <>
-      {loses !== null && (
+      {cleaning !== null && cleaning.error !== null && (
         <StopBox
-          title="Not approved yet"
-          goLabel="Approve anyway"
-          onGo={approve}
+          title={cleaning.kind === 'delete' ? 'Not deleted' : 'Not archived'}
+          goLabel="Try again"
+          onGo={() => clean.mutateAsync(cleaning.kind).catch(() => {})}
         >
-          {loses}
+          {cleaning.error}
         </StopBox>
       )}
       {attention?.kind === 'refused' && <Refusal>{attention.message}</Refusal>}
-      {error && <Refusal>{error}</Refusal>}
-      {dialog}
     </>
   );
 }

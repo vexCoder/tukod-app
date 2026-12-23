@@ -549,8 +549,9 @@ describe('ChangesScreen', () => {
       .toBeVisible();
   });
 
-  it('puts a work item back to do from a note on its line, and takes the task back to In progress, where Build is told', async () => {
-    const {backend, taskId, column} = await openChanges();
+  it('puts a work item back to do from a note on its line, kept until work starts: the task stays where it is, and no agent is told', async () => {
+    const {backend, taskId} = await openChanges();
+    const {columnId} = backend.tasks[0]!;
 
     await note(
       'src/auth/callback.ts',
@@ -586,7 +587,7 @@ describe('ChangesScreen', () => {
       [],
     );
     expect(headOf('All changes')).toMatch(/Request changes$/);
-    expect(backend.tasks[0]!.columnId).toBe(column.doing);
+    expect(backend.tasks[0]!.columnId).toBe(columnId);
     expect(backend.workItems.map(i => [i.number, i.status])).toEqual([
       [1, 'todo'],
       [2, 'done'],
@@ -595,7 +596,7 @@ describe('ChangesScreen', () => {
       backend.events
         .filter(e => e.type === 'prompt')
         .map(e => (e.data as {text: string}).text),
-    ).toEqual(['Do the work items of TUK-1.']);
+    ).toEqual([]);
   });
 
   it('asks the last work item that changed a line, or the picked one if it did too', async () => {
@@ -957,7 +958,7 @@ describe('ChangesScreen', () => {
       'Cancelled',
       (b: FakeBackend, taskId: string) => b.api.tasks.cancelTask({id: taskId}),
     ],
-    ['Approved', async (b: FakeBackend, taskId: string) => b.approve(taskId)],
+    ['Archived', async (b: FakeBackend, taskId: string) => b.archive(taskId)],
   ])(
     'takes no notes and asks for nothing under a task’s %s banner, its changes still there',
     async (banner, close) => {

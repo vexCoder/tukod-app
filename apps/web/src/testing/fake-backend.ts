@@ -40,6 +40,7 @@ import type {
   AppSettings,
   About,
 } from '@/lib/api';
+import {doersOf} from '@/features/tasks/utils/task/activity';
 import type {ApiImplementation, Emit} from './fake-link';
 
 export type TaskRecord = Omit<Task, 'key' | 'status'>;
@@ -204,7 +205,6 @@ const UNSET = {
  */
 const STORY_STATES = [
   'move_refused',
-  'would_lose',
   // These mean something else happened since.
   'turn_stuck',
   'work_stopped',
@@ -212,7 +212,7 @@ const STORY_STATES = [
   'moved',
   'item_started',
   'kept_going',
-  'approved',
+  'archived',
 ];
 
 /** Why the one column of its kind can't stop being it, in the real one's words. */
@@ -313,7 +313,7 @@ export const DEFAULT_NODES: Array<
     type: 'send',
     config: {
       agentId: 'agent:0',
-      text: "The person approved {task.key}. Commit its changes and hand them over the way the project's rules say. If they don't say how, commit them on a new branch named {task.type}/{task.slug} and leave it there. The task's folder is deleted once you are done, so nothing may be left only in it.",
+      text: "The person approved {task.key}. Commit its changes and hand them over the way the project's rules say. If they don't say how, commit them on a new branch named {task.type}/{task.slug} and leave it there.",
     },
     x: 520,
     y: 140,
@@ -664,8 +664,8 @@ function keyFrom(name: string): string {
 
 /** A task's status, as the real one works it out from its column. */
 function statusOf(task: TaskRecord, columns: Column[]): TaskStatus {
+  if (task.archivedAt !== null) return 'archived';
   if (task.cancelledAt !== null) return 'cancelled';
-  if (task.approvedAt !== null) return 'approved';
   const category = columns.find(c => c.id === task.columnId)?.category;
   if (category === 'done') return 'done';
   return category === 'started' ? 'in_progress' : 'planning';
@@ -691,8 +691,14 @@ function stoppedText(agent: string, {why, message}: HeldSend): string {
 
 /** Why nothing can be done with the task anymore; `null` if it can. */
 function closedReason(task: TaskRecord): string | null {
-  if (task.approvedAt !== null) {
-    return "It's approved, and its folder is gone.";
+  if (task.archivedAt !== null) {
+    return "It's archived, and its folder is gone.";
+  }
+  // One that couldn't be finished is open again.
+  if (task.cleaning !== null && task.cleaning.error === null) {
+    return task.cleaning.kind === 'archive'
+      ? "It's being archived."
+      : "It's being deleted.";
   }
   if (task.cancelledAt !== null) return "It's cancelled. Restore it first.";
   return null;
@@ -731,6 +737,15 @@ export class FakeBackend {
   readonly onlyIsIn: string[] = [];
   /** What each task changed, by its id. Set by a test. */
   readonly diffs = new Map<string, TaskDiff>();
+  /** What only a task's folder has, by task id: lost once it is archived or deleted. Set by a test. */
+  readonly leftovers = new Map<
+    string,
+    {uncommitted?: string[]; commitsOnNoBranch?: string[]}
+  >();
+  /** Archiving and deleting wait for this. Set by a test. */
+  cleanHeld: Promise<void> = Promise.resolve();
+  /** Why no task can be archived or deleted. Set by a test. */
+  cleanFails: string | null = null;
   /** The files' text the diffs name, by blob. Set by a test. */
   readonly blobs = new Map<string, string>();
   readonly tasks: TaskRecord[] = [];
@@ -1104,10 +1119,33 @@ export class FakeBackend {
     this.boardChanged(taskId);
   }
 
-  /** The runner approved the task, once its agents were through. */
-  approve(taskId: string): void {
-    this.changeTask(taskId, {approvedAt: new Date(), worktreePath: null});
-    this.taskSays(taskId, 'approved', {});
+  /** The task is archived: its agents are stopped, and its folder is gone. */
+  archive(taskId: string): void {
+    this.stopWork(taskId);
+    this.changeTask(taskId, {
+      archivedAt: new Date(),
+      worktreePath: null,
+      cleaning: null,
+    });
+    this.taskSays(taskId, 'archived', {});
+  }
+
+  /** Archives or deletes a task, waiting for `cleanHeld`, or failing with `cleanFails`. */
+  private async clean(id: string, kind: 'archive' | 'delete'): Promise<void> {
+    const task = this.task(id);
+    this.changeTask(id, {cleaning: {kind, error: null}});
+    await this.cleanHeld;
+    if (this.cleanFails !== null) {
+      this.changeTask(id, {cleaning: {kind, error: this.cleanFails}});
+      throw new Error(this.cleanFails);
+    }
+    if (kind === 'archive') {
+      this.archive(id);
+      return;
+    }
+    this.stopWork(id);
+    this.remove(this.tasks, task);
+    this.projectChanged(task.projectId);
   }
 
   /** Sets what a session is doing, as its agent would. */
@@ -1663,7 +1701,8 @@ export class FakeBackend {
             type: input.type,
             cancelledAt: null,
             worktreePath: `W:\\worktrees\\${project.key}\\${project.key}-${number}`,
-            approvedAt: null,
+            archivedAt: null,
+            cleaning: null,
             fromBranch: input.from?.trim() || project.baseBranch,
             columnId: this.firstColumn(projectId),
             lastAgentId: null,
@@ -1699,12 +1738,12 @@ export class FakeBackend {
           task.columnId = this.firstColumn(task.projectId);
           this.boardChanged(id);
         }),
-        removeTask: call('tasks.removeTask', ({id}) => {
-          const task = this.task(id);
-          this.stopWork(id);
-          this.remove(this.tasks, task);
-          this.projectChanged(task.projectId);
-        }),
+        archiveTask: call('tasks.archiveTask', ({id}) =>
+          this.clean(id, 'archive'),
+        ),
+        deleteTask: call('tasks.deleteTask', ({id}) =>
+          this.clean(id, 'delete'),
+        ),
         taskDiff: call('tasks.taskDiff', ({id}) => {
           const task = this.task(id);
           return (
@@ -2140,7 +2179,11 @@ export class FakeBackend {
                   : change;
                 if (item.status === 'done') item.status = 'todo';
               }
-              if (whole !== '') this.addItem(taskId, titleFrom(whole), whole);
+              const {told, last} = this.askedOf(task, asked, whole);
+              // Kept as a work item only while no agent can be told it.
+              if (whole !== '' && last === null) {
+                this.addItem(taskId, titleFrom(whole), whole);
+              }
               this.taskSays(taskId, 'changes_requested', {
                 by: 'person',
                 items: asked.map(({item, text: change}) => ({
@@ -2150,7 +2193,13 @@ export class FakeBackend {
                 ...(whole !== '' && {text: whole}),
               });
               task.sendCounts = {};
-              return this.startWork(task);
+              for (const [name, text] of told) {
+                this.workflowSent(taskId, null, text, {
+                  agentName: name,
+                  event: 'comment_added',
+                });
+              }
+              return {told: [...told.keys()]};
             },
           ),
           stopAgent: call('tasks.board.stopAgent', ({taskId, agentId}) => {
@@ -2206,11 +2255,14 @@ export class FakeBackend {
               return null;
             },
           ),
-          approveAnyway: call('tasks.board.approveAnyway', ({taskId}) => {
-            if (this.stateOf(this.task(taskId)).status !== 'done') return false;
-            this.approve(taskId);
-            return true;
-          }),
+          wouldLose: call('tasks.board.wouldLose', ({taskId}) => ({
+            uncommitted: [],
+            commitsOnNoBranch: [],
+            ...this.leftovers.get(taskId),
+            working: this.cardOf(this.task(taskId))
+              .agents.filter(a => a.running)
+              .map(a => a.name),
+          })),
           useWorkflow: call(
             'tasks.board.useWorkflow',
             ({projectId, workflowId}) =>
@@ -3016,8 +3068,6 @@ export class FakeBackend {
           message: `Not moved to ${String(to)}. ${said}`,
           at,
         };
-      case 'would_lose':
-        return {kind: 'would_lose', message: said, at};
       default:
         return null;
     }
@@ -3184,6 +3234,38 @@ export class FakeBackend {
       send.id,
       String(send.config.text).replaceAll('{task.key}', this.stateOf(task).key),
     );
+  }
+
+  /**
+   * Who is told of what the person wants changed, and what, as the real one:
+   * each work item's own agent, and the last one for the task as a whole.
+   * Nobody until the work has started.
+   */
+  private askedOf(
+    task: TaskRecord,
+    asked: Array<{item: WorkItem; text: string}>,
+    whole: string,
+  ): {told: Map<string, string>; last: string | null} {
+    const told = new Map<string, string>();
+    const column = this.columns.find(c => c.id === task.columnId);
+    const nameOf = (id: string | null) =>
+      this.agents.find(a => a.id === id)?.name ?? null;
+    const last =
+      column?.category === 'unstarted' ? null : nameOf(task.lastAgentId);
+    const doers = doersOf(this.eventsOf(task.id));
+    const tell = (name: string | null, text: string) => {
+      if (name === null || column?.category === 'unstarted') return;
+      const before = told.get(name);
+      told.set(name, before === undefined ? text : `${before}\n\n${text}`);
+    };
+    for (const {item, text} of asked) {
+      tell(
+        doers.get(item.number) ?? last,
+        `W${item.number}, ${item.title}:\n${text}`,
+      );
+    }
+    if (whole !== '') tell(last, whole);
+    return {told, last};
   }
 
   /** Stops the task's agents, and puts the work item being done back to do. */

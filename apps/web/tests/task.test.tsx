@@ -1251,53 +1251,33 @@ describe('where it is, and moving it', () => {
   });
 });
 
-describe('approving it', () => {
-  const dialog = () => page.getByRole('alertdialog', {name: 'Approve TUK-1?'});
+describe('moving it to Done', () => {
   const done = () => property('Move to').getByRole('button', {name: 'Done'});
 
-  it('asks before it moves to Done, and leaves it on Not yet', async () => {
-    const {backend} = await openTask(b => oneItem(b, 'Review'));
+  it('moves it like to any other column, and it stays open', async () => {
+    const {backend, taskId, column} = await openTask(b => oneItem(b, 'Review'));
 
     await done().click();
-    await expect
-      .element(
-        dialog().getByText('It moves to Done and its folder is deleted.'),
-      )
-      .toBeVisible();
-    await dialog().getByRole('button', {name: 'Not yet'}).click();
 
-    await expect.element(dialog()).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.board.moveTask')).toEqual([]);
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusReview· Idle');
-  });
-
-  it('says in the dialog why the workflow refused it', async () => {
-    await openTask(async b => {
-      const at = await oneItem(b, 'Review');
-      b.refusals.set(at.column.done, 'Not passed yet: T1 (untested).');
-      return at;
-    });
-
-    await done().click();
-    await dialog().getByRole('button', {name: 'Approve'}).click();
-
+      .toHaveTextContent('StatusDone· Idle');
+    expect(callsTo(backend, 'tasks.board.moveTask')).toEqual([
+      {taskId, to: column.done},
+    ]);
+    expect(page.getByRole('alertdialog').elements()).toEqual([]);
     await expect
-      .element(dialog().getByRole('alert'))
-      .toHaveTextContent(
-        'Move to Done refused: Not passed yet: T1 (untested).',
-      );
+      .element(page.getByRole('textbox', {name: 'Message'}))
+      .toBeVisible();
   });
 
-  it('says in the dialog which work items are left, and approves nothing', async () => {
+  it('says which work items are left, and stays', async () => {
     const {backend, taskId, column} = await openTask(oneItem);
 
     await done().click();
-    await dialog().getByRole('button', {name: 'Approve'}).click();
 
     await expect
-      .element(dialog().getByRole('alert'))
+      .element(property('Move to').getByRole('alert'))
       .toHaveTextContent(
         'Move to Done refused: Finish first: W1 Google OAuth client',
       );
@@ -1305,63 +1285,17 @@ describe('approving it', () => {
       column.todo,
     );
   });
+});
 
-  it('can only be read once approved: its folder is gone, and it is no longer active', async () => {
-    const {backend, taskId, column} = await openTask(b => oneItem(b, 'Review'));
-    const sidebar = page.getByRole('navigation', {name: 'tukod pages'});
-    await expect
-      .element(sidebar.getByRole('button', {name: 'TUK-1 Google auth'}))
-      .toBeVisible();
-
-    await done().click();
-    await dialog().getByRole('button', {name: 'Approve'}).click();
-    await expect.element(dialog()).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.board.moveTask')).toEqual([
-      {taskId, to: column.done},
-    ]);
-    // Its agents are through, and the board approves it.
-    backend.approve(taskId);
-
-    await expect
-      .element(page.getByRole('region', {name: 'Approved'}))
-      .toHaveTextContent(
-        'Approved a moment ago.Its folder is gone; its branches stay.',
-      );
-    await expect
-      .element(property('Status'))
-      .toHaveTextContent('StatusDone· Approved');
-    await expect
-      .element(property('Move to'))
-      .toHaveTextContent('Move toNothing moves once the task is approved');
-    await expect
-      .element(property('Folder'))
-      .toHaveTextContent('FolderGone: the task was approved');
-    await expect
-      .element(page.getByText('The task is approved: its folder is gone.'))
-      .toBeVisible();
-    expect(page.getByRole('textbox', {name: 'Message'}).elements()).toEqual([]);
-    expect(
-      page
-        .getByRole('main')
-        .getByRole('button', {
-          name: /^(Edit|Remove|Add (goal|milestone|work item)$)/,
-        })
-        .elements(),
-    ).toEqual([]);
-    await expect
-      .element(sidebar.getByRole('button', {name: 'TUK-1 Google auth'}))
-      .not.toBeInTheDocument();
-  });
-
-  it('has no + on Questions or Goals once approved: nothing is added to it', async () => {
+describe('an archived task', () => {
+  it('has no + on Questions or Goals: nothing is added to it', async () => {
     await openTask(async b => {
       const at = await oneItem(b, 'Review');
-      await b.api.tasks.board.moveTask({taskId: at.taskId, to: 'Done'});
-      b.approve(at.taskId);
+      b.archive(at.taskId);
       return at;
     });
     await expect
-      .element(page.getByRole('region', {name: 'Approved'}))
+      .element(page.getByRole('region', {name: 'Archived'}))
       .toBeVisible();
 
     for (const name of ['Add to Questions', 'Add to Goals']) {
@@ -1369,40 +1303,6 @@ describe('approving it', () => {
         .element(page.getByRole('button', {name}))
         .not.toBeInTheDocument();
     }
-  });
-
-  it('keeps one whose folder still holds something, and asks again before approving it anyway', async () => {
-    const {backend, taskId} = await openTask(async b => {
-      const at = await oneItem(b, 'Review');
-      await b.api.tasks.board.moveTask({taskId: at.taskId, to: 'Done'});
-      b.taskSays(at.taskId, 'would_lose', {
-        message: '2 files are in no commit.',
-      });
-      return at;
-    });
-    const box = section('Not approved yet');
-    await expect
-      .element(box.getByText('2 files are in no commit.'))
-      .toBeVisible();
-    await expect
-      .element(property('Status'))
-      .toHaveTextContent('StatusDone· Waiting');
-
-    await box.getByRole('button', {name: 'Approve anyway'}).click();
-    const anyway = page.getByRole('alertdialog', {
-      name: 'Approve TUK-1 anyway?',
-    });
-    await expect
-      .element(anyway.getByText('2 files are in no commit.'))
-      .toBeVisible();
-    expect(callsTo(backend, 'tasks.board.approveAnyway')).toEqual([]);
-    await anyway.getByRole('button', {name: 'Approve anyway'}).click();
-
-    await expect
-      .element(page.getByRole('region', {name: 'Approved'}))
-      .toBeVisible();
-    await expect.element(box).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.board.approveAnyway')).toEqual([{taskId}]);
   });
 });
 

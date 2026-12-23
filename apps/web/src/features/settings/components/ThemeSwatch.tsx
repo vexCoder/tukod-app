@@ -47,11 +47,11 @@ export function ThemeSwatch({
 /**
  * tukod in miniature, 166 by 96: the rail with its first badge in the
  * accent, the sidebar with its head, one open row and three faint lines,
- * and the page: a title, three cards with a working, done and approved
+ * and the page: a title, three cards with a working, done and waiting
  * mark, and the primary button. Each line between areas is the line colour.
  */
 function Picture({colors: c}: {colors: SwatchColors}) {
-  const cards = [c.working, c.done, c.approved];
+  const cards = [c.working, c.done, c.needsYou];
   return (
     <svg
       aria-hidden

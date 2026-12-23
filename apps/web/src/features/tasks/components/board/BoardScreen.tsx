@@ -16,6 +16,7 @@ import {
   useWatchBoard,
 } from '../../api/board';
 import {useFilters} from '../../hooks/use-filters';
+import {lockedBy} from '../../hooks/read-only';
 import {useMoves} from '../../hooks/use-moves';
 import {
   cardsByColumn,
@@ -31,9 +32,8 @@ import {TaskCard} from './TaskCard';
 
 /**
  * The project's board: its tasks in the workflow's columns, which the
- * person drags. A task starts as it moves to In progress and is approved as
- * it moves to a done column, which asks first; the workflow may refuse a
- * move.
+ * person drags. A task starts as it moves to In progress; the workflow may
+ * refuse a move. An archived one is only in the list.
  */
 export function BoardScreen({projectId}: {projectId: string}) {
   const {data: board} = useBoard(projectId);
@@ -58,7 +58,8 @@ function ProjectBoard({
   board: Workflow;
 }) {
   useWatchBoard(projectId);
-  const {data: tasks} = useBoardTasks(projectId);
+  const {data: all} = useBoardTasks(projectId);
+  const tasks = all.filter(task => task.archivedAt === null);
   const moveChecks = useMoveChecks();
   const openNewTask = useDialogs(s => s.openNewTask);
   const [filters, setFilters] = useFilters(projectId, board.columns);
@@ -133,13 +134,12 @@ function ProjectBoard({
           onPickUp={pickUp}
           onPutDown={() => setPicked(null)}
           refused={refused}
-          // A cancelled or approved task stays where it is.
+          // One that can only be read stays where it is.
           canMove={(id, column) => {
             const task = byId.get(id);
             return (
               task !== undefined &&
-              (column === task.columnId ||
-                (task.cancelledAt === null && task.approvedAt === null))
+              (column === task.columnId || lockedBy(task) === null)
             );
           }}
           cardLabel={id => byId.get(id)?.title}
@@ -169,7 +169,6 @@ function ProjectBoard({
           }
         />
       </BoardLayout>
-      {moves.dialog}
     </>
   );
 }

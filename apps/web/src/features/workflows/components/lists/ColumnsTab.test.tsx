@@ -62,7 +62,7 @@ describe('ColumnsTab', () => {
         'To donew tasks start here0 nodes',
         'In progressstarted2 nodes',
         'Reviewstarted2 nodes',
-        'Donedone: moving a task here approves it2 nodes',
+        'Donedone2 nodes',
       ]);
   });
 
@@ -79,7 +79,7 @@ describe('ColumnsTab', () => {
         'To dostarted0 nodes',
         'In progressnew tasks start here2 nodes',
         'Reviewstarted2 nodes',
-        'Donedone: moving a task here approves it2 nodes',
+        'Donedone2 nodes',
       ]);
     expect(inputsOf(backend, 'workflows.columns.updateColumn')).toEqual([
       {
@@ -103,7 +103,7 @@ describe('ColumnsTab', () => {
       .toEqual([
         'To donew tasks start here0 nodes',
         'In progressstarted2 nodes',
-        'Reviewdone: moving a task here approves it2 nodes',
+        'Reviewdone2 nodes',
         'Donestarted2 nodes',
       ]);
   });

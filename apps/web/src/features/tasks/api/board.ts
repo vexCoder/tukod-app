@@ -142,17 +142,6 @@ export function useStopAndContinue(task: TaskRef) {
   };
 }
 
-/** Approves a task though its folder still holds what would be lost. */
-export function useApproveAnyway(task: TaskRef) {
-  const trpc = useTRPC();
-  const refresh = useRefreshTask(task);
-  return useMutation(
-    trpc.tasks.board.approveAnyway.mutationOptions({
-      onSuccess: () => refresh(),
-    }),
-  );
-}
-
 /** The saved workflows a project can use. */
 export function useWorkflowChoices() {
   const trpc = useTRPC();

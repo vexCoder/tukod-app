@@ -99,7 +99,7 @@ describe('TestCases', () => {
   it('only shows them on a task that can only be read', async () => {
     await openTests(
       [['Builds the consent URL', '', 'passed', null]],
-      'approved',
+      'archived',
     );
 
     await expect.element(section().getByText('1 of 1 passed')).toBeVisible();

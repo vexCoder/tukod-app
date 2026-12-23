@@ -1,9 +1,10 @@
 import {Link} from '@tanstack/react-router';
 import {AgentSwitch, KanbanCard, TextAction} from '@tukod/ui';
-import {Play} from 'lucide-react';
+import {RotateCcw} from 'lucide-react';
 import type {BoardTask, Workflow} from '@/lib/api';
+import {useCleanTask} from '../../api/tasks';
+import {lockedBy} from '../../hooks/read-only';
 import {useAgentSwitch} from '../../hooks/use-agent-switch';
-import {useWouldLose} from '../../hooks/use-would-lose';
 import {
   cardLineOf,
   isWorking,
@@ -28,7 +29,7 @@ export interface TaskCardProps {
  * A task on its project's board, opening its page from its title: how many
  * of its work items are done, what waits on the person or is being done,
  * and what stops or continues its agent; right-click for its menu. A
- * cancelled or approved one is faint.
+ * cancelled one is faint, and so is one being archived or deleted.
  */
 export function TaskCard({
   task,
@@ -38,10 +39,11 @@ export function TaskCard({
   error = null,
 }: TaskCardProps) {
   const {press, error: unswitched} = useAgentSwitch(task);
-  const {loses, approve, error: unapproved, dialog} = useWouldLose(task);
+  const clean = useCleanTask(task);
+  const {cleaning} = task;
   const line = cardLineOf(task, refused);
   const agent = line?.agent;
-  const wrong = error ?? unswitched ?? unapproved;
+  const wrong = error ?? unswitched;
   return (
     <>
       <TaskMenu
@@ -59,7 +61,7 @@ export function TaskCard({
           items={itemsDone(task)}
           tests={task.tests.total > 0 ? task.tests : undefined}
           type={task.type}
-          faint={task.cancelledAt !== null || task.approvedAt !== null}
+          faint={lockedBy(task) !== null}
           event={
             (line || wrong) && (
               <>
@@ -82,9 +84,14 @@ export function TaskCard({
             )
           }
           actions={
-            loses !== null && (
-              <TextAction kind="go" icon={Play} onClick={approve}>
-                Approve anyway
+            cleaning !== null &&
+            cleaning.error !== null && (
+              <TextAction
+                kind="go"
+                icon={RotateCcw}
+                onClick={() => clean.mutateAsync(cleaning.kind).catch(() => {})}
+              >
+                Try again
               </TextAction>
             )
           }
@@ -100,7 +107,6 @@ export function TaskCard({
           }
         />
       </TaskMenu>
-      {dialog}
     </>
   );
 }

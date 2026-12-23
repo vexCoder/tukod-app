@@ -441,7 +441,7 @@ describe('Questions', () => {
     expect(callsTo(backend, 'tasks.questions.askQuestion')).toEqual([]);
   });
 
-  it.each(['cancelled', 'approved'] as const)(
+  it.each(['cancelled', 'archived'] as const)(
     'can only be read on a task that is %s: an open one takes no answer',
     async locked => {
       await openQuestions(fourQuestions, locked);
@@ -461,7 +461,7 @@ describe('Questions', () => {
     },
   );
 
-  it.each(['cancelled', 'approved'] as const)(
+  it.each(['cancelled', 'archived'] as const)(
     'offers no asking on a task that is %s',
     async locked => {
       await openQuestions(fourQuestions, locked);

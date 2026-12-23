@@ -1,6 +1,6 @@
 import {Link} from '@tanstack/react-router';
-import {ListRow, RowMeta} from '@tukod/ui';
-import {FlaskConical, ListChecks} from 'lucide-react';
+import {ListRow, RowMeta, TextAction} from '@tukod/ui';
+import {FlaskConical, ListChecks, RotateCcw} from 'lucide-react';
 import type {BoardTask, Workflow} from '@/lib/api';
 import {ageOf} from '@/utils/age';
 import {
@@ -9,6 +9,8 @@ import {
   itemsDone,
   type Refused,
 } from '../../utils/board/board';
+import {useCleanTask} from '../../api/tasks';
+import {lockedBy} from '../../hooks/read-only';
 import {useAgentSwitch} from '../../hooks/use-agent-switch';
 import {TaskLine} from '../board/TaskLine';
 import {TaskMenu} from '../board/TaskMenu';
@@ -28,7 +30,8 @@ export interface TaskRowProps {
 /**
  * A task in the list, opening its page: its key, its title, the line its
  * card has, how many of its work items are done and its tests passed, its
- * type, and when it last changed; right-click for its menu. A cancelled or approved one is faint.
+ * type, and when it last changed; right-click for its menu. A cancelled or
+ * archived one is faint, and so is one on its way there.
  */
 export function TaskRow({
   task,
@@ -39,6 +42,8 @@ export function TaskRow({
   error = null,
 }: TaskRowProps) {
   const {press, error: unswitched} = useAgentSwitch(task);
+  const clean = useCleanTask(task);
+  const {cleaning} = task;
   const wrong = error ?? unswitched;
   const line = cardLineOf(task, refused);
   const items = itemsDone(task);
@@ -55,7 +60,7 @@ export function TaskRow({
         glideId={`task-row-${task.id}`}
         id={task.key}
         title={task.title}
-        muted={task.cancelledAt !== null || task.approvedAt !== null}
+        muted={lockedBy(task) !== null}
         line={
           wrong ? (
             <span role="alert" className="truncate text-small text-failed">
@@ -63,6 +68,18 @@ export function TaskRow({
             </span>
           ) : (
             line && <TaskLine line={line} />
+          )
+        }
+        action={
+          cleaning !== null &&
+          cleaning.error !== null && (
+            <TextAction
+              kind="go"
+              icon={RotateCcw}
+              onClick={() => clean.mutateAsync(cleaning.kind).catch(() => {})}
+            >
+              Try again
+            </TextAction>
           )
         }
         meta={

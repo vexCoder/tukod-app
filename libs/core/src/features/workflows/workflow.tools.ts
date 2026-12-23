@@ -34,7 +34,7 @@ const way = z
 const category = z
   .enum(['unstarted', 'started', 'done'])
   .describe(
-    'What a task in it is: not started, started, or done. There is always one not-started column, where new tasks start, and one done column, where moving a task approves it: making another column either takes it over.',
+    'What a task in it is: not started, started, or done. There is always one not-started column, where new tasks start, and one done column, where what is in it counts as done: making another column either takes it over.',
   );
 const color = z.enum(COLUMN_COLORS);
 const autoCompact = z

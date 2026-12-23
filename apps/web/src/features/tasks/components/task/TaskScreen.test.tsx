@@ -32,7 +32,6 @@ async function openTask(
 
 const task = () => page.getByRole('article', {name: 'TUK-1 Google auth'});
 const section = (name: string) => page.getByRole('region', {name, exact: true});
-const notApproved = () => section('Not approved yet');
 const moveTo = (column: string) =>
   section('Move to').getByRole('button', {name: column, exact: true});
 /** Where W1 is, by its mark's name in the checklist. */
@@ -59,14 +58,6 @@ async function partWay(backend: FakeBackend, seeded: Seeded) {
   await backend.api.tasks.board.stopAgent({taskId, agentId});
 }
 
-/** In Done, its folder still holding what no branch has. */
-function wouldLose(backend: FakeBackend, {taskId, column}: Seeded) {
-  backend.changeTask(taskId, {columnId: column.done});
-  backend.taskSays(taskId, 'would_lose', {
-    message: '2 files in its folder aren’t committed.',
-  });
-}
-
 describe('TaskScreen', () => {
   it('says the task is gone when there is no such task, with a way back to the board', async () => {
     const {history, projectId} = await openTask(() => 'task-gone');
@@ -76,7 +67,7 @@ describe('TaskScreen', () => {
       .toBeVisible();
     await expect
       .element(
-        page.getByText('It was removed, or its link is from somewhere else.'),
+        page.getByText('It was deleted, or its link is from somewhere else.'),
       )
       .toBeVisible();
     await page
@@ -220,67 +211,35 @@ describe('TaskScreen', () => {
       .toBeVisible();
   });
 
-  describe('when approving it would lose something', () => {
-    it('says what, with only Approve anyway, which asks first', async () => {
-      const {backend} = await openTask(wouldLose);
+  it('says why it couldn’t be archived, with a way to try again', async () => {
+    const {backend, taskId} = await openTask((b, seeded) =>
+      b.changeTask(seeded.taskId, {
+        cleaning: {kind: 'archive', error: 'A program is using its folder.'},
+      }),
+    );
+    const box = section('Not archived');
+    await expect
+      .element(box.getByText('A program is using its folder.'))
+      .toBeVisible();
 
-      await expect
-        .element(
-          notApproved().getByText('2 files in its folder aren’t committed.'),
-        )
-        .toBeVisible();
-      expect(
-        notApproved()
-          .getByRole('button')
-          .elements()
-          .map(b => b.textContent),
-      ).toEqual(['Approve anyway']);
-      await notApproved().getByRole('button', {name: 'Approve anyway'}).click();
-      const dialog = page.getByRole('alertdialog', {
-        name: 'Approve TUK-1 anyway?',
-      });
-      await expect
-        .element(dialog.getByText('2 files in its folder aren’t committed.'))
-        .toBeVisible();
-      await expect
-        .element(dialog.getByText('It can’t be undone.'))
-        .toBeVisible();
-      await dialog.getByRole('button', {name: 'Keep it'}).click();
+    await box.getByRole('button', {name: 'Try again'}).click();
 
-      await expect.element(dialog).not.toBeInTheDocument();
-      expect(callsTo(backend, 'tasks.board.approveAnyway')).toEqual([]);
-      await expect.element(notApproved()).toBeVisible();
-    });
-
-    it('approves it once you agree', async () => {
-      const {backend, taskId} = await openTask(wouldLose);
-
-      await notApproved().getByRole('button', {name: 'Approve anyway'}).click();
-      await page
-        .getByRole('alertdialog')
-        .getByRole('button', {name: 'Approve anyway'})
-        .click();
-
-      await expect.element(section('Approved')).toBeVisible();
-      expect(callsTo(backend, 'tasks.board.approveAnyway')).toEqual([{taskId}]);
-      await expect.element(notApproved()).not.toBeInTheDocument();
-      await expect
-        .element(page.getByRole('alertdialog'))
-        .not.toBeInTheDocument();
-    });
+    await expect.element(section('Archived')).toBeVisible();
+    await expect.element(box).not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.archiveTask')).toEqual([{id: taskId}]);
   });
 
-  it.each(['cancelled', 'approved'] as const)(
+  it.each(['cancelled', 'archived'] as const)(
     'can only be read once it is %s, under its banner',
     async closed => {
       await openTask(async (b, seeded) => {
         await partWay(b, seeded);
-        if (closed === 'approved') b.approve(seeded.taskId);
+        if (closed === 'archived') b.archive(seeded.taskId);
         else await b.api.tasks.cancelTask({id: seeded.taskId});
       });
 
       await expect
-        .element(section(closed === 'approved' ? 'Approved' : 'Cancelled'))
+        .element(section(closed === 'archived' ? 'Archived' : 'Cancelled'))
         .toBeVisible();
       expect(section('Move to').getByRole('button').elements()).toEqual([]);
       expect(section('Work items').getByRole('button').elements()).toEqual([]);

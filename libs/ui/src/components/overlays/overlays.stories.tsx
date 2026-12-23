@@ -6,7 +6,11 @@ import {TextAction} from '../actions/TextAction';
 import {Segmented} from '../forms/Segmented';
 import {Select} from '../forms/Select';
 import {TextField} from '../forms/TextField';
-import {CancelledBanner} from './CancelledBanner';
+import {
+  ArchivedBanner,
+  CancelledBanner,
+  CleaningBanner,
+} from './CancelledBanner';
 import {ConfirmDialog} from './ConfirmDialog';
 import {Dialog} from './Dialog';
 import {EmptyState} from './EmptyState';
@@ -148,7 +152,9 @@ export const EmptyColumn: Story = {
 export const Cancelled: Story = {
   render: () => (
     <div className="w-720">
-      <CancelledBanner ago="3 days" onRestore={() => {}} onRemove={() => {}} />
+      <CancelledBanner ago="3 days" onRestore={() => {}} onDelete={() => {}} />
+      <ArchivedBanner ago="3 days" onDelete={() => {}} />
+      <CleaningBanner doing="Archiving" />
     </div>
   ),
 };

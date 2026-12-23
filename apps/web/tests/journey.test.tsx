@@ -69,8 +69,8 @@ function toReview(b: FakeBackend, taskId: string, session: string) {
   });
 }
 
-describe('a task, from the idea to approved', () => {
-  it('is made, planned, started, talked about, reviewed, asked to change, and approved', async () => {
+describe('a task, from the idea to archived', () => {
+  it('is made, planned, started, talked about, reviewed, asked to change, done, and archived', async () => {
     const {backend} = await renderAppAfter(async b => {
       const {projectId} = withProject(b, 'tukod');
       return `/projects/${projectId}/tasks`;
@@ -228,14 +228,14 @@ describe('a task, from the idea to approved', () => {
         'To do: W1Exchange the codeChanges asked for',
         'Done: W2Google button',
       ]);
-    // Build, told of the move, turns W1 on again.
+    // Build, told of it where the task is, turns W1 on again.
     backend.startItem(taskId, 1);
     await expect
       .poll(steps)
       .toEqual(['Being done: W1Exchange the code', 'Done: W2Google button']);
     await expect
       .element(property('Status'))
-      .toMatchTextContent(/^StatusIn progress/);
+      .toMatchTextContent(/^StatusReview/);
     await expect
       .element(
         thread
@@ -244,34 +244,27 @@ describe('a task, from the idea to approved', () => {
       )
       .toBeVisible();
 
-    // Done again, then approved: moving it to Done asks first.
+    // Done again, then moved to Done, like to any other column.
     backend.finishItem(taskId, 1);
     toReview(backend, taskId, build);
     await expect
       .poll(steps)
       .toEqual(['Done: W1Exchange the code', 'Done: W2Google button']);
     await property('Move to').getByRole('button', {name: 'Done'}).click();
-    const approve = page.getByRole('alertdialog', {name: 'Approve TUK-1?'});
-    await expect
-      .element(approve.getByText('It moves to Done and its folder is deleted.'))
-      .toBeVisible();
-    await expect
-      .element(property('Status'))
-      .toMatchTextContent(/^StatusReview/);
-    await approve.getByRole('button', {name: 'Approve'}).click();
-    await expect.element(approve).not.toBeInTheDocument();
     await expect.element(property('Status')).toMatchTextContent(/^StatusDone/);
 
-    // Its agent hands it over, and it is approved: it can only be read.
-    backend.approve(taskId);
+    // Archived, its folder goes, and it can only be read.
+    await page.getByRole('button', {name: "TUK-1's actions"}).click();
+    await page.getByRole('menuitem', {name: 'Archive…'}).click();
+    await page.getByRole('button', {name: 'Archive', exact: true}).click();
     await expect
-      .element(page.getByRole('region', {name: 'Approved'}))
+      .element(page.getByRole('region', {name: 'Archived'}))
       .toHaveTextContent(
-        'Approved a moment ago.Its folder is gone; its branches stay.',
+        'Archived a moment ago.You can read it, not change it.Delete task…',
       );
     await expect
       .element(property('Move to'))
-      .toHaveTextContent('Move toNothing moves once the task is approved');
+      .toHaveTextContent('Move toNothing moves once the task is archived');
     await expect
       .element(page.getByRole('textbox', {name: 'Message'}))
       .not.toBeInTheDocument();

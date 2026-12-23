@@ -58,14 +58,15 @@ const stopped = async (b: FakeBackend, seeded: Seeded) => {
 };
 
 describe('TaskMenu', () => {
-  it('has an open task move, be edited, cancelled and removed, and no agent before one worked', async () => {
+  it('has an open task move, be edited, cancelled, archived and deleted, and no agent before one worked', async () => {
     await openMenu();
 
     expect(items()).toEqual([
       'Move to',
       'Edit task',
       'Cancel task…',
-      'Remove task…',
+      'Archive…',
+      'Delete task…',
     ]);
     await expect.element(agents()).not.toBeInTheDocument();
   });
@@ -117,7 +118,8 @@ describe('TaskMenu', () => {
       'Done',
       'Edit task',
       'Cancel task…',
-      'Remove task…',
+      'Archive…',
+      'Delete task…',
     ]);
     await item('Review').click();
 
@@ -145,18 +147,18 @@ describe('TaskMenu', () => {
       .toBeVisible();
   });
 
-  it('only brings back or removes a cancelled one', async () => {
+  it('only brings back, archives or deletes a cancelled one', async () => {
     await openMenu(async (b, seeded) => {
       await stopped(b, seeded);
       await b.api.tasks.cancelTask({id: seeded.taskId});
     });
 
-    expect(items()).toEqual(['Restore task', 'Remove task…']);
+    expect(items()).toEqual(['Restore task', 'Archive…', 'Delete task…']);
   });
 
-  it('only removes an approved one', async () => {
-    await openMenu((b, {taskId}) => b.approve(taskId));
+  it('only deletes an archived one', async () => {
+    await openMenu((b, {taskId}) => b.archive(taskId));
 
-    expect(items()).toEqual(['Remove task…']);
+    expect(items()).toEqual(['Delete task…']);
   });
 });

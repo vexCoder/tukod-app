@@ -1,11 +1,10 @@
 // Moving a task to another column, by dragging its card or from its menu:
-// a done column asks first, and the workflow may refuse.
+// the workflow may refuse.
 import type {BoardToastValue} from '@tukod/ui';
-import {type ReactNode, useState} from 'react';
+import {useState} from 'react';
 import {type BoardTask, messageOf, type Workflow} from '@/lib/api';
 import {useMoveTask} from '../api/board';
 import {type Refused, refusalWords} from '../utils/board/board';
-import {useApproval} from './use-approval';
 
 /** A move of a task the workflow refused, until it moves again. */
 interface Refusal extends Refused {
@@ -14,7 +13,7 @@ interface Refusal extends Refused {
 }
 
 export interface Moves {
-  /** Moves the task to this column, asking first if it is a done one. */
+  /** Moves the task to this column. */
   move: (task: BoardTask, to: string) => Promise<void>;
   /** The move of it just refused, until it moves on from where it snapped back to. */
   refusedOf: (task: BoardTask) => Refused | null;
@@ -25,14 +24,11 @@ export interface Moves {
   /** The refusal to say over the board, until it is closed. */
   toast: BoardToastValue | null;
   closeToast: () => void;
-  /** Render it once, on the page. */
-  dialog: ReactNode;
 }
 
 /** The moves of a project's tasks over its board's columns. */
 export function useMoves(projectId: string, board: Workflow): Moves {
   const moveTask = useMoveTask(projectId);
-  const approval = useApproval(projectId);
   const [refusals, setRefusals] = useState<Record<string, Refusal>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<BoardToastValue | null>(null);
@@ -49,10 +45,6 @@ export function useMoves(projectId: string, board: Workflow): Moves {
       forgetError(task.id);
       setRefusals(old => forget(old, task.id));
       const column = board.columns.find(c => c.id === to);
-      if (column?.category === 'done') {
-        approval.ask(task, column);
-        return;
-      }
       try {
         const result = await moveTask.mutateAsync({taskId: task.id, to});
         if (!result.moved && result.refusal !== null) {
@@ -84,6 +76,5 @@ export function useMoves(projectId: string, board: Workflow): Moves {
     forgetError,
     toast,
     closeToast: () => setToast(null),
-    dialog: approval.dialog,
   };
 }

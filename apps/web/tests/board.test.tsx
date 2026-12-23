@@ -26,7 +26,7 @@ interface Seeded {
 /**
  * tukod's board on Default: Google auth in progress with its second of three
  * work items being done, a fix and an empty docs task in To do, one waiting
- * in Review, one approved in Done, and one cancelled.
+ * in Review, one in Done, and one cancelled.
  */
 async function seedBoard(b: FakeBackend): Promise<Seeded> {
   const first = await seedTask(b);
@@ -61,10 +61,9 @@ async function seedBoard(b: FakeBackend): Promise<Seeded> {
   const review = await add('Show one diff per task', 'feat');
   await addItem(b, {taskId: review}, 'Tint each line', {status: 'done'});
   await b.api.tasks.board.moveTask({taskId: review, to: column.review});
-  const approved = await add('Plain worktrees', 'chore');
-  await addItem(b, {taskId: approved}, 'Make them', {status: 'done'});
-  await b.api.tasks.board.moveTask({taskId: approved, to: column.done});
-  b.approve(approved);
+  const done = await add('Plain worktrees', 'chore');
+  await addItem(b, {taskId: done}, 'Make them', {status: 'done'});
+  await b.api.tasks.board.moveTask({taskId: done, to: column.done});
   const old = await add('An old idea', 'chore');
   await b.api.tasks.cancelTask({id: old});
 
@@ -77,7 +76,7 @@ async function seedBoard(b: FakeBackend): Promise<Seeded> {
       'TUK-2': fix,
       'TUK-3': docs,
       'TUK-4': review,
-      'TUK-5': approved,
+      'TUK-5': done,
       'TUK-6': old,
     },
   };
@@ -314,8 +313,6 @@ const told = (backend: FakeBackend, taskId: string) =>
         backend.sessions.find(s => s.id === e.sessionId)?.taskId === taskId,
     )
     .map(e => (e.data as {text: string}).text);
-const approval = (key: string) =>
-  page.getByRole('alertdialog', {name: `Approve ${key}?`});
 
 describe('moving a task', () => {
   it('starts it as its card is dropped in In progress: Build is told, and its card names the work item once Build turns it on', async () => {
@@ -452,104 +449,16 @@ describe('moving a task', () => {
     expect(cardsIn('In progress')).toEqual([AUTH]);
   });
 
-  it('never moves an approved task', async () => {
-    const {backend} = await openBoard();
-
-    await moveByKeys(PLAIN, 'ArrowLeft');
-
-    expect(cardsIn('Done')).toEqual([PLAIN]);
-    expect(cardsIn('Review')).toEqual([DIFF]);
-    expect(movesAsked(backend)).toEqual([]);
-  });
-});
-
-describe('approving a task', () => {
-  it('asks before a card dropped in Done moves, and leaves it on Not yet', async () => {
-    const {backend} = await openBoard();
+  it('moves a card dropped in Done like in any other column, asking nothing', async () => {
+    const {backend, task, column: columns} = await openBoard();
 
     await card(DIFF).dropTo(page.getByRole('list', {name: 'Done cards'}));
 
-    await expect
-      .element(
-        approval('TUK-4').getByText(
-          'It moves to Done and its folder is deleted.',
-        ),
-      )
-      .toBeVisible();
-    expect(cardsIn('Review')).toEqual([DIFF]);
-    await approval('TUK-4').getByRole('button', {name: 'Not yet'}).click();
-    await expect.element(approval('TUK-4')).not.toBeInTheDocument();
-    expect(cardsIn('Review')).toEqual([DIFF]);
-    expect(movesAsked(backend)).toEqual([]);
-  });
-
-  it('moves it to Done once you approve, and shows it approved as its agent is through', async () => {
-    const {backend, task, column: columns} = await openBoard();
-
-    await moveByKeys(DIFF, 'ArrowRight');
-    await approval('TUK-4').getByRole('button', {name: 'Approve'}).click();
-
-    await expect.element(approval('TUK-4')).not.toBeInTheDocument();
-    await expect.poll(() => cardsIn('Done')).toEqual([DIFF, PLAIN]);
+    await expect.poll(() => cardsIn('Done')).toContain(DIFF);
     expect(movesAsked(backend)).toEqual([
       {taskId: task['TUK-4'], to: columns.done},
     ]);
-    backend.approve(task['TUK-4']);
-    await pick('Status', 'Approved');
-    await expect.poll(() => cardsIn('Done')).toEqual([DIFF, PLAIN]);
-  });
-
-  it('says why the workflow refused it, in the dialog, and leaves the card', async () => {
-    const {backend, column: columns} = await openBoard();
-    backend.refusals.set(columns.done, 'a review comes first');
-
-    await moveByKeys(DIFF, 'ArrowRight');
-    await approval('TUK-4').getByRole('button', {name: 'Approve'}).click();
-
-    await expect
-      .element(approval('TUK-4').getByRole('alert'))
-      .toHaveTextContent('Move to Done refused: a review comes first');
-    await approval('TUK-4').getByRole('button', {name: 'Not yet'}).click();
-    await expect.poll(() => cardsIn('Review')).toEqual([DIFF]);
-  });
-
-  it('keeps a task whose folder still holds something, and asks again before approving it anyway', async () => {
-    const {backend, task} = await openBoard(
-      async (b, {task: tasks, column: columns}) => {
-        await b.api.tasks.board.moveTask({
-          taskId: tasks['TUK-4'],
-          to: columns.done,
-        });
-        b.taskSays(tasks['TUK-4'], 'would_lose', {
-          message: '2 files are in no commit.',
-        });
-      },
-    );
-    const diff = card(DIFF);
-    await expect
-      .element(diff.getByText('Needs you: 2 files are in no commit.'))
-      .toBeVisible();
-
-    await diff.getByRole('button', {name: 'Approve anyway'}).click();
-    const dialog = page.getByRole('alertdialog', {
-      name: 'Approve TUK-4 anyway?',
-    });
-    await expect
-      .element(dialog.getByText('2 files are in no commit.'))
-      .toBeVisible();
-    expect(callsTo(backend, 'tasks.board.approveAnyway')).toEqual([]);
-    await dialog.getByRole('button', {name: 'Approve anyway'}).click();
-
-    await expect.element(dialog).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.board.approveAnyway')).toEqual([
-      {taskId: task['TUK-4']},
-    ]);
-    await expect
-      .element(diff.getByText('Needs you: 2 files are in no commit.'))
-      .not.toBeInTheDocument();
-    expect(backend.tasks.find(t => t.id === task['TUK-4'])?.approvedAt).toEqual(
-      expect.any(Date),
-    );
+    expect(page.getByRole('alertdialog').elements()).toEqual([]);
   });
 });
 
@@ -928,15 +837,6 @@ describe('a card’s menu', () => {
     await moveTo(FIX, 'In progress');
 
     await expect.poll(() => cardsIn('In progress')).toEqual([AUTH, FIX]);
-  });
-
-  it('asks before it moves the card to a done column', async () => {
-    const {backend} = await openBoard();
-
-    await moveTo(DIFF, 'Done');
-
-    await expect.element(approval('TUK-4')).toBeVisible();
-    expect(movesAsked(backend)).toEqual([]);
   });
 
   it('opens the ticket with its editor open', async () => {

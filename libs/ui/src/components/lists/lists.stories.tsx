@@ -68,7 +68,7 @@ export const Tasks: Story = {
           }
         />
         <ListRow
-          icon={<Status status="approved" iconOnly />}
+          icon={<Status status="archived" iconOnly />}
           id="TUK-5"
           title="A worktree for each task"
           onOpen={() => {}}

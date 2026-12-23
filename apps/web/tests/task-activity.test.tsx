@@ -450,6 +450,8 @@ describe('what its agent asks', () => {
         chosenOptions: [],
         customAnswer: null,
         answeredAt: null,
+        skippedAt: null,
+        toldAnswer: null,
         workItemId: b.workItems[0]!.id,
         sessionId: build,
         createdAt: new Date(),

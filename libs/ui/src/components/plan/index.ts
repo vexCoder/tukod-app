@@ -1,4 +1,3 @@
-export {ApprovedBanner, type ApprovedBannerProps} from './ApprovedBanner';
 export {
   AnsweredQuestion,
   type AnsweredQuestionProps,

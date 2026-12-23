@@ -10,12 +10,10 @@ import {
 } from './lists';
 
 describe('columnLine', () => {
-  it('says new tasks start in one, and that a done one approves them', () => {
+  it('says new tasks start in one, and which is done', () => {
     expect(columnLine({category: 'unstarted'})).toBe('new tasks start here');
     expect(columnLine({category: 'started'})).toBe('started');
-    expect(columnLine({category: 'done'})).toBe(
-      'done: moving a task here approves it',
-    );
+    expect(columnLine({category: 'done'})).toBe('done');
   });
 });
 

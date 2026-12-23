@@ -1,5 +1,5 @@
 import {
-  BadgeCheck,
+  Archive,
   CircleCheck,
   CircleDashed,
   CircleDot,
@@ -17,7 +17,7 @@ export type TaskStatus =
   | 'planning'
   | 'in_progress'
   | 'done'
-  | 'approved'
+  | 'archived'
   | 'cancelled';
 
 /** What a chat's agent is doing, by the backend's names. */
@@ -30,7 +30,7 @@ const LOOK: Record<
   planning: {icon: CircleDashed, tone: 'text-muted', label: 'Planning'},
   in_progress: {icon: CircleDot, tone: 'text-working', label: 'In progress'},
   done: {icon: CircleCheck, tone: 'text-done', label: 'Done'},
-  approved: {icon: BadgeCheck, tone: 'text-approved', label: 'Approved'},
+  archived: {icon: Archive, tone: 'text-faint', label: 'Archived'},
   cancelled: {icon: CircleX, tone: 'text-faint', label: 'Cancelled'},
   working: {
     icon: LoaderCircle,

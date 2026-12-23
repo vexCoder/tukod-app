@@ -54,8 +54,8 @@ describe('NewTaskDialog', () => {
           await b.api.tasks.createTask({projectId, title: name, type: 'feat'}),
         );
       }
-      await b.api.tasks.removeTask({id: tasks[2]!.id});
-      await b.api.tasks.removeTask({id: tasks[0]!.id});
+      await b.api.tasks.deleteTask({id: tasks[2]!.id});
+      await b.api.tasks.deleteTask({id: tasks[0]!.id});
     });
 
     useDialogs.getState().openNewTask(projectId);

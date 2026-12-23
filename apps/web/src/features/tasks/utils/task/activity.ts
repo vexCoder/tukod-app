@@ -210,23 +210,17 @@ function storyEventOf(event: SessionEvent): StoryEvent | null {
         tone: 'quiet',
         text: textOf(data, 'message'),
       };
-    case 'would_lose':
-      return {
-        type: 'note',
-        tone: 'needs-you',
-        text: `Not approved yet: ${textOf(data, 'message')}`,
-      };
     case 'kept_going':
       return {
         type: 'note',
         tone: 'quiet',
         text: `You told ${textOf(data, 'agent') || 'it'} to continue`,
       };
-    case 'approved':
+    case 'archived':
       return {
         type: 'note',
         tone: 'quiet',
-        text: 'Approved, and its folder was deleted',
+        text: 'Archived, and its folder was deleted',
       };
     default:
       return null;

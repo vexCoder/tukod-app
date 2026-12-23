@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vite-plus/test';
 import type {
   Attention,
+  BoardTask,
   SessionStatus,
   WorkflowAgent,
   WorkItem,
@@ -11,15 +12,19 @@ import {
   boardTask,
   taskAgent,
 } from '../../testing/records';
-import {type CardStatus, NO_FILTERS} from '@/stores/task-filters';
+import {
+  type BoardFilters,
+  type CardStatus,
+  NO_FILTERS,
+} from '@/stores/task-filters';
 import {
   CARD_STATUSES,
   cardLineOf,
   cardsByColumn,
   cardStatusOf,
   changedAt,
+  archivedTasks,
   changedTasks,
-  doneColumn,
   firstColumn,
   isWorking,
   itemsDone,
@@ -113,7 +118,7 @@ describe('tasksByColumn', () => {
 });
 
 describe('openTasks', () => {
-  it('counts the tasks neither in a done column nor cancelled', () => {
+  it('counts the tasks neither in a done column, cancelled nor archived', () => {
     expect(
       openTasks(COLUMNS, [
         boardTask(1, {columnId: 'todo'}),
@@ -121,6 +126,7 @@ describe('openTasks', () => {
         boardTask(3, {columnId: 'done'}),
         boardTask(4, {columnId: 'todo', cancelledAt: AT}),
         boardTask(5, {columnId: null}),
+        boardTask(6, {columnId: 'todo', archivedAt: AT}),
       ]),
     ).toBe(3);
   });
@@ -162,12 +168,25 @@ describe('firstColumn', () => {
   });
 });
 
-describe('doneColumn', () => {
-  it('is the first that counts as done, or none', () => {
-    expect(doneColumn([...COLUMNS, boardColumn('shipped', 'done')])?.id).toBe(
-      'done',
-    );
-    expect(doneColumn(COLUMNS.slice(0, 3))).toBeUndefined();
+describe('archivedTasks', () => {
+  const day = (n: number) => new Date(AT.getTime() + n * 86_400_000);
+  const tasks = [
+    boardTask(1, {archivedAt: day(1), type: 'fix'}),
+    boardTask(2, {}),
+    boardTask(3, {archivedAt: day(3), type: 'feat'}),
+    boardTask(4, {archivedAt: day(2), type: 'fix', cancelledAt: AT}),
+  ];
+  const numbers = (filters: Partial<BoardFilters> = {}) =>
+    archivedTasks(tasks, {...NO_FILTERS, ...filters}).map(t => t.number);
+
+  it('is only those, the newest first', () => {
+    expect(numbers()).toEqual([3, 4, 1]);
+  });
+
+  it('keeps to the types picked, and is none while a column or a status is', () => {
+    expect(numbers({types: ['fix']})).toEqual([4, 1]);
+    expect(numbers({columns: ['done']})).toEqual([]);
+    expect(numbers({statuses: ['cancelled']})).toEqual([]);
   });
 });
 
@@ -255,7 +274,27 @@ describe('cardLineOf', () => {
     });
   });
 
-  it.each(['question', 'permission', 'would_lose'] as const)(
+  it('says it is being archived or deleted before what waits, and why it couldn’t be', () => {
+    const attention = waits('question', 'Which scopes?');
+    const lineOf = (cleaning: BoardTask['cleaning']) =>
+      cardLineOf(boardTask(1, {agents: [build], attention, cleaning}));
+
+    expect(lineOf({kind: 'archive', error: null})).toMatchObject({
+      tone: 'quiet',
+      about: 'going',
+      text: 'Archiving',
+    });
+    expect(lineOf({kind: 'delete', error: null})).toMatchObject({
+      text: 'Deleting',
+    });
+    expect(lineOf({kind: 'delete', error: 'In use.'})).toMatchObject({
+      tone: 'failed',
+      about: 'not_gone',
+      text: 'Not deleted: In use.',
+    });
+  });
+
+  it.each(['question', 'permission'] as const)(
     'says it needs you for a %s, before who runs',
     kind => {
       expect(
@@ -386,14 +425,14 @@ describe('cardStatusOf', () => {
     const busy = {state: 'working' as const, attention: question};
 
     expect(
-      cardStatusOf(boardTask(1, {...busy, cancelledAt: AT, approvedAt: AT})),
-    ).toBe('cancelled');
-    expect(cardStatusOf(boardTask(1, {...busy, approvedAt: AT}))).toBe(
-      'approved',
+      cardStatusOf(boardTask(1, {...busy, cancelledAt: AT, archivedAt: AT})),
+    ).toBe('archived');
+    expect(cardStatusOf(boardTask(1, {...busy, cancelledAt: AT}))).toBe(
+      'cancelled',
     );
   });
 
-  it('says what an open one is doing, waiting on you when its plan asks or approving it would lose something', () => {
+  it('says what an open one is doing, waiting on you when its plan asks', () => {
     for (const state of ['working', 'waiting', 'paused', 'idle'] as const) {
       expect(cardStatusOf(boardTask(1, {state}))).toBe(state);
     }
@@ -401,7 +440,6 @@ describe('cardStatusOf', () => {
       cardStatusOf(boardTask(1, {state, attention: waits(kind, 'It…')}));
 
     expect(statusWith('question', 'idle')).toBe('waiting');
-    expect(statusWith('would_lose', 'idle')).toBe('waiting');
     expect(statusWith('refused', 'idle')).toBe('idle');
     expect(statusWith('stopped', 'paused')).toBe('paused');
   });
@@ -410,7 +448,7 @@ describe('cardStatusOf', () => {
 describe('statusWord', () => {
   it('is its status in a word', () => {
     expect(statusWord(boardTask(1, {state: 'paused'}))).toBe('Paused');
-    expect(statusWord(boardTask(1, {approvedAt: AT}))).toBe('Approved');
+    expect(statusWord(boardTask(1, {archivedAt: AT}))).toBe('Archived');
   });
 });
 
@@ -421,7 +459,7 @@ describe('passes', () => {
 
   it('passes every card with no filters, but a cancelled one', () => {
     expect(passes(idle, NO_FILTERS)).toBe(true);
-    expect(passes(boardTask(4, {approvedAt: AT}), NO_FILTERS)).toBe(true);
+    expect(passes(boardTask(4, {columnId: 'done'}), NO_FILTERS)).toBe(true);
     expect(passes(cancelled, NO_FILTERS)).toBe(false);
   });
 
@@ -459,7 +497,6 @@ describe('CARD_STATUSES', () => {
       {value: 'waiting', label: 'Waiting'},
       {value: 'paused', label: 'Paused'},
       {value: 'idle', label: 'Idle'},
-      {value: 'approved', label: 'Approved'},
       {value: 'cancelled', label: 'Cancelled'},
     ]);
   });

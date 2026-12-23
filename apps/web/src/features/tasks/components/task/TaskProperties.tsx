@@ -24,7 +24,6 @@ import {useTaskEvents} from '../../api/activity';
 import {useMoveTask} from '../../api/board';
 import {useAgentSwitch} from '../../hooks/use-agent-switch';
 import {useLockedBy} from '../../hooks/read-only';
-import {useApproval} from '../../hooks/use-approval';
 import {refusalWords, statusWord} from '../../utils/board/board';
 import {agentRows} from '../../utils/task/agents';
 import {SideWorkItems} from './SideWorkItems';
@@ -45,7 +44,6 @@ export interface TaskPropertiesProps {
  */
 export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
   const move = useMoveTask(task.projectId);
-  const approval = useApproval(task.projectId);
   const [error, setError] = useState<string | null>(null);
   const locked = useLockedBy();
   const columns = board?.columns ?? [];
@@ -54,10 +52,6 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
 
   async function moveTo(to: Column): Promise<void> {
     setError(null);
-    if (to.category === 'done') {
-      approval.ask(task, to);
-      return;
-    }
     try {
       const result = await move.mutateAsync({taskId: task.id, to: to.id});
       if (!result.moved && result.refusal !== null) {
@@ -91,9 +85,9 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
       <Property label="Move to">
         {locked !== null ? (
           <p className="text-small text-faint">
-            {locked === 'approved'
-              ? 'Nothing moves once the task is approved'
-              : 'Nothing moves while the task is cancelled'}
+            {locked === 'cancelled'
+              ? 'Nothing moves while the task is cancelled'
+              : 'Nothing moves once the task is archived'}
           </p>
         ) : (
           <div className="flex flex-wrap gap-6">
@@ -124,15 +118,14 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
         ) : (
           <p className="flex items-center gap-6 text-small text-faint">
             <Icon icon={FolderX} size={12} />
-            {locked === 'approved'
-              ? 'Gone: the task was approved'
+            {locked === 'archived'
+              ? 'Gone: the task is archived'
               : 'Not made yet'}
           </p>
         )}
       </Property>
 
       <TaskContext task={task} agents={named} feeds={feeds} />
-      {approval.dialog}
     </Properties>
   );
 }

@@ -15,7 +15,7 @@ export interface SwatchColors {
   accent: string;
   working: string;
   done: string;
-  approved: string;
+  needsYou: string;
 }
 
 /** The themes, in the order their cards show. */
@@ -39,7 +39,7 @@ export const THEMES: ReadonlyArray<{
       accent: '#e6e6e8',
       working: '#e4b64b',
       done: '#4cb782',
-      approved: '#6b76db',
+      needsYou: '#e5734f',
     },
   },
   {
@@ -57,7 +57,7 @@ export const THEMES: ReadonlyArray<{
       accent: '#d4a33a',
       working: '#7f530e',
       done: '#26663f',
-      approved: '#5a5199',
+      needsYou: '#a1410c',
     },
   },
 ];

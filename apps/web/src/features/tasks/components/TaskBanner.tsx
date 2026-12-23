@@ -1,6 +1,7 @@
 import {
-  ApprovedBanner,
+  ArchivedBanner,
   CancelledBanner,
+  CleaningBanner,
   DURATION,
   EASE_IN,
   EASE_OUT,
@@ -13,9 +14,9 @@ import {useTaskActions} from '../hooks/use-task-actions';
 import {lockedBy} from '../hooks/read-only';
 
 /**
- * Across the top of a cancelled or approved task's pages, which can only be
- * read. Cancelled: how long ago, what was kept, and Restore or Remove….
- * Approved: how long ago, and that its folder is gone. As it comes it
+ * Across the top of a task's pages while they can only be read: cancelled,
+ * how long ago, what was kept, and Restore or Delete task…; archived, how
+ * long ago and Delete task…; or being archived or deleted. As it comes it
  * slides down; as it goes it folds up (base). Nothing while the task is
  * open.
  */
@@ -47,20 +48,26 @@ export function TaskBanner({
             }}
             className="shrink-0 overflow-hidden"
           >
-            {task.cancelledAt !== null ? (
-              <CancelledBanner
-                ago={spanOf(task.cancelledAt, now)}
-                onRestore={actions.restore}
-                onRemove={actions.askRemove}
+            {locked === 'archived' ? (
+              <ArchivedBanner
+                ago={spanOf(task.archivedAt ?? now, now)}
+                onDelete={actions.askDelete}
+                className={className}
+              />
+            ) : locked === 'cleaning' ? (
+              <CleaningBanner
+                doing={
+                  task.cleaning?.kind === 'delete' ? 'Deleting' : 'Archiving'
+                }
                 className={className}
               />
             ) : (
-              task.approvedAt !== null && (
-                <ApprovedBanner
-                  ago={spanOf(task.approvedAt, now)}
-                  className={className}
-                />
-              )
+              <CancelledBanner
+                ago={spanOf(task.cancelledAt ?? now, now)}
+                onRestore={actions.restore}
+                onDelete={actions.askDelete}
+                className={className}
+              />
             )}
           </motion.div>
         )}

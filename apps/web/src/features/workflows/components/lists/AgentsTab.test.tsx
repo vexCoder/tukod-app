@@ -55,7 +55,7 @@ describe('AgentsTab', () => {
       }),
     );
 
-    // Build is told to do the work items, to carry on, and of an approval.
+    // Build is told to do the work items, to carry on, and to hand a task over.
     await expect
       .poll(() =>
         rows()

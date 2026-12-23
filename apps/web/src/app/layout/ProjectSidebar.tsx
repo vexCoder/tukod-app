@@ -24,6 +24,7 @@ import {useTasks} from '@/api/tasks';
 import {useFacts} from '@/features/projects/api/facts';
 import {useTags} from '@/features/projects/api/tags';
 import {useBoard, useWatchBoard} from '@/features/tasks/api/board';
+import {lockedBy} from '@/features/tasks/hooks/read-only';
 import {useTaskActions} from '@/features/tasks/hooks/use-task-actions';
 import {openTasks} from '@/features/tasks/utils/board/board';
 import type {Task} from '@/lib/api';
@@ -73,9 +74,10 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
     // Its repo, then its other folders.
     folders: 1 + project.folders.length,
   };
-  // A cancelled task is listed, faint, only while one of its pages is open.
+  // A cancelled or archived task is listed, faint, only while one of its
+  // pages is open.
   const active = tasks.filter(
-    t => isActive(t) || (t.id === openTaskId && t.cancelledAt !== null),
+    t => isActive(t) || (t.id === openTaskId && lockedBy(t) !== null),
   );
   return (
     <Sidebar
@@ -177,7 +179,7 @@ function TaskEntry({
           taskKey={task.key}
           title={task.title}
           defaultOpen={defaultOpen}
-          faint={task.cancelledAt !== null}
+          faint={lockedBy(task) !== null}
         >
           <SidebarItem
             nested

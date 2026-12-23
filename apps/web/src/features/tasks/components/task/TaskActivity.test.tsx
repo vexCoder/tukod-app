@@ -327,8 +327,7 @@ describe('TaskActivity', () => {
         agent: 'Build',
         message: 'Build was stopped.',
       });
-      b.taskSays(taskId, 'would_lose', {message: '2 files aren’t committed.'});
-      b.taskSays(taskId, 'approved', {});
+      b.taskSays(taskId, 'archived', {});
     });
 
     await expect
@@ -340,8 +339,7 @@ describe('TaskActivity', () => {
       'Stopped after 5 rounds',
       'You told Build to continue',
       'Build was stopped.',
-      'Not approved yet: 2 files aren’t committed.',
-      'Approved, and its folder was deleted',
+      'Archived, and its folder was deleted',
     ]);
   });
 
@@ -741,12 +739,12 @@ describe('TaskActivity', () => {
     expect(activity().getByRole('textbox').elements()).toEqual([]);
   });
 
-  it('says an approved task’s folder is gone where the comment box was', async () => {
-    await openActivity(undefined, 'approved');
+  it('says an archived task’s folder is gone where the comment box was', async () => {
+    await openActivity(undefined, 'archived');
 
     await expect
       .element(
-        activity().getByText('The task is approved: its folder is gone.'),
+        activity().getByText('The task is archived: its folder is gone.'),
       )
       .toBeVisible();
     expect(activity().getByRole('textbox').elements()).toEqual([]);

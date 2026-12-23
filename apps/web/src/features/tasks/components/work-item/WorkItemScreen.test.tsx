@@ -130,7 +130,7 @@ describe('WorkItemScreen', () => {
       'Cancelled',
       (b: FakeBackend, taskId: string) => b.api.tasks.cancelTask({id: taskId}),
     ],
-    ['Approved', async (b: FakeBackend, taskId: string) => b.approve(taskId)],
+    ['Archived', async (b: FakeBackend, taskId: string) => b.archive(taskId)],
   ])('can only be read under the task’s %s banner', async (banner, close) => {
     await openScreen(1, async (b, seeded) => {
       await oneItem(b, seeded);

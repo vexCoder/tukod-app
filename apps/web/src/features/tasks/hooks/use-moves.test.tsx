@@ -3,6 +3,7 @@ import {page} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
 import {
+  addItem,
   callsTo,
   type GivenTask,
   type Seeded,
@@ -32,7 +33,6 @@ function Mover({given: {task, board, card}}: {given: GivenTask}) {
       <button type="button" onClick={moves.closeToast}>
         Close
       </button>
-      {moves.dialog}
     </>
   );
 }
@@ -70,15 +70,18 @@ describe('useMoves', () => {
     ]);
   });
 
-  it('asks before it moves to a done column', async () => {
-    const {backend} = await open();
+  it('moves it to a done column like any other, asking nothing', async () => {
+    const {backend, taskId, column} = await open((b, seeded) =>
+      addItem(b, seeded, 'Users table', {status: 'done'}),
+    );
 
     await press('To Done');
 
-    await expect
-      .element(page.getByRole('alertdialog', {name: 'Approve TUK-1?'}))
-      .toBeVisible();
-    expect(callsTo(backend, 'tasks.board.moveTask')).toEqual([]);
+    await expect.element(page.getByText('In Done')).toBeVisible();
+    expect(callsTo(backend, 'tasks.board.moveTask')).toEqual([
+      {taskId, to: column.done},
+    ]);
+    expect(page.getByRole('alertdialog').elements()).toEqual([]);
   });
 
   it('says why the workflow refused it, until it moves on', async () => {

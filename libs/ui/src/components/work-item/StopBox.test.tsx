@@ -10,29 +10,29 @@ const NEEDS_YOU = '#e5734f';
 const FG_SOFT = '#c6c7cc';
 const FAINT = '#5a5b61';
 
-const box = () => page.getByRole('region', {name: 'Not approved yet'});
+const box = () => page.getByRole('region', {name: 'Not archived'});
 
 describe('StopBox', () => {
   it('says what stopped and what happened, with the one way on and what it does', async () => {
     const onGo = vi.fn<() => void>();
     await render(
       <StopBox
-        title="Not approved yet"
-        goLabel="Approve anyway"
+        title="Not archived"
+        goLabel="Try again"
         note="Its branches stay."
         onGo={onGo}
       >
-        Its folder still has 1 changed file.
+        A program is still using its folder.
       </StopBox>,
     );
 
     await expect
       .element(box())
       .toHaveTextContent(
-        'Not approved yetIts folder still has 1 changed file.Approve anywayIts branches stay.',
+        'Not archivedA program is still using its folder.Try againIts branches stay.',
       );
     expect(box().getByRole('button').elements()).toHaveLength(1);
-    await box().getByRole('button', {name: 'Approve anyway'}).click();
+    await box().getByRole('button', {name: 'Try again'}).click();
 
     expect(onGo).toHaveBeenCalledOnce();
   });
@@ -40,8 +40,8 @@ describe('StopBox', () => {
   it('is raised with an orange edge, padded 12 14, its mark orange, what happened in body text, the note faint', async () => {
     await render(
       <StopBox
-        title="Not approved yet"
-        goLabel="Approve anyway"
+        title="Not archived"
+        goLabel="Try again"
         note="Its branches stay."
         onGo={() => {}}
       >
@@ -67,8 +67,8 @@ describe('StopBox', () => {
   it('can’t be pressed while disabled', async () => {
     await render(
       <StopBox
-        title="Not approved yet"
-        goLabel="Approve anyway"
+        title="Not archived"
+        goLabel="Try again"
         disabled
         onGo={() => {}}
       >
@@ -77,7 +77,7 @@ describe('StopBox', () => {
     );
 
     await expect
-      .element(page.getByRole('button', {name: 'Approve anyway'}))
+      .element(page.getByRole('button', {name: 'Try again'}))
       .toBeDisabled();
   });
 });

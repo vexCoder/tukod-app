@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vite-plus/test';
+import {beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
@@ -31,13 +31,18 @@ async function openBanner(
 }
 
 const cancelled = () => page.getByRole('region', {name: 'Cancelled'});
-const approved = () => page.getByRole('region', {name: 'Approved'});
+const archived = () => page.getByRole('region', {name: 'Archived'});
 
 /** Cancelled three days ago. */
 async function threeDaysAgo(backend: FakeBackend, {taskId}: Seeded) {
   await backend.api.tasks.cancelTask({id: taskId});
   backend.changeTask(taskId, {cancelledAt: new Date(Date.now() - 3 * DAY)});
 }
+
+// As wide as a page beside the sidebar.
+beforeEach(async () => {
+  await page.viewport(1000, 600);
+});
 
 describe('TaskBanner', () => {
   it('shows nothing while the task is open', async () => {
@@ -59,7 +64,7 @@ describe('TaskBanner', () => {
         ),
       )
       .toBeVisible();
-    expect(approved().elements()).toEqual([]);
+    expect(archived().elements()).toEqual([]);
   });
 
   it('restores the task at once, and goes', async () => {
@@ -71,38 +76,55 @@ describe('TaskBanner', () => {
     expect(callsTo(backend, 'tasks.restoreTask')).toEqual([{id: taskId}]);
   });
 
-  it('asks before it removes the task', async () => {
+  it('asks before it deletes the task', async () => {
     const {backend, taskId} = await openBanner(threeDaysAgo);
 
-    await cancelled().getByRole('button', {name: 'Remove…'}).click();
-    const dialog = page.getByRole('alertdialog', {name: 'Remove TUK-1?'});
+    await cancelled().getByRole('button', {name: 'Delete task…'}).click();
+    const dialog = page.getByRole('alertdialog', {name: 'Delete TUK-1?'});
     await expect.element(dialog).toBeVisible();
-    expect(callsTo(backend, 'tasks.removeTask')).toEqual([]);
-    await dialog.getByRole('button', {name: 'Remove task'}).click();
+    expect(callsTo(backend, 'tasks.deleteTask')).toEqual([]);
+    await dialog.getByRole('button', {name: 'Delete task'}).click();
 
     await expect
-      .poll(() => callsTo(backend, 'tasks.removeTask'))
+      .poll(() => callsTo(backend, 'tasks.deleteTask'))
       .toEqual([{id: taskId}]);
   });
 
-  it('says how long ago the task was approved, with nothing to do about it', async () => {
-    await openBanner((backend, {taskId}) => {
-      backend.approve(taskId);
-      backend.changeTask(taskId, {approvedAt: new Date(Date.now() - DAY)});
+  it('says how long ago the task was archived, with only deleting it left', async () => {
+    const {backend, taskId} = await openBanner((b, seeded) => {
+      b.archive(seeded.taskId);
+      b.changeTask(seeded.taskId, {archivedAt: new Date(Date.now() - DAY)});
     });
 
     await expect
-      .element(approved().getByText('Approved 1 day ago.'))
-      .toBeVisible();
-    expect(approved().getByRole('button').elements()).toEqual([]);
+      .element(archived())
+      .toHaveTextContent(
+        'Archived 1 day ago.You can read it, not change it.Delete task…',
+      );
     expect(cancelled().elements()).toEqual([]);
-  });
-
-  it('says an approved task’s one folder is gone, and its branches stay', async () => {
-    await openBanner((backend, {taskId}) => backend.approve(taskId));
+    await archived().getByRole('button', {name: 'Delete task…'}).click();
+    const dialog = page.getByRole('alertdialog', {name: 'Delete TUK-1?'});
+    // Its folder is gone already, so nothing more of it is lost.
+    await expect
+      .element(dialog)
+      .toHaveTextContent(
+        'Delete TUK-1?Its whole history goes. This can’t be undone.Its branch stays.Keep itEscDelete taskEnter',
+      );
+    expect(callsTo(backend, 'tasks.board.wouldLose')).toEqual([]);
+    await dialog.getByRole('button', {name: 'Delete task'}).click();
 
     await expect
-      .element(approved().getByText('Its folder is gone; its branches stay.'))
-      .toBeVisible();
+      .poll(() => callsTo(backend, 'tasks.deleteTask'))
+      .toEqual([{id: taskId}]);
+  });
+
+  it('says the task is being archived while its folder goes, with nothing to press', async () => {
+    await openBanner((b, {taskId}) =>
+      b.changeTask(taskId, {cleaning: {kind: 'archive', error: null}}),
+    );
+
+    const going = page.getByRole('region', {name: 'Archiving'});
+    await expect.element(going).toBeVisible();
+    expect(going.getByRole('button').elements()).toEqual([]);
   });
 });

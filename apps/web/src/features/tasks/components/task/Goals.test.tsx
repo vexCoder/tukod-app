@@ -275,7 +275,7 @@ describe('Goals', () => {
     await expect.element(section().getByRole('alert')).not.toBeInTheDocument();
   });
 
-  it.each(['cancelled', 'approved'] as const)(
+  it.each(['cancelled', 'archived'] as const)(
     'can only be read on a task that is %s: nothing adds, edits or removes a goal',
     async locked => {
       await openGoals(TWO, undefined, locked);

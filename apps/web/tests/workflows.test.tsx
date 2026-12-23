@@ -513,7 +513,7 @@ describe('the workflow editor', () => {
       'To donew tasks start here0 nodes',
       'In progressstarted2 nodes',
       'Reviewstarted2 nodes',
-      'Donedone: moving a task here approves it2 nodes',
+      'Donedone2 nodes',
     ]);
     await columns.getByRole('button', {name: 'In progress'}).click();
     await page.getByRole('textbox', {name: 'Name'}).fill('Doing');
@@ -531,7 +531,7 @@ describe('the workflow editor', () => {
         'Doingstarted2 nodes',
         'Reviewstarted2 nodes',
         'Donestarted2 nodes',
-        'Shipdone: moving a task here approves it0 nodes',
+        'Shipdone0 nodes',
       ]);
     const {workflow} = defaultOf(backend);
     expect(inputsOf(backend, 'workflows.columns.updateColumn')).toEqual([
@@ -579,7 +579,7 @@ describe('the workflow editor', () => {
           .map(r => r.textContent),
       )
       .toEqual([
-        'Donedone: moving a task here approves it2 nodes',
+        'Donedone2 nodes',
         'To donew tasks start here0 nodes',
         'In progressstarted2 nodes',
         'Reviewstarted2 nodes',

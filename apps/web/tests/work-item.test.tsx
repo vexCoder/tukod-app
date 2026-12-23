@@ -456,14 +456,14 @@ describe('editing it', () => {
   });
 });
 
-describe('its approved task', () => {
+describe('its archived task', () => {
   it('can only be read, under its banner', async () => {
-    await openItem(1, (b, {taskId}) => b.approve(taskId));
+    await openItem(1, (b, {taskId}) => b.archive(taskId));
 
     await expect
-      .element(page.getByRole('region', {name: 'Approved'}))
+      .element(page.getByRole('region', {name: 'Archived'}))
       .toHaveTextContent(
-        'Approved a moment ago.Its folder is gone; its branches stay.',
+        'Archived a moment ago.You can read it, not change it.Delete task…',
       );
     for (const name of ['Edit', 'Remove W1', 'Add a test case', 'Add a tag']) {
       await expect

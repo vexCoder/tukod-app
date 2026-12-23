@@ -1,18 +1,26 @@
-import {ColumnMark, EmptyState, ListGroup, ListLayout} from '@tukod/ui';
-import {Rows3} from 'lucide-react';
+import {ColumnMark, EmptyState, Icon, ListGroup, ListLayout} from '@tukod/ui';
+import {Archive, Rows3} from 'lucide-react';
 import {useState} from 'react';
 import {useNow} from '@/hooks/use-now';
-import type {Workflow} from '@/lib/api';
+import type {BoardTask, Workflow} from '@/lib/api';
 import {useBoard, useBoardTasks, useWatchBoard} from '../../api/board';
 import {useFilters} from '../../hooks/use-filters';
 import {useMoves} from '../../hooks/use-moves';
-import {passes, shownColumns, tasksByColumn} from '../../utils/board/board';
+import {
+  archivedTasks,
+  passes,
+  shownColumns,
+  tasksByColumn,
+} from '../../utils/board/board';
 import {BoardBar} from '../board/BoardBar';
 import {NoBoard} from '../board/NoBoard';
 import {NoTasks} from '../board/NoTasks';
 import {TaskRow} from './TaskRow';
 
-/** The project's tasks as a list: the board's, with its filters, by column. */
+/**
+ * The project's tasks as a list: the board's, with its filters, by column,
+ * then the archived ones, folded at first.
+ */
 export function ListScreen({projectId}: {projectId: string}) {
   const {data: board} = useBoard(projectId);
   if (board === null) {
@@ -30,9 +38,24 @@ function TaskList({projectId, board}: {projectId: string; board: Workflow}) {
   const now = useNow();
   const groups = tasksByColumn(
     shownColumns(board.columns, filters),
-    tasks.filter(task => passes(task, filters)),
+    tasks.filter(task => task.archivedAt === null && passes(task, filters)),
   );
-  const count = groups.reduce((sum, group) => sum + group.tasks.length, 0);
+  const archived = archivedTasks(tasks, filters);
+  const count = groups.reduce(
+    (sum, group) => sum + group.tasks.length,
+    archived.length,
+  );
+  const row = (task: BoardTask) => (
+    <TaskRow
+      key={task.id}
+      task={task}
+      board={board}
+      now={now}
+      onMove={to => void moves.move(task, to)}
+      refused={moves.refusedOf(task)}
+      error={moves.errorOf(task)}
+    />
+  );
 
   return (
     <>
@@ -67,21 +90,20 @@ function TaskList({projectId, board}: {projectId: string; board: Workflow}) {
             title={column.name}
             count={inColumn.length}
           >
-            {inColumn.map(task => (
-              <TaskRow
-                key={task.id}
-                task={task}
-                board={board}
-                now={now}
-                onMove={to => void moves.move(task, to)}
-                refused={moves.refusedOf(task)}
-                error={moves.errorOf(task)}
-              />
-            ))}
+            {inColumn.map(row)}
           </ListGroup>
         ))}
+        {archived.length > 0 && (
+          <ListGroup
+            icon={<Icon icon={Archive} className="text-faint" />}
+            title="Archived"
+            count={archived.length}
+            defaultOpen={false}
+          >
+            {archived.map(row)}
+          </ListGroup>
+        )}
       </ListLayout>
-      {moves.dialog}
     </>
   );
 }

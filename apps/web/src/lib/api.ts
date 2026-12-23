@@ -77,6 +77,8 @@ export type TaskAgent = BoardTask['agents'][number];
 export type Attention = NonNullable<BoardTask['attention']>;
 /** How a drag or a workflow's Move went. */
 export type MoveOutcome = Outputs['tasks']['board']['moveTask'];
+/** What archiving or deleting a task now would lose, and who it would stop. */
+export type WouldLose = Outputs['tasks']['board']['wouldLose'];
 /** Everything logged for a task, each with who it's from. */
 export type TaskEvent = Outputs['tasks']['listEvents'][number];
 /** Everything a task changed, with the work items each part belongs to. */

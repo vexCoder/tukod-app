@@ -25,7 +25,7 @@ describe('Status', () => {
       ['planning', 'Planning', '#8a8b91'],
       ['in_progress', 'In progress', HUE.amber],
       ['done', 'Done', HUE.green],
-      ['approved', 'Approved', HUE.indigo],
+      ['archived', 'Archived', '#5a5b61'],
       ['cancelled', 'Cancelled', '#5a5b61'],
       ['working', 'working', HUE.amber],
       ['waiting', 'waiting', HUE.orange],

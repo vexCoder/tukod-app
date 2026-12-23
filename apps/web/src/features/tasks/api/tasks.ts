@@ -1,5 +1,6 @@
 // Tasks through the query cache: one task, and making, changing, cancelling,
-// restoring and removing one, which show on the board and in the project's
+// restoring, archiving
+// and deleting one, which show on the board and in the project's
 // list at once. A project's list, which other domains read too, is in
 // `@/api/tasks`; its board is in `./board`.
 import {
@@ -8,7 +9,7 @@ import {
   useSuspenseQuery,
 } from '@tanstack/react-query';
 import type {Task} from '@/lib/api';
-import {useTRPC} from '@/lib/trpc';
+import {useTRPC, useTRPCClient} from '@/lib/trpc';
 
 type TaskRef = Pick<Task, 'id' | 'projectId'>;
 
@@ -78,27 +79,46 @@ export function useRestoreTask(task: TaskRef) {
   );
 }
 
-export function useRemoveTask(task: TaskRef) {
+/**
+ * Archives the task or deletes it: its agents end, and its folder goes. It
+ * says so at once wherever it shows, and settles once it is gone; what went
+ * wrong is on the task.
+ */
+export function useCleanTask(task: TaskRef) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  return useMutation(
-    trpc.tasks.removeTask.mutationOptions({
-      onSuccess: () => {
-        queryClient.setQueryData(
-          trpc.tasks.listTasks.queryKey({projectId: task.projectId}),
-          old => old?.filter(t => t.id !== task.id),
-        );
-        queryClient.setQueryData(
-          trpc.tasks.board.listTasks.queryKey({projectId: task.projectId}),
-          old => old?.filter(t => t.id !== task.id),
-        );
-        queryClient.setQueryData(
-          trpc.tasks.getTask.queryKey({id: task.id}),
-          null,
-        );
-      },
-    }),
-  );
+  const refresh = useRefreshTask(task);
+  const client = useTRPCClient();
+  const {projectId, id} = task;
+  const lists = [
+    trpc.tasks.listTasks.queryKey({projectId}),
+    trpc.tasks.board.listTasks.queryKey({projectId}),
+  ] as const;
+  return useMutation({
+    mutationFn: (kind: 'archive' | 'delete') =>
+      kind === 'archive'
+        ? client.tasks.archiveTask.mutate({id})
+        : client.tasks.deleteTask.mutate({id}),
+    onMutate: kind => {
+      const cleaning = {kind, error: null};
+      queryClient.setQueryData(lists[0], old =>
+        old?.map(t => (t.id === id ? {...t, cleaning} : t)),
+      );
+      queryClient.setQueryData(lists[1], old =>
+        old?.map(t => (t.id === id ? {...t, cleaning} : t)),
+      );
+      queryClient.setQueryData(trpc.tasks.getTask.queryKey({id}), old =>
+        old ? {...old, cleaning} : old,
+      );
+    },
+    onSuccess: (_, kind) => {
+      if (kind === 'archive') return;
+      queryClient.setQueryData(lists[0], old => old?.filter(t => t.id !== id));
+      queryClient.setQueryData(lists[1], old => old?.filter(t => t.id !== id));
+      queryClient.setQueryData(trpc.tasks.getTask.queryKey({id}), null);
+    },
+    onSettled: () => refresh(),
+  });
 }
 
 /** Changes a task's title, type, goal or scope. */

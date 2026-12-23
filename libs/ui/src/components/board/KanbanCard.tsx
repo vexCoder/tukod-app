@@ -48,11 +48,11 @@ export interface KanbanCardProps {
   event?: ReactNode;
   /** At the end of its event line: an AgentSwitch, to stop or continue its agent. */
   action?: ReactNode;
-  /** Ways on under its event line, like Approve anyway. */
+  /** Ways on under its event line, like Try again. */
   actions?: ReactNode;
   /** What kind of change it is, like `feat`. */
   type?: string;
-  /** Nothing more happens to it, as once it's approved or cancelled: faint. */
+  /** Nothing more happens to it, as once it's cancelled, or while it goes: faint. */
   faint?: boolean;
   state?: CardState;
   /**

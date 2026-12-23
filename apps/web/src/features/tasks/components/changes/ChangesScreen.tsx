@@ -74,7 +74,7 @@ export function ChangesScreen({projectId, taskId, item}: ChangesScreenProps) {
         </ScreenBar>
         <EmptyLayout>
           <EmptyState icon={GitCompare} title="This task is gone">
-            It was removed, or its link is from somewhere else.
+            It was deleted, or its link is from somewhere else.
           </EmptyState>
         </EmptyLayout>
       </>
@@ -112,7 +112,7 @@ function TaskChanges({
   // The file pressed in the list, to scroll to once it shows.
   const [target, setTarget] = useState<{path: string} | null>(null);
   const shown = useRef<HTMLDivElement>(null);
-  // A cancelled or approved task's Changes can only be read.
+  // A cancelled or archived task's Changes can only be read.
   const readOnly = lockedBy(task) !== null;
 
   const pick: ChangesPick = item ?? 'whole';
@@ -213,7 +213,7 @@ function TaskChanges({
     label = `W${pick}`;
     right = (
       <Empty icon={FileQuestion} title={`${task.key} has no W${pick}`}>
-        It was removed, or its link is from somewhere else.
+        It was deleted, or its link is from somewhere else.
       </Empty>
     );
   } else if (picked) {

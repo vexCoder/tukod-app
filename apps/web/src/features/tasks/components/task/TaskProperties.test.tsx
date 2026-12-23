@@ -62,7 +62,6 @@ const told = (backend: FakeBackend) =>
   backend.events
     .filter(e => e.type === 'prompt')
     .map(e => (e.data as {text: string}).text);
-const approval = () => page.getByRole('alertdialog', {name: 'Approve TUK-1?'});
 
 describe('TaskProperties', () => {
   describe('Status', () => {
@@ -236,65 +235,31 @@ describe('TaskProperties', () => {
   });
 
   describe('moving it to a done column', () => {
-    it('asks first, saying what approving does, and moves nothing on Not yet', async () => {
-      const {backend} = await openProperties();
-
-      await moveTo('Done').click();
-      await expect
-        .element(
-          approval().getByText('It moves to Done and its folder is deleted.'),
-        )
-        .toBeVisible();
-      await approval().getByRole('button', {name: 'Not yet'}).click();
-
-      await expect.element(approval()).not.toBeInTheDocument();
-      expect(moves(backend)).toEqual([]);
-      expect(ways()).toEqual(['In progress', 'Review', 'Done']);
-    });
-
-    it('moves it once you agree', async () => {
+    it('moves it like to any other, asking nothing', async () => {
       const {backend, taskId, column} = await openProperties((b, seeded) =>
         addItem(b, seeded, 'Users table', {status: 'done'}),
       );
 
       await moveTo('Done').click();
-      await approval().getByRole('button', {name: 'Approve'}).click();
 
-      await expect.element(approval()).not.toBeInTheDocument();
+      await expect.poll(ways).toEqual(['To do', 'In progress', 'Review']);
       expect(moves(backend)).toEqual([{taskId, to: column.done}]);
-      expect(ways()).toEqual(['To do', 'In progress', 'Review']);
+      expect(page.getByRole('alertdialog').elements()).toEqual([]);
     });
 
-    it('isn’t approved while work items are left: the dialog says which', async () => {
+    it('stays while work items are left, saying which', async () => {
       const {backend, column} = await openProperties((b, seeded) =>
         addItem(b, seeded, 'Users table'),
       );
 
       await moveTo('Done').click();
-      await approval().getByRole('button', {name: 'Approve'}).click();
 
       await expect
-        .element(approval().getByRole('alert'))
+        .element(property('Move to').getByRole('alert'))
         .toHaveTextContent(
           'Move to Done refused: Finish first: W1 Users table',
         );
       expect(backend.tasks[0]!.columnId).toBe(column.todo);
-    });
-
-    it('says why the workflow refused it, in the dialog, which stays', async () => {
-      await openProperties((b, {column}) => {
-        b.refusals.set(column.done, 'Review it first');
-      });
-
-      await moveTo('Done').click();
-      await approval().getByRole('button', {name: 'Approve'}).click();
-
-      await expect
-        .element(approval().getByRole('alert'))
-        .toHaveTextContent('Move to Done refused: Review it first');
-      await approval().getByRole('button', {name: 'Not yet'}).click();
-      await expect.element(approval()).not.toBeInTheDocument();
-      expect(ways()).toEqual(['In progress', 'Review', 'Done']);
     });
   });
 
@@ -556,15 +521,15 @@ describe('TaskProperties', () => {
     expect(says('Folder')()).toBe('W:\\worktrees\\TUK\\TUK-1');
   });
 
-  it('moves nothing once the task is approved, and says its folder is gone', async () => {
+  it('moves nothing once the task is archived, and says its folder is gone', async () => {
     await openProperties((b, {taskId, column}) => {
       b.changeTask(taskId, {columnId: column.done});
-      b.approve(taskId);
+      b.archive(taskId);
     });
 
-    expect(says('Status')()).toBe('Done· Approved');
-    expect(says('Move to')()).toBe('Nothing moves once the task is approved');
+    expect(says('Status')()).toBe('Done· Archived');
+    expect(says('Move to')()).toBe('Nothing moves once the task is archived');
     expect(ways()).toEqual([]);
-    expect(says('Folder')()).toBe('Gone: the task was approved');
+    expect(says('Folder')()).toBe('Gone: the task is archived');
   });
 });

@@ -30,7 +30,7 @@ const tasks = [
     columnId: 'doing',
     state: 'paused',
   }),
-  boardTask(6, {columnId: 'done', approvedAt: at}),
+  boardTask(6, {columnId: 'done'}),
 ];
 
 /** The filters at `start`, kept as the board keeps them, telling `onValueChange` each change. */
@@ -95,8 +95,7 @@ describe('BoardFilters', () => {
       'Working1',
       'Waiting1',
       'Paused1',
-      'Idle1',
-      'Approved1',
+      'Idle2',
       'Cancelled1',
     ]);
   });

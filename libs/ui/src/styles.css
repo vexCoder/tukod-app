@@ -96,7 +96,6 @@
   --color-needs-you: var(--color-hue-orange); /* waiting on you */
   --color-failed: var(--color-hue-red); /* failed or refused */
   --color-done: var(--color-hue-green); /* done, passed */
-  --color-approved: var(--color-hue-indigo);
   /* A diff's hunk band and the board's faint fill. */
   --color-hunk: #ffffff06;
   /* Code: few and soft, 4.5:1 or more on every work item's tint. The rest
@@ -316,7 +315,6 @@
   --color-needs-you: #a1410c;
   --color-failed: #b3261e;
   --color-done: #26663f;
-  --color-approved: #5a5199;
   /* Column hues: marks, 3:1 or more on the app */
   --color-hue-gray: #8f8a7e;
   --color-hue-red: #c0392f;

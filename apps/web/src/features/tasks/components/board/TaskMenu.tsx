@@ -36,8 +36,8 @@ export interface TaskMenuProps {
 /**
  * What a right-click on a task offers, on the board and in the list: its
  * agents, each stopped or continued from its row, where it can move, and
- * editing, cancelling and removing it. A cancelled or approved one only
- * comes back or goes.
+ * editing, cancelling, archiving and deleting it. A cancelled or archived
+ * one only comes back or goes.
  */
 export function TaskMenu({
   task,

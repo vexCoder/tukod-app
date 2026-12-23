@@ -359,14 +359,8 @@ describe('activityOf', () => {
       'quiet',
       'Build was stopped.',
     ],
-    [
-      'would_lose',
-      {message: '2 commits are on no branch.'},
-      'needs-you',
-      'Not approved yet: 2 commits are on no branch.',
-    ],
     ['kept_going', {agent: 'Build'}, 'quiet', 'You told Build to continue'],
-    ['approved', {}, 'quiet', 'Approved, and its folder was deleted'],
+    ['archived', {}, 'quiet', 'Archived, and its folder was deleted'],
   ])('says %s on the rail in words', (type, data, tone, text) => {
     expect(
       activityOf([event('tukod', type, data)]).map(

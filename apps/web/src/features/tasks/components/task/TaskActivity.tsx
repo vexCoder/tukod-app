@@ -389,9 +389,9 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
         <p className="text-small text-faint">
           Its agents are stopped. Restore the task to comment.
         </p>
-      ) : locked === 'approved' ? (
+      ) : locked !== null ? (
         <p className="text-small text-faint">
-          The task is approved: its folder is gone.
+          The task is archived: its folder is gone.
         </p>
       ) : (
         // A comment goes in at once: an agent on a turn is interrupted for it.

@@ -6,7 +6,7 @@ describe('isActive', () => {
     expect(isActive({status: 'planning'})).toBe(true);
     expect(isActive({status: 'in_progress'})).toBe(true);
     expect(isActive({status: 'done'})).toBe(false);
-    expect(isActive({status: 'approved'})).toBe(false);
+    expect(isActive({status: 'archived'})).toBe(false);
     expect(isActive({status: 'cancelled'})).toBe(false);
   });
 });

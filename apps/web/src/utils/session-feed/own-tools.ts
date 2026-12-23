@@ -64,7 +64,7 @@ const WORDS: Readonly<Record<string, Words>> = {
       `${task('Moved')(input)}${at(input, 'to') && ` to ${at(input, 'to')}`}`,
     many: count('Moved', 'tasks'),
   },
-  approve_anyway: {one: task('Approved'), many: count('Approved', 'tasks')},
+  archive_task: {one: task('Archived'), many: count('Archived', 'tasks')},
   comment_on_task: {
     one: task('Commented on'),
     many: count('Left', 'comments'),
@@ -133,6 +133,15 @@ const WORDS: Readonly<Record<string, Words>> = {
   ask_question: {
     one: () => 'Asked a question',
     many: count('Asked', 'questions'),
+  },
+  answer_question: {
+    one: numbered('Answered', 'Q', 'a question'),
+    many: count('Answered', 'questions'),
+  },
+  change_question: {
+    one: numbered('Changed', 'Q', 'a question'),
+    many: count('Changed', 'questions'),
+    again: true,
   },
   remove_question: {
     one: numbered('Removed', 'Q', 'a question'),

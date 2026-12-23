@@ -2,6 +2,7 @@ import {beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {callsTo} from '@/features/tasks/testing/seed';
 import type {FakeBackend} from '@/testing/fake-backend';
+import {held} from '@/testing/held';
 import {renderAppAfter, withProject} from '@/testing/render-app';
 
 // The window as the design draws it.
@@ -14,7 +15,7 @@ const sidebar = () => page.getByRole('navigation', {name: 'tukod pages'});
 /** text/faint, as the sidebar shows a cancelled task's entry. */
 const FAINT = 'rgb(90, 91, 97)';
 const BANNER =
-  'Cancelled a moment ago.Its agents are stopped; its worktree and branch are kept.RestoreRemove…';
+  'Cancelled a moment ago.Its agents are stopped; its worktree and branch are kept.RestoreDelete task…';
 
 interface Seeded {
   projectId: string;
@@ -128,13 +129,10 @@ describe('cancelling a task', () => {
       .not.toBeInTheDocument();
     // Its question can't be answered: nothing can be picked or written.
     await expect
-      .element(main().getByRole('radio', {name: 'Every device'}))
+      .element(main().getByRole('button', {name: 'Every device'}))
       .toBeDisabled();
     await expect
       .element(main().getByRole('textbox', {name: 'Your own words'}))
-      .toBeDisabled();
-    await expect
-      .element(main().getByRole('button', {name: 'Answer'}))
       .toBeDisabled();
     // Nor is there a box to comment.
     await expect
@@ -283,17 +281,85 @@ describe('a cancelled task’s work item', () => {
   });
 });
 
-describe('removing a task', () => {
-  it('removes it from its page’s menu, and goes to the board', async () => {
+describe('archiving a task', () => {
+  it('archives it from its page’s menu: it can only be read there, leaves the board, and is in the list under Archived', async () => {
+    const {backend, history, projectId, taskId} = await openTask(taskPage);
+    const going = held();
+    backend.cleanHeld = going.promise;
+
+    await choose('Archive…');
+    await page.getByRole('button', {name: 'Archive', exact: true}).click();
+
+    // While its folder goes, it can only be read already.
+    await expect
+      .element(main().getByRole('region', {name: 'Archiving'}))
+      .toBeVisible();
+    await expect
+      .element(main().getByRole('button', {name: 'Add goal'}))
+      .not.toBeInTheDocument();
+    going.resolve();
+    await expect
+      .element(main().getByRole('region', {name: 'Archived'}))
+      .toHaveTextContent(
+        'Archived a moment ago.You can read it, not change it.Delete task…',
+      );
+    await expect
+      .element(property('Status'))
+      .toHaveTextContent('StatusTo do· Archived');
+    await expect
+      .element(property('Folder'))
+      .toHaveTextContent('FolderGone: the task is archived');
+    expect(callsTo(backend, 'tasks.archiveTask')).toEqual([{id: taskId}]);
+
+    history.push(`/projects/${projectId}/tasks`);
+    await expect
+      .element(main().getByRole('region', {name: 'To do'}))
+      .toBeVisible();
+    expect(card().elements()).toEqual([]);
+    history.push(`/projects/${projectId}/list`);
+    const group = main().getByRole('button', {name: 'Archived, 1'});
+    await expect.element(group).toHaveAttribute('aria-expanded', 'false');
+    await group.click();
+    await expect
+      .element(main().getByRole('link', {name: 'Sign out everywhere'}))
+      .toBeVisible();
+  });
+
+  it('says on its card why its folder couldn’t go, and archives it on Try again', async () => {
+    const {backend} = await openTask(board);
+    backend.cleanFails =
+      'A program is using its folder. Close it, then try again.';
+    await card().getByRole('link').click({button: 'right'});
+    await page.getByRole('menuitem', {name: 'Archive…'}).click();
+    await page.getByRole('button', {name: 'Archive', exact: true}).click();
+    await expect
+      .element(
+        card().getByText(
+          'Not archived: A program is using its folder. Close it, then try again.',
+        ),
+      )
+      .toBeVisible();
+
+    await expect.element(page.getByRole('alertdialog')).not.toBeInTheDocument();
+    backend.cleanFails = null;
+    await card().getByRole('button', {name: 'Try again'}).click();
+
+    await expect.element(card()).not.toBeInTheDocument();
+    expect(backend.tasks[0]?.archivedAt).toEqual(expect.any(Date));
+  });
+});
+
+describe('deleting a task', () => {
+  it('deletes it from its page’s menu, and goes to the board', async () => {
     const {backend, history, projectId, taskId} = await openTask(taskPage);
 
-    await choose('Remove task…');
-    await page.getByRole('button', {name: 'Remove task', exact: true}).click();
+    await choose('Delete task…');
+    await page.getByRole('button', {name: 'Delete task', exact: true}).click();
 
     await expect
       .poll(() => history.location.pathname)
       .toBe(`/projects/${projectId}/tasks`);
-    expect(callsTo(backend, 'tasks.removeTask')).toEqual([{id: taskId}]);
+    expect(callsTo(backend, 'tasks.deleteTask')).toEqual([{id: taskId}]);
     await expect
       .element(main().getByRole('heading', {name: 'No tasks yet'}))
       .toBeVisible();
@@ -303,33 +369,35 @@ describe('removing a task', () => {
       .not.toBeInTheDocument();
   });
 
-  it('removes it from a right-click in the sidebar, staying on the board', async () => {
+  it('deletes it from a right-click in the sidebar, staying on the board', async () => {
     const {backend, history, projectId, taskId} = await openTask(board);
     await expect.element(card()).toBeVisible();
 
     await sidebar()
       .getByRole('button', {name: 'TUK-1 Sign out everywhere'})
       .click({button: 'right'});
-    await page.getByRole('menuitem', {name: 'Remove task…'}).click();
-    await page.getByRole('button', {name: 'Remove task', exact: true}).click();
+    await page.getByRole('menuitem', {name: 'Delete task…'}).click();
+    await page.getByRole('button', {name: 'Delete task', exact: true}).click();
 
     await expect.element(card()).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.removeTask')).toEqual([{id: taskId}]);
+    expect(callsTo(backend, 'tasks.deleteTask')).toEqual([{id: taskId}]);
     expect(history.location.pathname).toBe(`/projects/${projectId}/tasks`);
   });
 
-  it('offers to cancel it instead, which keeps it', async () => {
+  it('offers to archive it instead, which keeps it', async () => {
     const {backend, taskId} = await openTask(taskPage);
 
-    await choose('Remove task…');
-    await page.getByRole('button', {name: 'Cancel it instead'}).click();
+    await choose('Delete task…');
+    await page.getByRole('button', {name: 'Archive it instead'}).click();
     await page
-      .getByRole('alertdialog', {name: 'Cancel TUK-1?'})
-      .getByRole('button', {name: 'Cancel task'})
+      .getByRole('alertdialog', {name: 'Archive TUK-1?'})
+      .getByRole('button', {name: 'Archive'})
       .click();
 
-    await expect.element(cancelled()).toHaveTextContent(BANNER);
-    expect(callsTo(backend, 'tasks.cancelTask')).toEqual([{id: taskId}]);
-    expect(callsTo(backend, 'tasks.removeTask')).toEqual([]);
+    await expect
+      .element(main().getByRole('region', {name: 'Archived'}))
+      .toBeVisible();
+    expect(callsTo(backend, 'tasks.archiveTask')).toEqual([{id: taskId}]);
+    expect(callsTo(backend, 'tasks.deleteTask')).toEqual([]);
   });
 });

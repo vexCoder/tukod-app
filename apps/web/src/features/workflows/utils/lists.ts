@@ -12,7 +12,7 @@ import {textsIn} from './summary';
 
 /** What a column counts as, faint on its row. */
 export function columnLine(column: Pick<Column, 'category'>): string {
-  if (column.category === 'done') return 'done: moving a task here approves it';
+  if (column.category === 'done') return 'done';
   return column.category === 'unstarted' ? 'new tasks start here' : 'started';
 }
 
