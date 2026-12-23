@@ -4,6 +4,7 @@ export {
   ChatEvent,
   type ChatEventProps,
   Command,
+  Folded,
   Mono,
   Moved,
   Output,
@@ -19,6 +20,14 @@ export {
   Took,
   Verb,
 } from './ChatEvent';
+export {
+  CallDetail,
+  type CallDetailProps,
+  CallFold,
+  type CallFoldProps,
+  CallLine,
+  type CallLineProps,
+} from './ToolCalls';
 export {ChatScroll, type ChatScrollProps} from './ChatScroll';
 export {CodeBlock, type CodeBlockProps} from './CodeBlock';
 export {Composer, type ComposerFile, type ComposerProps} from './Composer';

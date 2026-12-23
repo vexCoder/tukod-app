@@ -216,6 +216,92 @@ describe('feedOf', () => {
     });
   });
 
+  it('says what a call does as its agent said it, with the whole command and its output', () => {
+    const items = feedOf([
+      ev('tool_call', {
+        toolCallId: 't1',
+        title: 'pnpm test',
+        kind: 'execute',
+        rawInput: {command: 'pnpm test'},
+        content: [{type: 'content', content: {type: 'text', text: 'Run it'}}],
+        reading: {command: 'pnpm test', description: 'Run it', output: ''},
+      }),
+      ev('tool_update', {
+        toolCallId: 't1',
+        status: 'completed',
+        content: [
+          {
+            type: 'content',
+            content: {type: 'text', text: '```\n2 passed\n```'},
+          },
+        ],
+        reading: {output: '2 passed'},
+      }),
+    ]);
+
+    expect(items).toMatchObject([
+      {
+        items: [
+          {
+            kind: 'tool',
+            verb: 'Ran',
+            target: 'pnpm test',
+            says: 'Run it',
+            command: 'pnpm test',
+            output: '2 passed',
+            endedAt: expect.any(Date),
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('takes the description shown before a command has printed anything for no output', () => {
+    const [item] = feedOf([
+      ev('tool_call', {
+        toolCallId: 't1',
+        kind: 'execute',
+        title: 'pnpm test',
+        content: [{type: 'content', content: {type: 'text', text: 'Run it'}}],
+        reading: {description: 'Run it', output: ''},
+      }),
+    ]);
+
+    expect(item).toMatchObject({items: [{output: '', status: 'running'}]});
+  });
+
+  it('says a tool of tukod’s in words, and one with words of its own by them alone', () => {
+    const items = feedOf([
+      ev('tool_call', {
+        toolCallId: 't1',
+        title: 'tukod: add_tag',
+        kind: 'other',
+        rawInput: {},
+        reading: {ownTool: 'add_tag'},
+      }),
+      ev('tool_update', {
+        toolCallId: 't1',
+        rawInput: {name: 'auth'},
+        reading: {ownTool: 'add_tag'},
+      }),
+      ev('tool_call', {
+        toolCallId: 't2',
+        title: 'ToolSearch',
+        kind: 'other',
+        reading: {description: 'Loaded its tools'},
+      }),
+    ]);
+
+    expect(items).toMatchObject([
+      {
+        items: [
+          {says: 'Added tag auth', own: 'add_tag', verb: '', target: ''},
+          {says: 'Loaded its tools', verb: '', target: ''},
+        ],
+      },
+    ]);
+  });
+
   it('ends a turn with how long it took and how many tools it used, or that it was stopped', () => {
     const items = feedOf([
       ev('prompt', {text: 'Go'}, 0),

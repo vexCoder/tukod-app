@@ -33,6 +33,7 @@ import {CodeBlock} from './CodeBlock';
 import {Composer} from './Composer';
 import {Message} from './Message';
 import {QueuedMessage} from './QueuedMessage';
+import {CallDetail, CallFold, CallLine} from './ToolCalls';
 
 function Conversation({status}: {status: ChatStatus}) {
   const [text, setText] = useState('');
@@ -113,6 +114,20 @@ function Conversation({status}: {status: ChatStatus}) {
             <Took>3.1s</Took>
           </ChatEvent>
         </Activity>
+        <CallFold
+          summary="Ran 1 command, used 3 tools · 41s"
+          running={false}
+          time="14:03"
+        >
+          <CallLine icon={Terminal} status="done" says="Added 3 test cases" />
+          <CallLine
+            icon={Terminal}
+            status="done"
+            says="Check the types"
+            target="npx tsc --noEmit"
+            detail={<CallDetail command="npx tsc --noEmit" output="" />}
+          />
+        </CallFold>
         <Message kind="agent" author="Claude Code" time="14:03">
           The client never sends refresh_token, so Google answers 401. The body
           needs it:

@@ -12,7 +12,7 @@ import {
   Square,
   SquareCheck,
 } from 'lucide-react';
-import {createContext, type ReactNode, useContext} from 'react';
+import {createContext, type ReactNode, useContext, useState} from 'react';
 import ThoughtLine from '../../bits/ThoughtLine';
 import {cn} from '../../utils/cn';
 import {TextAction} from '../actions/TextAction';
@@ -20,6 +20,25 @@ import {Icon} from '../base/Icon';
 
 /** Whether an event sits in a run of them, so it joins the next with the rail. */
 const InActivity = createContext(false);
+
+/** Whether an event is in an open fold of tool calls: closer, with no rail. */
+const InFold = createContext(false);
+
+/** Whether what draws this is in an open fold of tool calls. */
+export const useInFold = () => useContext(InFold);
+
+/** The events in an open fold, one under another beside a thin line. */
+export function Folded({children}: {children: ReactNode}) {
+  return (
+    <InActivity.Provider value={false}>
+      <InFold.Provider value>
+        <div className="ml-9 flex flex-col gap-2 border-l border-guide pl-16">
+          {children}
+        </div>
+      </InFold.Provider>
+    </InActivity.Provider>
+  );
+}
 
 /**
  * Events between messages, stacked 4 apart and joined by a thin rail: from
@@ -49,6 +68,8 @@ function RailDown() {
 
 export interface ChatEventProps {
   icon: LucideIcon;
+  /** What the icon says, where nothing else does, like `failed`. */
+  label?: string;
   /** The icon's colour, like `text-failed`; faint by default. */
   tone?: string;
   /** What happened, in one line. */
@@ -58,27 +79,37 @@ export interface ChatEventProps {
   detail?: ReactNode;
   /** Its detail starts open. */
   defaultOpen?: boolean;
+  /**
+   * Its detail stays open for now, whatever the person chose, and then goes
+   * back to it: what a search is on is in there.
+   */
+  held?: boolean;
   className?: string;
 }
 
 const LINE =
-  'flex min-h-22 items-center gap-10 transition-opacity duration-180 starting:opacity-0';
+  'flex min-h-22 items-center transition-opacity duration-180 starting:opacity-0';
 const MARK =
   'relative flex h-18 w-26 shrink-0 items-center justify-center bg-app';
 
 /** One event on the rail: an icon, a line saying what happened, and its time. */
 export function ChatEvent({
   icon,
+  label,
   tone = 'text-faint',
   children,
   time,
   detail,
-  defaultOpen,
+  defaultOpen = false,
+  held = false,
   className,
 }: ChatEventProps) {
+  const [open, setOpen] = useState(defaultOpen);
+  const inFold = useInFold();
+  const row = cn(LINE, inFold ? 'gap-8' : 'gap-10');
   const mark = (
-    <span className={MARK}>
-      <Icon icon={icon} size={12} className={tone} />
+    <span className={inFold ? 'flex w-12 shrink-0' : MARK}>
+      <Icon icon={icon} label={label} size={12} className={tone} />
     </span>
   );
   const when = time && (
@@ -86,7 +117,7 @@ export function ChatEvent({
   );
   if (detail === undefined) {
     return (
-      <div className={cn('group/event relative', LINE, className)}>
+      <div className={cn('group/event relative', row, className)}>
         <RailDown />
         {mark}
         <span className="flex min-w-0 flex-1 items-center gap-6 text-small">
@@ -98,11 +129,12 @@ export function ChatEvent({
   }
   return (
     <Collapsible
-      defaultOpen={defaultOpen}
+      open={open || held}
+      onOpenChange={setOpen}
       className={cn('group/event relative', className)}
     >
       <RailDown />
-      <div className={LINE}>
+      <div className={row}>
         {mark}
         <CollapsibleTrigger className="group flex min-w-0 flex-1 cursor-default items-center gap-6 text-left text-small outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink">
           {children}
@@ -115,7 +147,7 @@ export function ChatEvent({
         {when}
       </div>
       <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
-        <div className="pt-4 pb-6 pl-40">{detail}</div>
+        <div className={inFold ? 'py-4' : 'pt-4 pb-6 pl-40'}>{detail}</div>
       </CollapsiblePanel>
     </Collapsible>
   );
@@ -233,7 +265,7 @@ export interface ThinkingProps {
 export function Thinking({took, thought}: ThinkingProps) {
   return (
     <div className="flex flex-col">
-      <div className={LINE}>
+      <div className={cn(LINE, 'gap-10')}>
         <span className={MARK}>
           <Icon icon={Brain} size={12} className="animate-breathe text-muted" />
         </span>
@@ -252,12 +284,15 @@ export interface ThoughtProps {
   /** How long it took, like `4s`, when that is known. */
   took?: string;
   children: string;
+  /** See ChatEvent's. */
+  held?: boolean;
 }
 
 /** What the agent thought, once it did: how long it took, opening to it. */
-export function Thought({took, children}: ThoughtProps) {
+export function Thought({took, children, held}: ThoughtProps) {
   return (
     <ChatEvent
+      held={held}
       icon={Brain}
       detail={<p className="text-small text-faint italic">{children}</p>}
     >

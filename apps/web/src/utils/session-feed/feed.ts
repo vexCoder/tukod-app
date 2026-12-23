@@ -5,6 +5,7 @@ import {type Picture, picturesOf} from '@/utils/pictures/pictures';
 // a person, like usage or settings, are left out.
 import type {ColumnColor, SessionEvent, TextChunk} from '@/lib/api';
 import {diffLines} from './diff';
+import {ownWords} from './own-tools';
 
 export type ToolKind =
   | 'read'
@@ -53,7 +54,17 @@ export type ActivityItem =
       output: string;
       /** The lines its edits added and removed, for a call that edits. */
       diff?: {added: number; removed: number};
+      /** What it does, in words: the agent's own, or tukod's for its tools. */
+      says?: string;
+      /** The whole command, for a call that runs one. */
+      command?: string;
+      /** The tool of tukod's it calls, like `add_tag`. */
+      own?: string;
+      /** The files it edits. */
+      files?: string[];
       at: Date;
+      /** When it was done, or failed. */
+      endedAt?: Date;
     }
   | {
       kind: 'permission';
@@ -167,7 +178,21 @@ interface ToolState {
   output: string;
   /** Its edits, the latest per file. */
   edits: Record<string, FileEdit>;
+  /** What the agent's profile read out of its updates so far. */
+  reading: ToolReading;
   at: Date;
+  endedAt: Date | null;
+}
+
+/**
+ * What a tool call says in the fields every agent shares, which its events
+ * carry as `reading`. See infra-agent's ToolReading.
+ */
+interface ToolReading {
+  ownTool?: string;
+  command?: string;
+  description?: string;
+  output?: string;
 }
 
 /** The edits a tool call's content carries, by file. */
@@ -206,21 +231,26 @@ function diffOf(
 /** What a tool call did, in a verb and what it did it to. */
 function toolLine(state: ToolState): ActivityItem {
   const {kind, input} = state;
-  const command = text(input, 'command');
+  const {ownTool, description} = state.reading;
+  const command = state.reading.command ?? text(input, 'command');
+  const says = ownTool === undefined ? description : ownWords(ownTool, input);
   const query = text(input, 'pattern') || text(input, 'query');
   const url = text(input, 'url');
   const path = state.paths[0];
   const diff = diffOf(state.edits);
   const target =
-    kind === 'execute' && command
-      ? command
-      : kind === 'search' && query
-        ? query
-        : kind === 'fetch' && url
-          ? url
-          : path && ['read', 'edit', 'delete', 'move'].includes(kind)
-            ? baseName(path)
-            : state.title;
+    // Its words say it all, but for the command.
+    says !== undefined && kind !== 'execute'
+      ? ''
+      : kind === 'execute' && command
+        ? command
+        : kind === 'search' && query
+          ? query
+          : kind === 'fetch' && url
+            ? url
+            : path && ['read', 'edit', 'delete', 'move'].includes(kind)
+              ? baseName(path)
+              : state.title;
   return {
     kind: 'tool',
     id: state.id,
@@ -235,7 +265,16 @@ function toolLine(state: ToolState): ActivityItem {
           : 'running',
     output: state.output,
     ...(diff && {diff}),
+    ...(says !== undefined && {says}),
+    ...(kind === 'execute' && {command: command || state.title}),
+    ...(ownTool !== undefined && {own: ownTool}),
+    ...(kind === 'edit' && {
+      files: Object.keys(state.edits).length
+        ? Object.keys(state.edits)
+        : state.paths,
+    }),
     at: state.at,
+    ...(state.endedAt && {endedAt: state.endedAt}),
   };
 }
 
@@ -477,11 +516,13 @@ export function feedOf(
         const locations = Array.isArray(data['locations'])
           ? data['locations']
           : [];
+        const reading = data['reading'] as ToolReading | undefined;
+        const status = text(data, 'status') || old?.status || 'pending';
         const state: ToolState = {
           id: old?.id ?? event.id,
           title: text(data, 'title') || old?.title || id,
           kind: KINDS.has(kind) ? (kind as ToolKind) : (old?.kind ?? 'other'),
-          status: text(data, 'status') || old?.status || 'pending',
+          status,
           input: (data['rawInput'] as Data | undefined) ?? old?.input ?? {},
           paths:
             locations.length > 0
@@ -489,9 +530,15 @@ export function feedOf(
                   .map(l => text((l ?? {}) as Data, 'path'))
                   .filter(Boolean)
               : (old?.paths ?? []),
-          output: outputOf(data) || old?.output || '',
+          output: (reading?.output ?? outputOf(data)) || old?.output || '',
           edits: {...old?.edits, ...editsOf(data)},
+          reading: {...old?.reading, ...reading},
           at: old?.at ?? event.createdAt,
+          endedAt:
+            old?.endedAt ??
+            (status === 'completed' || status === 'failed'
+              ? event.createdAt
+              : null),
         };
         tools.set(id, state);
         if (!old) {

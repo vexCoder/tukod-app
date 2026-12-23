@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vite-plus/test';
 import type {ActivityItem, FeedItem} from './feed';
-import {runsOf, shownFeed} from './runs';
+import {linesOf, runsOf, shownFeed, summaryOf} from './runs';
 
 const AT = new Date('2026-11-30T14:00:00Z');
 
@@ -40,6 +40,7 @@ describe('runsOf', () => {
         tool: 'other',
         verb: '',
         target: 'tukod: add_tag',
+        count: 3,
         calls: tags,
         running: false,
       },
@@ -49,6 +50,7 @@ describe('runsOf', () => {
         tool: 'other',
         verb: '',
         target: 'tukod: set_fact',
+        count: 2,
         calls: facts,
         running: false,
       },
@@ -81,6 +83,231 @@ describe('runsOf', () => {
     ]);
 
     expect(lines).toEqual([expect.objectContaining({running: true})]);
+  });
+});
+
+/** A call at a second past AT, over a second later. */
+const tool = (
+  id: string,
+  more: Partial<Extract<ActivityItem, {kind: 'tool'}>> = {},
+  second = 0,
+): Extract<ActivityItem, {kind: 'tool'}> => ({
+  kind: 'tool',
+  id,
+  tool: 'execute',
+  verb: 'Ran',
+  target: `cmd ${id}`,
+  status: 'done',
+  output: '',
+  at: new Date(AT.getTime() + second * 1000),
+  ...(more.status !== 'running' && {
+    endedAt: new Date(AT.getTime() + (second + 1) * 1000),
+  }),
+  ...more,
+});
+
+const own = (id: string, name: string, says: string, second = 0) =>
+  tool(id, {tool: 'other', verb: '', target: '', own: name, says}, second);
+
+const thought = (id: string): ActivityItem => ({
+  kind: 'thought',
+  id,
+  text: 'Hm',
+  ms: 1000,
+  at: AT,
+});
+
+const plan = (id: string): ActivityItem => ({
+  kind: 'plan',
+  id,
+  steps: [{text: 'Look', state: 'doing'}],
+  at: AT,
+});
+
+describe('runsOf, of tukod’s own tools', () => {
+  it('counts what they did in words', () => {
+    const tags = ['auth', 'db'].map((name, at) =>
+      own(`t${at}`, 'add_tag', `Added tag ${name}`),
+    );
+
+    expect(runsOf(tags)).toEqual([
+      expect.objectContaining({
+        kind: 'run',
+        says: 'Added 2 tags',
+        count: null,
+        calls: tags,
+      }),
+    ]);
+  });
+});
+
+describe('linesOf', () => {
+  it('folds three calls in a row or more, from the first one’s start to the last one’s end', () => {
+    const calls = [tool('a', {}, 0), tool('b', {}, 10), tool('c', {}, 40)];
+
+    expect(linesOf(calls)).toEqual([
+      {
+        kind: 'fold',
+        id: 'fold-a',
+        summary: 'Ran 3 commands',
+        running: false,
+        doing: 'Ran cmd c',
+        ms: 41_000,
+        at: new Date(AT.getTime() + 41_000),
+        lines: calls,
+      },
+    ]);
+  });
+
+  it('leaves one or two as they are', () => {
+    const calls = [tool('a'), tool('b')];
+
+    expect(linesOf(calls)).toEqual(calls);
+  });
+
+  it('folds in what was thought, allowed and marked between calls, not before the first or after the last', () => {
+    const allowed: ActivityItem = {
+      kind: 'permission',
+      id: 'p',
+      toolCallId: 'b',
+      title: 'cmd b',
+      answer: 'allow',
+      at: AT,
+    };
+    const marked: ActivityItem = {
+      kind: 'note',
+      id: 'm',
+      tone: 'quiet',
+      text: 'Marked T1 ✓',
+      at: AT,
+      shows: {kind: 'marked', number: 1, passed: true, note: null},
+    };
+    const inside = [
+      tool('a'),
+      thought('t1'),
+      allowed,
+      tool('b'),
+      marked,
+      tool('c'),
+    ];
+
+    expect(linesOf([thought('t0'), ...inside, thought('t2')])).toEqual([
+      thought('t0'),
+      expect.objectContaining({kind: 'fold', lines: inside}),
+      thought('t2'),
+    ]);
+  });
+
+  it('starts a new group at anything else that happened', () => {
+    const asked: ActivityItem = {
+      kind: 'note',
+      id: 'q',
+      tone: 'needs-you',
+      text: 'Asked Q1',
+      at: AT,
+    };
+    const calls = [tool('a'), tool('b'), asked, tool('c'), tool('d')];
+
+    // Four calls, but never three in a row.
+    expect(linesOf(calls)).toEqual(calls);
+  });
+
+  it('keeps one that failed out in the open, and out of the count', () => {
+    const failed = tool('x', {status: 'failed'});
+
+    expect(linesOf([tool('a'), failed, tool('b'), tool('c')])).toEqual([
+      expect.objectContaining({
+        kind: 'fold',
+        summary: 'Ran 3 commands',
+        lines: [tool('a'), tool('b'), tool('c')],
+      }),
+      failed,
+    ]);
+    // Too few worked to fold.
+    expect(linesOf([tool('a'), failed, tool('b')])).toEqual([
+      tool('a'),
+      failed,
+      tool('b'),
+    ]);
+  });
+
+  it('keeps only the plan as it is now, after the fold', () => {
+    expect(
+      linesOf([tool('a'), plan('p1'), tool('b'), plan('p2'), tool('c')]),
+    ).toEqual([
+      expect.objectContaining({
+        kind: 'fold',
+        lines: [tool('a'), tool('b'), tool('c')],
+      }),
+      plan('p2'),
+    ]);
+  });
+
+  it('is one line while they run too, saying what the newest one does', () => {
+    const [line] = linesOf([
+      tool('a'),
+      own('b', 'get_board', 'Read the board'),
+      tool('c'),
+      tool('d', {status: 'running', says: 'Compare Raymond’s branch'}),
+    ]);
+
+    expect(line).toMatchObject({
+      kind: 'fold',
+      summary: 'Running 3 commands, 1 tool',
+      running: true,
+      doing: 'Compare Raymond’s branch',
+      ms: null,
+      at: null,
+    });
+  });
+
+  it('says one tool of tukod’s again and again in its own words, with no fold around it', () => {
+    const tags = Array.from({length: 14}, (_, at) =>
+      own(`t${at}`, 'add_tag', `Added tag n${at}`),
+    );
+
+    expect(linesOf(tags)).toEqual([
+      expect.objectContaining({kind: 'run', says: 'Added 14 tags'}),
+    ]);
+    // Among others, it is one line in the fold.
+    expect(linesOf([tool('a'), ...tags])).toEqual([
+      expect.objectContaining({
+        kind: 'fold',
+        summary: 'Ran 1 command, used 14 tools',
+        lines: [
+          tool('a'),
+          expect.objectContaining({kind: 'run', says: 'Added 14 tags'}),
+        ],
+      }),
+    ]);
+  });
+});
+
+describe('summaryOf', () => {
+  const edit = (id: string, ...files: string[]) =>
+    tool(id, {tool: 'edit', files});
+
+  it('counts commands, the files edited once each, and every other tool', () => {
+    const calls = [
+      edit('a', 'a.ts'),
+      edit('b', 'a.ts'),
+      edit('c', 'b.ts', 'c.ts'),
+      tool('d'),
+      tool('e', {tool: 'read'}),
+      tool('f', {tool: 'search'}),
+    ];
+
+    expect(summaryOf(calls, false)).toBe(
+      'Ran 1 command, edited 3 files, used 2 tools',
+    );
+    expect(summaryOf(calls, true)).toBe('Running 1 command, 3 edits, 2 tools');
+  });
+
+  it('starts with what there is', () => {
+    expect(summaryOf([edit('a', 'a.ts')], false)).toBe('Edited 1 file');
+    expect(summaryOf([edit('a', 'a.ts')], true)).toBe('Editing 1 file');
+    expect(summaryOf([tool('a', {tool: 'read'})], false)).toBe('Used 1 tool');
+    expect(summaryOf([tool('a', {tool: 'read'})], true)).toBe('Using 1 tool');
   });
 });
 

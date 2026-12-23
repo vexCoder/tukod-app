@@ -9,10 +9,10 @@ import {cn} from '../utils/cn';
 export type CallStatus = 'running' | 'done' | 'failed';
 
 export interface CallChipProps {
-  /** What it does, like `Read` or `Ran`; some tools say it in their target. */
+  /** What it does, like `Read`, or what several did, like `Ran 3 commands`. */
   verb?: string;
   /** What it does it to: a path, a search or a command. */
-  target: string;
+  target?: string;
   status: CallStatus;
   /** More of it, before how it went, like the lines it changed. */
   children?: ReactNode;
@@ -38,7 +38,7 @@ const WASH: Record<CallStatus, string> = {
 };
 
 /**
- * A tool call as a chip: what it does, to what, and how it went. While it
+ * Tool calls as a chip: what they do, to what, and how it went. While it
  * runs it slowly fills; done, the fill sweeps away; failed, it shakes once.
  */
 export default function CallChip({
@@ -51,6 +51,14 @@ export default function CallChip({
   const [ran, setRan] = useState(status === 'running');
   if (status === 'running' && !ran) setRan(true);
   const {icon, tone} = GLYPH[status];
+  const glyph = (
+    <span
+      key={status}
+      className="inline-flex shrink-0 transition-[opacity,translate,filter] duration-180 starting:opacity-0 motion-safe:starting:translate-y-6 motion-safe:starting:blur-[2px]"
+    >
+      <Icon icon={icon} label={status} size={12} className={tone} />
+    </span>
+  );
   return (
     <span
       data-status={status}
@@ -69,15 +77,13 @@ export default function CallChip({
           )}
         />
       )}
+      {status === 'running' && glyph}
       {verb && <span className="shrink-0 text-muted">{verb}</span>}
-      <span className="truncate font-mono text-fg-soft">{target}</span>
+      {target && (
+        <span className="truncate font-mono text-fg-soft">{target}</span>
+      )}
       {children}
-      <span
-        key={status}
-        className="inline-flex shrink-0 transition-[opacity,translate,filter] duration-180 starting:opacity-0 motion-safe:starting:translate-y-6 motion-safe:starting:blur-[2px]"
-      >
-        <Icon icon={icon} label={status} size={12} className={tone} />
-      </span>
+      {status !== 'running' && glyph}
     </span>
   );
 }

@@ -1,10 +1,13 @@
 import {
   Activity,
-  CallChip,
+  CallDetail,
+  CallFold,
+  CallLine,
   ChatEvent,
   ColumnMark,
   Command,
   FactTag,
+  Folded,
   Markdown,
   Message,
   Output,
@@ -38,7 +41,7 @@ import {
   Wrench,
   ArrowRight,
 } from 'lucide-react';
-import {Fragment} from 'react';
+import {Fragment, type ReactNode} from 'react';
 import type {
   ActivityItem,
   ColumnRef,
@@ -46,7 +49,13 @@ import type {
   NoteShows,
   ToolKind,
 } from '@/utils/session-feed/feed';
-import {runsOf, shownFeed, type ToolRun} from '@/utils/session-feed/runs';
+import {
+  type ActivityLine,
+  linesOf,
+  shownFeed,
+  type ToolFold,
+  type ToolRun,
+} from '@/utils/session-feed/runs';
 import {factOf} from '@/utils/session-feed/where';
 
 const TOOL_ICONS: Record<ToolKind, LucideIcon> = {
@@ -193,37 +202,88 @@ function ShownNote({
   }
 }
 
+/** What a call opens to: what it ran and gave. Nothing for one that says all it did. */
+function detailOf({
+  command,
+  output,
+}: Extract<ActivityItem, {kind: 'tool'}>): ReactNode {
+  if (command === undefined && output === '') return undefined;
+  return <CallDetail command={command} output={output} />;
+}
+
 /**
  * Calls to the same tool, one after another, as one line: what they said and
  * how many worked, a spinner while one still runs. It opens to each call.
  */
 function RunLine({run}: {run: ToolRun}) {
   return (
-    <ChatEvent
+    <CallLine
       icon={TOOL_ICONS[run.tool]}
+      status={run.running ? 'running' : 'done'}
+      says={run.says}
+      verb={run.verb}
+      target={run.target}
+      time={
+        run.running
+          ? undefined
+          : clockOf(run.calls.at(-1)!.endedAt ?? run.calls.at(-1)!.at)
+      }
       detail={
-        <Activity>
+        <Folded>
           {run.calls.map(call => (
             <Fragment key={call.id}>
               <Line item={call} />
             </Fragment>
           ))}
-        </Activity>
+        </Folded>
       }
     >
-      <CallChip
-        verb={run.verb}
-        target={run.target}
-        status={run.running ? 'running' : 'done'}
-      >
+      {run.count !== null && (
         <span className="shrink-0 font-mono text-caption text-faint">
-          {run.calls.length}
+          {run.count}
         </span>
-      </CallChip>
-    </ChatEvent>
+      )}
+    </CallLine>
   );
 }
 
+/** Several calls in a row as one line that says what they did together. */
+function FoldLine({fold}: {fold: ToolFold}) {
+  return (
+    <CallFold
+      summary={
+        fold.ms === null ? fold.summary : `${fold.summary} · ${tookOf(fold.ms)}`
+      }
+      running={fold.running}
+      doing={fold.doing}
+      time={fold.at === null ? undefined : clockOf(fold.at)}
+    >
+      {fold.lines.map(line => (
+        <Fragment key={line.id}>
+          <ActivityLineView line={line} />
+        </Fragment>
+      ))}
+    </CallFold>
+  );
+}
+
+/** One line of an activity, whatever it is. */
+function ActivityLineView({
+  line,
+  onAnswer,
+}: {
+  line: ActivityLine;
+  onAnswer?: Answer;
+}) {
+  if (line.kind === 'fold') return <FoldLine fold={line} />;
+  if (line.kind === 'run') return <RunLine run={line} />;
+  return <Line item={line} onAnswer={onAnswer} />;
+}
+
+/**
+ * What one event is drawn as: the one place that says it for each kind, in
+ * the chat and in a task's activity alike.
+ */
 function Line({item, onAnswer}: {item: ActivityItem; onAnswer?: Answer}) {
   const time = clockOf(item.at);
   switch (item.kind) {
@@ -235,19 +295,21 @@ function Line({item, onAnswer}: {item: ActivityItem; onAnswer?: Answer}) {
       );
     case 'tool':
       return (
-        <ChatEvent
+        <CallLine
           icon={TOOL_ICONS[item.tool]}
-          tone={item.status === 'failed' ? 'text-failed' : undefined}
-          detail={
-            item.output ? (
-              <Output lines={item.output.split('\n').map(text => ({text}))} />
-            ) : undefined
+          status={item.status}
+          says={item.says}
+          verb={item.verb}
+          target={item.target}
+          time={
+            item.status === 'running'
+              ? undefined
+              : clockOf(item.endedAt ?? item.at)
           }
+          detail={detailOf(item)}
         >
-          <CallChip verb={item.verb} target={item.target} status={item.status}>
-            {item.diff && <DiffCount {...item.diff} />}
-          </CallChip>
-        </ChatEvent>
+          {item.diff && <DiffCount {...item.diff} />}
+        </CallLine>
       );
     case 'permission':
       if (item.answer === null) {
@@ -449,13 +511,9 @@ export function ChatFeed({
           case 'activity':
             return (
               <Activity key={item.id}>
-                {runsOf(item.items).map(line => (
+                {linesOf(item.items).map(line => (
                   <Fragment key={line.id}>
-                    {line.kind === 'run' ? (
-                      <RunLine run={line} />
-                    ) : (
-                      <Line item={line} onAnswer={onAnswer} />
-                    )}
+                    <ActivityLineView line={line} onAnswer={onAnswer} />
                   </Fragment>
                 ))}
               </Activity>

@@ -324,8 +324,8 @@ describe('ChatFeed', () => {
     await expect
       .element(page.getByLabelText('12 lines added, 3 removed'))
       .toBeVisible();
-    expect(railLine('board.ts')?.textContent).toBe('Editedboard.ts+12−3');
-    expect(railLine('line.ts')?.textContent).toBe('Readline.ts');
+    expect(railLine('board.ts')?.textContent).toBe('Editedboard.ts+12−314:07');
+    expect(railLine('line.ts')?.textContent).toBe('Readline.ts14:07');
   });
 
   it('marks the columns a move and a refused one went between with their colours', async () => {
@@ -515,6 +515,7 @@ describe('ChatFeed', () => {
             tool: 'execute',
             verb: 'Ran',
             target: 'pnpm test',
+            command: 'pnpm test',
             status: 'failed',
             output: '1 failed\n2 passed',
             at: AT,
@@ -636,42 +637,142 @@ describe('ChatFeed', () => {
     ).toEqual(['Stopped1 tool call']);
   });
 
-  it('makes calls to the same tool, one after another, one line with a count, opening to each', async () => {
-    const tag = (id: string, status: 'done' | 'failed' | 'running') => ({
-      kind: 'tool' as const,
-      id,
-      tool: 'other' as const,
-      verb: '',
-      target: 'tukod: add_tag',
-      status,
-      output: status === 'failed' ? 'No such tag.' : '',
-      at: AT,
-    });
+  /** A command, done unless told: three seconds each, one after another. */
+  const command = (
+    n: number,
+    more: Partial<Extract<ActivityItem, {kind: 'tool'}>> = {},
+  ): ActivityItem => ({
+    kind: 'tool',
+    id: `c${n}`,
+    tool: 'execute',
+    verb: 'Ran',
+    target: `cmd ${n}`,
+    command: `cmd ${n}\n--all`,
+    says: `Step ${n}`,
+    status: 'done',
+    output: `out ${n}`,
+    at: new Date(AT.getTime() + n * 3_000),
+    endedAt: new Date(AT.getTime() + (n + 1) * 3_000),
+    ...more,
+  });
+
+  it('folds three calls in a row into one line, opening to each, and each to its whole command and output', async () => {
+    await render(
+      <ChatFeed items={[activity(command(0), command(1), command(2))]} />,
+    );
+
+    const fold = page.getByRole('button', {name: /^Ran 3 commands · 9s/});
+    await expect.element(fold).toBeVisible();
+    await expect.element(page.getByText('Step 1')).not.toBeInTheDocument();
+    await fold.click();
+
+    const step = page.getByRole('button', {name: /Step 1/});
+    await expect.element(step).toHaveTextContent('Step 1cmd 1');
+    await step.click();
+    await expect
+      .poll(() =>
+        page
+          .getByRole('figure')
+          .elements()
+          .map(block => [
+            block.querySelector('figcaption')!.textContent,
+            [...block.querySelectorAll('pre code > *')].map(
+              line => line.textContent,
+            ),
+          ]),
+      )
+      .toEqual([
+        ['command', ['cmd 1', '--all']],
+        ['output', ['out 1']],
+      ]);
+  });
+
+  it('keeps one that failed out of the fold, in the open', async () => {
     await render(
       <ChatFeed
         items={[
           activity(
-            tag('t1', 'done'),
-            tag('t2', 'failed'),
-            tag('t3', 'done'),
-            tag('t4', 'done'),
+            command(0),
+            command(1),
+            command(2, {status: 'failed', says: 'Compare with dev'}),
+            command(3),
           ),
         ]}
       />,
     );
 
-    // Those inside the closed run are there but hidden.
-    const shown = () =>
-      page
-        .getByText('tukod: add_tag', {exact: true})
-        .elements()
-        .filter(line => line.checkVisibility());
-    // The run, counting the three that worked, then the failure on its own.
-    await expect.poll(() => shown().length).toBe(2);
-    expect(shown()[0]!.parentElement!.textContent).toBe('tukod: add_tag3');
-    await page.getByRole('button', {name: /^tukod: add_tag\s*3/}).click();
+    await expect
+      .element(page.getByRole('button', {name: /^Ran 3 commands/}))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole('button', {name: /Compare with dev/}))
+      .toHaveTextContent('Compare with devcmd 2');
+    await expect.element(page.getByRole('img', {name: 'failed'})).toBeVisible();
+  });
 
-    await expect.poll(() => shown().length).toBe(5);
+  it('is one line while calls run too, with what the newest does', async () => {
+    await render(
+      <ChatFeed
+        items={[
+          activity(
+            command(0),
+            command(1),
+            command(2, {status: 'running', endedAt: undefined}),
+          ),
+        ]}
+      />,
+    );
+
+    await expect
+      .element(page.getByRole('button', {name: /Running 3 commands/}))
+      .toHaveTextContent('Running 3 commands· Step 2');
+  });
+
+  it('says one of tukod’s own tools again and again in words, once', async () => {
+    const tags = Array.from({length: 14}, (_, n): ActivityItem => ({
+      kind: 'tool',
+      id: `t${n}`,
+      tool: 'other',
+      verb: '',
+      target: '',
+      own: 'add_tag',
+      says: `Added tag n${n}`,
+      status: 'done',
+      output: 'Done.',
+      at: AT,
+    }));
+    await render(<ChatFeed items={[activity(...tags)]} />);
+
+    await page.getByRole('button', {name: /^Added 14 tags/}).click();
+
+    await expect.element(page.getByText('Added tag n13')).toBeVisible();
+  });
+
+  it('reads what another tool gave as Markdown', async () => {
+    await render(
+      <ChatFeed
+        items={[
+          activity({
+            kind: 'tool',
+            id: 't1',
+            tool: 'other',
+            verb: '',
+            target: '',
+            own: 'list_tasks',
+            says: 'Read the list of tasks',
+            status: 'done',
+            output: '- TUK-1: Google auth',
+            at: AT,
+          }),
+        ]}
+      />,
+    );
+
+    await page.getByRole('button', {name: /Read the list of tasks/}).click();
+
+    await expect
+      .element(page.getByRole('listitem'))
+      .toHaveTextContent('TUK-1: Google auth');
   });
 
   it('shows why a turn failed, and a note, each with its time', async () => {
