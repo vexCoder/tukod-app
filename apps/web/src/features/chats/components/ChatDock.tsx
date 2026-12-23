@@ -6,12 +6,14 @@ import {
   Composer,
   FactTag,
   GivenAnswers,
+  HeldOpen,
   Pictures,
   QueuedMessage,
+  SearchBar,
   TextAction,
 } from '@tukod/ui';
 import {Trash2} from 'lucide-react';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {useCodingAgents} from '@/api/coding-agents';
 import {
   useAnswerPermission,
@@ -23,6 +25,7 @@ import {ChatFeed} from '@/components/chat-feed/ChatFeed';
 import {useNow} from '@/hooks/use-now';
 import {usePictureDraft} from '@/hooks/use-picture-draft';
 import {useReport, useReports} from '@/hooks/use-reports';
+import {useSearch} from '@/hooks/use-search';
 import {
   type Chat,
   type CodingAgent,
@@ -34,6 +37,7 @@ import {ownerKey, useChatDock} from '@/stores/chat-dock';
 import {ageOf} from '@/utils/age';
 import {type Picture, sourceOf} from '@/utils/pictures/pictures';
 import {answersOf, type FeedItem, feedOf} from '@/utils/session-feed/feed';
+import {answersText, partsOfFeed} from '@/utils/session-feed/search';
 import {aboutFact} from '@/utils/session-feed/where';
 import {
   type ChatChanges,
@@ -132,6 +136,7 @@ function DockedChat({projectId}: {projectId: string | null}) {
   const text = texts[chat.id] ?? '';
   const fail = (e: unknown) => setError(messageOf(e));
   const draft = usePictureDraft(chat.id, setError);
+  const messages = useRef<HTMLDivElement>(null);
 
   // What was sent shows at once, until the queue or the log has it.
   const logged = feedOf(feed.events, feed.draft, feed.status === 'working');
@@ -165,6 +170,20 @@ function DockedChat({projectId}: {projectId: string | null}) {
       ...(s.images.length > 0 && {images: s.images}),
     })),
   ];
+
+  const search = useSearch({
+    area: () => messages.current?.closest('aside') ?? null,
+    drawn: messages,
+    partsOf: words => [
+      ...partsOfFeed(items, words),
+      ...feed.queued.map(({id, text: said, answers}) => ({
+        id,
+        text: answers ? answersText(answersOf(answers)) : said,
+        inside: [],
+      })),
+    ],
+    newest: 'last',
+  });
 
   return (
     <>
@@ -227,47 +246,62 @@ function DockedChat({projectId}: {projectId: string | null}) {
       />
       {projectId !== null && <ChatPlace projectId={projectId} />}
       {deletion.dialog}
+      {search.open && (
+        <div className="px-10 pt-10">
+          <SearchBar label="Search the chat" {...search.open.bar} />
+        </div>
+      )}
       {/* Another chat picked, its messages fade in. */}
       <ChatScroll
         key={chat.id}
         label={name}
         className="flex-1 transition-opacity duration-180 ease-out starting:opacity-0"
       >
-        <ChatFeed
-          items={items}
-          agent={agentName}
-          agentId={chat.agent}
-          onAnswer={(toolCallId, decision) =>
-            answer
-              .mutateAsync({sessionId: chat.id, toolCallId, decision})
-              .catch(fail)
-          }
-        />
-        {feed.queued.map(({id, text: words, images, answers}) => (
-          <QueuedMessage
-            key={id}
-            onSendNow={() =>
-              sendQueuedNow
-                .mutateAsync({sessionId: chat.id, messageId: id})
-                .catch(fail)
-            }
-            onRemove={() => {
-              forget(id);
-              return removeQueued
-                .mutateAsync({sessionId: chat.id, messageId: id})
-                .catch(fail);
-            }}
-          >
-            {answers ? (
-              <GivenAnswers answers={answersOf(answers)} />
-            ) : (
-              words !== '' && <p className="whitespace-pre-wrap">{words}</p>
-            )}
-            {images.length > 0 && (
-              <Pictures sources={images.map(sourceOf)} className="mt-6" />
-            )}
-          </QueuedMessage>
-        ))}
+        <div ref={messages} className="contents">
+          <HeldOpen value={search.held}>
+            <ChatFeed
+              items={items}
+              agent={agentName}
+              agentId={chat.agent}
+              onAnswer={(toolCallId, decision) =>
+                answer
+                  .mutateAsync({sessionId: chat.id, toolCallId, decision})
+                  .catch(fail)
+              }
+            />
+          </HeldOpen>
+          {feed.queued.map(({id, text: words, images, answers}) => (
+            <QueuedMessage
+              key={id}
+              onSendNow={() =>
+                sendQueuedNow
+                  .mutateAsync({sessionId: chat.id, messageId: id})
+                  .catch(fail)
+              }
+              onRemove={() => {
+                forget(id);
+                return removeQueued
+                  .mutateAsync({sessionId: chat.id, messageId: id})
+                  .catch(fail);
+              }}
+            >
+              {answers ? (
+                <div data-part={id}>
+                  <GivenAnswers answers={answersOf(answers)} />
+                </div>
+              ) : (
+                words !== '' && (
+                  <p data-part={id} className="whitespace-pre-wrap">
+                    {words}
+                  </p>
+                )
+              )}
+              {images.length > 0 && (
+                <Pictures sources={images.map(sourceOf)} className="mt-6" />
+              )}
+            </QueuedMessage>
+          ))}
+        </div>
       </ChatScroll>
       {error && (
         <p role="alert" className="px-14 pb-6 text-small text-failed">

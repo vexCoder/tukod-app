@@ -17,6 +17,7 @@ import ThoughtLine from '../../bits/ThoughtLine';
 import {cn} from '../../utils/cn';
 import {TextAction} from '../actions/TextAction';
 import {Icon} from '../base/Icon';
+import {detailOf, usePart} from './Part';
 
 /** Whether an event sits in a run of them, so it joins the next with the rail. */
 const InActivity = createContext(false);
@@ -79,11 +80,6 @@ export interface ChatEventProps {
   detail?: ReactNode;
   /** Its detail starts open. */
   defaultOpen?: boolean;
-  /**
-   * Its detail stays open for now, whatever the person chose, and then goes
-   * back to it: what a search is on is in there.
-   */
-  held?: boolean;
   className?: string;
 }
 
@@ -92,7 +88,10 @@ const LINE =
 const MARK =
   'relative flex h-18 w-26 shrink-0 items-center justify-center bg-app';
 
-/** One event on the rail: an icon, a line saying what happened, and its time. */
+/**
+ * One event on the rail: an icon, a line saying what happened, and its time.
+ * Its detail is open while its Part is held, then as the person left it.
+ */
 export function ChatEvent({
   icon,
   label,
@@ -101,11 +100,11 @@ export function ChatEvent({
   time,
   detail,
   defaultOpen = false,
-  held = false,
   className,
 }: ChatEventProps) {
   const [open, setOpen] = useState(defaultOpen);
   const inFold = useInFold();
+  const {id, held} = usePart();
   const row = cn(LINE, inFold ? 'gap-8' : 'gap-10');
   const mark = (
     <span className={inFold ? 'flex w-12 shrink-0' : MARK}>
@@ -120,7 +119,10 @@ export function ChatEvent({
       <div className={cn('group/event relative', row, className)}>
         <RailDown />
         {mark}
-        <span className="flex min-w-0 flex-1 items-center gap-6 text-small select-text">
+        <span
+          data-part={id}
+          className="flex min-w-0 flex-1 items-center gap-6 text-small select-text"
+        >
           {children}
         </span>
         {when}
@@ -136,7 +138,10 @@ export function ChatEvent({
       <RailDown />
       <div className={row}>
         {mark}
-        <CollapsibleTrigger className="group flex min-w-0 flex-1 cursor-default items-center gap-6 text-left text-small outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink">
+        <CollapsibleTrigger
+          data-part={id}
+          className="group flex min-w-0 flex-1 cursor-default items-center gap-6 text-left text-small outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent-ink"
+        >
           {children}
           <Icon
             icon={ChevronRight}
@@ -147,7 +152,10 @@ export function ChatEvent({
         {when}
       </div>
       <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
-        <div className={cn('select-text', inFold ? 'py-4' : 'pt-4 pb-6 pl-40')}>
+        <div
+          data-part={id && detailOf(id)}
+          className={cn('select-text', inFold ? 'py-4' : 'pt-4 pb-6 pl-40')}
+        >
           {detail}
         </div>
       </CollapsiblePanel>
@@ -265,6 +273,7 @@ export interface ThinkingProps {
 
 /** The agent thinking now: “Thinking…” shimmers, its thought streaming under it. */
 export function Thinking({took, thought}: ThinkingProps) {
+  const {id} = usePart();
   return (
     <div className="flex flex-col">
       <div className={cn(LINE, 'gap-10')}>
@@ -274,7 +283,10 @@ export function Thinking({took, thought}: ThinkingProps) {
         <ThoughtLine working took={took} />
       </div>
       {thought && (
-        <p className="pt-4 pb-6 pl-40 text-small text-faint italic select-text">
+        <p
+          data-part={id}
+          className="pt-4 pb-6 pl-40 text-small text-faint italic select-text"
+        >
           {thought}
         </p>
       )}
@@ -286,15 +298,12 @@ export interface ThoughtProps {
   /** How long it took, like `4s`, when that is known. */
   took?: string;
   children: string;
-  /** See ChatEvent's. */
-  held?: boolean;
 }
 
 /** What the agent thought, once it did: how long it took, opening to it. */
-export function Thought({took, children, held}: ThoughtProps) {
+export function Thought({took, children}: ThoughtProps) {
   return (
     <ChatEvent
-      held={held}
       icon={Brain}
       detail={<p className="text-small text-faint italic">{children}</p>}
     >
@@ -316,9 +325,13 @@ export function PermissionPrompt({
   onAllow,
   onReject,
 }: PermissionPromptProps) {
+  const {id} = usePart();
   return (
     <div className="flex flex-col gap-10 bg-raised px-12 py-10">
-      <code className="bg-sheet px-8 py-6 font-mono text-small text-fg select-text">
+      <code
+        data-part={id}
+        className="bg-sheet px-8 py-6 font-mono text-small text-fg select-text"
+      >
         {command}
       </code>
       <div className="flex items-center justify-end gap-14">

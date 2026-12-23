@@ -1,7 +1,16 @@
-import {AgentLogo, Composer, NewAbove, prefersReducedMotion} from '@tukod/ui';
+import {
+  AgentLogo,
+  cn,
+  Composer,
+  HeldOpen,
+  NewAbove,
+  prefersReducedMotion,
+  SearchBar,
+} from '@tukod/ui';
 import {useRef, useState} from 'react';
 import {type SessionFeed, useAnswerPermission} from '@/api/sessions';
 import {usePictureDraft} from '@/hooks/use-picture-draft';
+import {useSearch} from '@/hooks/use-search';
 import {type BoardTask, messageOf, type WorkflowAgent} from '@/lib/api';
 import {agentName} from '@/utils/context/who';
 import {useAnswerer, useCommentOnTask, useTaskEvents} from '../../api/activity';
@@ -10,6 +19,7 @@ import {useNews} from '../../hooks/use-news';
 import {activityOf, mergedEvents} from '../../utils/task/activity';
 import {interruptedBy} from '../../utils/task/comment';
 import {agentOf} from '../../utils/task/properties';
+import {partsOfSteps} from '../../utils/task/search';
 import {stepsOf} from '../../utils/task/steps';
 import {ActivityStep} from './ActivitySteps';
 
@@ -84,6 +94,23 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
     }),
   );
   const news = useNews(thread, steps);
+  const search = useSearch({
+    // All of the task's page is its activity's to search.
+    area: () => section.current?.closest('main') ?? null,
+    drawn: thread,
+    partsOf: words => partsOfSteps(steps, words, locked !== null),
+    newest: 'first',
+    first: true,
+    onOpen: () => {
+      const page = section.current?.closest('main');
+      if (!section.current || !page) return;
+      const {top} = section.current.getBoundingClientRect();
+      // Further down it is in view already, over what is read.
+      if (top > page.getBoundingClientRect().top) {
+        section.current.scrollIntoView();
+      }
+    },
+  });
   const cuts = interruptedBy(text, task.agents, answerer);
   const fail = (e: unknown) => setError(messageOf(e));
 
@@ -102,17 +129,31 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
       className="flex scroll-mt-14 flex-col gap-10"
     >
       <h2 className="text-body font-semibold text-fg-soft">Activity</h2>
-      {/* Over what is read, taking no room of its own. */}
-      <div className="sticky top-14 z-10 -mb-10 flex h-0 flex-col items-center">
-        {news > 0 && (
-          <NewAbove
-            count={news}
-            onClick={() =>
-              section.current?.scrollIntoView({
-                behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-              })
-            }
+      {/* They stay in view over what is read. */}
+      <div
+        className={cn(
+          'sticky top-14 z-10 flex flex-col items-center',
+          search.open ? 'h-38' : '-mb-10 h-0',
+        )}
+      >
+        {search.open && (
+          <SearchBar
+            label="Search the activity"
+            className="w-full shrink-0"
+            {...search.open.bar}
           />
+        )}
+        {news > 0 && (
+          <div className="pt-8">
+            <NewAbove
+              count={news}
+              onClick={() =>
+                section.current?.scrollIntoView({
+                  behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+                })
+              }
+            />
+          </div>
         )}
       </div>
       {error && (
@@ -181,21 +222,23 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
             Nothing yet: what its agents do shows here once one starts on it.
           </p>
         ) : (
-          steps.map(step => (
-            <ActivityStep
-              key={step.id}
-              step={step}
-              agentIdOf={agentIdOf}
-              readOnly={locked !== null}
-              onAnswer={(toolCallId, decision) => {
-                const sessionId = askerOf(toolCallId);
-                if (!sessionId) return;
-                return answerPermission
-                  .mutateAsync({sessionId, toolCallId, decision})
-                  .catch(fail);
-              }}
-            />
-          ))
+          <HeldOpen value={search.held}>
+            {steps.map(step => (
+              <ActivityStep
+                key={step.id}
+                step={step}
+                agentIdOf={agentIdOf}
+                readOnly={locked !== null}
+                onAnswer={(toolCallId, decision) => {
+                  const sessionId = askerOf(toolCallId);
+                  if (!sessionId) return;
+                  return answerPermission
+                    .mutateAsync({sessionId, toolCallId, decision})
+                    .catch(fail);
+                }}
+              />
+            ))}
+          </HeldOpen>
         )}
       </div>
     </section>

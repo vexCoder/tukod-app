@@ -3,6 +3,7 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {styleOf} from '../../test-utils';
+import {HeldOpen, Part} from './Part';
 import {CallDetail, CallFold, CallLine} from './ToolCalls';
 
 describe('CallLine', () => {
@@ -102,15 +103,19 @@ describe('CallFold', () => {
   });
 
   it('is open while it is held, then as the person left it', async () => {
-    const fold = (held: boolean) => (
-      <CallFold summary="Ran 3 commands" running={false} held={held}>
-        inside
-      </CallFold>
+    const fold = (...held: string[]) => (
+      <HeldOpen value={new Set(held)}>
+        <Part id="fold-1">
+          <CallFold summary="Ran 3 commands" running={false}>
+            inside
+          </CallFold>
+        </Part>
+      </HeldOpen>
     );
-    const screen = await render(fold(true));
+    const screen = await render(fold('fold-1'));
     await expect.element(page.getByText('inside')).toBeVisible();
 
-    await screen.rerender(fold(false));
+    await screen.rerender(fold('fold-2'));
     await expect.element(page.getByText('inside')).not.toBeInTheDocument();
   });
 });

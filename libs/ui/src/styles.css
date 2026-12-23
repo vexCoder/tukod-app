@@ -437,6 +437,15 @@
   }
 }
 
+/* What a search found, and the one it is on. */
+::highlight(search) {
+  background-color: color-mix(in srgb, var(--color-hue-amber) 28%, transparent);
+}
+::highlight(search-current) {
+  background-color: var(--color-hue-amber);
+  color: var(--color-on-accent);
+}
+
 /* Scrollbars (design/tukod.figcraft, DS — Scrollbars): a 10px gutter with no
    track or arrows, a 6px square thumb 2px in from each side, shown only while
    the pointer is over the area. */

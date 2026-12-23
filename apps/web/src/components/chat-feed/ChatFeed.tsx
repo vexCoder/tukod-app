@@ -12,6 +12,7 @@ import {
   Markdown,
   Message,
   Output,
+  Part,
   PermissionPrompt,
   Pictures,
   PlanSteps,
@@ -43,7 +44,7 @@ import {
   Wrench,
   ArrowRight,
 } from 'lucide-react';
-import {Fragment, type ReactNode} from 'react';
+import type {ReactNode} from 'react';
 import type {
   ActivityItem,
   ColumnRef,
@@ -245,9 +246,7 @@ function RunLine({run}: {run: ToolRun}) {
       detail={
         <Folded>
           {run.calls.map(call => (
-            <Fragment key={call.id}>
-              <Line item={call} />
-            </Fragment>
+            <ActivityLineView key={call.id} line={call} />
           ))}
         </Folded>
       }
@@ -273,9 +272,7 @@ function FoldLine({fold}: {fold: ToolFold}) {
       time={fold.at === null ? undefined : clockOf(fold.at)}
     >
       {fold.lines.map(line => (
-        <Fragment key={line.id}>
-          <ActivityLineView line={line} />
-        </Fragment>
+        <ActivityLineView key={line.id} line={line} />
       ))}
     </CallFold>
   );
@@ -292,9 +289,7 @@ function AskedLine({asked}: {asked: AskedFold}) {
       detail={
         <Folded>
           {asked.questions.map(question => (
-            <Fragment key={question.id}>
-              <Line item={question} />
-            </Fragment>
+            <ActivityLineView key={question.id} line={question} />
           ))}
         </Folded>
       }
@@ -308,7 +303,7 @@ function AskedLine({asked}: {asked: AskedFold}) {
   );
 }
 
-/** One line of an activity, whatever it is. */
+/** One line of an activity, whatever it is, for a search to find by its id. */
 function ActivityLineView({
   line,
   onAnswer,
@@ -316,10 +311,19 @@ function ActivityLineView({
   line: ActivityLine;
   onAnswer?: Answer;
 }) {
-  if (line.kind === 'fold') return <FoldLine fold={line} />;
-  if (line.kind === 'run') return <RunLine run={line} />;
-  if (line.kind === 'asked') return <AskedLine asked={line} />;
-  return <Line item={line} onAnswer={onAnswer} />;
+  return (
+    <Part id={line.id}>
+      {line.kind === 'fold' ? (
+        <FoldLine fold={line} />
+      ) : line.kind === 'run' ? (
+        <RunLine run={line} />
+      ) : line.kind === 'asked' ? (
+        <AskedLine asked={line} />
+      ) : (
+        <Line item={line} onAnswer={onAnswer} />
+      )}
+    </Part>
+  );
 }
 
 /**
@@ -477,12 +481,14 @@ export const isLines = (item: FeedItem): item is Lines =>
 /** An item's lines, to join on one rail: an Activity goes around them. */
 export function FeedLines({item, onAnswer}: {item: Lines; onAnswer?: Answer}) {
   if (item.kind === 'thinking') {
-    return <ThinkingNow since={item.since} thought={item.text} />;
+    return (
+      <Part id={item.id}>
+        <ThinkingNow since={item.since} thought={item.text} />
+      </Part>
+    );
   }
   return linesOf(item.items).map(line => (
-    <Fragment key={line.id}>
-      <ActivityLineView line={line} onAnswer={onAnswer} />
-    </Fragment>
+    <ActivityLineView key={line.id} line={line} onAnswer={onAnswer} />
   ));
 }
 
@@ -499,12 +505,17 @@ interface Speaker {
 }
 
 /** Something said: by you, the workflow or the agent. */
-export function FeedMessage({
-  item,
-  agent = 'Claude Code',
-  agentId,
-  workItem,
-}: Speaker & {item: Exclude<FeedItem, Lines>}) {
+export function FeedMessage(props: MessageProps) {
+  return (
+    <Part id={props.item.id}>
+      <Said {...props} />
+    </Part>
+  );
+}
+
+type MessageProps = Speaker & {item: Exclude<FeedItem, Lines>};
+
+function Said({item, agent = 'Claude Code', agentId, workItem}: MessageProps) {
   switch (item.kind) {
     case 'you': {
       // Only a fact asked about shows; the page went to the agent unseen.

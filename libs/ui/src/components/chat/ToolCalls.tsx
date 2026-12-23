@@ -31,8 +31,6 @@ export interface CallLineProps {
   time?: string;
   /** What it opens to, like a CallDetail. */
   detail?: ReactNode;
-  /** See ChatEvent's. */
-  held?: boolean;
 }
 
 /** One tool call: what it does, how it went, opening to what it ran and gave. */
@@ -45,7 +43,6 @@ export function CallLine({
   children,
   time,
   detail,
-  held,
 }: CallLineProps) {
   const inFold = useInFold();
   const glyph = GLYPH[status];
@@ -57,7 +54,6 @@ export function CallLine({
       tone={inFold ? glyph.tone : failed ? 'text-failed' : undefined}
       time={inFold ? undefined : time}
       detail={detail}
-      held={held}
     >
       {says ? (
         <span
@@ -108,8 +104,6 @@ export interface CallFoldProps {
   /** What the newest one does, while they run. */
   doing?: string;
   time?: string;
-  /** See ChatEvent's. */
-  held?: boolean;
   /** Each of them: CallLines, and what was thought between them. */
   children: ReactNode;
 }
@@ -120,16 +114,10 @@ export function CallFold({
   running,
   doing,
   time,
-  held,
   children,
 }: CallFoldProps) {
   return (
-    <ChatEvent
-      icon={Wrench}
-      time={time}
-      held={held}
-      detail={<Folded>{children}</Folded>}
-    >
+    <ChatEvent icon={Wrench} time={time} detail={<Folded>{children}</Folded>}>
       <CallChip verb={summary} status={running ? 'running' : 'done'}>
         {running && doing && (
           <span className="truncate text-faint">· {doing}</span>

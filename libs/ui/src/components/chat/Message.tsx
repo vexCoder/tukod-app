@@ -3,6 +3,7 @@ import type {ReactNode} from 'react';
 import {cn} from '../../utils/cn';
 import {ContextMenu} from '../actions/ActionMenu';
 import {Avatar, type AvatarKind} from '../marks/Avatar';
+import {usePart} from './Part';
 
 export interface MessageProps {
   /** you: yours, boxed. agent: this chat's agent. board: the board, like a column's instructions. other: another agent, like a work item's. */
@@ -48,6 +49,7 @@ export function Message({
   children,
   className,
 }: MessageProps) {
+  const {id} = usePart();
   const yours = kind === 'you';
   const head = (
     <div className="flex min-w-0 items-center gap-6">
@@ -83,7 +85,10 @@ export function Message({
         )}
       >
         {head}
-        <div className="text-message break-words text-fg select-text">
+        <div
+          data-part={id}
+          className="text-message break-words text-fg select-text"
+        >
           {children}
         </div>
       </div>

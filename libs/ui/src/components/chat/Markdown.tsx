@@ -1,13 +1,11 @@
 import {Square, SquareCheck} from 'lucide-react';
 import {Children, memo, type ReactNode} from 'react';
 import ReactMarkdown, {type Components, type ExtraProps} from 'react-markdown';
-import remarkBreaks from 'remark-breaks';
-import remarkGfm from 'remark-gfm';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {Callout, type CalloutKind} from './Callout';
-import {remarkCallouts} from './callouts';
 import {CodeBlock} from './CodeBlock';
+import {PLUGINS} from './markdown-plugins';
 
 export interface MarkdownProps {
   /** What was said, in Markdown. It may stop partway, while it streams in. */
@@ -185,8 +183,6 @@ const components: Components = {
     </td>
   ),
 };
-
-const PLUGINS = [remarkGfm, remarkCallouts, remarkBreaks];
 
 /**
  * What an agent says, its Markdown shown as what it means: tables, lists,

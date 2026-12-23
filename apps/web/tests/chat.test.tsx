@@ -623,3 +623,48 @@ describe('which chats the dock holds', () => {
     ]);
   });
 });
+
+describe('searching the chat', () => {
+  it('starts at the newest, finds older ones and what is in folds, and closes', async () => {
+    const {backend} = await openDock();
+    await expect.element(composer()).toBeVisible();
+    const {id} = backend.sessions[0]!;
+    backend.agentDoes(id, {type: 'message', text: 'The **token** is new.'});
+    backend.agentDoes(id, {
+      type: 'event',
+      event: 'thought',
+      data: {text: 'Is a token enough?'},
+    });
+    for (let n = 1; n <= 30; n += 1) {
+      backend.agentDoes(id, {type: 'message', text: `Message ${n}`});
+    }
+    backend.agentDoes(id, {type: 'message', text: 'No token left.'});
+    await expect.element(log().getByText('No token left.')).toBeVisible();
+    const search = dock().getByRole('search');
+    const thought = log().getByText('Is a token enough?');
+    const inView = (text: string) => {
+      const box = log().element().getBoundingClientRect();
+      const at = log().getByText(text).element().getBoundingClientRect();
+      return at.top > box.top && at.bottom < box.bottom;
+    };
+
+    await composer().click();
+    await userEvent.keyboard('{Control>}f{/Control}token');
+
+    await expect.element(search).toHaveTextContent('3 of 3');
+    expect(thought.elements()).toEqual([]);
+
+    await userEvent.keyboard('{Shift>}{Enter}{/Shift}');
+    await expect.element(search).toHaveTextContent('2 of 3');
+    await expect.element(thought).toBeVisible();
+    await expect.poll(() => inView('Is a token enough?')).toBe(true);
+
+    await userEvent.keyboard('{Shift>}{Enter}{/Shift}');
+    await expect.element(search).toHaveTextContent('1 of 3');
+    await expect.element(thought).not.toBeInTheDocument();
+
+    await userEvent.keyboard('{Escape}');
+    await expect.element(search).not.toBeInTheDocument();
+    await expect.element(composer()).toHaveFocus();
+  });
+});

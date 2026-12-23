@@ -1,4 +1,4 @@
-import {Activity, Markdown, Message, Pictures} from '@tukod/ui';
+import {Activity, Markdown, Message, Part, Pictures} from '@tukod/ui';
 import {Fragment, type ReactNode} from 'react';
 import {
   type Answer,
@@ -8,10 +8,8 @@ import {
   isLines,
 } from '@/components/chat-feed/ChatFeed';
 import {sourceOf} from '@/utils/pictures/pictures';
-import {feedOf} from '@/utils/session-feed/feed';
-import {shownFeed} from '@/utils/session-feed/runs';
 import type {ActivityEntry} from '../../utils/task/activity';
-import {withoutAsks} from '../../utils/task/asks';
+import {stretchOf} from '../../utils/task/asks';
 import type {Step} from '../../utils/task/steps';
 import {SentLine, StoryLine} from './StoryLine';
 
@@ -76,9 +74,7 @@ function drawnOf(
         },
       ];
     case 'agent': {
-      const items = feedOf(entry.events, entry.draft);
-      // What a stopped agent asked to run and never heard back on isn't shown.
-      return shownFeed(readOnly ? withoutAsks(items) : items).map(item => ({
+      return stretchOf(entry, readOnly).map(item => ({
         id: `${id} ${item.id}`,
         lines: isLines(item),
         node: isLines(item) ? (
@@ -108,7 +104,9 @@ export function ActivityStep({step, ...how}: StepProps) {
       {blocks.map(block => {
         const [first] = block;
         const nodes = block.map(({id, node}) => (
-          <Fragment key={id}>{node}</Fragment>
+          <Part key={id} id={id}>
+            {node}
+          </Part>
         ));
         return first!.lines ? (
           <Activity key={first!.id}>{nodes}</Activity>

@@ -309,6 +309,143 @@ describe('a task’s activity', () => {
   });
 });
 
+describe('searching a task’s activity', () => {
+  const words = () =>
+    activity().getByRole('textbox', {name: 'Search the activity'});
+  const search = () => activity().getByRole('search');
+  const find = () => userEvent.keyboard('{Control>}f{/Control}');
+  /** What the search is on, as it is marked on the page. */
+  const on = () =>
+    [...(CSS.highlights.get('search-current') ?? [])].map(range =>
+      (range as Range).startContainer.parentElement!.textContent.trim(),
+    );
+  const inView = (text: string) => {
+    const main = page.getByRole('main').element().getBoundingClientRect();
+    const at = thread().getByText(text).element().getBoundingClientRect();
+    return at.top > main.top + 52 && at.bottom < main.bottom;
+  };
+
+  /** Build ran three commands, whose outputs only a fold's own fold shows, long ago. */
+  const withWork = (b: FakeBackend, {build, taskId}: Seeded) => {
+    for (let n = 1; n <= 3; n += 1) {
+      for (const [event, data] of [
+        [
+          'tool_call',
+          {title: `pnpm t${n}`, kind: 'execute', rawInput: {command: `t${n}`}},
+        ],
+        [
+          'tool_update',
+          {
+            status: 'completed',
+            reading: {
+              command: `pnpm t${n}`,
+              description: `Run tests ${n}`,
+              output: `refreshes an expired token, ${n}`,
+            },
+          },
+        ],
+      ] as const) {
+        b.agentDoes(build, {
+          type: 'event',
+          event,
+          data: {toolCallId: `c${n}`, ...data},
+        });
+      }
+    }
+    for (let n = 1; n <= 15; n += 1) {
+      b.taskSays(taskId, 'comment', {text: `Comment ${n}`});
+    }
+    b.taskSays(taskId, 'comment', {text: 'Is the token kept?'});
+  };
+
+  it('finds what is said and what no one opened, opens it while it is on it, and folds it again', async () => {
+    await openTask(withWork);
+    await expect
+      .element(thread().getByText('Is the token kept?'))
+      .toBeInTheDocument();
+    expect(thread().getByText('Run tests 2').elements()).toEqual([]);
+
+    await find();
+    await expect.element(words()).toHaveFocus();
+    await userEvent.keyboard('TOKEN');
+
+    await expect.element(search()).toHaveTextContent('1 of 4');
+    await expect.poll(on).toEqual(['Is the token kept?']);
+    expect(thread().getByText('Run tests 2').elements()).toEqual([]);
+
+    await userEvent.keyboard('{Enter}{Enter}');
+
+    await expect.element(search()).toHaveTextContent('3 of 4');
+    await expect.poll(on).toEqual(['refreshes an expired token, 2']);
+    await expect.poll(() => inView('refreshes an expired token, 2')).toBe(true);
+    // Only the call it is in is open.
+    expect(
+      thread().getByText('refreshes an expired token, 1').elements(),
+    ).toEqual([]);
+    // The search stays in view that far down.
+    expect(
+      search().element().getBoundingClientRect().top -
+        page.getByRole('main').element().getBoundingClientRect().top,
+    ).toBe(14);
+
+    await userEvent.keyboard('{Shift>}{Enter}{Enter}{/Shift}');
+
+    await expect.poll(on).toEqual(['Is the token kept?']);
+    await expect.poll(() => inView('Is the token kept?')).toBe(true);
+    await expect
+      .element(thread().getByText('Run tests 2'))
+      .not.toBeInTheDocument();
+  });
+
+  it('goes round from the last to the first, says when nothing is found, and closes with Esc', async () => {
+    await openTask(withWork);
+    await find();
+    await words().fill('token');
+    await expect.element(search()).toHaveTextContent('1 of 4');
+
+    await userEvent.keyboard('{Shift>}{Enter}{/Shift}');
+    await expect.element(search()).toHaveTextContent('4 of 4');
+    await userEvent.keyboard('{Enter}');
+    await expect.element(search()).toHaveTextContent('1 of 4');
+
+    await words().fill('nothing says this');
+    await expect.element(search()).toHaveTextContent('No matches');
+    expect(on()).toEqual([]);
+
+    await userEvent.keyboard('{Escape}');
+    await expect.element(search()).not.toBeInTheDocument();
+  });
+
+  it('stays on its match as more comes on top', async () => {
+    const {backend, taskId} = await openTask(withWork);
+    await find();
+    await words().fill('token');
+    await expect.element(search()).toHaveTextContent('1 of 4');
+
+    backend.taskSays(taskId, 'comment', {text: 'Another token.'});
+
+    await expect.element(search()).toHaveTextContent('2 of 5');
+    expect(on()).toEqual(['Is the token kept?']);
+  });
+
+  it('is what Ctrl+F opens beside the chat, unless the chat was last clicked or typed in', async () => {
+    await openTask(withWork);
+    const dock = page.getByRole('complementary', {name: 'Chat'});
+    await page.getByRole('button', {name: 'Chat'}).click();
+    await expect
+      .element(dock.getByRole('textbox', {name: 'Message'}))
+      .toBeVisible();
+
+    await find();
+    await expect.element(search()).toBeVisible();
+    expect(dock.getByRole('search').elements()).toEqual([]);
+
+    await dock.getByRole('textbox', {name: 'Message'}).click();
+    await find();
+    await expect.element(dock.getByRole('search')).toBeVisible();
+  });
+});
+
 describe('commenting on a task', () => {
   it('says who will answer, shows it as yours, and never moves the task', async () => {
     const {backend, taskId, column} = await openTask();
