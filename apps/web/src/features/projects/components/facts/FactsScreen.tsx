@@ -29,7 +29,8 @@ const FIRST = 'first';
 
 /**
  * The project's facts, by section, each opening in place to edit. The
- * stack, the rules and the commands end with a row to add one there.
+ * stack, the rules, the commands and the people end with a row to add one
+ * there.
  */
 export function FactsScreen({projectId}: {projectId: string}) {
   const {data: facts} = useFacts(projectId);

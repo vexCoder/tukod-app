@@ -303,6 +303,38 @@ describe('the overview', () => {
     });
   });
 
+  it('shows the people already written down, and adds one with what they do and their tags', async () => {
+    const {backend, projectId} = await openOverview(async (b, id) => {
+      await someFacts(b, id);
+      await b.api.projects.facts.setFact({
+        projectId: id,
+        key: 'people.will',
+        label: 'Will',
+        value: 'Product owner.',
+      });
+    });
+    const people = section('People');
+
+    await expect.element(people.getByText('Product owner.')).toBeVisible();
+    await expect.element(people.getByText('Add person')).toBeVisible();
+    await people.getByRole('button', {name: 'Add person'}).click();
+    await people.getByLabelText('Name').fill('Josh');
+    await people.getByLabelText('What they do').fill('Runs the deploys.');
+    await people.getByRole('button', {name: 'Add', exact: true}).click();
+
+    await expect
+      .element(people)
+      .toHaveTextContent(
+        'People2Add personWillAsk the chatProduct owner.JoshAsk the chatRuns the deploys.',
+      );
+    expect(backend.facts.at(-1)).toMatchObject({
+      projectId,
+      key: 'people.josh',
+      label: 'Josh',
+      value: 'Runs the deploys.',
+    });
+  });
+
   it('adds a folder from the folders’ +, into the tree', async () => {
     const {backend} = await openOverview(someFacts);
 

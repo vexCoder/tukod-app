@@ -6,8 +6,10 @@ import {
   Layers,
   List,
   type LucideIcon,
+  Rocket,
   ScrollText,
   Terminal,
+  User,
 } from 'lucide-react';
 import type {Fact} from '@/lib/api';
 
@@ -31,7 +33,11 @@ const KNOWN: readonly Section[] = [
   {id: 'rule', title: 'Rules', icon: ScrollText},
   {id: 'folder', title: 'Folders', icon: Folder},
   {id: 'command', title: 'Commands', icon: Terminal},
+  {id: 'people', title: 'People', icon: User},
 ];
+
+/** The icons of sections a chat may make up; any other has a plain one. */
+const OTHER_ICONS: Readonly<Record<string, LucideIcon>> = {deploy: Rocket};
 
 /** A section by its id: a known one's title and icon, or its id in words. */
 export function sectionNamed(id: string): Section {
@@ -41,7 +47,7 @@ export function sectionNamed(id: string): Section {
   return {
     id,
     title: words.charAt(0).toUpperCase() + words.slice(1),
-    icon: List,
+    icon: OTHER_ICONS[id] ?? List,
   };
 }
 
@@ -78,6 +84,7 @@ const ADDABLE: ReadonlyArray<{id: string; add: string}> = [
   {id: 'glance', add: 'Add to the stack'},
   {id: 'rule', add: 'Add rule'},
   {id: 'command', add: 'Add command'},
+  {id: 'people', add: 'Add person'},
 ];
 
 export interface ListedGroup extends FactGroup {

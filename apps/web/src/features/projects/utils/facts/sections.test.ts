@@ -1,4 +1,13 @@
-import {Folder, Info, Layers, List, ScrollText, Terminal} from 'lucide-react';
+import {
+  Folder,
+  Info,
+  Layers,
+  List,
+  Rocket,
+  ScrollText,
+  Terminal,
+  User,
+} from 'lucide-react';
 import {describe, expect, it} from 'vite-plus/test';
 import type {Fact} from '@/lib/api';
 import {
@@ -58,6 +67,19 @@ describe('sectionNamed', () => {
       title: 'Commands',
       icon: Terminal,
     });
+    expect(sectionNamed('people')).toEqual({
+      id: 'people',
+      title: 'People',
+      icon: User,
+    });
+  });
+
+  it('gives Deploy a rocket, though it is a section the chat made up', () => {
+    expect(sectionNamed('deploy')).toEqual({
+      id: 'deploy',
+      title: 'Deploy',
+      icon: Rocket,
+    });
   });
 
   it('names any other section by its id in words, with a plain icon', () => {
@@ -76,6 +98,7 @@ describe('groupFacts', () => {
       fact('command.test'),
       fact('rule.no-xero'),
       fact('deploy.where'),
+      fact('people.will'),
       fact('glance.language'),
       fact('command.build'),
       fact('project.about'),
@@ -91,6 +114,7 @@ describe('groupFacts', () => {
       ['glance', ['glance.language']],
       ['rule', ['rule.no-xero']],
       ['command', ['command.test', 'command.build']],
+      ['people', ['people.will']],
       ['summary', ['summary']],
       ['deploy', ['deploy.where']],
     ]);
@@ -102,7 +126,7 @@ describe('groupFacts', () => {
 });
 
 describe('listedGroups', () => {
-  it('lists the stack, the rules and the commands, empty or not, each with its add row', () => {
+  it('lists the stack, the rules, the commands and the people, empty or not, each with its add row', () => {
     const facts = [
       fact('deploy.where'),
       fact('rule.no-xero'),
@@ -120,6 +144,7 @@ describe('listedGroups', () => {
       ['glance', [], 'Add to the stack'],
       ['rule', ['rule.no-xero'], 'Add rule'],
       ['command', [], 'Add command'],
+      ['people', [], 'Add person'],
       ['deploy', ['deploy.where'], undefined],
     ]);
   });
@@ -132,6 +157,7 @@ describe('listedGroups', () => {
       ['rule', 'Add rule'],
       ['folder', undefined],
       ['command', 'Add command'],
+      ['people', 'Add person'],
     ]);
     expect(groups[1]!.section.title).toBe('Rules');
   });

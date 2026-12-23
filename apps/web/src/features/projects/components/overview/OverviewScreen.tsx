@@ -21,6 +21,7 @@ import {groupFacts, type Section} from '../../utils/facts/sections';
 import {
   ABOUT_KEY,
   factIcon,
+  fieldNamesOf,
   folderTree,
   openFolders,
   overviewItem,
@@ -131,6 +132,7 @@ function Overview({project, facts, tags}: OverviewProps) {
             title={section.title}
             count={inSection.length}
             onAdd={() => setOpen({adding: section.id})}
+            addLabel={fieldNamesOf(section.id).add}
           >
             <SlideList>
               {inSection.map(fact => (

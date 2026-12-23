@@ -68,7 +68,7 @@ describe('FactsScreen', () => {
     expect(bar().getByRole('button').elements()).toEqual([]);
   });
 
-  it('ends the stack, the rules and the commands with a row to add one, even while one is empty', async () => {
+  it('ends the stack, the rules, the commands and the people with a row to add one, even while one is empty', async () => {
     await openFacts(twoFacts);
 
     expect(outline()).toEqual([
@@ -78,6 +78,8 @@ describe('FactsScreen', () => {
       'Add rule',
       'Commands, 0',
       'Add command',
+      'People, 0',
+      'Add person',
     ]);
   });
 

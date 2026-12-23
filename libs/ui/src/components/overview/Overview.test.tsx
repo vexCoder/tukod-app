@@ -47,6 +47,20 @@ describe('OverviewSection and OverviewItem', () => {
     expect(onAdd).toHaveBeenCalledOnce();
   });
 
+  it('says what its + adds when it is given the words', async () => {
+    const onAdd = vi.fn<() => void>();
+    await render(
+      <OverviewSection title="People" onAdd={onAdd} addLabel="Add person">
+        <p>Will</p>
+      </OverviewSection>,
+    );
+
+    await page.getByRole('button', {name: 'Add person'}).click();
+
+    await expect.element(page.getByText('Add person')).toBeVisible();
+    expect(onAdd).toHaveBeenCalledOnce();
+  });
+
   it('shows its short name, then what it says under it, 21 in and muted, its code as code', async () => {
     await render(
       <OverviewItem

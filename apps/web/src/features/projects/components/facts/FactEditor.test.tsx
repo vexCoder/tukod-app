@@ -156,7 +156,9 @@ describe('FactEditor', () => {
     await expect.poll(icon).toBe('scroll-text');
     await key().fill(' command.build ');
     await expect.poll(icon).toBe('terminal');
-    await key().fill('deploy.where');
+    await key().fill('people.will');
+    await expect.poll(icon).toBe('user');
+    await key().fill('deploy-notes.where');
     await expect.poll(icon).toBe('list');
   });
 

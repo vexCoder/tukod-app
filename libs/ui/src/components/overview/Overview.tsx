@@ -32,6 +32,8 @@ export interface OverviewSectionProps {
   count?: number | string;
   /** Adds one, from the + at the end of its head. */
   onAdd?: () => unknown;
+  /** The + in words, like `Add person`; without them it is a bare +. */
+  addLabel?: string;
   /** Shows the + only while the section is hovered or has the focus, as the plan's sections do. */
   addOnHover?: boolean;
   children: ReactNode;
@@ -47,6 +49,7 @@ export function OverviewSection({
   title,
   count,
   onAdd,
+  addLabel,
   addOnHover,
   children,
   className,
@@ -67,15 +70,19 @@ export function OverviewSection({
         <span className="flex-1" />
         {onAdd && (
           <Button
-            aria-label={`Add to ${title}`}
+            aria-label={addLabel ?? `Add to ${title}`}
             onClick={onAdd}
             className={cn(
-              'inline-flex cursor-default text-faint outline-none hover:text-muted focus-visible:text-fg',
+              'inline-flex cursor-default items-center gap-6 text-small outline-none focus-visible:text-fg',
+              addLabel
+                ? 'text-muted hover:text-fg-soft'
+                : 'text-faint hover:text-muted',
               addOnHover &&
                 'opacity-0 transition-opacity duration-120 group-focus-within/section:opacity-100 group-hover/section:opacity-100',
             )}
           >
             <Icon icon={Plus} />
+            {addLabel}
           </Button>
         )}
       </div>

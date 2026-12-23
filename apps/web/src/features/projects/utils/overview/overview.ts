@@ -83,6 +83,8 @@ export interface FieldNames {
   value: string;
   labelMono?: boolean;
   valueMono?: boolean;
+  /** Its section's + in words, like `Add person`. */
+  add?: string;
 }
 
 /** What an overview editor calls a fact's label and value, by its section. */
@@ -98,6 +100,8 @@ export function fieldNamesOf(section: string): FieldNames {
         value: 'What it does, and when',
         labelMono: true,
       };
+    case 'people':
+      return {label: 'Name', value: 'What they do', add: 'Add person'};
     default:
       return {label: 'Name', value: 'Value'};
   }

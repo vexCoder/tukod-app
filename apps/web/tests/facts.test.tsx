@@ -80,7 +80,7 @@ const bands = () =>
     .map(element => element.getAttribute('aria-label'));
 
 describe('the facts page', () => {
-  it('lists the facts by section, About, Stack, Rules and Commands in that order, each with its value, tags and key', async () => {
+  it('lists the facts by section, About, Stack, Rules, Commands and People in that order, each with its value, tags and key', async () => {
     await openFacts(someFacts);
 
     await expect
@@ -91,6 +91,7 @@ describe('the facts page', () => {
       'Stack, 2',
       'Rules, 1',
       'Commands, 1',
+      'People, 0',
     ]);
     await expect
       .element(group('About, 1'))
@@ -163,6 +164,7 @@ describe('the facts page', () => {
       'Stack, 2',
       'Rules, 2',
       'Commands, 0',
+      'People, 0',
     ]);
     expect(backend.facts.map(f => f.key)).toEqual([
       'glance.language',
@@ -298,6 +300,7 @@ describe('the facts page', () => {
       'Stack, 2',
       'Rules, 1',
       'Commands, 0',
+      'People, 0',
     ]);
     // Once the row has faded out.
     await expect

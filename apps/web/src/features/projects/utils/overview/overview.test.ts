@@ -9,6 +9,7 @@ import {
   Package,
   ScrollText,
   Terminal,
+  User,
 } from 'lucide-react';
 import {describe, expect, it} from 'vite-plus/test';
 import {
@@ -43,7 +44,8 @@ describe('factIcon', () => {
     expect(factIcon({key: 'rule.no-xero'})).toBe(ScrollText);
     expect(factIcon({key: 'command.build'})).toBe(Terminal);
     expect(factIcon({key: 'folder.web'})).toBe(Folder);
-    expect(factIcon({key: 'deploy.where'})).toBe(List);
+    expect(factIcon({key: 'people.will'})).toBe(User);
+    expect(factIcon({key: 'summary'})).toBe(List);
   });
 });
 
@@ -107,6 +109,14 @@ describe('fieldNamesOf', () => {
       label: 'Command',
       value: 'What it does, and when',
       labelMono: true,
+    });
+  });
+
+  it('names a person’s as their name and what they do, with words to add one', () => {
+    expect(fieldNamesOf('people')).toEqual({
+      label: 'Name',
+      value: 'What they do',
+      add: 'Add person',
     });
   });
 
