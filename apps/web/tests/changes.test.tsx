@@ -136,6 +136,74 @@ describe('a task’s Changes', () => {
     await expect.poll(font).toEqual(['"JetBrains Mono"', '16px', '700']);
   });
 
+  it('shows more of a file’s own lines around its changes, which stay while an agent changes it further', async () => {
+    const line = (n: number) => `export const line${n} = ${n};`;
+    const before = Array.from({length: 60}, (_, i) => line(i + 1));
+    /** `long.ts` with these lines changed, one hunk each. */
+    const change = (blob: string, ...numbers: number[]) => {
+      const text = before.map((l, i) =>
+        numbers.includes(i + 1) ? `${l} // new` : l,
+      );
+      const patch = [
+        'diff --git a/src/long.ts b/src/long.ts',
+        `index 1111111..${blob} 100644`,
+        '--- a/src/long.ts',
+        '+++ b/src/long.ts',
+        ...numbers.flatMap(n => [
+          `@@ -${n - 1},3 +${n - 1},3 @@`,
+          ` ${line(n - 1)}`,
+          `-${line(n)}`,
+          `+${line(n)} // new`,
+          ` ${line(n + 1)}`,
+        ]),
+        '',
+      ].join('\n');
+      return {text: text.join('\n'), patch};
+    };
+    const first = change('2222222', 30);
+    const {backend, taskId} = await openTask(
+      at => `${at}/changes`,
+      (b, id) => {
+        b.blobs.set('1111111', before.join('\n')).set('2222222', first.text);
+        b.setDiff(id, first.patch);
+      },
+    );
+    const long = file('src/long.ts');
+    const shown = () =>
+      Array.from(
+        long.element().querySelectorAll('[data-line-number]'),
+        n => n.textContent,
+      );
+    const run = (from: number, to: number) =>
+      Array.from({length: to - from + 1}, (_, i) => `${from + i}`);
+
+    await long.getByRole('button', {name: 'Show more lines above'}).click();
+    await expect.poll(shown).toEqual([...run(9, 30), '30', '31']);
+    await long.getByRole('button', {name: 'Show more lines below'}).click();
+    await expect.poll(shown).toEqual([...run(9, 30), '30', ...run(31, 51)]);
+
+    // Read once for its colours, and the same for these.
+    expect(
+      callsTo(backend, 'tasks.fileText').filter(
+        c => (c as {blob: string}).blob === '2222222',
+      ),
+    ).toHaveLength(1);
+    const second = change('3333333', 30, 55);
+    backend.blobs.set('3333333', second.text);
+    backend.setDiff(taskId, second.patch);
+    backend.finishItem(taskId, 2);
+
+    // Lines 52 and 53 are all that is left between the two.
+    await expect
+      .poll(shown)
+      .toEqual([...run(9, 30), '30', ...run(31, 51), '54', '55', '55', '56']);
+    await long.getByRole('button', {name: 'Show more lines between'}).click();
+    await expect
+      .poll(shown)
+      .toEqual([...run(9, 30), '30', ...run(31, 55), '55', '56']);
+    expect(long.element().querySelectorAll('[data-hunk]')).toHaveLength(1);
+  });
+
   it('adds a work item for what you ask of the whole task, which its page then lists, without stopping the one being done', async () => {
     const {backend, taskId} = await openTask(at => `${at}/changes`);
 

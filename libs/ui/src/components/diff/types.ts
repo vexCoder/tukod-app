@@ -22,6 +22,8 @@ export interface DiffHunkData {
   /** Its `@@ … @@` line. */
   header: string;
   lines: readonly DiffLineData[];
+  /** How many of the file's lines are hidden right before it, if that is known. */
+  hidden?: number;
 }
 
 export interface DiffFileData {
@@ -39,6 +41,8 @@ export interface DiffFileData {
   /** Its mode before and after, like `100644` and `100755`, if only that changed. */
   mode?: {from: string; to: string} | null;
   hunks: readonly DiffHunkData[];
+  /** How many of its lines are hidden after the last hunk, if that is known. */
+  hiddenBelow?: number;
 }
 
 /** A file's whole text on each side of the diff: `null` where it isn't there, or isn't known. */

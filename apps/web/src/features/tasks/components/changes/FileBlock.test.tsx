@@ -1,5 +1,6 @@
 import {beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
+import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
 import {parsePatch} from '../../utils/changes/patch';
 import {type OwnedFile, withOwners} from '../../utils/changes/views';
@@ -44,20 +45,26 @@ const [client] = withOwners(parsePatch(CLIENT), [
 ]) as [OwnedFile];
 
 /** The file's block for task-1, with all changes shown, or as `props` says. */
-async function mountBlock(props: Partial<FileBlockProps> = {}) {
+async function mountBlock(
+  props: Partial<FileBlockProps> = {},
+  setup?: (b: FakeBackend) => void,
+) {
   const onRemember = vi.fn<FileBlockProps['onRemember']>();
-  await renderComponent(() => (
-    <FileBlock
-      taskId="task-1"
-      file={client}
-      picked={null}
-      memory={undefined}
-      onRemember={onRemember}
-      {...props}
-    />
-  ));
+  const {screen} = await renderComponent(b => {
+    setup?.(b);
+    return (
+      <FileBlock
+        taskId="task-1"
+        file={client}
+        picked={null}
+        memory={undefined}
+        onRemember={onRemember}
+        {...props}
+      />
+    );
+  });
   await expect.element(block()).toBeVisible();
-  return {onRemember};
+  return {onRemember, screen};
 }
 
 const block = () => page.getByRole('region', {name: PATH});
@@ -219,6 +226,28 @@ describe('FileBlock', () => {
         .elements()
         .map(b => b.getAttribute('aria-label')),
     ).toEqual([PATH]);
+  });
+
+  it('takes notes on the lines it leaves out, and shows those again next time', async () => {
+    const setup = (b: FakeBackend) => {
+      b.blobs.set(
+        '2222222',
+        Array.from({length: 120}, (_, i) => `// line ${i + 1}`).join('\n'),
+      );
+    };
+    const first = await mountBlock({}, setup);
+    await block().getByRole('button', {name: 'Show more lines above'}).click();
+    await write('// line 80', 'Add a review note on line 80', 'Drop this.');
+    await first.screen.unmount();
+
+    await mountBlock({}, setup);
+
+    await expect.element(block().getByText('// line 80')).toBeVisible();
+    await expect.element(block().getByText('Drop this.')).toBeVisible();
+    expect(block().getByText('// line 79').elements()).toEqual([]);
+    expect(notesOf('task-1')).toMatchObject([
+      {number: null, path: PATH, side: 'new', text: 'Drop this.'},
+    ]);
   });
 
   it('tells what the person did to it, and shows it as they left that version', async () => {

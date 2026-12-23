@@ -4,7 +4,7 @@ import {render} from 'vitest-browser-react';
 import {rgb, sameColor, styleOf} from '../../test-utils';
 import {ChangesFiles} from './ChangesLayout';
 import {DiffFile, type DiffFileProps} from './DiffFile';
-import type {DiffFileData} from './types';
+import type {DiffFileData, DiffLineData} from './types';
 
 const DONE = '#4cb782';
 const FAILED = '#e5534b';
@@ -170,7 +170,8 @@ describe('DiffFile', () => {
       .toBeVisible();
     expect(
       sameColor(
-        styleOf(page.getByText(/^@@ -84/).element()).backgroundColor,
+        styleOf(page.getByText(/^@@ -84/).element().parentElement!)
+          .backgroundColor,
         '#ffffff06',
       ),
     ).toBe(true);
@@ -716,6 +717,104 @@ describe('DiffFile', () => {
     );
 
     await expect.poll(flashed).toBe(1);
+    // It fades back once, and is done.
+    await expect.poll(flashed, {timeout: 4000}).toBe(0);
+  });
+
+  it('doesn’t flash when only more of the lines around its changes show', async () => {
+    const [hunk] = CLIENT.hunks;
+    const above: DiffLineData = {
+      kind: 'context',
+      text: 'export class GoogleClient {',
+      oldNumber: 82,
+      newNumber: 82,
+    };
+    const screen = await render(file());
+
+    await screen.rerender(
+      file({
+        file: {
+          ...CLIENT,
+          hunks: [{...hunk!, lines: [above, ...hunk!.lines]}],
+        },
+      }),
+    );
+
+    await expect.element(block().getByText(above.text)).toBeVisible();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(screen.container.querySelectorAll('[data-flashed]').length).toBe(0);
+  });
+
+  describe('the lines it leaves out', () => {
+    const [hunk] = CLIENT.hunks;
+    const later = {
+      header: '@@ -200 +201 @@',
+      lines: [{kind: 'context', text: 'later', oldNumber: 200, newNumber: 201}],
+    } as const;
+    const buttons = () =>
+      block()
+        .getByRole('button', {name: /^Show more lines/})
+        .elements();
+
+    it('offers more above the first hunk, between two, and below the last, each by its place', async () => {
+      const onShowMore = vi.fn<(at: number) => void>();
+      await render(
+        file({
+          file: {
+            ...CLIENT,
+            hunks: [
+              {...hunk!, hidden: 82},
+              {...later, hidden: 9},
+            ],
+            hiddenBelow: 3,
+          },
+          onShowMore,
+        }),
+      );
+
+      expect(buttons().map(b => b.getAttribute('title'))).toEqual([
+        'Show more lines above',
+        'Show more lines between',
+        'Show more lines below',
+      ]);
+      await block()
+        .getByRole('button', {name: 'Show more lines above'})
+        .click();
+      await block()
+        .getByRole('button', {name: 'Show more lines between'})
+        .click();
+      block()
+        .getByRole('button', {name: 'Show more lines below'})
+        .element()
+        .focus();
+      await userEvent.keyboard('{Enter}');
+
+      expect(onShowMore.mock.calls).toEqual([[0], [1], [2]]);
+    });
+
+    it('offers nothing where none are hidden, or it isn’t known', async () => {
+      const onShowMore = vi.fn<(at: number) => void>();
+      const {rerender} = await render(file({onShowMore}));
+      expect(buttons()).toEqual([]);
+
+      await rerender(
+        file({
+          file: {
+            ...CLIENT,
+            hunks: [
+              {...hunk!, hidden: 0},
+              {...later, hidden: 9},
+            ],
+            hiddenBelow: 0,
+          },
+          onShowMore,
+        }),
+      );
+
+      expect(buttons().map(b => b.getAttribute('title'))).toEqual([
+        'Show more lines between',
+      ]);
+    });
   });
 
   it('scrolls a long line sideways inside its hunk only', async () => {

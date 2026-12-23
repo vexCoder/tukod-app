@@ -6,7 +6,10 @@ import {
 } from '@ui-sdk/react/collapsible';
 import {
   Binary,
+  ChevronDown,
   ChevronRight,
+  ChevronsUpDown,
+  ChevronUp,
   FoldVertical,
   MessageSquare,
   Plus,
@@ -121,6 +124,11 @@ export interface DiffFileProps {
   /** Why it shows folded, until the person asks for its diff; `null` shows the diff. */
   folded?: DiffFolded | null;
   onUnfold?: () => void;
+  /**
+   * Shows more of the lines hidden before the hunk at `at`, or after the last
+   * one when it is past it. Without it, no button offers them.
+   */
+  onShowMore?: (at: number) => void;
   /** The work items its changes come from, at its header's end. */
   owners?: readonly DiffFileOwner[];
   /** Tints each line with the colours of the work items that changed it. */
@@ -153,6 +161,7 @@ export function DiffFile({
   onOpenChange,
   folded = null,
   onUnfold,
+  onShowMore,
   owners = [],
   tint,
   notes = [],
@@ -257,6 +266,7 @@ export function DiffFile({
                   file={file}
                   tint={tint}
                   colors={{before, after}}
+                  onShowMore={onShowMore}
                   {...notesProps}
                 />
               )}
@@ -289,29 +299,46 @@ interface NotesProps {
   onRemoveNote?: DiffFileProps['onRemoveNote'];
 }
 
-/** A hunk is known by its lines: one whose lines weren't there before just changed. */
-const contentOf = (hunk: DiffHunkData) =>
-  hunk.lines.map(l => `${l.kind}${l.text}`).join('\n');
+/** The runs of changed lines in a hunk, each as one text. */
+function runsOf(hunk: DiffHunkData): string[] {
+  const runs: string[] = [];
+  let run = '';
+  for (const {kind, text} of hunk.lines) {
+    if (kind !== 'context') run += `${kind}${text}\n`;
+    else if (run !== '') {
+      runs.push(run);
+      run = '';
+    }
+  }
+  return run === '' ? runs : [...runs, run];
+}
 
 /**
- * How many times each hunk has flashed, by its place: once each time its
- * lines change, but not on first show.
+ * The hunks that just changed: those with changed lines that weren't there
+ * before, but none on first show. Lines nothing changed don't count, as the
+ * person shows more of them. `ended` is for once they have flashed.
  */
-function useFlashes(hunks: readonly DiffHunkData[]): readonly number[] {
-  const [flashes, setFlashes] = useState<readonly number[]>([]);
+function useFlashes(hunks: readonly DiffHunkData[]) {
+  const [flash, setFlash] = useState<{
+    turn: number;
+    runs: ReadonlySet<string>;
+  }>({turn: 0, runs: new Set()});
   const last = useRef<ReadonlySet<string> | null>(null);
   useEffect(() => {
-    const now = hunks.map(contentOf);
+    const now = new Set(hunks.flatMap(runsOf));
     const before = last.current;
-    last.current = new Set(now);
+    last.current = now;
     if (before === null) return;
-    const changed = now.map(content => !before.has(content));
-    if (!changed.some(Boolean)) return;
-    setFlashes(old =>
-      now.map((_, at) => (old[at] ?? 0) + (changed[at] ? 1 : 0)),
-    );
+    const changed = new Set([...now].filter(run => !before.has(run)));
+    if (changed.size === 0) return;
+    setFlash(old => ({turn: old.turn + 1, runs: changed}));
   }, [hunks]);
-  return flashes;
+  return {
+    turn: flash.turn,
+    changed: (hunk: DiffHunkData) =>
+      flash.runs.size > 0 && runsOf(hunk).some(run => flash.runs.has(run)),
+    ended: () => setFlash(old => ({...old, runs: new Set()})),
+  };
 }
 
 /** How long a changed hunk takes to fade back, in seconds. */
@@ -327,29 +354,42 @@ function Hunks({
   file,
   tint,
   colors,
+  onShowMore,
   ...notes
-}: {file: DiffFileData; tint?: DiffTint; colors: Colors} & NotesProps) {
-  const flashes = useFlashes(file.hunks);
+}: {
+  file: DiffFileData;
+  tint?: DiffTint;
+  colors: Colors;
+  onShowMore?: (at: number) => void;
+} & NotesProps) {
+  const flash = useFlashes(file.hunks);
   const changed = useMemo(
     () => file.hunks.map(h => changedWords(h.lines)),
     [file.hunks],
   );
-  return file.hunks.map((hunk, at) => (
+  const hunks = file.hunks.map((hunk, at) => (
     <div key={at} data-hunk className="relative">
-      {(flashes[at] ?? 0) > 0 && (
+      {flash.changed(hunk) && (
         // It just changed: it flashes, and fades back.
         <motion.span
-          key={flashes[at]}
+          key={flash.turn}
           aria-hidden
           data-flashed
           initial={{opacity: 1}}
           animate={{opacity: 0}}
           transition={{duration: FLASH_FADE, ease: EASE_OUT}}
+          onAnimationComplete={flash.ended}
           className="pointer-events-none absolute inset-0 bg-accent/10"
         />
       )}
-      <p className="bg-hunk px-16 py-6 font-mono text-small whitespace-pre text-faint">
-        {hunk.header}
+      <p className="flex h-30 items-center gap-10 bg-hunk px-16 font-mono text-small text-faint">
+        {onShowMore && (hunk.hidden ?? 0) > 0 && (
+          <ShowMore
+            way={at === 0 ? 'up' : 'both'}
+            onClick={() => onShowMore(at)}
+          />
+        )}
+        <span className="min-w-0 truncate whitespace-pre">{hunk.header}</span>
       </p>
       <Scroller>
         {width =>
@@ -382,6 +422,43 @@ function Hunks({
       </Scroller>
     </div>
   ));
+  return (
+    <>
+      {hunks}
+      {onShowMore && (file.hiddenBelow ?? 0) > 0 && (
+        <p className="flex h-26 items-center bg-hunk px-16">
+          <ShowMore way="down" onClick={() => onShowMore(file.hunks.length)} />
+        </p>
+      )}
+    </>
+  );
+}
+
+const WAYS = {
+  up: {icon: ChevronUp, label: 'Show more lines above'},
+  both: {icon: ChevronsUpDown, label: 'Show more lines between'},
+  down: {icon: ChevronDown, label: 'Show more lines below'},
+} as const;
+
+/** Shows more of the lines the diff leaves out, the way its arrow points. */
+function ShowMore({
+  way,
+  onClick,
+}: {
+  way: keyof typeof WAYS;
+  onClick: () => void;
+}) {
+  const {icon, label} = WAYS[way];
+  return (
+    <Button
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className="flex h-18 w-22 shrink-0 cursor-default items-center justify-center bg-control text-muted outline-none transition-colors duration-120 hover:bg-hover hover:text-fg focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-accent-ink"
+    >
+      <Icon icon={icon} size={12} />
+    </Button>
+  );
 }
 
 /**
