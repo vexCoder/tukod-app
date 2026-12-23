@@ -1,4 +1,3 @@
-import {useNavigate} from '@tanstack/react-router';
 import {
   CanvasActions,
   CanvasLayout,
@@ -19,14 +18,10 @@ import {messageOf, type NodeTypeInfo, type Workflow} from '@/lib/api';
 import {
   useAddNode,
   useAddWire,
-  useDuplicateWorkflow,
-  useForgetWorkflow,
   useNodeTypes,
   useProblems,
   useRemoveNode,
   useRemoveWire,
-  useRemoveWorkflow,
-  useRenameWorkflow,
   useUpdateNode,
   useWorkflow,
   useWorkflowChanges,
@@ -47,7 +42,6 @@ import {NodeFields} from './inspector/NodeFields';
 import {AgentsTab} from './lists/AgentsTab';
 import {ColumnsTab} from './lists/ColumnsTab';
 import {ProblemsSide} from './ProblemsSide';
-import {NameDialog, RemoveWorkflowDialog} from './WorkflowDialogs';
 
 /** The editor's views, in the window bar. */
 export type EditorTab = 'canvas' | 'columns' | 'agents';
@@ -82,8 +76,6 @@ export function WorkflowEditor({workflowId}: WorkflowEditorProps) {
   );
 }
 
-type Asking = 'rename' | 'remove' | null;
-
 interface EditorProps {
   whole: Workflow;
   types: readonly NodeTypeInfo[];
@@ -91,13 +83,11 @@ interface EditorProps {
 
 function Editor({whole, types}: EditorProps) {
   const {workflow} = whole;
-  const {data: saved} = useWorkflows();
   const [tab, setTab] = useState<EditorTab>('canvas');
   const [picked, setPicked] = useState<Picked>(null);
   const [showProblems, setShowProblems] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState<Asking>(null);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const [focus, setFocus] = useState<{id: string; seq: number} | null>(null);
   const centre = useRef<(() => Point) | null>(null);
@@ -108,9 +98,6 @@ function Editor({whole, types}: EditorProps) {
   const addWire = useAddWire(workflow);
   const removeWire = useRemoveWire(workflow);
   const groups = paletteOf(types);
-
-  const navigate = useNavigate();
-  const duplicate = useDuplicateWorkflow();
 
   /** Runs a change made on the canvas, saying why if it is refused. */
   async function attempt(work: () => Promise<unknown>): Promise<void> {
@@ -234,20 +221,6 @@ function Editor({whole, types}: EditorProps) {
             <CanvasActions
               groups={groups}
               onAddNode={addAtCentre}
-              onRename={() => setAsking('rename')}
-              onDuplicate={() =>
-                attempt(async () => {
-                  const made = await duplicate.mutateAsync({
-                    id: workflow.id,
-                  });
-                  await navigate({
-                    to: '/workflows/$workflowId',
-                    params: {workflowId: made.id},
-                  });
-                })
-              }
-              onRemove={() => setAsking('remove')}
-              lastOne={saved.length <= 1}
               faded={busy}
             />
           }
@@ -291,11 +264,6 @@ function Editor({whole, types}: EditorProps) {
       )}
       {tab === 'columns' && <ColumnsTab whole={whole} />}
       {tab === 'agents' && <AgentsTab whole={whole} />}
-      <WorkflowAsks
-        whole={whole}
-        asking={asking}
-        onClose={() => setAsking(null)}
-      />
     </>
   );
 }
@@ -321,47 +289,4 @@ function EditorBar({
       </PageTitle>
     </ScreenBar>
   );
-}
-
-/** The questions the canvas's actions ask: a new name, or whether to remove it. */
-function WorkflowAsks({
-  whole: {workflow},
-  asking,
-  onClose,
-}: {
-  whole: Workflow;
-  asking: Asking;
-  onClose: () => void;
-}) {
-  const navigate = useNavigate();
-  const rename = useRenameWorkflow();
-  const remove = useRemoveWorkflow();
-  const forget = useForgetWorkflow();
-
-  if (asking === 'rename') {
-    return (
-      <NameDialog
-        title="Rename workflow"
-        confirmLabel="Rename"
-        initial={workflow.name}
-        onSave={name => rename.mutateAsync({id: workflow.id, name})}
-        onClose={onClose}
-      />
-    );
-  }
-  if (asking === 'remove') {
-    return (
-      <RemoveWorkflowDialog
-        name={workflow.name}
-        onClose={onClose}
-        onRemove={async () => {
-          await remove.mutateAsync({id: workflow.id});
-          // The workflows' own page opens the first one left.
-          await navigate({to: '/workflows'});
-          forget(workflow.id);
-        }}
-      />
-    );
-  }
-  return null;
 }

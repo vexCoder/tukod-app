@@ -1,4 +1,4 @@
-// What Start a new conversation's inspector says (handover §6): whose
+// What Reset's inspector says (handover §6): whose
 // conversation it ends, and what the next message to that agent starts with.
 import type {WorkflowAgent} from '@/lib/api';
 

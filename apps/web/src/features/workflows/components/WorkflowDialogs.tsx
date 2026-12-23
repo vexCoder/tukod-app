@@ -14,7 +14,7 @@ export interface NameDialogProps {
   onClose: () => void;
 }
 
-/** Asks for a workflow's name: to make one, rename one, or save a board as one. */
+/** Asks for a workflow's name: to make one or rename one. */
 export function NameDialog({
   title,
   confirmLabel,
@@ -60,7 +60,7 @@ export interface RemoveWorkflowDialogProps {
   onClose: () => void;
 }
 
-/** Asks before a saved workflow goes. The boards made from it keep their copies. */
+/** Asks before a saved workflow goes. */
 export function RemoveWorkflowDialog({
   name,
   onRemove,
@@ -73,9 +73,9 @@ export function RemoveWorkflowDialog({
       onOpenChange={open => {
         if (!open) onClose();
       }}
-      title={`Remove ${name}?`}
+      title={`Delete ${name}?`}
       cancelLabel="Keep it"
-      confirmLabel="Remove workflow"
+      confirmLabel="Delete workflow"
       onConfirm={async () => {
         setError(null);
         try {
@@ -85,8 +85,7 @@ export function RemoveWorkflowDialog({
         }
       }}
     >
-      Its columns, agents and nodes go with it. Tasks already using it keep
-      working.
+      Its columns, agents and nodes go with it.
       {error && (
         <span role="alert" className="mt-8 block text-small text-failed">
           {error}

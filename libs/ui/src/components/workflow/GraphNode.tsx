@@ -4,11 +4,14 @@ import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {KIND_FILL, KIND_TEXT, type NodeKind} from './kinds';
 
-/** A node's way out: `out`, or `yes` and `no` on a check. */
-export type NodeWay = 'out' | 'yes' | 'no';
-
-/** Where a port sits on a node: its way in, or one of its ways out. */
-export type NodePortSlot = 'in' | NodeWay;
+/** A node's way out: a row of its own when it has a label, like `yes` or `Review`. */
+export interface NodeWay {
+  id: string;
+  /** Without one it is the node's only way out, level with its name. */
+  label?: string;
+  /** The way for everything else, like `no` or `other`: fainter. */
+  rest?: boolean;
+}
 
 /**
  * What a node shows about itself beyond being picked: on a followed item's
@@ -41,12 +44,12 @@ export interface GraphNodeProps {
   locked?: boolean;
   /** Its line of what it does, cut short after two; `NodeCode` for a column's or agent's name. */
   children?: ReactNode;
-  /** Its ways out: `out`, `yes` and `no`, or none. */
+  /** Its ways out, in order; none ends the chain. */
   ways: readonly NodeWay[];
   /** It takes the work item in: every node but an event. */
   input?: boolean;
-  /** What sits in each port, like a canvas's handles. */
-  ports?: Partial<Record<NodePortSlot, ReactNode>>;
+  /** What sits in a port, like a canvas's handle: `in`, or a way out's id. */
+  port?: (slot: string) => ReactNode;
   /** It is the one the inspector shows: the accent edge. */
   selected?: boolean;
   mark?: NodeMark;
@@ -93,7 +96,7 @@ function Port({
   children,
   className,
 }: {
-  slot: NodePortSlot;
+  slot: string;
   children?: ReactNode;
   className: string;
 }) {
@@ -135,7 +138,7 @@ function NodeTag({icon, text, tone, spin}: NodeTagProps) {
  * One small panel of a workflow's graph (handover §6, A node): a stripe in
  * its kind's colour, its icon and name, one line of what it does, and its
  * ports: one in on the left (not on an event), one out on the right, or a
- * row each for a check's yes and no.
+ * row each for a check's ways out.
  */
 export function GraphNode({
   kind,
@@ -146,7 +149,7 @@ export function GraphNode({
   children,
   ways,
   input,
-  ports = {},
+  port,
   selected,
   mark,
   faded,
@@ -155,8 +158,8 @@ export function GraphNode({
   overlay,
   className,
 }: GraphNodeProps) {
-  const rows = ways.filter((w): w is 'yes' | 'no' => w !== 'out');
-  const single = ways.includes('out');
+  const rows = ways.filter(w => w.label !== undefined);
+  const single = ways.find(w => w.label === undefined);
   return (
     <div
       {...(label ? {role: 'group', 'aria-label': label} : {})}
@@ -209,16 +212,16 @@ export function GraphNode({
         <div className="flex flex-col pb-6">
           {rows.map(way => (
             <div
-              key={way}
-              data-way={way}
+              key={way.id}
+              data-way={way.id}
               className={cn(
                 'relative flex h-18 items-center justify-end px-10 text-caption',
-                way === 'yes' ? 'text-muted' : 'text-faint',
+                way.rest ? 'text-faint' : 'text-muted',
               )}
             >
-              {way}
-              <Port slot={way} className="top-5 -right-5">
-                {ports[way]}
+              <span className="truncate">{way.label}</span>
+              <Port slot={way.id} className="top-5 -right-5">
+                {port?.(way.id)}
               </Port>
             </div>
           ))}
@@ -226,12 +229,12 @@ export function GraphNode({
       )}
       {input && (
         <Port slot="in" className="top-11 -left-5">
-          {ports.in}
+          {port?.('in')}
         </Port>
       )}
       {single && (
-        <Port slot="out" className="top-11 -right-5">
-          {ports.out}
+        <Port slot={single.id} className="top-11 -right-5">
+          {port?.(single.id)}
         </Port>
       )}
       {tag && <NodeTag {...tag} />}

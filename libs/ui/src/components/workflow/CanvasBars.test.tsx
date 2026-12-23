@@ -39,15 +39,7 @@ const bar = () => page.getByRole('toolbar', {name: 'Workflow'});
 describe('CanvasActions', () => {
   it('adds a node picked from + Node, by kind', async () => {
     const onAddNode = vi.fn<(type: string) => void>();
-    await render(
-      <CanvasActions
-        groups={GROUPS}
-        onAddNode={onAddNode}
-        onRename={() => {}}
-        onDuplicate={() => {}}
-        onRemove={() => {}}
-      />,
-    );
+    await render(<CanvasActions groups={GROUPS} onAddNode={onAddNode} />);
 
     await bar().getByRole('button', {name: 'Node'}).click();
     const menu = page.getByRole('menu');
@@ -60,57 +52,6 @@ describe('CanvasActions', () => {
     await menu.getByRole('menuitem', {name: 'Column is'}).click();
 
     expect(onAddNode.mock.calls).toEqual([['column_is']]);
-  });
-
-  it('renames, duplicates or removes a saved workflow, in that order', async () => {
-    const onRename = vi.fn<() => void>();
-    const onDuplicate = vi.fn<() => void>();
-    const onRemove = vi.fn<() => void>();
-    await render(
-      <CanvasActions
-        groups={GROUPS}
-        onAddNode={() => {}}
-        onRename={onRename}
-        onDuplicate={onDuplicate}
-        onRemove={onRemove}
-      />,
-    );
-
-    expect(
-      bar()
-        .getByRole('button')
-        .elements()
-        .map(b => b.textContent),
-    ).toEqual(['Node', 'Rename', 'Duplicate', 'Remove']);
-    await bar().getByRole('button', {name: 'Rename'}).click();
-    await bar().getByRole('button', {name: 'Duplicate'}).click();
-    await bar().getByRole('button', {name: 'Remove'}).click();
-
-    expect(onRename).toHaveBeenCalledOnce();
-    expect(onDuplicate).toHaveBeenCalledOnce();
-    expect(onRemove).toHaveBeenCalledOnce();
-  });
-
-  it("can't remove the last saved workflow", async () => {
-    const onRemove = vi.fn<() => void>();
-    await render(
-      <CanvasActions
-        groups={GROUPS}
-        onAddNode={() => {}}
-        onRename={() => {}}
-        onDuplicate={() => {}}
-        onRemove={onRemove}
-        lastOne
-      />,
-    );
-    const remove = bar().getByRole('button', {name: 'Remove'});
-
-    await expect.element(remove).toBeDisabled();
-    await expect
-      .element(remove)
-      .toHaveAttribute('title', "The last workflow can't be removed");
-    await remove.click({force: true});
-    expect(onRemove).not.toHaveBeenCalled();
   });
 });
 

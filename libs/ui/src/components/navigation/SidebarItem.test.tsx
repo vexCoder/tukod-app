@@ -1,7 +1,13 @@
-import {MessageSquare, NotebookText, SquareKanban} from 'lucide-react';
+import {
+  MessageSquare,
+  NotebookText,
+  Pencil,
+  SquareKanban,
+  Trash2,
+} from 'lucide-react';
 import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
-import {page} from 'vite-plus/test/browser';
+import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
 import {Sidebar} from '../../layout/Sidebar';
@@ -36,6 +42,53 @@ describe('SidebarItem', () => {
         .element()
         .querySelector('[data-open-fill]'),
     ).toBeNull();
+  });
+
+  it('shows a … in place of its count while hovered, with the same menu on a right-click', async () => {
+    const rename = vi.fn<() => void>();
+    const remove = vi.fn<() => void>();
+    const onOpen = vi.fn<() => void>();
+    await render(
+      <SidebarItem
+        icon={MessageSquare}
+        label="Default"
+        count={14}
+        onOpen={onOpen}
+        actions={[
+          {label: 'Rename…', icon: Pencil, onSelect: rename},
+          {
+            label: 'Delete…',
+            icon: Trash2,
+            danger: true,
+            disabled: true,
+            onSelect: remove,
+          },
+        ]}
+      />,
+    );
+    const item = page.getByRole('button', {name: 'Default, 14'});
+    const more = page.getByRole('button', {name: "Default's actions"});
+    const count = page.getByText('14', {exact: true});
+    const shown = () => [
+      styleOf(count.element()).visibility,
+      styleOf(more.element()).opacity,
+    ];
+    await userEvent.unhover(item);
+    await expect.poll(shown).toEqual(['visible', '0']);
+
+    await item.hover();
+    await expect.poll(shown).toEqual(['hidden', '1']);
+    await more.click();
+    await page.getByRole('menuitem', {name: 'Rename…'}).click();
+    await expect.element(page.getByRole('menu')).not.toBeInTheDocument();
+    await item.click({button: 'right'});
+    const gone = page.getByRole('menuitem', {name: 'Delete…'});
+    await expect.element(gone).toHaveAttribute('aria-disabled', 'true');
+    await gone.click({force: true});
+
+    expect(rename).toHaveBeenCalledOnce();
+    expect(remove).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it('runs edge to edge, its icon and count 20 in, a task’s page 40 in', async () => {

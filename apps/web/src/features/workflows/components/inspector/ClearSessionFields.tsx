@@ -6,7 +6,7 @@ import {textIn} from '../../utils/summary';
 import type {NodeFieldsProps} from './NodeFields';
 
 /**
- * Start a new conversation's settings (handover §6): the named agent whose
+ * Reset's settings (handover §6): the named agent whose
  * conversation it ends, said red until one is picked, and what the next
  * message to it starts with.
  */

@@ -16,8 +16,9 @@ import {
   type WorkflowNode,
 } from '@/lib/api';
 import {blanksFor} from '../../utils/blanks';
-import {infoOf} from '../../utils/catalog';
+import {infoOf, labelOf} from '../../utils/catalog';
 import {landingColumn, numberIn, textIn, textsIn} from '../../utils/summary';
+import {switchOf} from '../../utils/ways';
 import {ClearSessionFields} from './ClearSessionFields';
 import {SendFields} from './SendFields';
 
@@ -64,23 +65,17 @@ export function NodeFields(props: NodeFieldsProps) {
     case 'column_is':
       return (
         <>
-          <PickSome
-            label="Columns"
-            options={columns}
-            value={textsIn(config, 'columnIds')}
-            onValueChange={set('columnIds')}
-            hint="Yes when it is any of these."
-          />
           <Segmented
             label="Where"
             options={[
-              {value: 'in', label: 'Is in'},
-              {value: 'from', label: 'Moved from'},
               {value: 'to', label: 'Moved to'},
+              {value: 'from', label: 'Moved from'},
+              {value: 'in', label: 'Is in'},
             ]}
             value={(textIn(config, 'which') ?? 'in') as 'in' | 'from' | 'to'}
             onValueChange={set('which')}
           />
+          <WaysField {...props} label="Columns" />
         </>
       );
     case 'moved_by':
@@ -107,19 +102,7 @@ export function NodeFields(props: NodeFieldsProps) {
         />
       );
     case 'task_is':
-      return (
-        <Segmented
-          label="Task is"
-          options={[
-            {value: 'working', label: 'Working'},
-            {value: 'idle', label: 'Idle'},
-            {value: 'waiting', label: 'Waiting on you'},
-            {value: 'stuck', label: 'Stuck'},
-          ]}
-          value={(textIn(config, 'state') ?? 'idle') as 'idle'}
-          onValueChange={set('state')}
-        />
-      );
+      return <WaysField {...props} label="Statuses" />;
     case 'test_cases_pass':
       return (
         <TestCasesFields
@@ -193,10 +176,19 @@ interface PickSomeProps {
   value: readonly string[];
   onValueChange: (value: string[]) => void;
   hint: string;
+  /** What each is wired to, faint after it. */
+  notes?: ReadonlyMap<string, string>;
 }
 
 /** Any number of the options, each ticked on its own, kept in their order. */
-function PickSome({label, options, value, onValueChange, hint}: PickSomeProps) {
+function PickSome({
+  label,
+  options,
+  value,
+  onValueChange,
+  hint,
+  notes,
+}: PickSomeProps) {
   return (
     <InspectorField label={label} hint={hint}>
       <div className="flex flex-col gap-8">
@@ -214,9 +206,14 @@ function PickSome({label, options, value, onValueChange, hint}: PickSomeProps) {
               )
             }
           >
-            <span className="flex items-center gap-8">
+            <span className="flex min-w-0 items-center gap-8">
               {option.before}
-              {option.label}
+              <span className="truncate">{option.label}</span>
+              {notes?.has(option.value) && (
+                <span className="shrink-0 text-small text-faint">
+                  {notes.get(option.value)}
+                </span>
+              )}
             </span>
           </Checkbox>
         ))}
@@ -225,7 +222,41 @@ function PickSome({label, options, value, onValueChange, hint}: PickSomeProps) {
   );
 }
 
-/** Block the move: what it says, with the blanks it can fill in. */
+/** A switch's choices, each ticked for a way out of its own, saying what it is wired to. */
+function WaysField({
+  node,
+  whole,
+  types,
+  onConfig,
+  label,
+}: NodeFieldsProps & {label: string}) {
+  const by = switchOf(node, whole.columns);
+  if (!by) return null;
+  const notes = new Map<string, string>();
+  for (const {id} of by.choices) {
+    const to = whole.wires
+      .filter(w => w.fromNodeId === node.id && w.fromPort === id)
+      .flatMap(w => whole.nodes.find(n => n.id === w.toNodeId) ?? [])
+      .map(n => labelOf(n, types));
+    if (to.length > 0) notes.set(id, `wired to ${to.join(', ')}`);
+  }
+  return (
+    <PickSome
+      label={label}
+      options={by.choices.map(c => ({
+        value: c.id,
+        label: c.label,
+        ...(c.color && {before: <ColumnMark color={c.color} decorative />}),
+      }))}
+      value={textsIn(node.config, by.setting)}
+      onValueChange={next => void onConfig({[by.setting]: next})}
+      hint="Each one ticked is a way out. The rest go out by other. Unticking one removes its wire."
+      notes={notes}
+    />
+  );
+}
+
+/** Block: what it says, with the blanks it can fill in. */
 function ReasonField({node, whole, types, onConfig}: NodeFieldsProps) {
   const saved = textIn(node.config, 'reason') ?? '';
   const [text, setText] = useState(saved);

@@ -24,7 +24,7 @@ const whole = workflow({
     node('b', 'column_is', {columnIds: ['todo']}),
     node('c', 'send'),
   ],
-  wires: [wire('w1', 'a', 'b'), wire('w2', 'b', 'c', 'yes')],
+  wires: [wire('w1', 'a', 'b'), wire('w2', 'b', 'c', 'todo')],
 });
 
 describe('the workflow', () => {
@@ -147,10 +147,11 @@ describe('columns', () => {
     ]);
   });
 
-  it('removes one', () => {
-    expect(withoutColumn(whole, 'todo').columns.map(c => c.id)).toEqual([
-      'done',
-    ]);
+  it('removes one, with the wires out of a switch by it', () => {
+    const left = withoutColumn(whole, 'todo');
+
+    expect(left.columns.map(c => c.id)).toEqual(['done']);
+    expect(left.wires.map(w => w.id)).toEqual(['w1']);
   });
 });
 
@@ -206,6 +207,18 @@ describe('nodes', () => {
       y: 0,
       config: {columnIds: ['todo'], which: 'to'},
     });
+  });
+
+  it('takes the wires out of a switch along once their choice is unticked, not when it only moves', () => {
+    const wires = (edit: Parameters<typeof withNodeEdit>[2]) =>
+      withNodeEdit(whole, 'b', edit).wires.map(w => w.id);
+
+    expect(wires({config: {columnIds: ['done']}})).toEqual(['w1']);
+    expect(wires({config: {columnIds: ['todo', 'done']}})).toEqual([
+      'w1',
+      'w2',
+    ]);
+    expect(wires({x: 24})).toEqual(['w1', 'w2']);
   });
 
   it('removes one with the wires into it and out of it', () => {

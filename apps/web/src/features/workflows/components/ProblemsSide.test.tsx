@@ -35,7 +35,7 @@ describe('ProblemsSide', () => {
             level: 'error',
             message:
               'No agent is ever told anything, so nothing happens to tasks.',
-            fix: 'Wire an event, like Task moved, through to a Send.',
+            fix: 'Wire an event, like On task moved, through to a Send.',
           },
         ]}
         onShowNode={onShowNode}

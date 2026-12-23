@@ -3,7 +3,7 @@ import {describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
-import {GraphNode, NodeCode} from './GraphNode';
+import {GraphNode, NodeCode, type NodeWay} from './GraphNode';
 
 // The design's colours (handover §0 and §6).
 const TEAL = '#2ba8a8';
@@ -12,10 +12,17 @@ const PURPLE = '#a784e0';
 const EDGE = '#1e1f23';
 const ACCENT = '#e6e6e8';
 const FAINT = '#5a5b61';
+const MUTED = '#8a8b91';
 const AMBER = '#e4b64b';
 const ORANGE = '#e5734f';
 const RED = '#e5534b';
 const PORT = '#4a4b52';
+
+const OUT: NodeWay[] = [{id: 'out'}];
+const YES_NO: NodeWay[] = [
+  {id: 'yes', label: 'yes'},
+  {id: 'no', label: 'no', rest: true},
+];
 
 const node = (label: string) => page.getByRole('group', {name: label});
 const box = (label: string) => node(label).element().getBoundingClientRect();
@@ -33,14 +40,14 @@ describe('GraphNode', () => {
           icon={Play}
           name="Start"
           label="Start"
-          ways={['out']}
+          ways={OUT}
         />
         <GraphNode
           kind="condition"
           icon={Split}
           name="Column is"
           label="Column is"
-          ways={['yes', 'no']}
+          ways={YES_NO}
           input
         />
         <GraphNode
@@ -48,7 +55,7 @@ describe('GraphNode', () => {
           icon={Send}
           name="Send"
           label="Send"
-          ways={['out']}
+          ways={OUT}
           input
           narrow
         />
@@ -72,7 +79,7 @@ describe('GraphNode', () => {
           icon={Play}
           name="Start"
           label="Start"
-          ways={['out']}
+          ways={OUT}
           locked
         >
           each item in <NodeCode>To do</NodeCode>
@@ -99,7 +106,7 @@ describe('GraphNode', () => {
           icon={Send}
           name="Send"
           label="Send"
-          ways={['out']}
+          ways={OUT}
           input
         >
           {
@@ -126,7 +133,7 @@ describe('GraphNode', () => {
           icon={Send}
           name="Send"
           label="Send"
-          ways={['out']}
+          ways={OUT}
           input
         />
       </div>,
@@ -160,7 +167,7 @@ describe('GraphNode', () => {
           icon={Split}
           name="Column is"
           label="Column is"
-          ways={['yes', 'no']}
+          ways={YES_NO}
           input
         >
           moved to <NodeCode>Done</NodeCode>
@@ -181,6 +188,43 @@ describe('GraphNode', () => {
     }
   });
 
+  it('gives a switch a row for each choice in order, the one for the rest fainter', async () => {
+    await render(
+      <div className="p-40">
+        <GraphNode
+          kind="condition"
+          icon={Split}
+          name="Which column?"
+          label="Which column?"
+          ways={[
+            {id: 'c2', label: 'In progress'},
+            {id: 'c3', label: 'A column whose name is far too long for a node'},
+            {id: 'other', label: 'other', rest: true},
+          ]}
+          input
+        />
+      </div>,
+    );
+
+    const rows = [
+      ...node('Which column?').element().querySelectorAll('[data-way]'),
+    ];
+    expect(rows.map(r => [r.getAttribute('data-way'), r.textContent])).toEqual([
+      ['c2', 'In progress'],
+      ['c3', 'A column whose name is far too long for a node'],
+      ['other', 'other'],
+    ]);
+    expect(rows.map(r => styleOf(r).color)).toEqual(
+      [MUTED, MUTED, FAINT].map(rgb),
+    );
+    // A long name is cut short, not wrapped or run over the edge.
+    expect(box('Which column?').width).toBe(180);
+    expect(rows[1]!.getBoundingClientRect().height).toBe(18);
+    expect(
+      rows[1]!.querySelector('span')!.getBoundingClientRect().left,
+    ).toBeGreaterThan(box('Which column?').left);
+  });
+
   it('puts what the canvas gives in each port', async () => {
     await render(
       <div className="p-40">
@@ -189,16 +233,16 @@ describe('GraphNode', () => {
           icon={Split}
           name="Column is"
           label="Column is"
-          ways={['yes', 'no']}
+          ways={YES_NO}
           input
-          ports={{in: <i>into</i>, yes: <i>on</i>, no: <i>off</i>}}
+          port={slot => <i>{slot} here</i>}
         />
       </div>,
     );
 
-    expect(portOf('Column is', 'in').textContent).toBe('into');
-    expect(portOf('Column is', 'yes').textContent).toBe('on');
-    expect(portOf('Column is', 'no').textContent).toBe('off');
+    expect(portOf('Column is', 'in').textContent).toBe('in here');
+    expect(portOf('Column is', 'yes').textContent).toBe('yes here');
+    expect(portOf('Column is', 'no').textContent).toBe('no here');
   });
 
   it('takes its edge from what it shows: picked, on a path, here, stopped or at fault', async () => {
@@ -209,7 +253,7 @@ describe('GraphNode', () => {
           icon={Send}
           name="A"
           label="picked"
-          ways={['out']}
+          ways={OUT}
           selected
           mark="problem"
         />
@@ -218,7 +262,7 @@ describe('GraphNode', () => {
           icon={Send}
           name="B"
           label="path"
-          ways={['out']}
+          ways={OUT}
           mark="path"
         />
         <GraphNode
@@ -226,7 +270,7 @@ describe('GraphNode', () => {
           icon={Send}
           name="C"
           label="here"
-          ways={['out']}
+          ways={OUT}
           mark="here"
         />
         <GraphNode
@@ -234,7 +278,7 @@ describe('GraphNode', () => {
           icon={Send}
           name="D"
           label="stopped"
-          ways={['out']}
+          ways={OUT}
           mark="stopped"
         />
         <GraphNode
@@ -242,7 +286,7 @@ describe('GraphNode', () => {
           icon={Send}
           name="E"
           label="problem"
-          ways={['out']}
+          ways={OUT}
           mark="problem"
         />
       </div>,
@@ -265,7 +309,7 @@ describe('GraphNode', () => {
           icon={Send}
           name="Send"
           label="Send"
-          ways={['out']}
+          ways={OUT}
           faded
         />
       </div>,
@@ -284,7 +328,7 @@ describe('GraphNode', () => {
           icon={Send}
           name="Send"
           label="here"
-          ways={['out']}
+          ways={OUT}
           mark="here"
           tag={{
             icon: LoaderCircle,
@@ -298,7 +342,7 @@ describe('GraphNode', () => {
           icon={Send}
           name="Send"
           label="stopped"
-          ways={['out']}
+          ways={OUT}
           mark="stopped"
           tag={{
             icon: TriangleAlert,

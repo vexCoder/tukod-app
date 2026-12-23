@@ -23,7 +23,7 @@ export const KINDS: ReadonlyArray<{
   {
     kind: 'condition',
     name: 'Checks',
-    note: 'task in, out on yes or no',
+    note: 'task in, out by the answer',
   },
   {kind: 'action', name: 'Actions', note: 'tell an agent, move, block'},
 ];
@@ -37,7 +37,7 @@ const ACTION_ICONS: Record<string, LucideIcon> = {
 
 /**
  * A node's icon (handover §6): events zap; checks split; Send send, Move
- * arrow-right-left, Block the move ban, Start a new conversation eraser.
+ * arrow-right-left, Block ban, Reset eraser.
  */
 export function iconOf(type: string, kind: NodeKind): LucideIcon {
   if (kind === 'event') return Zap;
@@ -67,7 +67,7 @@ export function descriptionOf(
   return DESCRIPTIONS[type] ?? infoOf(types, type)?.description ?? '';
 }
 
-/** A node's name in the editor, like `Task moved`: its type's label. */
+/** A node's name in the editor, like `On task moved`: its type's label. */
 export function labelOf(
   node: Pick<WorkflowNode, 'type'>,
   types: readonly NodeTypeInfo[],

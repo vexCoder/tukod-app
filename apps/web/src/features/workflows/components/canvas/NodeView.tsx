@@ -1,7 +1,6 @@
 import {GraphNode as GraphNodePanel, NodeCode} from '@tukod/ui';
 import {Handle, type NodeProps, Position} from '@xyflow/react';
 import type {CSSProperties} from 'react';
-import type {NodePort} from '@/lib/api';
 import type {GraphNode} from '../../utils/graph';
 import {iconOf} from '../../utils/catalog';
 
@@ -34,15 +33,24 @@ export const WAY_OUT_TITLE = 'Drag onto another node to wire it';
  * too, so the API can say why it refuses.
  */
 export function NodeView({data, selected}: NodeProps<GraphNode>) {
-  const out = (id: NodePort) => (
-    <Handle
-      type="source"
-      id={id}
-      position={Position.Right}
-      title={WAY_OUT_TITLE}
-      style={PORT}
-    />
-  );
+  const port = (slot: string) =>
+    slot === 'in' ? (
+      <Handle
+        type="target"
+        id="in"
+        position={Position.Left}
+        isConnectableStart={false}
+        style={PORT}
+      />
+    ) : (
+      <Handle
+        type="source"
+        id={slot}
+        position={Position.Right}
+        title={WAY_OUT_TITLE}
+        style={PORT}
+      />
+    );
   return (
     <GraphNodePanel
       kind={data.kind}
@@ -53,20 +61,7 @@ export function NodeView({data, selected}: NodeProps<GraphNode>) {
       selected={selected}
       {...(data.mark && {mark: data.mark})}
       {...(data.tag && {tag: data.tag})}
-      ports={{
-        in: (
-          <Handle
-            type="target"
-            id="in"
-            position={Position.Left}
-            isConnectableStart={false}
-            style={PORT}
-          />
-        ),
-        out: out('out'),
-        yes: out('yes'),
-        no: out('no'),
-      }}
+      port={port}
       overlay={
         <Handle
           type="target"

@@ -102,24 +102,37 @@ describe('NodeFields', () => {
     ).toEqual(['{reply}', '{agent}']);
   });
 
-  it('ticks each column a check takes, kept in the board’s order, and whether in them or moving from or to them', async () => {
+  it('ticks each column Which column? goes out by, kept in the board’s order, and says what each is wired to', async () => {
+    const which = node('n', 'column_is', {columnIds: ['done'], which: 'to'});
     const onConfig = await fieldsOf(
-      node('n', 'column_is', {columnIds: ['done'], which: 'to'}),
+      which,
+      [which, node('a', 'send'), node('b', 'move')],
+      [wire('w1', 'n', 'a', 'done'), wire('w2', 'n', 'b', 'done')],
     );
     const columns = page.getByRole('region', {name: 'Columns'});
-    const tick = (name: string) => columns.getByRole('checkbox', {name});
+    const tick = (name: RegExp) => columns.getByRole('checkbox', {name});
 
-    await expect.element(tick('Done')).toBeChecked();
-    await expect.element(tick('In progress')).not.toBeChecked();
+    await expect.element(tick(/^Done/)).toBeChecked();
+    await expect.element(tick(/^In progress/)).not.toBeChecked();
+    expect(
+      columns
+        .getByRole('checkbox')
+        .elements()
+        .map(box => box.closest('label')?.textContent),
+    ).toEqual(['To do', 'In progress', 'Donewired to Send, Move']);
     await expect
-      .element(columns.getByText('Yes when it is any of these.'))
+      .element(
+        columns.getByText(
+          'Each one ticked is a way out. The rest go out by other. Unticking one removes its wire.',
+        ),
+      )
       .toBeVisible();
     await expect
       .element(page.getByRole('radio', {name: 'Moved to'}))
       .toHaveAttribute('aria-checked', 'true');
-    await tick('In progress').click();
-    await expect.element(tick('In progress')).toBeChecked();
-    await tick('Done').click();
+    await tick(/^In progress/).click();
+    await expect.element(tick(/^In progress/)).toBeChecked();
+    await tick(/^Done/).click();
     await page.getByRole('radio', {name: 'Moved from'}).click();
 
     expect(onConfig.mock.calls).toEqual([
@@ -159,12 +172,20 @@ describe('NodeFields', () => {
     ]);
   });
 
-  it('picks what the task’s agents are doing', async () => {
+  it('ticks each status Which status? goes out by, all of them on a new one', async () => {
     const onConfig = await fieldsOf(node('n', 'task_is'));
+    const statuses = page.getByRole('region', {name: 'Statuses'});
 
-    await page.getByRole('radio', {name: 'Waiting on you'}).click();
+    for (const name of ['Working', 'Waiting', 'Paused', 'Idle']) {
+      await expect
+        .element(statuses.getByRole('checkbox', {name}))
+        .toBeChecked();
+    }
+    await statuses.getByRole('checkbox', {name: 'Waiting'}).click();
 
-    expect(onConfig.mock.calls).toEqual([[{state: 'waiting'}]]);
+    expect(onConfig.mock.calls).toEqual([
+      [{states: ['working', 'paused', 'idle']}],
+    ]);
   });
 
   it('asks for all test cases, or at least a whole number of them', async () => {

@@ -5,7 +5,7 @@ import {renderComponent} from '@/testing/render-component';
 import {useNodeTypes, useUpdateNode, useWorkflow} from '../../api/workflows';
 import {ClearSessionFields} from './ClearSessionFields';
 
-/** A Start a new conversation's fields in a workflow, saving each change through the editor's own hook. */
+/** A Reset's fields in a workflow, saving each change through the editor's own hook. */
 function Fields({workflowId, nodeId}: {workflowId: string; nodeId: string}) {
   const {data: whole} = useWorkflow(workflowId);
   const {data: types} = useNodeTypes();
@@ -24,7 +24,7 @@ function Fields({workflowId, nodeId}: {workflowId: string; nodeId: string}) {
 }
 
 /**
- * A Start a new conversation on the saved Default workflow, which also has the
+ * A Reset on the saved Default workflow, which also has the
  * Reviewer, in plan mode; set to `agent`'s by name, or none.
  */
 async function openFields(agent: string | null) {
@@ -58,7 +58,7 @@ async function openFields(agent: string | null) {
 const agentSelect = () => page.getByRole('combobox', {name: 'Agent'});
 const RED = 'rgb(229, 83, 75)';
 
-describe('a Start a new conversation’s fields', () => {
+describe('a Reset’s fields', () => {
   it('says the agent’s conversation for the task ends, and what its next message starts with', async () => {
     await openFields('Reviewer');
 

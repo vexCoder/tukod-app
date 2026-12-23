@@ -22,7 +22,7 @@ describe('iconOf', () => {
 
 describe('labelOf', () => {
   it('names a node by its type’s label, or by its type when the catalog has none', () => {
-    expect(labelOf(node('n', 'task_moved'), TYPES)).toBe('Task moved');
+    expect(labelOf(node('n', 'task_moved'), TYPES)).toBe('On task moved');
     expect(labelOf({type: 'gone'}, TYPES)).toBe('gone');
   });
 });
@@ -33,7 +33,7 @@ describe('paletteOf', () => {
 
     expect(groups.map(g => [g.name, g.note])).toEqual([
       ['Events', 'start a run, send out the task'],
-      ['Checks', 'task in, out on yes or no'],
+      ['Checks', 'task in, out by the answer'],
       ['Actions', 'tell an agent, move, block'],
     ]);
     expect(groups.map(g => g.nodes.map(n => n.type))).toEqual([
@@ -62,24 +62,24 @@ describe('paletteOf', () => {
     expect(groups[2]!.nodes.map(n => [n.label, n.icon])).toEqual([
       ['Send', Send],
       ['Move', ArrowRightLeft],
-      ['Block the move', Ban],
-      ['Start a new conversation', Eraser],
+      ['Block', Ban],
+      ['Reset', Eraser],
     ]);
   });
 });
 
 describe('the nodes’ names', () => {
-  it('says what happened for an event, and asks for a check', () => {
+  it('starts with On for an event, and asks for a check', () => {
     const [events, checks] = paletteOf(TYPES);
 
     expect(events!.nodes.map(n => n.label)).toEqual([
-      'Task created',
-      'Before task moved',
-      'Task moved',
-      'Agent finished',
-      'Agent failed',
-      'Agent asked you something',
-      'Comment added',
+      'On task created',
+      'On before move',
+      'On task moved',
+      'On agent finished',
+      'On agent failed',
+      'On agent question',
+      'On comment added',
     ]);
     expect(checks!.nodes.filter(n => !n.label.endsWith('?'))).toEqual([]);
   });
@@ -94,12 +94,12 @@ describe('paletteOf with part of a catalog', () => {
 });
 
 describe('descriptionOf', () => {
-  it('says what Start a new conversation does in the design’s words, and any other type in the catalog’s', () => {
+  it('says what Reset does in the design’s words, and any other type in the catalog’s', () => {
     expect(descriptionOf(TYPES, 'clear_session')).toBe(
       "Ends an agent's conversation, so the next message to it starts a new one. What it said stays in the task's activity.",
     );
     expect(descriptionOf(TYPES, 'refuse')).toBe(
-      'Stops the move about to happen, saying why. Only after Before task moved.',
+      'Stops the move about to happen, saying why. Only after On before move.',
     );
     expect(descriptionOf(TYPES, 'gone')).toBe('');
   });

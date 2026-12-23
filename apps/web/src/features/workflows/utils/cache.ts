@@ -9,6 +9,7 @@ import type {
   WorkflowAgent,
   WorkflowNode,
 } from '@/lib/api';
+import {wiresLeft} from './ways';
 
 type ColumnEdit = Partial<Pick<Column, 'name' | 'category' | 'color'>>;
 type AgentEdit = Partial<
@@ -90,8 +91,13 @@ export function withColumnAt(
   };
 }
 
+/** Without the column, and without the wires out of a switch by it. */
 export function withoutColumn(workflow: Workflow, id: string): Workflow {
-  return {...workflow, columns: workflow.columns.filter(c => c.id !== id)};
+  return {
+    ...workflow,
+    columns: workflow.columns.filter(c => c.id !== id),
+    wires: workflow.wires.filter(w => w.fromPort !== id),
+  };
 }
 
 /** With the new agent at the end of the list. */
@@ -123,20 +129,27 @@ export function withNode(workflow: Workflow, node: WorkflowNode): Workflow {
   return {...workflow, nodes: [...workflow.nodes, node]};
 }
 
-/** Moved, or with its settings laid over the ones it has. */
+/**
+ * Moved, or with its settings laid over the ones it has. A choice no longer
+ * ticked in a switch takes the wires out by it along.
+ */
 export function withNodeEdit(
   workflow: Workflow,
   id: string,
   edit: NodeEdit,
 ): Workflow {
   const {config, ...place} = given(edit);
+  const was = workflow.nodes.find(n => n.id === id);
+  if (!was) return workflow;
+  const now = {
+    ...was,
+    ...place,
+    ...(config && {config: {...was.config, ...config}}),
+  };
   return {
     ...workflow,
-    nodes: workflow.nodes.map(n =>
-      n.id === id
-        ? {...n, ...place, ...(config && {config: {...n.config, ...config}})}
-        : n,
-    ),
+    nodes: workflow.nodes.map(n => (n.id === id ? now : n)),
+    wires: config ? wiresLeft(now, workflow) : workflow.wires,
   };
 }
 

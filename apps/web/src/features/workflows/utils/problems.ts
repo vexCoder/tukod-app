@@ -13,8 +13,8 @@ export interface ProblemWords {
 }
 
 /**
- * A problem in the design's words where it has its own: a Start a new
- * conversation with no agent says what to pick, and its node's tag says to pick one.
+ * A problem in the design's words where it has its own: a Reset with no
+ * agent says what to pick, and its node's tag says to pick one.
  * Others read as the API says them.
  */
 export function wordsOf(
@@ -36,7 +36,7 @@ export function errorCount(problems: readonly WorkflowProblem[]): number {
   return problems.filter(p => p.level === 'error').length;
 }
 
-/** The nodes an event's chain reaches, Before task moved's apart: it only checks. */
+/** The nodes an event's chain reaches, On before move's apart: it only checks. */
 function reached(whole: Workflow): Set<string> {
   const seen = new Set<string>();
   const queue = whole.nodes

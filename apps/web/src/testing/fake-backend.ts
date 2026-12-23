@@ -42,6 +42,9 @@ import type {ApiImplementation, Emit} from './fake-link';
 
 export type TaskRecord = Omit<Task, 'key' | 'status'>;
 
+/** What is held back for an agent that stopped. */
+export type HeldSend = TaskRecord['heldSends'][number];
+
 /** The commit every fake task starts at. */
 export const FAKE_BASE = '3f9c2a1e8b7d6c5f4a3b2c1d0e9f8a7b6c5d4e3f';
 
@@ -158,14 +161,14 @@ const UNSET = {
  */
 const STORY_STATES = [
   'move_refused',
+  'would_lose',
+  // These mean something else happened since.
   'turn_stuck',
   'work_stopped',
   'loop_stopped',
-  'would_lose',
   'moved',
   'item_started',
   'kept_going',
-  'stopped_here',
   'approved',
 ];
 
@@ -230,19 +233,26 @@ export const DEFAULT_AGENTS: Array<
 ];
 
 /**
- * Its graph, as the real default's: config names columns by their index in
+ * Its graph, as the real default's: config and wires name columns by their index in
  * DEFAULT_COLUMNS (`col:1`) and agents by theirs (`agent:0`), made ids when
  * seeded.
  */
 export const DEFAULT_NODES: Array<
   Pick<WorkflowNode, 'kind' | 'type' | 'config' | 'x' | 'y'> & {ref: string}
 > = [
-  {ref: 'moved', kind: 'event', type: 'task_moved', config: {}, x: 0, y: 0},
   {
-    ref: 'into-doing',
+    ref: 'moved',
+    kind: 'event',
+    type: 'task_moved',
+    config: {},
+    x: 0,
+    y: 0,
+  },
+  {
+    ref: 'into',
     kind: 'condition',
     type: 'column_is',
-    config: {columnIds: ['col:1'], which: 'to'},
+    config: {columnIds: ['col:1', 'col:3'], which: 'to'},
     x: 260,
     y: 0,
   },
@@ -255,28 +265,47 @@ export const DEFAULT_NODES: Array<
     y: 0,
   },
   {
+    ref: 'hand-over',
+    kind: 'action',
+    type: 'send',
+    config: {
+      agentId: 'agent:0',
+      text: "The person approved {task.key}. Commit its changes and hand them over the way the project's rules say. If they don't say how, commit them on a new branch named {task.type}/{task.slug} and leave it there. The task's folder is deleted once you are done, so nothing may be left only in it.",
+    },
+    x: 520,
+    y: 140,
+  },
+  {
     ref: 'built',
     kind: 'event',
     type: 'session_finished',
     config: {agentId: 'agent:0'},
     x: 0,
-    y: 140,
+    y: 280,
   },
   {
-    ref: 'in-doing',
+    ref: 'through',
+    kind: 'condition',
+    type: 'task_is',
+    config: {states: ['idle']},
+    x: 260,
+    y: 280,
+  },
+  {
+    ref: 'where',
     kind: 'condition',
     type: 'column_is',
     config: {columnIds: ['col:1'], which: 'in'},
-    x: 260,
-    y: 140,
+    x: 520,
+    y: 280,
   },
   {
     ref: 'all-built',
     kind: 'condition',
     type: 'work_items_done',
     config: {},
-    x: 520,
-    y: 140,
+    x: 780,
+    y: 280,
   },
   {
     ref: 'built-on',
@@ -288,8 +317,8 @@ export const DEFAULT_NODES: Array<
       fromColumnId: null,
       number: null,
     },
-    x: 780,
-    y: 140,
+    x: 1040,
+    y: 280,
   },
   {
     ref: 'carry-on',
@@ -299,8 +328,8 @@ export const DEFAULT_NODES: Array<
       agentId: 'agent:0',
       text: 'Carry on with the rest of the work items.',
     },
-    x: 780,
-    y: 280,
+    x: 1040,
+    y: 420,
   },
   {
     ref: 'moving',
@@ -308,15 +337,15 @@ export const DEFAULT_NODES: Array<
     type: 'before_task_moved',
     config: {},
     x: 0,
-    y: 420,
+    y: 560,
   },
   {
-    ref: 'into-finished',
+    ref: 'past-doing',
     kind: 'condition',
     type: 'column_is',
     config: {columnIds: ['col:2', 'col:3'], which: 'to'},
     x: 260,
-    y: 420,
+    y: 560,
   },
   {
     ref: 'nothing-left',
@@ -324,7 +353,7 @@ export const DEFAULT_NODES: Array<
     type: 'work_items_done',
     config: {},
     x: 520,
-    y: 420,
+    y: 560,
   },
   {
     ref: 'block',
@@ -332,50 +361,24 @@ export const DEFAULT_NODES: Array<
     type: 'refuse',
     config: {reason: 'Finish first: {left}'},
     x: 780,
-    y: 420,
-  },
-  {
-    ref: 'moved-done',
-    kind: 'event',
-    type: 'task_moved',
-    config: {},
-    x: 0,
-    y: 560,
-  },
-  {
-    ref: 'into-done',
-    kind: 'condition',
-    type: 'column_is',
-    config: {columnIds: ['col:3'], which: 'to'},
-    x: 260,
-    y: 560,
-  },
-  {
-    ref: 'hand-over',
-    kind: 'action',
-    type: 'send',
-    config: {
-      agentId: 'agent:0',
-      text: "The person approved {task.key}. Commit its changes and hand them over the way the project's rules say. If they don't say how, commit them on a new branch named {task.type}/{task.slug} and leave it there. The task's folder is deleted once you are done, so nothing may be left only in it.",
-    },
-    x: 520,
     y: 560,
   },
 ];
 
 export const DEFAULT_WIRES: Array<{from: string; port: NodePort; to: string}> =
   [
-    {from: 'moved', port: 'out', to: 'into-doing'},
-    {from: 'into-doing', port: 'yes', to: 'do-items'},
-    {from: 'built', port: 'out', to: 'in-doing'},
-    {from: 'in-doing', port: 'yes', to: 'all-built'},
+    {from: 'moved', port: 'out', to: 'into'},
+    {from: 'into', port: 'col:1', to: 'do-items'},
+    {from: 'into', port: 'col:3', to: 'hand-over'},
+    {from: 'built', port: 'out', to: 'through'},
+    {from: 'through', port: 'idle', to: 'where'},
+    {from: 'where', port: 'col:1', to: 'all-built'},
     {from: 'all-built', port: 'yes', to: 'built-on'},
     {from: 'all-built', port: 'no', to: 'carry-on'},
-    {from: 'moving', port: 'out', to: 'into-finished'},
-    {from: 'into-finished', port: 'yes', to: 'nothing-left'},
+    {from: 'moving', port: 'out', to: 'past-doing'},
+    {from: 'past-doing', port: 'col:2', to: 'nothing-left'},
+    {from: 'past-doing', port: 'col:3', to: 'nothing-left'},
     {from: 'nothing-left', port: 'no', to: 'block'},
-    {from: 'moved-done', port: 'out', to: 'into-done'},
-    {from: 'into-done', port: 'yes', to: 'hand-over'},
   ];
 
 const event = (
@@ -409,6 +412,16 @@ const condition = (
     defaults,
     blanks: [],
   }) as NodeTypeInfo;
+/** A switch: out by each choice ticked in it, or else by `other`. */
+const choice = (
+  type: string,
+  label: string,
+  description: string,
+  defaults: Record<string, unknown>,
+): NodeTypeInfo => ({
+  ...condition(type, label, description, defaults),
+  ports: ['other'],
+});
 const action = (
   type: string,
   label: string,
@@ -428,76 +441,76 @@ const action = (
 
 /** Every kind of node, as the real catalog has them, in its order. */
 export const NODE_TYPES: NodeTypeInfo[] = [
-  event('task_created', 'Task created', 'A task is made.', [], {}),
+  event('task_created', 'On task created', 'A task is made.', [], {}),
   event(
     'before_task_moved',
-    'Before task moved',
+    'On before move',
     'A task is about to move, by a drag, an agent or a Move. Its chain may only check things and block the move.',
     ['from', 'to', 'by', 'left'],
     {},
   ),
   event(
     'task_moved',
-    'Task moved',
+    'On task moved',
     'A task moved to another column.',
     ['from', 'to', 'by'],
     {},
   ),
   event(
     'session_finished',
-    'Agent finished',
-    "An agent is through with what a Send told it, or finished a work item, and isn't waiting on you. Only answering a comment doesn't count.",
+    'On agent finished',
+    "An agent at a task's work stopped, whatever for: it is through, waits on you, or is paused. Which status? tells which. Only answering a comment doesn't count.",
     ['reply', 'agent'],
     {agentId: null},
   ),
   event(
     'session_stuck',
-    'Agent failed',
+    'On agent failed',
     "An agent's turn ended with an error, a refusal or a limit.",
     ['reason', 'agent'],
     {agentId: null},
   ),
   event(
     'question_asked',
-    'Agent asked you something',
+    'On agent question',
     'An agent asked you a question about a task.',
     ['question', 'agent'],
     {agentId: null},
   ),
   event(
     'comment_added',
-    'Comment added',
+    'On comment added',
     'You commented on a task. An agent answers it anyway: this is for anything more.',
     ['comment'],
     {},
   ),
-  condition(
+  choice(
     'column_is',
-    'Is it in…?',
-    'Where the task is, or is moving from or to: one of the columns you pick.',
+    'Which column?',
+    'Goes out by the column the task moved to, moved from, or is in. The ones not ticked go out by other.',
     {columnIds: [], which: 'in'},
   ),
   condition(
     'moved_by',
-    'Moved by…?',
+    'Moved by?',
     'Who moved it: you, the workflow, or an agent.',
     {by: 'person'},
   ),
   condition(
     'agent_is',
-    'Was it this agent?',
+    'From agent?',
     'The agent it came from is one of those you pick.',
     {agentIds: []},
   ),
-  condition(
+  choice(
     'task_is',
-    'Are its agents…?',
-    'What its agents are doing: working, idle, waiting on you, or stuck.',
-    {state: 'idle'},
+    'Which status?',
+    'Goes out by what the agent it came from is doing, or all of its agents: working, waiting on you, paused, or idle. The ones not ticked go out by other.',
+    {states: ['working', 'waiting', 'paused', 'idle']},
   ),
   condition(
     'work_items_done',
-    'All work items done?',
+    'Work items done?',
     'All of its work items are done, with none asked to change since.',
     {},
   ),
@@ -509,19 +522,19 @@ export const NODE_TYPES: NodeTypeInfo[] = [
   ),
   condition(
     'has_tag',
-    'Has the tag…?',
+    'Has tag?',
     'One of its work items has one of these tags.',
     {tags: []},
   ),
   condition(
     'touches_files',
-    'Touches files…?',
+    'Touches files?',
     'Its changes touch files like one of these, such as src/db/**.',
     {patterns: []},
   ),
   condition(
     'column_has_room',
-    'Room in the column?',
+    'Column has room?',
     'Fewer tasks than this are in a column: a cap on how many run at once.',
     {columnId: null, max: 3},
   ),
@@ -541,19 +554,31 @@ export const NODE_TYPES: NodeTypeInfo[] = [
   ),
   action(
     'refuse',
-    'Block the move',
-    'Stops the move about to happen, saying why. Only after Before task moved.',
+    'Block',
+    'Stops the move about to happen, saying why. Only after On before move.',
     {reason: 'Finish first: {left}'},
     [],
   ),
   action(
     'clear_session',
-    'Start a new conversation',
+    'Reset',
     "Ends an agent's conversation on the task, so the next message to it starts a new one.",
     {agentId: null},
     ['out'],
   ),
 ];
+
+/** A node's ways out as it is set: a switch has one for each ticked choice too. */
+function portsOf({type, config}: WorkflowNode): NodePort[] {
+  const ports = NODE_TYPES.find(t => t.type === type)?.ports ?? [];
+  const ticked =
+    type === 'column_is'
+      ? config.columnIds
+      : type === 'task_is'
+        ? config.states
+        : [];
+  return [...(Array.isArray(ticked) ? ticked : []), ...ports];
+}
 
 /** A node's settings with the columns and agents they name swapped for these. */
 function pointedAt(
@@ -601,6 +626,24 @@ function statusOf(task: TaskRecord, columns: Column[]): TaskStatus {
   const category = columns.find(c => c.id === task.columnId)?.category;
   if (category === 'done') return 'done';
   return category === 'started' ? 'in_progress' : 'planning';
+}
+
+/** Why an agent is stopped, in a few words, as the real one says it. */
+function stoppedText(agent: string, {why, message}: HeldSend): string {
+  switch (why) {
+    case 'failed':
+      return `${agent} failed: ${message ?? 'its turn ended early'}`;
+    case 'told':
+      return `${agent} paused: ${message ?? 'you told it to wait'}`;
+    case 'loop':
+      return `${agent} stopped: it ${message ?? 'went round too often on its own'}`;
+    case 'unanswered':
+      return `${agent} stopped: its question was removed`;
+    default:
+      return message === undefined
+        ? `${agent} stopped by you`
+        : `${agent} stopped: ${message}`;
+  }
 }
 
 /** Why nothing can be done with the task anymore; `null` if it can. */
@@ -831,7 +874,7 @@ export class FakeBackend {
         id: this.id('wire'),
         workflowId: workflow.id,
         fromNodeId: nodeIds.get(wire.from)!,
-        fromPort: wire.port,
+        fromPort: refs.get(wire.port) ?? wire.port,
         toNodeId: nodeIds.get(wire.to)!,
         ...this.stamps(),
       });
@@ -1083,16 +1126,28 @@ export class FakeBackend {
     const node = this.nodes.find(n => n.id === nodeId);
     const agentId =
       typeof node?.config.agentId === 'string' ? node.config.agentId : '';
-    this.task(taskId).heldSend = {
+    this.holdBack(taskId, {
       nodeId,
       agentId,
       text: typeof node?.config.text === 'string' ? node.config.text : '',
-      at: new Date().toISOString(),
-    };
+      event: 'session_finished',
+      why: 'loop',
+      message: `went round ${rounds} times on its own`,
+    });
     this.taskSays(taskId, 'loop_stopped', {
       agent: this.agents.find(a => a.id === agentId)?.name ?? '',
       rounds,
     });
+  }
+
+  /** Holds something back for an agent, which is stopped until it is told to go on. */
+  holdBack(taskId: string, held: Omit<HeldSend, 'at'>): void {
+    const task = this.task(taskId);
+    task.heldSends = [
+      ...task.heldSends.filter(h => h.agentId !== held.agentId),
+      {...held, at: new Date().toISOString()},
+    ];
+    this.boardChanged(taskId);
   }
 
   private agentNamed(task: TaskRecord, name: string) {
@@ -1524,7 +1579,7 @@ export class FakeBackend {
             columnId: this.firstColumn(projectId),
             lastAgentId: null,
             sendCounts: {},
-            heldSend: null,
+            heldSends: [],
             ...this.stamps(),
           };
           this.tasks.push(task);
@@ -1998,32 +2053,59 @@ export class FakeBackend {
               return this.startWork(task);
             },
           ),
-          keepGoing: call('tasks.board.keepGoing', ({taskId}) => {
-            const task = this.task(taskId);
-            const held = task.heldSend;
-            const closed = closedReason(task);
-            if (closed !== null) return closed;
-            if (held === null) return null;
-            const agent = this.agents.find(a => a.id === held.agentId);
-            if (!agent) {
-              return 'The workflow no longer has the agent it was for. Move the task instead.';
+          stopAgent: call('tasks.board.stopAgent', ({taskId, agentId}) => {
+            const session = this.sessions.find(
+              s =>
+                s.taskId === taskId &&
+                s.agentId === agentId &&
+                s.clearedAt === null,
+            );
+            if (!session || this.statusOf(session.id).status === 'idle') {
+              return;
             }
-            task.heldSend = null;
-            task.sendCounts = held.nodeId === null ? {} : {[held.nodeId]: 1};
-            this.taskSays(taskId, 'kept_going', {agent: agent.name});
-            this.workflowSent(taskId, held.nodeId, held.text, {
-              agentName: agent.name,
-              ...(held.event !== undefined && {event: held.event}),
+            const told = this.events.findLast(
+              e => e.sessionId === session.id && e.type === 'prompt',
+            )?.data as {text?: string} | undefined;
+            this.stop(session.id);
+            for (const item of this.byTask(this.workItems, taskId)) {
+              if (item.status === 'active') item.status = 'todo';
+            }
+            this.holdBack(taskId, {
+              nodeId: null,
+              agentId,
+              text: told?.text ?? '',
+              event: 'task_moved',
+              why: 'stopped',
             });
-            return null;
+            const agent = this.agents.find(a => a.id === agentId)?.name;
+            this.taskSays(taskId, 'work_stopped', {
+              agent,
+              why: 'stopped',
+              message: `${agent} was stopped.`,
+            });
           }),
-          stopHere: call('tasks.board.stopHere', ({taskId}) => {
-            const task = this.task(taskId);
-            if (task.heldSend === null) return;
-            task.heldSend = null;
-            task.sendCounts = {};
-            this.taskSays(taskId, 'stopped_here', {});
-          }),
+          continueAgent: call(
+            'tasks.board.continueAgent',
+            ({taskId, agentId}) => {
+              const task = this.task(taskId);
+              const held = task.heldSends.find(h => h.agentId === agentId);
+              const closed = closedReason(task);
+              if (closed !== null) return closed;
+              if (held === undefined) return null;
+              const agent = this.agents.find(a => a.id === held.agentId);
+              if (!agent) {
+                return 'The workflow no longer has the agent it was for. Move the task instead.';
+              }
+              task.heldSends = task.heldSends.filter(h => h !== held);
+              task.sendCounts = held.nodeId === null ? {} : {[held.nodeId]: 1};
+              this.taskSays(taskId, 'kept_going', {agent: agent.name});
+              this.workflowSent(taskId, held.nodeId, held.text, {
+                agentName: agent.name,
+                ...(held.event !== undefined && {event: held.event}),
+              });
+              return null;
+            },
+          ),
           approveAnyway: call('tasks.board.approveAnyway', ({taskId}) => {
             if (this.stateOf(this.task(taskId)).status !== 'done') return false;
             this.approve(taskId);
@@ -2175,6 +2257,9 @@ export class FakeBackend {
               );
             }
             this.remove(this.columns, column);
+            for (const wire of this.wires.filter(w => w.fromPort === id)) {
+              this.remove(this.wires, wire);
+            }
           }),
         },
         agents: {
@@ -2250,6 +2335,10 @@ export class FakeBackend {
                   'agentId' in info.defaults && {
                     agentId: this.workflowOf(workflowId).agents[0]?.id ?? null,
                   }),
+                // A new Which column? has every one ticked.
+                ...(info.type === 'column_is' && {
+                  columnIds: this.workflowOf(workflowId).columns.map(c => c.id),
+                }),
                 ...input.config,
               },
               x: input.x,
@@ -2266,6 +2355,13 @@ export class FakeBackend {
             if (edit.y !== undefined) node.y = edit.y;
             if (edit.config !== undefined) {
               node.config = {...node.config, ...edit.config};
+              // A choice no longer ticked takes its wires along.
+              const ports = portsOf(node);
+              for (const wire of this.wires.filter(
+                w => w.fromNodeId === id && !ports.includes(w.fromPort),
+              )) {
+                this.remove(this.wires, wire);
+              }
             }
             node.updatedAt = new Date();
           }),
@@ -2300,7 +2396,7 @@ export class FakeBackend {
               );
             }
             const info = NODE_TYPES.find(t => t.type === from.type);
-            if (!info?.ports.includes(input.fromPort)) {
+            if (!portsOf(from).includes(input.fromPort)) {
               throw new Error(
                 `${info?.label ?? from.type} has no way out called "${input.fromPort}".`,
               );
@@ -2563,6 +2659,7 @@ export class FakeBackend {
         id: this.id('wire'),
         workflowId: workflow.id,
         fromNodeId: ids.get(wire.fromNodeId)!,
+        fromPort: ids.get(wire.fromPort) ?? wire.fromPort,
         toNodeId: ids.get(wire.toNodeId)!,
         ...this.stamps(),
       });
@@ -2591,7 +2688,7 @@ export class FakeBackend {
       problems.push({
         level: 'error',
         message: 'No agent is ever told anything, so nothing happens to tasks.',
-        fix: 'Wire an event, like Task moved, through to a Send.',
+        fix: 'Wire an event, like On task moved, through to a Send.',
       });
     }
     for (const node of nodes) {
@@ -2657,9 +2754,85 @@ export class FakeBackend {
       },
       sessions,
       attention: open ? this.attentionOf(task, sessions) : null,
-      // One that waits on an answer didn't stop.
-      stopped: open && task.heldSend !== null && !task.heldSend.waits,
+      state: open ? this.doing(task, sessions) : 'idle',
+      agents: this.agentsOf(task, sessions),
     };
+  }
+
+  /** What the task is doing: waiting on the person first, then working, then paused. */
+  private doing(task: TaskRecord, sessions: Chat[]): BoardTask['state'] {
+    const asks = this.byTask(this.questions, task.id).some(
+      q => q.answeredAt === null && q.sessionId !== null,
+    );
+    if (
+      asks ||
+      sessions.some(s => s.status === 'waiting') ||
+      task.heldSends.some(h => h.why === 'waits')
+    ) {
+      return 'waiting';
+    }
+    if (sessions.some(s => s.status !== 'idle' || s.queued.length > 0)) {
+      return 'working';
+    }
+    return task.heldSends.length > 0 ? 'paused' : 'idle';
+  }
+
+  /** What each named agent with a session on the task is doing, as the real board says it. */
+  private agentsOf(task: TaskRecord, sessions: Chat[]): BoardTask['agents'] {
+    const open = this.byTask(this.questions, task.id).filter(
+      q => q.answeredAt === null,
+    );
+    return (this.boardOf(task.projectId)?.agents ?? []).flatMap(
+      ({id, name, agent}): BoardTask['agents'] => {
+        const session = sessions.findLast(s => s.agentId === id);
+        if (!session) return [];
+        const since = (type: string) =>
+          this.events.findLast(
+            e => e.sessionId === session.id && e.type === type,
+          )?.createdAt ?? null;
+        const row = {
+          id,
+          name,
+          agent,
+          sessionId: session.id,
+          running: false,
+          message: null,
+          question: null,
+          canContinue: false,
+        };
+        if (session.status === 'waiting') {
+          return [{...row, why: 'permission', at: since('permission_asked')}];
+        }
+        if (session.status !== 'idle' || session.queued.length > 0) {
+          return [{...row, running: true, why: null, at: since('prompt')}];
+        }
+        const asked = open.find(q => q.sessionId === session.id);
+        const held = task.heldSends.find(h => h.agentId === id);
+        if (asked || held?.why === 'waits') {
+          const question = asked ?? open[0];
+          return [
+            {
+              ...row,
+              why: 'question',
+              question: question?.number ?? null,
+              at: question?.createdAt ?? null,
+            },
+          ];
+        }
+        if (held) {
+          return [
+            {
+              ...row,
+              why: held.why as Exclude<HeldSend['why'], 'waits'>,
+              message: held.message ?? null,
+              at: new Date(held.at),
+              canContinue: closedReason(task) === null,
+            },
+          ];
+        }
+        return [{...row, why: 'finished', at: since('stop')}];
+      },
+    );
   }
 
   /** What about a task waits on the person, as the real board reads it. */
@@ -2692,16 +2865,23 @@ export class FakeBackend {
     if (sessions.some(s => s.status !== 'idle' || s.queued.length > 0)) {
       return null;
     }
+    const held = task.heldSends.find(h => h.why !== 'waits');
+    if (held) {
+      const agent =
+        this.agents.find(a => a.id === held.agentId)?.name ?? 'An agent';
+      return {
+        kind: 'stopped',
+        message: stoppedText(agent, held),
+        at: new Date(held.at),
+      };
+    }
     const story = this.sessions.find(s => s.taskId === task.id && s.story);
     const last = this.events.findLast(
       e => e.sessionId === story?.id && STORY_STATES.includes(e.type),
     );
     if (!last) return null;
     const at = last.createdAt;
-    const {message, to, rounds, agent, told} = (last.data ?? {}) as Record<
-      string,
-      unknown
-    >;
+    const {message, to, told} = (last.data ?? {}) as Record<string, unknown>;
     // An agent that was told why sees to it itself.
     if (told === true) return null;
     const said = typeof message === 'string' ? message : '';
@@ -2710,15 +2890,6 @@ export class FakeBackend {
         return {
           kind: 'refused',
           message: `Not moved to ${String(to)}. ${said}`,
-          at,
-        };
-      case 'turn_stuck':
-      case 'work_stopped':
-        return {kind: 'stopped', message: said, at};
-      case 'loop_stopped':
-        return {
-          kind: 'stopped',
-          message: `The workflow went to ${String(agent)} ${String(rounds)} times on its own. Keep going?`,
           at,
         };
       case 'would_lose':
@@ -2844,7 +3015,7 @@ export class FakeBackend {
     ) {
       this.stopWork(task.id);
     }
-    if (by !== 'workflow') task.heldSend = null;
+    if (by !== 'workflow') task.heldSends = [];
     task.columnId = to.id;
     task.updatedAt = new Date();
     this.taskSays(task.id, 'moved', {
@@ -2872,7 +3043,7 @@ export class FakeBackend {
       s => s.taskId === task.id && this.statusOf(s.id).status !== 'idle',
     );
     if (!busy) {
-      task.heldSend = null;
+      task.heldSends = [];
       this.workOn(task);
     }
     return stay;
@@ -2900,7 +3071,7 @@ export class FakeBackend {
     for (const item of this.byTask(this.workItems, taskId)) {
       if (item.status === 'active') item.status = 'todo';
     }
-    task.heldSend = null;
+    task.heldSends = [];
   }
 
   /** Adds a work item at the end of the task's. */
@@ -2952,7 +3123,7 @@ export class FakeBackend {
       Object.assign(task, {
         columnId: to?.id ?? null,
         lastAgentId: null,
-        heldSend: null,
+        heldSends: [],
         sendCounts: {},
       });
     }

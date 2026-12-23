@@ -10,11 +10,9 @@ describe('wordsOf', () => {
     nodeId: 'n',
   });
 
-  it('says what a Start a new conversation with no agent needs, and tags its node to pick one', () => {
-    expect(
-      wordsOf(noAgent('Start a new conversation'), node('n', 'clear_session')),
-    ).toEqual({
-      title: 'Start a new conversation has no agent.',
+  it('says what a Reset with no agent needs, and tags its node to pick one', () => {
+    expect(wordsOf(noAgent('Reset'), node('n', 'clear_session'))).toEqual({
+      title: 'Reset has no agent.',
       why: 'Pick the agent whose conversation it ends, or remove the node.',
       tag: 'Pick an agent',
     });
@@ -64,7 +62,7 @@ describe('checksOf and fineOf', () => {
       node('do', 'send', {agentId: 'build'}),
       node('clear', 'clear_session', {agentId: 'reviewer'}),
     ],
-    wires: [wire('w1', 'moved', 'into'), wire('w2', 'into', 'do', 'no')],
+    wires: [wire('w1', 'moved', 'into'), wire('w2', 'into', 'do', 'todo')],
   });
   const TELLS = 'An agent that an event’s chain tells something';
   const PICKED = 'An agent picked on every node that needs one';
@@ -116,7 +114,7 @@ describe('checksOf and fineOf', () => {
           ...valid,
           wires: [
             wire('w1', 'moved', 'into'),
-            wire('w2', 'into', 'clear', 'yes'),
+            wire('w2', 'into', 'clear', 'todo'),
             wire('w3', 'clear', 'into'),
           ],
         },
@@ -125,7 +123,7 @@ describe('checksOf and fineOf', () => {
     ).toBe(false);
   });
 
-  it('finds what is missing: a Before task moved’s chain only checks', () => {
+  it('finds what is missing: an On before move’s chain only checks', () => {
     const before = workflow({
       nodes: [node('check', 'before_task_moved'), node('do', 'send')],
       wires: [wire('w1', 'check', 'do')],

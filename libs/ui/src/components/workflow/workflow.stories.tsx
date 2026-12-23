@@ -58,7 +58,10 @@ const meta = {
     kind: 'condition',
     icon: Split,
     name: 'Column is',
-    ways: ['yes', 'no'],
+    ways: [
+      {id: 'yes', label: 'yes'},
+      {id: 'no', label: 'no', rest: true},
+    ],
     input: true,
   },
   decorators: Story => (
@@ -85,7 +88,7 @@ export const Start: Story = {
     kind: 'event',
     icon: Play,
     name: 'Start',
-    ways: ['out'],
+    ways: [{id: 'out'}],
     input: false,
     locked: true,
     children: 'each item in To do',
@@ -106,7 +109,7 @@ export const Here: Story = {
     kind: 'action',
     icon: Send,
     name: 'Send',
-    ways: ['out'],
+    ways: [{id: 'out'}],
     mark: 'here',
     tag: {
       icon: LoaderCircle,
@@ -122,7 +125,7 @@ export const Stopped: Story = {
     kind: 'action',
     icon: Send,
     name: 'Send',
-    ways: ['out'],
+    ways: [{id: 'out'}],
     mark: 'stopped',
     tag: {
       icon: TriangleAlert,
@@ -136,13 +139,7 @@ export const Bars: Story = {
     const [zoom, setZoom] = useState(1);
     return (
       <div className="flex flex-col items-start gap-16">
-        <CanvasActions
-          groups={GROUPS}
-          onAddNode={() => {}}
-          onRename={() => {}}
-          onDuplicate={() => {}}
-          onRemove={() => {}}
-        />
+        <CanvasActions groups={GROUPS} onAddNode={() => {}} />
         <ValidityChip problems={2} onToggle={() => {}} />
         <ZoomBar
           zoom={zoom}

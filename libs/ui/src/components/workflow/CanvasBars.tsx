@@ -10,13 +10,10 @@ import {
 import {
   CircleCheck,
   CircleX,
-  CopyPlus,
   type LucideIcon,
   Maximize,
   Minus,
-  Pencil,
   Plus,
-  Trash2,
 } from 'lucide-react';
 import {cn} from '../../utils/cn';
 import {IconButton} from '../actions/IconButton';
@@ -53,12 +50,6 @@ const MENU =
   'max-h-[70vh] w-208 overflow-y-auto border border-edge bg-raised p-4 outline-none origin-(--transform-origin) transition-[opacity,scale] duration-180 ease-out data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-120 data-ending-style:ease-in';
 
 export interface CanvasActionsProps {
-  onRename: () => unknown;
-  /** Makes a saved copy of it. */
-  onDuplicate: () => unknown;
-  onRemove: () => unknown;
-  /** It's the only saved workflow, so it can't be removed. */
-  lastOne?: boolean;
   /** What + Node offers, kind by kind. */
   groups: readonly PaletteGroup[];
   /** Adds a node of this type, where the canvas puts a new one. */
@@ -67,19 +58,8 @@ export interface CanvasActionsProps {
   faded?: boolean;
 }
 
-/**
- * The canvas's own actions, floating at its top left: + Node, then rename,
- * duplicate or remove the workflow.
- */
-export function CanvasActions({
-  groups,
-  onAddNode,
-  onRename,
-  onDuplicate,
-  onRemove,
-  lastOne,
-  faded,
-}: CanvasActionsProps) {
+/** The canvas's own action, floating at its top left: + Node. */
+export function CanvasActions({groups, onAddNode, faded}: CanvasActionsProps) {
   return (
     <div
       role="toolbar"
@@ -124,24 +104,6 @@ export function CanvasActions({
           ))}
         </MenuContent>
       </Menu>
-      <span aria-hidden className={SEPARATOR} />
-      <Button onClick={onRename} className={TOOL}>
-        <Icon icon={Pencil} className="text-muted" />
-        Rename
-      </Button>
-      <Button onClick={onDuplicate} className={TOOL}>
-        <Icon icon={CopyPlus} className="text-muted" />
-        Duplicate
-      </Button>
-      <Button
-        onClick={onRemove}
-        disabled={lastOne}
-        title={lastOne ? "The last workflow can't be removed" : undefined}
-        className={TOOL}
-      >
-        <Icon icon={Trash2} className="text-muted" />
-        Remove
-      </Button>
     </div>
   );
 }

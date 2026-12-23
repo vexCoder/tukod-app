@@ -22,6 +22,8 @@ export interface MenuAction {
    * line.
    */
   danger?: boolean;
+  /** It can't be done now: faint, and picking it does nothing. */
+  disabled?: boolean;
   onSelect: () => void;
 }
 
@@ -29,7 +31,7 @@ export interface MenuAction {
 const LIST =
   'w-208 border border-edge bg-raised p-4 outline-none origin-(--transform-origin) transition-[opacity,scale] duration-180 ease-out data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-120 data-ending-style:ease-in';
 const ITEM =
-  'flex h-28 cursor-default items-center gap-8 px-10 text-body outline-none transition-colors duration-120 data-highlighted:bg-hover';
+  'flex h-28 cursor-default items-center gap-8 px-10 text-body outline-none transition-colors duration-120 data-highlighted:bg-hover data-disabled:opacity-40';
 
 /** The menu's entries, one row each; one that loses something is red, under a line. */
 function Entries({actions}: {actions: readonly MenuAction[]}) {
@@ -41,6 +43,7 @@ function Entries({actions}: {actions: readonly MenuAction[]}) {
       <MenuItem
         value={action.label}
         destructive={action.danger}
+        disabled={action.disabled}
         onSelect={() => action.onSelect()}
         className={cn(ITEM, action.danger ? 'text-failed' : 'text-fg-soft')}
       >

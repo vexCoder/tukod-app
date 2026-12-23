@@ -39,7 +39,7 @@ const whole = workflow({
   ],
   wires: [
     wire('w1', 'moved', 'into'),
-    wire('w2', 'into', 'do', 'yes'),
+    wire('w2', 'into', 'do', 'doing'),
     wire('w3', 'finished', 'to-done'),
   ],
 });
@@ -53,12 +53,19 @@ describe('nodesFrom', () => {
 
     expect(into.position).toEqual({x: 260, y: 140});
     expect(into.type).toBe('graph');
-    expect(into.data.name).toBe('Is it in…?');
-    expect(into.data.label).toBe('Is it in…? moved to In progress');
-    expect(into.ariaLabel).toBe('Is it in…? moved to In progress');
-    expect(into.data.ways).toEqual(['yes', 'no']);
+    expect(into.data.name).toBe('Which column?');
+    expect(into.data.label).toBe(
+      'Which column? the one it moved to: In progress',
+    );
+    expect(into.ariaLabel).toBe(
+      'Which column? the one it moved to: In progress',
+    );
+    expect(into.data.ways).toEqual([
+      {id: 'doing', label: 'In progress'},
+      {id: 'other', label: 'other', rest: true},
+    ]);
     expect(into.data.kind).toBe('condition');
-    expect(byId(nodes, 'do').data.ways).toEqual(['out']);
+    expect(byId(nodes, 'do').data.ways).toEqual([{id: 'out'}]);
     expect(byId(nodes, 'no').data.ways).toEqual([]);
   });
 
@@ -102,7 +109,7 @@ describe('nodesFrom', () => {
     expect(byId(nodes, 'into').data.mark).toBeUndefined();
   });
 
-  it('draws a Start a new conversation with one way out, and tags it to pick an agent when it has none', () => {
+  it('draws a Reset with one way out, and tags it to pick an agent when it has none', () => {
     const clearing = {
       ...whole,
       nodes: [...whole.nodes, node('clear', 'clear_session', {}, {x: 260})],
@@ -110,15 +117,15 @@ describe('nodesFrom', () => {
     const nodes = nodesFrom(clearing, TYPES, [
       {
         level: 'error',
-        message: 'Start a new conversation has no agent.',
+        message: 'Reset has no agent.',
         fix: 'Pick one of the agents.',
         nodeId: 'clear',
       },
     ]);
     const clear = byId(nodes, 'clear');
 
-    expect(clear.ariaLabel).toBe('Start a new conversation: no agent picked');
-    expect(clear.data.ways).toEqual(['out']);
+    expect(clear.ariaLabel).toBe('Reset: no agent picked');
+    expect(clear.data.ways).toEqual([{id: 'out'}]);
     expect(clear.data.mark).toBe('problem');
     expect(clear.data.tag).toEqual({
       icon: CircleX,
@@ -178,7 +185,7 @@ describe('wiresFrom', () => {
         id: 'w2',
         type: 'wire',
         source: 'into',
-        sourceHandle: 'yes',
+        sourceHandle: 'doing',
         target: 'do',
         targetHandle: 'in',
         ariaLabel: 'Wire',
@@ -202,18 +209,25 @@ describe('firesFrom', () => {
   const ends = (lines: ReturnType<typeof firesFrom>) =>
     lines.map(l => [l.source, l.target]);
 
-  it('runs a line from each Send to the events its agent’s turns fire, for any agent or that one', () => {
-    expect(ends(firesFrom(whole))).toEqual([
+  it('runs a line from the Send picked to the events its agent’s turns fire, for any agent or that one', () => {
+    expect(ends(firesFrom(whole, 'do'))).toEqual([
       ['do', 'finished'],
       ['do', 'asked'],
     ]);
-    const line = firesFrom(whole)[0]!;
+    const line = firesFrom(whole, 'do')[0]!;
     expect([
       line.sourceHandle,
       line.targetHandle,
       line.selectable,
       line.deletable,
     ]).toEqual(['out', 'drop', false, false]);
+  });
+
+  it('runs one into the event picked, from each Send that sets it off, and none for any other pick', () => {
+    expect(ends(firesFrom(whole, 'finished'))).toEqual([['do', 'finished']]);
+    expect(ends(firesFrom(whole, 'stuck'))).toEqual([]);
+    expect(ends(firesFrom(whole, 'into'))).toEqual([]);
+    expect(ends(firesFrom(whole, null))).toEqual([]);
   });
 
   it('runs them only to the events that listen to its agent, once another is picked', () => {
@@ -224,7 +238,7 @@ describe('firesFrom', () => {
       ),
     };
 
-    expect(ends(firesFrom(other))).toEqual([
+    expect(ends(firesFrom(other, 'do'))).toEqual([
       ['do', 'finished'],
       ['do', 'stuck'],
     ]);
@@ -238,7 +252,7 @@ describe('firesFrom', () => {
       ),
     };
 
-    expect(firesFrom(clearing)).toEqual([]);
+    expect(firesFrom(clearing, 'do')).toEqual([]);
   });
 
   it('draws none from a Send with no agent', () => {
@@ -247,6 +261,6 @@ describe('firesFrom', () => {
       nodes: whole.nodes.map(n => (n.id === 'do' ? node('do', 'send') : n)),
     };
 
-    expect(firesFrom(none)).toEqual([]);
+    expect(firesFrom(none, 'do')).toEqual([]);
   });
 });

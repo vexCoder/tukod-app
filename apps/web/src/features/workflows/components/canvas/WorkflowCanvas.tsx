@@ -185,7 +185,7 @@ export function WorkflowCanvas({
   );
   const edges = useMemo<Array<WireEdgeType | FiresEdgeType>>(
     () => [
-      ...firesFrom(whole),
+      ...firesFrom(whole, picked?.kind === 'node' ? picked.id : null),
       ...wiresFrom(whole).map(edge => ({
         ...edge,
         selected: picked?.kind === 'wire' && picked.id === edge.id,
@@ -301,7 +301,7 @@ export function WorkflowCanvas({
           if (c.sourceHandle === null || c.sourceHandle === undefined) return;
           onConnect({
             from: c.source,
-            port: c.sourceHandle as NodePort,
+            port: c.sourceHandle,
             to: c.target,
           });
         }}

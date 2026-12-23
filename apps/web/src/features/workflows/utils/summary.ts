@@ -1,9 +1,8 @@
 // What a node says about itself in one line (handover §6, A node): its
-// settings in words, a column's or agent's name as code. The same words name
-// a step of a followed task's run.
+// settings in words, a column's or agent's name as code.
 import type {NodeTypeInfo, Workflow, WorkflowNode} from '@/lib/api';
 import {firstWords} from './blanks';
-import {infoOf, labelOf} from './catalog';
+import {infoOf} from './catalog';
 
 /** A piece of a node's line: words, or a name shown as code. */
 export type Segment = {text: string} | {code: string};
@@ -53,13 +52,6 @@ export function landingColumn(whole: Workflow) {
   return whole.columns.find(c => c.category === 'unstarted') ?? null;
 }
 
-const STATES: Record<string, string> = {
-  working: 'working',
-  idle: 'idle',
-  waiting: 'waiting on you',
-  stuck: 'stuck',
-};
-
 const MOVERS: Record<string, string> = {
   person: 'you',
   workflow: 'the workflow',
@@ -96,10 +88,6 @@ function anyOf(names: readonly string[], none: string): Segment[] {
   });
 }
 
-/** The columns a check takes, by name. */
-const columnNames = (whole: Workflow, config: Record<string, unknown>) =>
-  textsIn(config, 'columnIds').flatMap(id => columnName(whole, id) ?? []);
-
 /** The agents a check takes, by name. */
 const agentNames = (whole: Workflow, config: Record<string, unknown>) =>
   textsIn(config, 'agentIds').flatMap(id => agentName(whole, id) ?? []);
@@ -120,14 +108,14 @@ export function summaryOf(
         ? [text('any agent')]
         : [text('from '), agentPart(whole, id)];
     }
+    // Its ways out name its columns, or its statuses.
     case 'column_is': {
       const which = textIn(config, 'which') ?? 'in';
-      const words =
-        which === 'from' ? 'moved from ' : which === 'to' ? 'moved to ' : 'in ';
-      const names = columnNames(whole, config);
-      if (names.length === 0) return [text('no column yet')];
-      return [text(words), ...anyOf(names, '')];
+      if (which === 'in') return [text('the one it is in')];
+      return [text(`the one it moved ${which}`)];
     }
+    case 'task_is':
+      return [text('what it is doing')];
     case 'moved_by':
       return [
         text('by '),
@@ -135,8 +123,6 @@ export function summaryOf(
       ];
     case 'agent_is':
       return anyOf(agentNames(whole, config), 'no agent yet');
-    case 'task_is':
-      return [code(STATES[textIn(config, 'state') ?? 'idle'] ?? 'idle')];
     case 'test_cases_pass': {
       const atLeast = numberIn(config, 'atLeast');
       return atLeast === null
@@ -217,38 +203,4 @@ function targetParts(whole: Workflow, node: WorkflowNode): Segment[] {
 /** The line as plain words, for reading out. */
 export function plainOf(segments: readonly Segment[]): string {
   return segments.map(s => ('code' in s ? s.code : s.text)).join('');
-}
-
-/**
- * A node's name for a run's steps and what comes next, like `Is it in…?
- * Review`, `Move → Done`, `Send → Build` or `Start a new conversation:
- * Reviewer`.
- */
-export function stepName(
-  node: WorkflowNode,
-  whole: Workflow,
-  types: readonly NodeTypeInfo[],
-): string {
-  const label = labelOf(node, types);
-  const config = node.config;
-  const named = (names: ReadonlyArray<string | null>, between: string) => {
-    const known = names.filter(name => name !== null);
-    return known.length === 0 ? label : `${label}${between}${known.join(', ')}`;
-  };
-  switch (node.type) {
-    case 'column_is':
-      return named(columnNames(whole, config), ' ');
-    case 'agent_is':
-      return named(agentNames(whole, config), ' ');
-    case 'column_has_room':
-      return named([columnName(whole, textIn(config, 'columnId'))], ' ');
-    case 'move':
-      return named([columnName(whole, textIn(config, 'columnId'))], ' → ');
-    case 'send':
-      return named([agentName(whole, textIn(config, 'agentId'))], ' → ');
-    case 'clear_session':
-      return named([agentName(whole, textIn(config, 'agentId'))], ': ');
-    default:
-      return label;
-  }
 }

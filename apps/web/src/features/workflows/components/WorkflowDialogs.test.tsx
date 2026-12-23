@@ -129,15 +129,13 @@ describe('RemoveWorkflowDialog', () => {
     );
 
     const asking = page.getByRole('alertdialog', {
-      name: 'Remove Review heavy?',
+      name: 'Delete Review heavy?',
     });
     await expect
       .element(asking)
-      .toHaveAccessibleDescription(
-        'Its columns, agents and nodes go with it. Tasks already using it keep working.',
-      );
+      .toHaveAccessibleDescription('Its columns, agents and nodes go with it.');
     await expect
-      .element(asking.getByRole('button', {name: 'Remove workflow'}))
+      .element(asking.getByRole('button', {name: 'Delete workflow'}))
       .toHaveFocus();
   });
 
@@ -152,7 +150,7 @@ describe('RemoveWorkflowDialog', () => {
       />,
     );
 
-    await page.getByRole('button', {name: 'Remove workflow'}).click();
+    await page.getByRole('button', {name: 'Delete workflow'}).click();
 
     await expect.poll(() => onRemove.mock.calls.length).toBe(1);
     expect(onClose).not.toHaveBeenCalled();
@@ -188,12 +186,12 @@ describe('RemoveWorkflowDialog', () => {
       />,
     );
 
-    await page.getByRole('button', {name: 'Remove workflow'}).click();
+    await page.getByRole('button', {name: 'Delete workflow'}).click();
     await expect
       .element(page.getByRole('alert'))
       .toHaveTextContent('There is no workflow "workflow-9".');
     refuse = false;
-    await page.getByRole('button', {name: 'Remove workflow'}).click();
+    await page.getByRole('button', {name: 'Delete workflow'}).click();
 
     await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
     expect(onRemove).toHaveBeenCalledTimes(2);

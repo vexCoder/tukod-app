@@ -5,11 +5,6 @@ import {withProject} from '@/testing/render-app';
 import {renderComponent} from '@/testing/render-component';
 import {WorkflowEditor} from './WorkflowEditor';
 
-const remove = () =>
-  page
-    .getByRole('toolbar', {name: 'Workflow'})
-    .getByRole('button', {name: 'Remove'});
-
 /** Default's editor, once `seed` has filled the backend. */
 async function openDefault(seed?: (backend: FakeBackend) => Promise<unknown>) {
   return renderComponent(async backend => {
@@ -35,18 +30,16 @@ describe('WorkflowEditor', () => {
       .toBeVisible();
   });
 
-  it("can't remove the only saved workflow", async () => {
+  it('has only + Node on the canvas: the rest is in the sidebar', async () => {
     await openDefault();
 
-    await expect.element(remove()).toBeDisabled();
-  });
-
-  it('removes a workflow while another is saved', async () => {
-    await openDefault(b =>
-      b.api.workflows.createWorkflow({name: 'Review heavy'}),
-    );
-
-    await expect.element(remove()).toBeEnabled();
+    expect(
+      page
+        .getByRole('toolbar', {name: 'Workflow'})
+        .getByRole('button')
+        .elements()
+        .map(b => b.textContent),
+    ).toEqual(['Node']);
   });
 
   it('shows what a chat changed in the workflow open', async () => {

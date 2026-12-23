@@ -1,20 +1,20 @@
 // The workflow's graph as the canvas draws it (handover §6): its nodes, each
-// marked by what is wrong with it; its wires; and the dashed lines from each
-// Send to the events its agent's turns fire, so loops show without an arrow
-// drawn back.
+// marked by what is wrong with it; its wires; and for the node picked, the
+// dashed lines from a Send to the events its agent's turns fire, so a loop
+// shows without an arrow drawn back.
 import type {NodeKind, NodeMark, NodeTagProps} from '@tukod/ui';
 import type {Edge, Node} from '@xyflow/react';
 import {CircleX, TriangleAlert} from 'lucide-react';
 import type {
-  NodePort,
   NodeTypeInfo,
   Workflow,
   WorkflowNode,
   WorkflowProblem,
 } from '@/lib/api';
-import {infoOf, labelOf} from './catalog';
+import {labelOf} from './catalog';
 import {wordsOf} from './problems';
 import {plainOf, type Segment, summaryOf, textIn} from './summary';
+import {switchOf, type Way, waysOf} from './ways';
 
 /** What a node shows on the canvas. */
 export interface NodeData extends Record<string, unknown> {
@@ -24,7 +24,7 @@ export interface NodeData extends Record<string, unknown> {
   /** Its name and line, read out. */
   label: string;
   line: Segment[];
-  ways: NodePort[];
+  ways: Way[];
   mark?: NodeMark;
   tag?: NodeTagProps;
 }
@@ -86,11 +86,14 @@ export function nodesFrom(
 ): GraphNode[] {
   const faults = problemsByNode(problems);
   return whole.nodes.map(node => {
-    const info = infoOf(types, node.type);
     const name = labelOf(node, types);
     const line = summaryOf(node, whole, types);
+    const ways = waysOf(node, whole, types);
+    const choices = switchOf(node, whole.columns)
+      ? ways.flatMap(w => (w.rest ? [] : (w.label ?? [])))
+      : [];
     // A check's name is a question already.
-    const label = `${name}${name.endsWith('?') ? '' : ':'} ${plainOf(line)}`;
+    const label = `${name}${name.endsWith('?') ? '' : ':'} ${plainOf(line)}${choices.length > 0 ? `: ${choices.join(', ')}` : ''}`;
     const before = drawn.find(n => n.id === node.id);
     const {mark, tag} = markOf(node, faults.get(node.id));
     const drawnNode: GraphNode = {
@@ -104,7 +107,7 @@ export function nodesFrom(
         name,
         label,
         line,
-        ways: [...(info?.ports ?? [])],
+        ways,
         ...(mark && {mark}),
         ...(tag && {tag}),
       },
@@ -130,10 +133,11 @@ export function wiresFrom(whole: Workflow): WireEdge[] {
 }
 
 /**
- * The dashed lines from each Send to every event its agent's turns fire:
- * finished, failed, or a question asked, for any agent or that one.
+ * The dashed lines of the node picked: from a Send to every event its
+ * agent's turns fire (finished, failed, or a question asked, for any agent
+ * or that one), or to such an event from every Send that sets it off.
  */
-export function firesFrom(whole: Workflow): FiresEdge[] {
+export function firesFrom(whole: Workflow, picked: string | null): FiresEdge[] {
   const lines: FiresEdge[] = [];
   for (const send of whole.nodes) {
     const agentId = textIn(send.config, 'agentId');
@@ -144,6 +148,7 @@ export function firesFrom(whole: Workflow): FiresEdge[] {
       return only === null || only === agentId;
     });
     for (const event of fired) {
+      if (send.id !== picked && event.id !== picked) continue;
       lines.push({
         id: `fires:${send.id}:${event.id}`,
         type: 'fires',

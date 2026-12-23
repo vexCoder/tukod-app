@@ -9,6 +9,7 @@ import {motion} from 'motion/react';
 import type {ComponentProps, ReactNode} from 'react';
 import {cn} from '../../utils/cn';
 import {GLIDE} from '../../utils/motion';
+import {ContextMenu, type MenuAction, MoreMenu} from '../actions/ActionMenu';
 import {Icon} from '../base/Icon';
 import {Count} from '../marks/Count';
 
@@ -29,6 +30,8 @@ export interface SidebarItemProps {
   onOpen?: () => unknown;
   /** Opens it as another element, like a router's link. */
   render?: Render;
+  /** What can be done to it: a … in place of its count while it is hovered, and its right-click. */
+  actions?: readonly MenuAction[];
 }
 
 /** A page in the sidebar, 28 high. */
@@ -40,8 +43,9 @@ export function SidebarItem({
   nested,
   onOpen,
   render,
+  actions,
 }: SidebarItemProps) {
-  return (
+  const item = (
     <Button
       aria-label={count === undefined ? undefined : `${label}, ${count}`}
       aria-current={open ? 'page' : undefined}
@@ -66,9 +70,28 @@ export function SidebarItem({
       <Icon icon={icon} size={16} className="text-muted" />
       <span className="flex-1 truncate">{label}</span>
       {count !== undefined && (
-        <Count value={count} className="text-small text-faint" />
+        <Count
+          value={count}
+          className={cn(
+            'text-small text-faint',
+            actions &&
+              'group-hover/item:invisible group-has-data-open/item:invisible group-has-[[aria-haspopup]:focus-visible]/item:invisible',
+          )}
+        />
       )}
     </Button>
+  );
+  if (!actions) return item;
+  return (
+    <ContextMenu actions={actions} className="group/item relative">
+      {item}
+      <MoreMenu
+        label={`${label}'s actions`}
+        actions={actions}
+        small
+        className="absolute top-3 right-14 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-open:opacity-100"
+      />
+    </ContextMenu>
   );
 }
 

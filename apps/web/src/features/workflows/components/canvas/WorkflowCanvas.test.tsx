@@ -44,13 +44,13 @@ const whole = workflow({
     ),
     node('finished', 'session_finished', {}, {x: 0, y: 324}),
   ],
-  wires: [wire('w1', 'moved', 'into'), wire('w2', 'into', 'send', 'yes')],
+  wires: [wire('w1', 'moved', 'into'), wire('w2', 'into', 'send', 'done')],
 });
 
-const CREATED = 'Task created: A task is made.';
-const INTO = 'Is it in…? moved to Done';
+const CREATED = 'On task created: A task is made.';
+const INTO = 'Which column? the one it moved to: Done';
 const SEND = 'Send: “Hand it over” → Build';
-const FINISHED = 'Agent finished: any agent';
+const FINISHED = 'On agent finished: any agent';
 const card = (label: string) =>
   page.getByRole('group', {name: label, exact: true});
 const pane = () =>
@@ -210,18 +210,18 @@ describe('WorkflowCanvas', () => {
       .toEqual([['send', {x: 540, y: 144}]]);
   });
 
-  it('wires a check’s yes and no ways out onto another node', async () => {
+  it('wires a switch’s ways out onto another node', async () => {
     const {on} = await renderCanvas();
 
     expect(
       card(INTO)
-        .getByText(/^(yes|no)$/)
+        .getByText(/^(Done|other)$/)
         .elements()
         .map(way => way.textContent),
-    ).toEqual(['yes', 'no']);
+    ).toEqual(['Done', 'other']);
     await drag(card(INTO).getByTitle(WAY_OUT_TITLE).last(), card(SEND));
     await drag(
-      card('Task moved: A task moved to another column.').getByTitle(
+      card('On task moved: A task moved to another column.').getByTitle(
         WAY_OUT_TITLE,
       ),
       card(SEND),
@@ -230,7 +230,7 @@ describe('WorkflowCanvas', () => {
     await expect
       .poll(() => on.connect.mock.calls)
       .toEqual([
-        [{from: 'into', port: 'no', to: 'send'}],
+        [{from: 'into', port: 'other', to: 'send'}],
         [{from: 'moved', port: 'out', to: 'send'}],
       ]);
   });
@@ -242,7 +242,7 @@ describe('WorkflowCanvas', () => {
 
     await expect
       .poll(() => on.connect.mock.calls)
-      .toEqual([[{from: 'into', port: 'yes', to: 'finished'}]]);
+      .toEqual([[{from: 'into', port: 'done', to: 'finished'}]]);
   });
 
   it('adds a node dragged in from the palette where it is let go, on the grid', async () => {
@@ -283,12 +283,23 @@ describe('WorkflowCanvas', () => {
       .toEqual([[{kind: 'wire', id: 'w1'}]]);
   });
 
-  it('draws a dashed line from each Send to the events its agent fires', async () => {
+  it('draws the dashed lines of what is picked only: a Send to the events its agent fires', async () => {
     await renderCanvas();
+    const lines = () =>
+      [...document.querySelectorAll('[data-id^="fires:"]')].map(line => [
+        line.getAttribute('data-id'),
+        line
+          .querySelector('path[data-fires]')
+          ?.getAttribute('stroke-dasharray'),
+      ]);
+    expect(lines()).toEqual([]);
 
-    const line = document.querySelector(
-      '[data-id="fires:send:finished"] path[data-fires]',
-    );
-    expect(line?.getAttribute('stroke-dasharray')).toBe('3 3');
+    await card(SEND).click();
+    await expect.poll(lines).toEqual([['fires:send:finished', '3 3']]);
+    await card(CREATED).click();
+    await expect.poll(lines).toEqual([]);
+    await card(FINISHED).click();
+
+    await expect.poll(lines).toEqual([['fires:send:finished', '3 3']]);
   });
 });

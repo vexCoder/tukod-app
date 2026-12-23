@@ -21,14 +21,15 @@ const tab = (name: string) => page.getByRole('radio', {name, exact: true});
 const WAY_OUT = 'Drag onto another node to wire it';
 
 /** The Default workflow's nodes, by the line each shows. */
-const INTO_DOING = 'Is it in…? moved to In progress';
-const INTO_FINISHED = 'Is it in…? moved to Review or Done';
-const INTO_DONE = 'Is it in…? moved to Done';
+const INTO = 'Which column? the one it moved to: In progress, Done';
+const PAST_DOING = 'Which column? the one it moved to: Review, Done';
+const WHERE = 'Which column? the one it is in: In progress';
+const THROUGH = 'Which status? what it is doing: Idle';
 const TO_REVIEW = 'Move: this task to Review';
 const DO_ITEMS = 'Send: “Do the work items of {task.key}.” → Build';
 const CARRY_ON = 'Send: “Carry on with the rest of the work items.” → Build';
-const BUILT = 'Agent finished: from Build';
-const BLOCK = 'Block the move: “Finish first: {left}”';
+const BUILT = 'On agent finished: from Build';
+const BLOCK = 'Block: “Finish first: {left}”';
 
 /** The saved Default workflow the backend starts with. */
 function defaultOf(backend: FakeBackend) {
@@ -51,7 +52,7 @@ async function openEditor(
   const app = await renderAppAfter(
     async b => (await seed?.(b)) ?? '/workflows',
   );
-  await expect.element(node(INTO_DOING)).toBeVisible();
+  await expect.element(node(INTO)).toBeVisible();
   return app;
 }
 
@@ -85,14 +86,15 @@ describe('the workflow editor', () => {
       backend.nodes.filter(n => n.workflowId === workflow.id).length,
     );
     for (const line of [
-      INTO_DOING,
+      INTO,
       DO_ITEMS,
       BUILT,
       TO_REVIEW,
       CARRY_ON,
-      INTO_FINISHED,
+      THROUGH,
+      WHERE,
+      PAST_DOING,
       BLOCK,
-      INTO_DONE,
     ]) {
       await expect.element(node(line)).toBeVisible();
     }
@@ -104,11 +106,11 @@ describe('the workflow editor', () => {
   it('adds a node dragged from the palette where it is let go, on the grid, and picks it', async () => {
     const {backend} = await openEditor();
 
-    await drag(palette().getByRole('button', {name: 'Has the tag…?'}), pane(), {
+    await drag(palette().getByRole('button', {name: 'Has tag?'}), pane(), {
       targetPosition: {x: 900, y: 700},
     });
 
-    await expect.element(inspector('Has the tag…?')).toBeVisible();
+    await expect.element(inspector('Has tag?')).toBeVisible();
     const [added] = inputsOf(backend, 'workflows.nodes.addNode') as Array<{
       type: string;
       x: number;
@@ -116,20 +118,20 @@ describe('the workflow editor', () => {
     }>;
     expect(added!.type).toBe('has_tag');
     expect([added!.x % 12, added!.y % 12]).toEqual([0, 0]);
-    await expect.element(node('Has the tag…? no tag yet')).toBeVisible();
+    await expect.element(node('Has tag? no tag yet')).toBeVisible();
   });
 
   it('adds a node from + Node, in the middle of the view', async () => {
     const {backend} = await openEditor();
 
     await toolbar().getByRole('button', {name: 'Node'}).click();
-    await page.getByRole('menuitem', {name: 'Room in the column?'}).click();
+    await page.getByRole('menuitem', {name: 'Column has room?'}).click();
 
     await expect
-      .element(node('Room in the column? no column yet has fewer than 3'))
+      .element(node('Column has room? no column yet has fewer than 3'))
       .toBeVisible();
     expect(inputsOf(backend, 'workflows.nodes.addNode')).toHaveLength(1);
-    await expect.element(inspector('Room in the column?')).toBeVisible();
+    await expect.element(inspector('Column has room?')).toBeVisible();
   });
 
   it('wires a way out to another node, drawing the wire', async () => {
@@ -139,7 +141,7 @@ describe('the workflow editor', () => {
       .element()
       .querySelectorAll('.react-flow__edge-wire').length;
 
-    await drag(node(INTO_DOING).getByTitle(WAY_OUT).last(), node(INTO_DONE));
+    await drag(node(INTO).getByTitle(WAY_OUT).last(), node(CARRY_ON));
 
     await expect
       .poll(() => inputsOf(backend, 'workflows.wires.addWire'))
@@ -147,8 +149,8 @@ describe('the workflow editor', () => {
         {
           workflowId: defaultOf(backend).workflow.id,
           fromNodeId: nodeOf('column_is', 0).id,
-          fromPort: 'no',
-          toNodeId: nodeOf('column_is', 3).id,
+          fromPort: 'other',
+          toNodeId: nodeOf('send', 2).id,
         },
       ]);
     await expect
@@ -165,7 +167,7 @@ describe('the workflow editor', () => {
       .element()
       .querySelectorAll('.react-flow__edge-wire').length;
 
-    await drag(node(INTO_DOING).getByTitle(WAY_OUT).first(), node(BUILT));
+    await drag(node(INTO).getByTitle(WAY_OUT).first(), node(BUILT));
 
     await expect
       .element(
@@ -183,11 +185,11 @@ describe('the workflow editor', () => {
   it('removes a picked node with Delete, an event as any other', async () => {
     const {backend} = await openEditor();
     const {nodeOf} = defaultOf(backend);
-    const removed = [nodeOf('column_is', 3).id, nodeOf('session_finished').id];
+    const removed = [nodeOf('column_is', 2).id, nodeOf('session_finished').id];
 
-    await node(INTO_DONE).click();
+    await node(PAST_DOING).click();
     await userEvent.keyboard('{Delete}');
-    await expect.element(node(INTO_DONE)).not.toBeInTheDocument();
+    await expect.element(node(PAST_DOING)).not.toBeInTheDocument();
     await node(BUILT).click();
     await userEvent.keyboard('{Delete}');
     await expect.element(node(BUILT)).not.toBeInTheDocument();
@@ -225,35 +227,50 @@ describe('the workflow editor', () => {
       .toBeNull();
   });
 
-  it('shows a picked node’s settings and saves each change, its line following', async () => {
+  it('shows a picked switch’s settings, its ways out and wires following what is ticked', async () => {
     const {backend} = await openEditor();
     const {workflow, nodeOf} = defaultOf(backend);
+    const wires = () =>
+      canvas().element().querySelectorAll('.react-flow__edge-wire').length;
+    const before = wires();
 
-    await node(INTO_DOING).click();
-    const picked = inspector('Is it in…?');
+    await node(INTO).click();
+    const picked = inspector('Which column?');
     await expect
       .element(picked)
       .toMatchTextContent(
-        /^Is it in…\?Where the task is, or is moving from or to: one of the columns you pick\./,
+        /^Which column\?Goes out by the column the task moved to, moved from, or is in\./,
       );
-    await picked.getByRole('radio', {name: 'Is in'}).click();
     await expect
-      .element(node('Is it in…? in In progress').first())
-      .toBeVisible();
-    await picked.getByRole('checkbox', {name: 'Review'}).click();
+      .element(picked.getByRole('region', {name: 'Columns'}))
+      .toMatchTextContent(
+        /^ColumnsTo doIn progresswired to SendReviewDonewired to Send/,
+      );
+    await picked.getByRole('radio', {name: 'Moved from'}).click();
+    await picked.getByRole('checkbox', {name: /^Review/}).click();
+    const now = node(
+      'Which column? the one it moved from: In progress, Review, Done',
+    );
+    await expect.element(now).toBeVisible();
+    // Unticked, its way out goes, and the wire from it.
+    await picked.getByRole('checkbox', {name: /^Done/}).click();
 
     await expect
-      .element(node('Is it in…? in In progress or Review'))
+      .element(node('Which column? the one it moved from: In progress, Review'))
       .toBeVisible();
+    await expect.poll(wires).toBe(before - 1);
     const {id} = nodeOf('column_is', 0);
-    const column = (name: string) =>
-      backend.columns.find(
-        c => c.workflowId === workflow.id && c.name === name,
-      )!.id;
+    const [, doing, review, done] = backend.columns
+      .filter(c => c.workflowId === workflow.id)
+      .map(c => c.id);
     expect(inputsOf(backend, 'workflows.nodes.updateNode')).toEqual([
-      {id, config: {which: 'in'}},
-      {id, config: {columnIds: [column('In progress'), column('Review')]}},
+      {id, config: {which: 'from'}},
+      {id, config: {columnIds: [doing, review, done]}},
+      {id, config: {columnIds: [doing, review]}},
     ]);
+    expect(
+      backend.wires.filter(w => w.fromNodeId === id).map(w => w.fromPort),
+    ).toEqual([doing]);
   });
 
   it('says how many projects run on a saved workflow', async () => {
@@ -269,7 +286,11 @@ describe('the workflow editor', () => {
   it('duplicates a saved workflow and opens the copy', async () => {
     const {backend, history} = await openEditor();
 
-    await toolbar().getByRole('button', {name: 'Duplicate'}).click();
+    await sidebar()
+      .getByRole('link', {name: /^Default/})
+      .hover();
+    await sidebar().getByRole('button', {name: "Default's actions"}).click();
+    await page.getByRole('menuitem', {name: 'Duplicate'}).click();
 
     await expect
       .element(bar())
@@ -282,7 +303,7 @@ describe('the workflow editor', () => {
     await expect
       .element(sidebar().getByRole('link', {name: /^Default copy/}))
       .toBeVisible();
-    await expect.element(node(INTO_DOING)).toBeVisible();
+    await expect.element(node(INTO)).toBeVisible();
   });
 
   it('shows who a Send goes to, its message with its blanks and no blocks, and where the task goes after', async () => {
@@ -362,7 +383,7 @@ describe('the workflow editor', () => {
     await openEditor();
 
     await node(BLOCK).click();
-    const block = inspector('Block the move');
+    const block = inspector('Block');
 
     await expect
       .element(block.getByRole('textbox', {name: 'Why'}))
@@ -376,27 +397,27 @@ describe('the workflow editor', () => {
     await openEditor();
 
     await toolbar().getByRole('button', {name: 'Node'}).click();
-    await page.getByRole('menuitem', {name: 'Was it this agent?'}).click();
+    await page.getByRole('menuitem', {name: 'From agent?'}).click();
     await canvas().getByRole('button', {name: '1 problem'}).click();
     const problems = page.getByRole('complementary', {name: 'Problems'});
     const card = problems.getByRole('listitem', {
-      name: 'Was it this agent? has no agent.',
+      name: 'From agent? has no agent.',
     });
     await expect.element(card).toBeVisible();
     await expect
-      .element(node('Was it this agent? no agent yet').getByRole('status'))
-      .toHaveTextContent('Was it this agent? has no agent.');
+      .element(node('From agent? no agent yet').getByRole('status'))
+      .toHaveTextContent('From agent? has no agent.');
     await card.getByRole('button', {name: 'Show it on the canvas'}).click();
-    const check = inspector('Was it this agent?');
+    const check = inspector('From agent?');
     await check.getByRole('checkbox', {name: 'Build'}).click();
 
-    await expect.element(node('Was it this agent? Build')).toBeVisible();
+    await expect.element(node('From agent? Build')).toBeVisible();
     await expect
       .element(canvas().getByRole('button', {name: 'Valid'}))
       .toBeVisible();
   });
 
-  it('adds a Start a new conversation for the first agent, and asks for one once that agent is gone', async () => {
+  it('adds a Reset for the first agent, and asks for one once that agent is gone', async () => {
     const {backend} = await openEditor(async b => {
       await b.api.workflows.agents.addAgent({
         workflowId: b.workflows[0]!.id,
@@ -409,18 +430,12 @@ describe('the workflow editor', () => {
         .id;
 
     await toolbar().getByRole('button', {name: 'Node'}).click();
-    await page
-      .getByRole('menuitem', {name: 'Start a new conversation'})
-      .click();
-    await expect
-      .element(node("Start a new conversation: Build's conversation"))
-      .toBeVisible();
-    const clear = inspector('Start a new conversation');
+    await page.getByRole('menuitem', {name: 'Reset'}).click();
+    await expect.element(node("Reset: Build's conversation")).toBeVisible();
+    const clear = inspector('Reset');
     await clear.getByRole('combobox', {name: 'Agent'}).click();
     await page.getByRole('option', {name: 'Reviewer'}).click();
-    await expect
-      .element(node("Start a new conversation: Reviewer's conversation"))
-      .toBeVisible();
+    await expect.element(node("Reset: Reviewer's conversation")).toBeVisible();
     expect(backend.nodes.find(n => n.type === 'clear_session')!.config).toEqual(
       {agentId: agentId('Reviewer')},
     );
@@ -441,16 +456,14 @@ describe('the workflow editor', () => {
         page
           .getByRole('complementary', {name: 'Problems'})
           .getByRole('listitem', {
-            name: 'Start a new conversation has no agent.',
+            name: 'Reset has no agent.',
           }),
       )
       .toHaveTextContent(
-        'Start a new conversation has no agent.Pick the agent whose conversation it ends, or remove the node.Show it on the canvas',
+        'Reset has no agent.Pick the agent whose conversation it ends, or remove the node.Show it on the canvas',
       );
     await expect
-      .element(
-        node('Start a new conversation: no agent picked').getByRole('status'),
-      )
+      .element(node('Reset: no agent picked').getByRole('status'))
       .toHaveTextContent('Pick an agent');
   });
 

@@ -28,7 +28,7 @@ const whole = workflow({
   ],
   wires: [
     wire('w1', 'moved', 'into'),
-    wire('w2', 'into', 'test', 'yes'),
+    wire('w2', 'into', 'test', 'other'),
     wire('w3', 'test', 'do', 'no'),
     wire('w4', 'finished', 'do'),
     wire('w5', 'do', 'then'),
@@ -64,7 +64,7 @@ describe('blanksFor', () => {
     expect(blanksFor('nobody', whole, TYPES)).toEqual([...TASK_BLANKS]);
   });
 
-  it('offers a Block the move which work items are left', () => {
+  it('offers a Block which work items are left', () => {
     expect(blanksFor('block', whole, TYPES)).toEqual([
       ...TASK_BLANKS,
       'from',

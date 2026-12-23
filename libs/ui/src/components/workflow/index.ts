@@ -14,7 +14,6 @@ export {
   type GraphNodeProps,
   NodeCode,
   type NodeMark,
-  type NodePortSlot,
   type NodeTagProps,
   type NodeTagTone,
   type NodeWay,
