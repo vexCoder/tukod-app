@@ -80,10 +80,7 @@ function File({file, folded}: {file: DiffFileData; folded?: boolean}) {
       onUnfold={() => setUnfolded(true)}
       notes={notes}
       onAddNote={(at, text) =>
-        setNotes(was => [
-          ...was,
-          {id: String(was.length), side: at.side, line: at.line, text},
-        ])
+        setNotes(was => [...was, {...at, id: String(was.length), text}])
       }
       onEditNote={(id, text) =>
         setNotes(was => was.map(n => (n.id === id ? {...n, text} : n)))

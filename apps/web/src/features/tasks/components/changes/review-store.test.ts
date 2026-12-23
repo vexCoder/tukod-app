@@ -1,4 +1,5 @@
 import {beforeEach, describe, expect, it} from 'vite-plus/test';
+import {aboutLine} from '../../testing/notes';
 import {useReview} from './review-store';
 
 const initial = useReview.getState();
@@ -10,9 +11,7 @@ beforeEach(() => {
 const note = (number: number | null, line: number, text: string) => ({
   number,
   path: 'src/google-client.ts',
-  side: 'new' as const,
-  line,
-  code: `line ${line}`,
+  ...aboutLine('new', line, `+line ${line}`),
   text,
 });
 
@@ -24,7 +23,9 @@ describe('useReview', () => {
     addNote('task-2', note(1, 4, 'Elsewhere.'));
 
     const {notes} = useReview.getState();
-    expect(notes['task-1']!.map(n => [n.number, n.line, n.text])).toEqual([
+    expect(
+      notes['task-1']!.map(n => [n.number, n.numbers.from, n.text]),
+    ).toEqual([
       [1, 86, 'Take it from the config.'],
       [null, 12, 'Rename it.'],
     ]);

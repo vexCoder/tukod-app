@@ -573,7 +573,7 @@ describe('ChangesScreen', () => {
         items: [
           {
             number: 1,
-            text: 'Set the session here.\n\nsrc/auth/callback.ts, line 2:\n>   return null;',
+            text: 'Set the session here.\n\nsrc/auth/callback.ts, line 2:\n```diff\n+  return null;\n```',
           },
         ],
       },

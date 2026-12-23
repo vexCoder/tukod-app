@@ -24,6 +24,31 @@ interface ReviewState {
   ) => void;
 }
 
+/** A note as it was kept before one could be about several lines. */
+interface OneLineNote {
+  id: string;
+  number: number | null;
+  path: string;
+  side: 'old' | 'new';
+  line: number;
+  code: string;
+  text: string;
+}
+
+/** Drafts kept before notes could be about several lines, about their one. */
+function withLines({side, line, code, ...note}: OneLineNote): ReviewNote {
+  const at = {side, line};
+  // Only a changed line has a work item, so an added one shows by it.
+  const sign = side === 'old' ? '-' : note.number === null ? ' ' : '+';
+  return {
+    ...note,
+    from: at,
+    to: at,
+    numbers: {from: line, to: line},
+    lines: [`${sign}${code}`],
+  };
+}
+
 let made = 0;
 /** A note's id, new each time. */
 function newId(): string {
@@ -81,6 +106,21 @@ export const useReview = create<ReviewState>()(
       // Through the window, so it is only in memory where there is none.
       storage: createJSONStorage(() => window.localStorage),
       partialize: state => ({notes: state.notes, folds: state.folds}),
+      version: 1,
+      migrate: (kept, version) => {
+        const state = kept as Pick<ReviewState, 'notes' | 'folds'>;
+        if (version > 0) return state;
+        const notes = kept as {notes: Record<string, OneLineNote[]>};
+        return {
+          ...state,
+          notes: Object.fromEntries(
+            Object.entries(notes.notes).map(([task, its]) => [
+              task,
+              its.map(withLines),
+            ]),
+          ),
+        };
+      },
     },
   ),
 );

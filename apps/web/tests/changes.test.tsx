@@ -1,5 +1,5 @@
 import {beforeEach, describe, expect, it} from 'vite-plus/test';
-import {page} from 'vite-plus/test/browser';
+import {page, userEvent} from 'vite-plus/test/browser';
 import {addItem, callsTo, seedTask} from '@/features/tasks/testing/seed';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderAppAfter} from '@/testing/render-app';
@@ -202,6 +202,45 @@ describe('a task’s Changes', () => {
       .poll(shown)
       .toEqual([...run(9, 30), '30', ...run(31, 55), '55', '56']);
     expect(long.element().querySelectorAll('[data-hunk]')).toHaveLength(1);
+  });
+
+  it('asks for changes to several lines at once, dragged over from a line’s number', async () => {
+    const {backend, taskId} = await openTask(at => `${at}/changes`);
+    const numbers = file('src/route.ts')
+      .element()
+      .querySelectorAll('[data-line-number]');
+
+    await userEvent.dragAndDrop(numbers[0]!, numbers[1]!);
+    await userEvent.keyboard('Read it from the settings.');
+    await page.getByRole('button', {name: 'Save note'}).click();
+    await expect
+      .element(file('src/route.ts').getByRole('article'))
+      .toHaveTextContent('Line 1 · draftEditDeleteRead it from the settings.');
+    await ask().click();
+    await request()
+      .getByRole('button', {name: /^Request changes/})
+      .click();
+
+    await expect.element(request()).not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.board.requestChanges')).toEqual([
+      {
+        taskId,
+        items: [
+          {
+            number: 2,
+            text: [
+              'Read it from the settings.',
+              '',
+              'src/route.ts, line 1:',
+              '```diff',
+              '-export const route = null;',
+              "+export const route = '/callback';",
+              '```',
+            ].join('\n'),
+          },
+        ],
+      },
+    ]);
   });
 
   it('adds a work item for what you ask of the whole task, which its page then lists, without stopping the one being done', async () => {

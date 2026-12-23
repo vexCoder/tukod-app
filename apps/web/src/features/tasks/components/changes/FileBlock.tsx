@@ -5,7 +5,7 @@ import {type FoldMemory, shownAs} from '../../utils/changes/folds';
 import {
   itemColor,
   type OwnedFile,
-  ownerOfLine,
+  ownerOfLines,
 } from '../../utils/changes/views';
 import {useReview, useTaskNotes} from './review-store';
 import {useFileText} from './use-file-text';
@@ -74,9 +74,7 @@ export function FileBlock({
         drawn,
         text.after,
         spans,
-        its.flatMap(n =>
-          n.side === 'new' ? [{from: n.line, to: n.line}] : [],
-        ),
+        its.flatMap(n => (n.to.side === 'new' ? [n.numbers] : [])),
       ),
     [drawn, text.after, spans, its],
   );
@@ -103,11 +101,9 @@ export function FileBlock({
       {...(!readOnly && {
         onAddNote: (at, text) =>
           addNote(taskId, {
-            number: ownerOfLine(file, at, picked),
+            ...at,
+            number: ownerOfLines(more ?? drawn, at, picked),
             path: file.path,
-            side: at.side,
-            line: at.line,
-            code: at.code,
             text,
           }),
         onEditNote: (id, text) => editNote(taskId, id, text),

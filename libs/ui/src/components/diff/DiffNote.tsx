@@ -28,19 +28,33 @@ function Quiet({
   );
 }
 
+/** A note's box: the width of the diff, a faint line over and under it, its text where the code starts. */
+const BOX =
+  'flex flex-col gap-8 border-y border-edge bg-raised pt-10 pr-16 pb-12 pl-70';
+
 export interface NoteEditorProps {
+  /** What it is about, like `Lines 86 to 88`. */
+  about: string;
   /** What it starts with: a saved note's text, when editing one. */
   initial?: string;
+  /** Hears what is written so far. */
+  onChange?: (text: string) => void;
   /** Saves what was written; a blank note isn't saved. */
   onSave: (text: string) => void;
   onCancel: () => void;
 }
 
 /**
- * Writing a review note: the text with an accent caret, in a box edged in
- * the accent while it is written. Esc cancels; Ctrl or ⌘ with Enter saves.
+ * Writing a review note, under the lines it is about: the text with an
+ * accent caret. Esc cancels; Ctrl or ⌘ with Enter saves.
  */
-export function NoteEditor({initial = '', onSave, onCancel}: NoteEditorProps) {
+export function NoteEditor({
+  about,
+  initial = '',
+  onChange,
+  onSave,
+  onCancel,
+}: NoteEditorProps) {
   const [text, setText] = useState(initial);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -62,7 +76,13 @@ export function NoteEditor({initial = '', onSave, onCancel}: NoteEditorProps) {
     }
   };
   return (
-    <div className="flex flex-col gap-8 border border-accent-ink bg-raised px-12 py-10 transition duration-180 starting:opacity-0 motion-safe:starting:-translate-y-2">
+    <div
+      className={cn(
+        BOX,
+        'transition duration-180 starting:opacity-0 motion-safe:starting:-translate-y-2',
+      )}
+    >
+      <span className="text-caption text-faint">{about}</span>
       <textarea
         ref={field}
         aria-label="Review note"
@@ -70,9 +90,12 @@ export function NoteEditor({initial = '', onSave, onCancel}: NoteEditorProps) {
         autoFocus
         rows={2}
         value={text}
-        onChange={event => setText(event.target.value)}
+        onChange={event => {
+          setText(event.target.value);
+          onChange?.(event.target.value);
+        }}
         onKeyDown={keys}
-        className="field-sizing-content min-h-40 w-full resize-none bg-transparent text-body text-fg caret-accent-ink outline-none"
+        className="field-sizing-content min-h-36 w-full resize-none bg-transparent text-body text-fg caret-accent-ink outline-none"
       />
       <div className="flex flex-wrap items-center gap-12">
         <span className="text-small text-faint">
@@ -91,30 +114,40 @@ export function NoteEditor({initial = '', onSave, onCancel}: NoteEditorProps) {
 }
 
 export interface SavedNoteProps {
+  /** What it is about, like `Lines 86 to 88`. */
+  about: string;
   text: string;
-  /** Where it was, when its line isn't in the diff any more. */
-  where?: string;
+  /** Hears when it is pointed at, by the mouse or the keyboard, and when it no longer is. */
+  onPoint?: (pointed: boolean) => void;
   /** Without them, it can only be read. */
   onEdit?: () => void;
   onRemove?: () => void;
 }
 
-/** A saved review note, a draft until it is sent: who wrote it, then what. */
-export function SavedNote({text, where, onEdit, onRemove}: SavedNoteProps) {
+/** A saved review note, a draft until it is sent: the lines it is about, then what it says. */
+export function SavedNote({
+  about,
+  text,
+  onPoint,
+  onEdit,
+  onRemove,
+}: SavedNoteProps) {
   return (
     <article
       aria-label="Review note"
-      className="flex flex-col gap-8 border border-edge bg-raised px-12 py-10"
+      onPointerEnter={() => onPoint?.(true)}
+      onPointerLeave={() => onPoint?.(false)}
+      onFocus={() => onPoint?.(true)}
+      onBlur={() => onPoint?.(false)}
+      className={BOX}
     >
-      <div className="flex flex-wrap items-center gap-8 text-small">
-        <span className="font-semibold text-fg-soft">You</span>
-        <span className="text-faint">review note · draft</span>
-        {where && <span className="text-faint">· {where}</span>}
+      <div className="flex flex-wrap items-center gap-12">
+        <span className="text-caption text-faint">{about} · draft</span>
         <span className="flex-1" />
         {onEdit && <Quiet onClick={onEdit}>Edit</Quiet>}
         {onRemove && <Quiet onClick={onRemove}>Delete</Quiet>}
       </div>
-      <p className="text-body leading-[1.5] break-words whitespace-pre-wrap text-fg-soft">
+      <p className="text-body leading-[1.5] break-words whitespace-pre-wrap text-fg">
         {text}
       </p>
     </article>

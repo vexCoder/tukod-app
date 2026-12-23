@@ -6,7 +6,7 @@ import {
   liveLine,
   listed,
   type OwnedFile,
-  ownerOfLine,
+  ownerOfLines,
   shortCommit,
   startOf,
   countsOfItem,
@@ -150,24 +150,42 @@ describe('totalOfItem', () => {
   });
 });
 
-describe('ownerOfLine', () => {
+describe('ownerOfLines', () => {
   const auth = OWNED[0]!;
+  type At = [side: 'old' | 'new', line: number];
+  const owner = (picked: number | null, from: At, to: At = from) =>
+    ownerOfLines(
+      auth,
+      {
+        from: {side: from[0], line: from[1]},
+        to: {side: to[0], line: to[1]},
+        numbers: {from: from[1], to: to[1]},
+      },
+      picked,
+    );
 
   it('is the work item picked when it changed the line, else the last that did', () => {
-    expect(ownerOfLine(auth, {side: 'new', line: 3}, 1)).toBe(1);
-    expect(ownerOfLine(auth, {side: 'new', line: 3}, null)).toBe(3);
-    expect(ownerOfLine(auth, {side: 'new', line: 3}, 2)).toBe(3);
+    expect(owner(1, ['new', 3])).toBe(1);
+    expect(owner(null, ['new', 3])).toBe(3);
+    expect(owner(2, ['new', 3])).toBe(3);
   });
 
   it('tells a removed line from the one now at its number', () => {
-    expect(ownerOfLine(auth, {side: 'old', line: 2}, null)).toBe(3);
-    expect(ownerOfLine(auth, {side: 'new', line: 2}, null)).toBe(1);
+    expect(owner(null, ['old', 2])).toBe(3);
+    expect(owner(null, ['new', 2])).toBe(1);
   });
 
-  it('is nobody for a line none of them changed, or that isn’t there', () => {
-    expect(ownerOfLine(auth, {side: 'new', line: 1}, 1)).toBeNull();
-    expect(ownerOfLine(auth, {side: 'new', line: 4}, null)).toBeNull();
-    expect(ownerOfLine(auth, {side: 'old', line: 9}, null)).toBeNull();
+  it('is the one picked when it changed any of several lines, else the last of the last changed one', () => {
+    // Removed by W3, then W1's line, W1 and W3's, and nobody's.
+    expect(owner(1, ['old', 2], ['new', 4])).toBe(1);
+    expect(owner(null, ['old', 2], ['new', 4])).toBe(3);
+    expect(owner(null, ['old', 2], ['new', 2])).toBe(1);
+  });
+
+  it('is nobody for lines none of them changed, or that aren’t there', () => {
+    expect(owner(1, ['new', 1])).toBeNull();
+    expect(owner(null, ['new', 4])).toBeNull();
+    expect(owner(null, ['old', 9])).toBeNull();
   });
 });
 

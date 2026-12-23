@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vite-plus/test';
+import {aboutLine} from '../../testing/notes';
 import {changesOf, inDiffOrder, type ReviewNote, willDo} from './notes';
 
 function note(
@@ -11,9 +12,7 @@ function note(
     id,
     number: 1,
     path,
-    side: 'new',
-    line,
-    code: `line ${line}`,
+    ...aboutLine('new', line, `+line ${line}`),
     text: `note ${id}`,
     ...more,
   };
@@ -41,7 +40,7 @@ describe('inDiffOrder', () => {
   it('puts a removed line’s note before an added one’s at the same number', () => {
     const notes = [
       note('added', 'src/index.ts', 4),
-      note('removed', 'src/index.ts', 4, {side: 'old'}),
+      note('removed', 'src/index.ts', 4, aboutLine('old', 4, '-four')),
     ];
 
     expect(inDiffOrder(notes, PATHS).map(n => n.id)).toEqual([
@@ -54,19 +53,28 @@ describe('inDiffOrder', () => {
 describe('changesOf', () => {
   const task = {paths: PATHS, items: [1, 2, 3]};
 
-  it('asks each work item its own notes, by number, each saying the line it is about, in the diff’s order', () => {
+  it('asks each work item its own notes, by number, each saying the lines it is about, as a diff, in the diff’s order', () => {
     expect(
       changesOf(
         [
           note('a', 'src/index.ts', 12, {
             number: 2,
-            side: 'old',
-            code: "export {old} from './old';",
+            ...aboutLine('old', 12, "-export {old} from './old';"),
             text: 'Why did this go?',
           }),
-          note('b', 'src/index.ts', 4, {code: 'x', text: 'Rename it.'}),
+          note('b', 'src/index.ts', 4, {
+            ...aboutLine('new', 4, ' x'),
+            text: 'Rename it.',
+          }),
           note('c', 'src/google-client.ts', 86, {
-            code: "      grant_type: 'refresh_token',",
+            from: {side: 'old', line: 84},
+            to: {side: 'new', line: 86},
+            numbers: {from: 85, to: 86},
+            lines: [
+              "-      grant_type: 'refresh',",
+              "+      grant_type: 'refresh_token',",
+              '+      refresh_token: token.refresh,',
+            ],
             text: '  Take the grant type from the config.  ',
           }),
         ],
@@ -81,13 +89,19 @@ describe('changesOf', () => {
           text: [
             'Take the grant type from the config.',
             '',
-            'src/google-client.ts, line 86:',
-            ">       grant_type: 'refresh_token',",
+            'src/google-client.ts, lines 85 to 86:',
+            '```diff',
+            "-      grant_type: 'refresh',",
+            "+      grant_type: 'refresh_token',",
+            '+      refresh_token: token.refresh,',
+            '```',
             '',
             'Rename it.',
             '',
             'src/index.ts, line 4:',
-            '> x',
+            '```diff',
+            ' x',
+            '```',
           ].join('\n'),
         },
         {
@@ -96,17 +110,32 @@ describe('changesOf', () => {
             'Why did this go?',
             '',
             'src/index.ts, line 12 (removed):',
-            "> export {old} from './old';",
+            '```diff',
+            "-export {old} from './old';",
+            '```',
           ].join('\n'),
         },
       ],
     });
   });
 
+  it('fences lines that have a fence of their own with a longer one', () => {
+    const lines = aboutLine('new', 3, '+```ts');
+
+    expect(
+      changesOf(
+        [note('a', 'README.md', 3, {...lines, text: 'Say sh.'})],
+        '',
+        null,
+        task,
+      ).items![0]!.text,
+    ).toBe('Say sh.\n\nREADME.md, line 3:\n````diff\n+```ts\n````');
+  });
+
   it('asks what was written of the work item picked, before its notes', () => {
     expect(
       changesOf(
-        [note('a', 'src/index.ts', 2, {number: 3, code: 'x', text: 'No.'})],
+        [note('a', 'src/index.ts', 2, {number: 3, text: 'No.'})],
         '  Handle a failed sign-in.  ',
         3,
         task,
@@ -115,7 +144,7 @@ describe('changesOf', () => {
       items: [
         {
           number: 3,
-          text: 'Handle a failed sign-in.\n\nNo.\n\nsrc/index.ts, line 2:\n> x',
+          text: 'Handle a failed sign-in.\n\nNo.\n\nsrc/index.ts, line 2:\n```diff\n+line 2\n```',
         },
       ],
     });
@@ -131,15 +160,15 @@ describe('changesOf', () => {
     expect(
       changesOf(
         [
-          note('a', 'src/index.ts', 1, {number: null, code: 'x', text: 'Hm.'}),
-          note('b', 'src/index.ts', 2, {number: 9, code: 'y', text: 'Oh.'}),
+          note('a', 'src/index.ts', 1, {number: null, text: 'Hm.'}),
+          note('b', 'src/index.ts', 2, {number: 9, text: 'Oh.'}),
         ],
         '',
         null,
         task,
       ),
     ).toEqual({
-      text: 'Hm.\n\nsrc/index.ts, line 1:\n> x\n\nOh.\n\nsrc/index.ts, line 2:\n> y',
+      text: 'Hm.\n\nsrc/index.ts, line 1:\n```diff\n+line 1\n```\n\nOh.\n\nsrc/index.ts, line 2:\n```diff\n+line 2\n```',
     });
   });
 

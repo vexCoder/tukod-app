@@ -16,12 +16,8 @@ export {
   ChangesList,
   type ChangesListProps,
 } from './ChangesList';
-export {
-  DiffFile,
-  type DiffFileOwner,
-  type DiffFileProps,
-  type DiffTint,
-} from './DiffFile';
+export {DiffFile, type DiffFileOwner, type DiffFileProps} from './DiffFile';
+export type {DiffTint} from './DiffLines';
 export {
   DiffTotals,
   type DiffTotalsProps,
@@ -48,6 +44,9 @@ export {
   type DiffHunkData,
   type DiffLineData,
   type DiffNoteData,
+  linesLabel,
   type NoteAnchor,
+  type NotedLines,
+  type NoteRange,
   sizeOf,
 } from './types';

@@ -2,6 +2,7 @@ import {beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
+import {aboutLine} from '../../testing/notes';
 import {parsePatch} from '../../utils/changes/patch';
 import {type OwnedFile, withOwners} from '../../utils/changes/views';
 import {FileBlock, type FileBlockProps} from './FileBlock';
@@ -128,9 +129,7 @@ describe('FileBlock', () => {
         id: expect.any(String),
         number: 2,
         path: PATH,
-        side: 'new',
-        line: 86,
-        code: '      refresh_token: token.refresh,',
+        ...aboutLine('new', 86, '+      refresh_token: token.refresh,'),
         text: 'Take it from the store.',
       },
     ]);
@@ -160,9 +159,7 @@ describe('FileBlock', () => {
     expect(notesOf('task-1')).toMatchObject([
       {
         number: 1,
-        side: 'old',
-        line: 85,
-        code: "      grant_type: 'refresh',",
+        ...aboutLine('old', 85, "-      grant_type: 'refresh',"),
       },
     ]);
   });
@@ -179,9 +176,7 @@ describe('FileBlock', () => {
     const note = {
       number: 1,
       path: PATH,
-      side: 'new' as const,
-      line: 85,
-      code: '',
+      ...aboutLine('new', 85, ''),
     };
     const {addNote} = useReview.getState();
     addNote('task-1', {...note, text: 'Here.'});
@@ -192,13 +187,13 @@ describe('FileBlock', () => {
 
     await expect
       .element(shown)
-      .toHaveTextContent('Youreview note · draftEditDeleteHere.');
+      .toHaveTextContent('Line 85 · draftEditDeleteHere.');
     await shown.getByRole('button', {name: 'Edit'}).click();
     await page.getByRole('textbox', {name: 'Review note'}).fill('Changed.');
     await page.getByRole('button', {name: 'Save note'}).click();
     await expect
       .element(shown)
-      .toHaveTextContent('Youreview note · draftEditDeleteChanged.');
+      .toHaveTextContent('Line 85 · draftEditDeleteChanged.');
     await shown.getByRole('button', {name: 'Delete'}).click();
 
     await expect.element(shown).not.toBeInTheDocument();
@@ -210,16 +205,14 @@ describe('FileBlock', () => {
     useReview.getState().addNote('task-1', {
       number: 1,
       path: PATH,
-      side: 'new',
-      line: 85,
-      code: '',
+      ...aboutLine('new', 85, ''),
       text: 'Here.',
     });
     await mountBlock({readOnly: true});
 
     await expect
       .element(block().getByRole('article', {name: 'Review note'}))
-      .toHaveTextContent('Youreview note · draftHere.');
+      .toHaveTextContent('Line 85 · draftHere.');
     expect(
       block()
         .getByRole('button')
@@ -246,8 +239,62 @@ describe('FileBlock', () => {
     await expect.element(block().getByText('Drop this.')).toBeVisible();
     expect(block().getByText('// line 79').elements()).toEqual([]);
     expect(notesOf('task-1')).toMatchObject([
-      {number: null, path: PATH, side: 'new', text: 'Drop this.'},
+      {
+        number: null,
+        path: PATH,
+        ...aboutLine('new', 80, ' // line 80'),
+        text: 'Drop this.',
+      },
     ]);
+  });
+
+  it('keeps the drafts from before a note could be about several lines, about their one', async () => {
+    const old = (number: number | null, side: string, line: number) => ({
+      id: `${side}-${line}`,
+      number,
+      path: PATH,
+      side,
+      line,
+      code: 'the line',
+      text: `Kept, ${side} ${line}.`,
+    });
+    const folds = {'task-1': {[`whole:${PATH}`]: {fingerprint: 'v1'}}};
+    localStorage.setItem(
+      'tukod.review',
+      JSON.stringify({
+        state: {
+          notes: {
+            'task-1': [
+              old(1, 'new', 86),
+              old(1, 'old', 85),
+              old(null, 'new', 84),
+            ],
+          },
+          folds,
+        },
+        version: 0,
+      }),
+    );
+
+    await useReview.persist.rehydrate();
+    await mountBlock();
+
+    expect(notesOf('task-1').map(n => [n.number, n.text, n.lines])).toEqual([
+      [1, 'Kept, new 86.', ['+the line']],
+      [1, 'Kept, old 85.', ['-the line']],
+      [null, 'Kept, new 84.', [' the line']],
+    ]);
+    expect(
+      block()
+        .getByRole('article', {name: 'Review note'})
+        .elements()
+        .map(n => n.textContent),
+    ).toEqual([
+      'Line 84 · draftEditDeleteKept, new 84.',
+      'Line 85 · draftEditDeleteKept, old 85.',
+      'Line 86 · draftEditDeleteKept, new 86.',
+    ]);
+    expect(useReview.getState().folds).toEqual(folds);
   });
 
   it('tells what the person did to it, and shows it as they left that version', async () => {

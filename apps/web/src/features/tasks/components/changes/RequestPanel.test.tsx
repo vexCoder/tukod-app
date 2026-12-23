@@ -3,6 +3,7 @@ import {page} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
 import {addItem, callsTo, type Seeded, seedTask} from '../../testing/seed';
+import {aboutLine} from '../../testing/notes';
 import type {ReviewNote} from '../../utils/changes/notes';
 import {RequestPanel, type RequestPanelProps} from './RequestPanel';
 
@@ -20,9 +21,7 @@ const note = (
   id: `${path}-${line}`,
   number,
   path,
-  side: 'new',
-  line,
-  code: `line ${line}`,
+  ...aboutLine('new', line, `+line ${line}`),
   text,
 });
 
@@ -138,11 +137,14 @@ describe('RequestPanel', () => {
         items: [
           {
             number: 1,
-            text: 'First.\n\nsrc/a.ts, line 3:\n> line 3\n\nSecond.\n\nsrc/b.ts, line 9:\n> line 9',
+            text: 'First.\n\nsrc/a.ts, line 3:\n```diff\n+line 3\n```\n\nSecond.\n\nsrc/b.ts, line 9:\n```diff\n+line 9\n```',
           },
-          {number: 2, text: 'Rename it.\n\nsrc/b.ts, line 4:\n> line 4'},
+          {
+            number: 2,
+            text: 'Rename it.\n\nsrc/b.ts, line 4:\n```diff\n+line 4\n```',
+          },
         ],
-        text: 'Drop this.\n\nsrc/a.ts, line 7:\n> line 7',
+        text: 'Drop this.\n\nsrc/a.ts, line 7:\n```diff\n+line 7\n```',
       },
     ]);
   });

@@ -2,19 +2,14 @@
 // until they ask for them all at once. One on a work item's line is asked
 // of that work item; the rest are asked of the task as a whole.
 
-/** Which side of the diff a line is on: before for a removed line, after for the rest. */
-export type NoteSide = 'old' | 'new';
+import type {NotedLines} from '@tukod/ui';
 
-export interface ReviewNote {
+/** A note, with the lines it is about as they were when it was written. */
+export interface ReviewNote extends NotedLines {
   id: string;
   /** The work item whose line it is under, by number. `null` for none's. */
   number: number | null;
   path: string;
-  side: NoteSide;
-  /** The line's number on its side. */
-  line: number;
-  /** The line it is under, as it was when written. */
-  code: string;
   text: string;
 }
 
@@ -34,15 +29,33 @@ export function inDiffOrder(
     (a, b) =>
       place(a.path) - place(b.path) ||
       a.path.localeCompare(b.path) ||
-      a.line - b.line ||
-      (a.side === b.side ? 0 : a.side === 'old' ? -1 : 1),
+      a.numbers.from - b.numbers.from ||
+      (a.from.side === b.from.side ? 0 : a.from.side === 'old' ? -1 : 1) ||
+      a.numbers.to - b.numbers.to,
   );
 }
 
-/** A note as its agent reads it: what the person wrote, then the line it is about. */
+/** A fence longer than any the text has, so the text can't end it. */
+function fenceFor(text: string): string {
+  const longest = Math.max(
+    0,
+    ...(text.match(/`{3,}/g) ?? []).map(f => f.length),
+  );
+  return '`'.repeat(Math.max(3, longest + 1));
+}
+
+/** A note as its agent reads it: what the person wrote, then the lines it is about, as a diff. */
 function noteText(note: ReviewNote): string {
-  const where = `${note.path}, line ${note.line}${note.side === 'old' ? ' (removed)' : ''}:`;
-  return `${note.text.trim()}\n\n${where}\n> ${note.code}`;
+  const {numbers, lines} = note;
+  const where =
+    numbers.from === numbers.to
+      ? `line ${numbers.from}`
+      : `lines ${numbers.from} to ${numbers.to}`;
+  // Its numbers are then the file's before.
+  const gone = lines.every(line => line.startsWith('-')) ? ' (removed)' : '';
+  const code = lines.join('\n');
+  const fence = fenceFor(code);
+  return `${note.text.trim()}\n\n${note.path}, ${where}${gone}:\n${fence}diff\n${code}\n${fence}`;
 }
 
 /** What is asked for: of work items, by number, and of the task as a whole. */

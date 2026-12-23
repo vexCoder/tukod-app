@@ -51,13 +51,26 @@ export interface DiffFileText {
   after: string | null;
 }
 
-/** Where a review note sits: under the line with this number, before (a removed line) or after. */
+/** A line of the diff, by its number in the file before (a removed line) or after. */
 export interface NoteAnchor {
   side: 'old' | 'new';
   line: number;
 }
 
-export interface DiffNoteData extends NoteAnchor {
+/** The lines a review note is about; it sits under the last. */
+export interface NoteRange {
+  from: NoteAnchor;
+  to: NoteAnchor;
+  /** Their numbers in the file after, or before when all of them were removed. */
+  numbers: {from: number; to: number};
+}
+
+/** The lines a new review note is about, each with its sign, as git prints it. */
+export interface NotedLines extends NoteRange {
+  lines: string[];
+}
+
+export interface DiffNoteData extends NoteRange {
   id: string;
   text: string;
 }
@@ -73,6 +86,32 @@ export function anchorOf(line: DiffLineData): NoteAnchor | null {
   const number = line.kind === 'remove' ? line.oldNumber : line.newNumber;
   if (number === null) return null;
   return {side: line.kind === 'remove' ? 'old' : 'new', line: number};
+}
+
+export const sameAnchor = (a: NoteAnchor, b: NoteAnchor) =>
+  a.side === b.side && a.line === b.line;
+
+const GIT_SIGN = {add: '+', remove: '-', context: ' '} as const;
+
+/** The lines a note is about, from the ones it covers on screen: one at least. */
+export function notedLines(lines: readonly DiffLineData[]): NotedLines {
+  const after = lines.filter(l => l.kind !== 'remove');
+  const numbers =
+    after.length > 0
+      ? after.map(l => l.newNumber!)
+      : lines.map(l => l.oldNumber!);
+  return {
+    from: anchorOf(lines[0]!)!,
+    to: anchorOf(lines.at(-1)!)!,
+    numbers: {from: numbers[0]!, to: numbers.at(-1)!},
+    lines: lines.map(l => `${GIT_SIGN[l.kind]}${l.text}`),
+  };
+}
+
+/** What a note says it is about: `Line 86`, or `Lines 86 to 88`. */
+export function linesLabel({numbers}: Pick<NoteRange, 'numbers'>): string {
+  const {from, to} = numbers;
+  return from === to ? `Line ${from}` : `Lines ${from} to ${to}`;
 }
 
 /** A size in bytes as people read it: `812 B`, `18.2 KB`, `3.4 MB`. */

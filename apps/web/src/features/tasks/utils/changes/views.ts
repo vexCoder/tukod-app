@@ -1,6 +1,7 @@
 // What the Changes page lists and says: which work items changed each file
 // and line, the colour each is tinted with, who works now, and where the
 // task started.
+import {anchorOf, type NoteAnchor, type NoteRange} from '@tukod/ui';
 import type {ColumnColor, TaskDiff} from '@/lib/api';
 import type {PatchFile, PatchLine} from './patch';
 
@@ -107,22 +108,26 @@ export function totalOfItem(
 }
 
 /**
- * The work item a note on this line is for: the one picked if it changed
- * the line, else the last that did. `null` for a line none of them changed.
+ * The work item a note on these lines is for: the one picked if it changed
+ * any of them, else the last that changed the last changed one. `null` for
+ * lines none of them changed.
  */
-export function ownerOfLine(
+export function ownerOfLines(
   file: PatchFile,
-  at: {side: 'old' | 'new'; line: number},
+  {from, to}: NoteRange,
   picked: number | null,
 ): number | null {
-  const line = file.hunks
-    .flatMap(h => h.lines)
-    .find(l =>
-      at.side === 'old'
-        ? l.kind === 'remove' && l.oldNumber === at.line
-        : l.kind !== 'remove' && l.newNumber === at.line,
-    );
-  const owners = line?.owners ?? [];
+  const lines = file.hunks.flatMap(h => h.lines);
+  const placeOf = (at: NoteAnchor) =>
+    lines.findIndex(line => {
+      const its = anchorOf(line);
+      return its?.side === at.side && its.line === at.line;
+    });
+  const [first, last] = [placeOf(from), placeOf(to)];
+  if (first < 0 || last < 0) return null;
+  const owners = lines
+    .slice(first, last + 1)
+    .flatMap(line => line.owners ?? []);
   if (picked !== null && owners.includes(picked)) return picked;
   return owners.at(-1) ?? null;
 }

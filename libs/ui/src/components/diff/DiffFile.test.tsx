@@ -65,6 +65,13 @@ const header = (path = 'src/google-client.ts') =>
 const line = (text: string) => page.getByText(text, {exact: false});
 const rowOf = (text: string) => line(text).element().closest('[data-kind]')!;
 
+/** A note on one line. */
+const onLine = (side: 'old' | 'new', number: number) => ({
+  from: {side, line: number},
+  to: {side, line: number},
+  numbers: {from: number, to: number},
+});
+
 describe('DiffFile', () => {
   it('heads the file with its status letter, path and counts', async () => {
     await render(file());
@@ -571,19 +578,35 @@ describe('DiffFile', () => {
       .click({force: true});
     const editor = page.getByRole('textbox', {name: 'Review note'});
     await expect.element(editor).toHaveFocus();
-    expect(
-      sameColor(styleOf(editor.element().parentElement!).borderColor, ACCENT),
-    ).toBe(true);
+    // It is as wide as the diff, right under its line, its text where the code starts.
     await expect
-      .element(page.getByText('A draft until you send your notes'))
-      .toBeVisible();
+      .poll(() => {
+        const row = rowOf("'refresh',").getBoundingClientRect();
+        const box = editor.element().parentElement!.getBoundingClientRect();
+        return [
+          box.left - row.left,
+          box.width - row.width,
+          Math.round(box.top - row.bottom),
+        ];
+      })
+      .toEqual([0, 0, 0]);
+    expect(editor.element().getBoundingClientRect().left).toBeCloseTo(
+      rowOf("'refresh',").lastElementChild!.getBoundingClientRect().left,
+      0,
+    );
+    await expect.element(page.getByText('Line 85')).toBeVisible();
     await userEvent.type(editor, '  Take it from the config.  ');
     await page.getByRole('button', {name: 'Save note'}).click();
 
     // Line 85 is both the removed line (before) and the added one (after):
     // the first + is the removed line's.
     expect(onAddNote).toHaveBeenCalledExactlyOnceWith(
-      {side: 'old', line: 85, code: "      grant_type: 'refresh',"},
+      {
+        from: {side: 'old', line: 85},
+        to: {side: 'old', line: 85},
+        numbers: {from: 85, to: 85},
+        lines: ["-      grant_type: 'refresh',"],
+      },
       'Take it from the config.',
     );
     await expect.element(editor).not.toBeInTheDocument();
@@ -611,7 +634,12 @@ describe('DiffFile', () => {
     await userEvent.keyboard('Rename it.{Control>}{Enter}{/Control}');
 
     expect(onAddNote).toHaveBeenCalledExactlyOnceWith(
-      {side: 'new', line: 86, code: '      refresh_token: token.refresh,'},
+      {
+        from: {side: 'new', line: 86},
+        to: {side: 'new', line: 86},
+        numbers: {from: 86, to: 86},
+        lines: ['+      refresh_token: token.refresh,'],
+      },
       'Rename it.',
     );
   });
@@ -625,8 +653,8 @@ describe('DiffFile', () => {
         onEditNote,
         onRemoveNote,
         notes: [
-          {id: 'n1', side: 'new', line: 86, text: 'Keep the old name.'},
-          {id: 'n2', side: 'old', line: 85, text: 'Why did this go?'},
+          {id: 'n1', ...onLine('new', 86), text: 'Keep the old name.'},
+          {id: 'n2', ...onLine('old', 85), text: 'Why did this go?'},
         ],
       }),
     );
@@ -653,7 +681,7 @@ describe('DiffFile', () => {
     const note = page.getByRole('article', {name: 'Review note'}).last();
     await expect
       .element(note)
-      .toHaveTextContent('Youreview note · draftEditDeleteKeep the old name.');
+      .toHaveTextContent('Line 86 · draftEditDeleteKeep the old name.');
 
     await note.getByRole('button', {name: 'Edit'}).click();
     const editor = page.getByRole('textbox', {name: 'Review note'});
@@ -674,17 +702,169 @@ describe('DiffFile', () => {
     expect(onRemoveNote).toHaveBeenCalledExactlyOnceWith('n2');
   });
 
+  describe('a note on several lines', () => {
+    const numberOf = (text: string) =>
+      rowOf(text).querySelector('[data-line-number]')!;
+    /** The lines that are lit, as they read. */
+    const lit = () =>
+      Array.from(block().element().querySelectorAll('[data-lit]'), row =>
+        row.lastElementChild!.textContent!.trim(),
+      );
+    /** A mouse event halfway down a line, or `past` it. */
+    const mouse = (type: string, text: string, past = 0) => {
+      const row = rowOf(text).getBoundingClientRect();
+      (type === 'pointerdown' ? numberOf(text) : window).dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          button: 0,
+          clientX: row.left + 200,
+          clientY: row.top + row.height / 2 + past,
+        }),
+      );
+    };
+    const editor = page.getByRole('textbox', {name: 'Review note'});
+    const REMOVED = "'refresh',";
+    const LAST = 'refresh_token: token.refresh';
+
+    it('takes the lines dragged over from a number, up or down, and opens under the last', async () => {
+      const onAddNote = vi.fn<NonNullable<DiffFileProps['onAddNote']>>();
+      await render(file({onAddNote}));
+
+      await userEvent.dragAndDrop(numberOf(LAST), numberOf(REMOVED));
+
+      await expect.element(editor).toHaveFocus();
+      await expect.element(page.getByText('Lines 85 to 86')).toBeVisible();
+      expect(lit()).toEqual([
+        "grant_type: 'refresh',",
+        "grant_type: 'refresh_token',",
+        'refresh_token: token.refresh,',
+      ]);
+      expect(editor.element().getBoundingClientRect().top).toBeGreaterThan(
+        rowOf(LAST).getBoundingClientRect().bottom,
+      );
+      await userEvent.keyboard('Read both.{Control>}{Enter}{/Control}');
+
+      expect(onAddNote).toHaveBeenCalledExactlyOnceWith(
+        {
+          from: {side: 'old', line: 85},
+          to: {side: 'new', line: 86},
+          numbers: {from: 85, to: 86},
+          lines: [
+            "-      grant_type: 'refresh',",
+            "+      grant_type: 'refresh_token',",
+            '+      refresh_token: token.refresh,',
+          ],
+        },
+        'Read both.',
+      );
+      await expect.poll(lit).toEqual([]);
+    });
+
+    it('lights the lines while they are dragged over, stopping at the file’s last', async () => {
+      await render(file({onAddNote: () => {}}));
+
+      mouse('pointerdown', LAST);
+      await expect.poll(lit).toEqual(['refresh_token: token.refresh,']);
+      mouse('pointermove', LAST, 500);
+      await expect.poll(lit).toEqual(['refresh_token: token.refresh,', '});']);
+      expect(editor.elements()).toEqual([]);
+      mouse('pointermove', REMOVED);
+      await expect.poll(() => lit().length).toBe(3);
+      mouse('pointerup', REMOVED);
+
+      await expect.element(page.getByText('Lines 85 to 86')).toBeVisible();
+    });
+
+    it('drops the drag on Esc, and leaves an open note be', async () => {
+      await render(file({onAddNote: () => {}}));
+      await userEvent.click(numberOf('async refresh('));
+      await userEvent.keyboard('Half a thought');
+
+      mouse('pointerdown', LAST);
+      await expect.poll(lit).toEqual(['refresh_token: token.refresh,']);
+      await userEvent.keyboard('{Escape}');
+      mouse('pointerup', LAST);
+
+      await expect.element(editor).toHaveValue('Half a thought');
+      await expect.element(page.getByText('Line 84')).toBeVisible();
+      expect(lit()).toEqual(['async refresh(token: Token) {']);
+    });
+
+    it('goes on to a line pressed with Shift, by mouse or keyboard, keeping what is written', async () => {
+      await render(file({onAddNote: () => {}}));
+
+      await userEvent.click(numberOf('async refresh('));
+      await userEvent.keyboard('Read both.');
+      await userEvent.keyboard('{Shift>}');
+      await userEvent.click(numberOf(LAST));
+      await userEvent.keyboard('{/Shift}');
+
+      await expect.element(page.getByText('Lines 84 to 86')).toBeVisible();
+      await expect.element(editor).toHaveValue('Read both.');
+
+      page
+        .getByRole('button', {name: 'Add a review note on line 87'})
+        .element()
+        .focus();
+      await userEvent.keyboard('{Shift>}{Enter}{/Shift}');
+
+      await expect.element(page.getByText('Lines 84 to 87')).toBeVisible();
+      await expect.element(editor).toHaveValue('Read both.');
+    });
+
+    it('lights its lines while the saved note is pointed at or written again', async () => {
+      await render(
+        file({
+          onEditNote: () => {},
+          notes: [
+            {
+              id: 'n1',
+              from: {side: 'new', line: 85},
+              to: {side: 'new', line: 86},
+              numbers: {from: 85, to: 86},
+              text: 'Read both.',
+            },
+          ],
+        }),
+      );
+      const both = [
+        "grant_type: 'refresh_token',",
+        'refresh_token: token.refresh,',
+      ];
+      expect(lit()).toEqual([]);
+
+      await userEvent.hover(page.getByText('Read both.'));
+      await expect.poll(lit).toEqual(both);
+      await userEvent.hover(line('async refresh('));
+      await expect.poll(lit).toEqual([]);
+
+      await page.getByRole('button', {name: 'Edit'}).click();
+      await userEvent.hover(line('async refresh('));
+      expect(lit()).toEqual(both);
+    });
+
+    it('leaves dragging over the code to select its text', async () => {
+      await render(file({onAddNote: () => {}}));
+
+      await userEvent.dragAndDrop(line('async refresh('), line(LAST));
+
+      expect(getSelection()!.toString()).not.toBe('');
+      expect(editor.elements()).toEqual([]);
+      getSelection()!.removeAllRanges();
+    });
+  });
+
   it('keeps a note whose line left the diff, at its end, saying where it was', async () => {
     await render(
       file({
-        notes: [{id: 'n1', side: 'new', line: 120, text: 'Still needed?'}],
+        notes: [{id: 'n1', ...onLine('new', 120), text: 'Still needed?'}],
       }),
     );
 
     await expect
       .element(page.getByRole('article', {name: 'Review note'}))
       .toHaveTextContent(
-        'Youreview note · draft· line 120, no longer in the diffStill needed?',
+        'Line 120, no longer in the diff · draftStill needed?',
       );
   });
 

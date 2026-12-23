@@ -1,5 +1,12 @@
 import {describe, expect, it} from 'vite-plus/test';
-import {anchorOf, countOf, sizeOf} from './types';
+import {
+  anchorOf,
+  countOf,
+  type DiffLineData,
+  linesLabel,
+  notedLines,
+  sizeOf,
+} from './types';
 
 describe('anchorOf', () => {
   it('places a removed line’s note by its number before, any other’s by its number after', () => {
@@ -18,6 +25,54 @@ describe('anchorOf', () => {
     expect(
       anchorOf({kind: 'add', text: 'b', oldNumber: null, newNumber: null}),
     ).toBeNull();
+  });
+});
+
+describe('notedLines', () => {
+  const removed: DiffLineData = {
+    kind: 'remove',
+    text: '  a',
+    oldNumber: 90,
+    newNumber: null,
+  };
+  const added: DiffLineData = {
+    kind: 'add',
+    text: '  b',
+    oldNumber: null,
+    newNumber: 84,
+  };
+  const same: DiffLineData = {
+    kind: 'context',
+    text: '}',
+    oldNumber: 91,
+    newNumber: 85,
+  };
+
+  it('says the lines with their signs, numbered as they are after', () => {
+    expect(notedLines([removed, added, same])).toEqual({
+      from: {side: 'old', line: 90},
+      to: {side: 'new', line: 85},
+      numbers: {from: 84, to: 85},
+      lines: ['-  a', '+  b', ' }'],
+    });
+  });
+
+  it('numbers removed ones as they were before', () => {
+    expect(notedLines([removed])).toEqual({
+      from: {side: 'old', line: 90},
+      to: {side: 'old', line: 90},
+      numbers: {from: 90, to: 90},
+      lines: ['-  a'],
+    });
+  });
+});
+
+describe('linesLabel', () => {
+  it('names one line, or the first and last of several', () => {
+    expect(linesLabel({numbers: {from: 86, to: 86}})).toBe('Line 86');
+    expect(linesLabel({numbers: {from: 326, to: 332}})).toBe(
+      'Lines 326 to 332',
+    );
   });
 });
 
