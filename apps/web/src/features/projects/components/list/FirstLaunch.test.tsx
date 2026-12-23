@@ -47,31 +47,26 @@ describe('FirstLaunch', () => {
       .toBeVisible();
   });
 
-  it('has Particle Rays behind it, in Moonbeam’s amount of dust', async () => {
-    const dust = vi.spyOn(
-      WebGL2RenderingContext.prototype,
-      'drawArraysInstanced',
-    );
-    await openFirstLaunch();
-
-    await expect.poll(() => dust.mock.lastCall?.[3]).toBe(6500);
-    dust.mockRestore();
-  });
-
-  it('draws the rays in the theme’s colours, again when it changes', async () => {
+  it('has the letters behind it in the theme’s greys, again when it changes', async () => {
     const colour = vi.spyOn(WebGL2RenderingContext.prototype, 'uniform3fv');
-    /** What the dust, drawn last in a frame, is coloured. */
-    const drawnIn = () =>
-      Array.from((colour.mock.lastCall?.[1] ?? []) as number[], c =>
-        Math.round(c * 255),
-      );
+    /**
+     * How light, in percent, the four colours they were last drawn in are:
+     * the horizon's edge, its light, then out to the corners. They reach the
+     * shader in OKLab, lightness first.
+     */
+    const drawnIn = () => {
+      const ramp = colour.mock.calls.findLast(
+        ([, value]) => (value as Float32Array).length === 12,
+      )?.[1] as Float32Array | undefined;
+      return [0, 3, 6, 9].map(at => Math.round((ramp?.[at] ?? 0) * 100));
+    };
     await openFirstLaunch();
 
-    // Dark's text, #e6e6e8, as light.
-    await expect.poll(drawnIn).toEqual([230, 230, 232]);
+    // Dark's #5a5b61, #e6e6e8, #c6c7cc and #8a8b91.
+    await expect.poll(drawnIn).toEqual([47, 93, 83, 64]);
     document.documentElement.dataset['theme'] = 'wove';
-    // Wove's dashed lines, #8f8a7e, as shade on its paper.
-    await expect.poll(drawnIn).toEqual([143, 138, 126]);
+    // Wove's #8f8a7e, #f3f0e9, #dcd6ca and #b3ac9d.
+    await expect.poll(drawnIn).toEqual([63, 96, 88, 75]);
 
     delete document.documentElement.dataset['theme'];
     colour.mockRestore();
