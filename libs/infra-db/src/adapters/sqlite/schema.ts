@@ -253,7 +253,7 @@ export const tasks = sqliteTable(
     sendCounts: text('send_counts', {mode: 'json'})
       .$type<Record<string, number>>()
       .notNull(),
-    heldSend: text('held_send', {mode: 'json'}).$type<HeldSend | null>(),
+    heldSends: text('held_send', {mode: 'json'}).$type<HeldSend[]>(),
     ...stamps(),
   },
   t => [

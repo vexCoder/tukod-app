@@ -78,7 +78,7 @@ const task = (number: number, changes: Partial<TaskState> = {}): TaskState => ({
   columnId: 'todo',
   lastAgentId: null,
   sendCounts: {},
-  heldSend: null,
+  heldSends: [],
   key: `TUK-${number}`,
   status: 'planning',
   ...stamped,
@@ -256,6 +256,9 @@ const held: HeldSend = {
   nodeId: 'fix',
   agentId: 'build',
   text: 'Fix what failed.',
+  event: 'task_moved',
+  why: 'failed',
+  message: 'it refused',
   at: '2026-12-02T10:00:00.000Z',
 };
 
@@ -485,8 +488,13 @@ function setup({
       .fn<GraphRunner['answererOf']>()
       .mockResolvedValue(agents[0] ?? null),
     startWork: vi.fn<GraphRunner['startWork']>().mockResolvedValue(started),
-    keepGoing: vi.fn<GraphRunner['keepGoing']>().mockResolvedValue(null),
-    stopHere: vi.fn<GraphRunner['stopHere']>().mockResolvedValue(),
+    stateOf: vi.fn<GraphRunner['stateOf']>().mockResolvedValue('idle'),
+    stopAgent: vi.fn<GraphRunner['stopAgent']>().mockResolvedValue(),
+    continueAgent: vi
+      .fn<GraphRunner['continueAgent']>()
+      .mockResolvedValue(null),
+    pause: vi.fn<GraphRunner['pause']>(),
+    resume: vi.fn<GraphRunner['resume']>().mockResolvedValue(null),
     approveAnyway: vi
       .fn<GraphRunner['approveAnyway']>()
       .mockResolvedValue(true),
@@ -582,6 +590,20 @@ const cameBefore = (
   Math.max(...first.mock.invocationCallOrder) <
   Math.min(...then.mock.invocationCallOrder);
 
+/** A named agent's row on a card, when it doesn't run and nothing is known. */
+const stoppedAgent = (id: string, name: string) => ({
+  id,
+  name,
+  agent: 'claude-code',
+  sessionId: `s-${id === 'reviewer' ? 'review' : id}`,
+  running: false,
+  why: null,
+  message: null,
+  question: null,
+  at: null,
+  canContinue: false,
+});
+
 describe('a card', () => {
   it("has its task, its work items in order, its test cases' count and its named agents' sessions", async () => {
     const building = session('s-build', 'build');
@@ -618,7 +640,11 @@ describe('a card', () => {
       tests: {passed: 2, total: 4},
       sessions: [building, reviewing],
       attention: null,
-      stopped: false,
+      state: 'idle',
+      agents: [
+        {...stoppedAgent('build', 'Build'), why: 'finished'},
+        {...stoppedAgent('reviewer', 'Reviewer'), why: 'finished'},
+      ],
     } satisfies BoardTask);
   });
 
@@ -654,7 +680,7 @@ describe('a card', () => {
         await attention({
           questions: [question(1, {answeredAt: at(5)}), question(2)],
           sessions: [asking],
-          events: [event(9, 'turn_stuck', {message: 'It crashed.'})],
+          events: [event(9, 'would_lose', {message: 'It crashed.'})],
         }),
       ).toEqual({kind: 'question', message: 'Question 2?', at: at(2)});
       expect(
@@ -700,27 +726,6 @@ describe('a card', () => {
         "Not moved to In progress. Q1 isn't answered yet.",
       ],
       [
-        'an agent that got stuck',
-        'turn_stuck',
-        {agent: 'Build', message: 'You hit your usage limit.'},
-        'stopped',
-        'You hit your usage limit.',
-      ],
-      [
-        'work that was stopped',
-        'work_stopped',
-        {agent: 'Build', message: 'Build was stopped.'},
-        'stopped',
-        'Build was stopped.',
-      ],
-      [
-        'a loop that went round too often',
-        'loop_stopped',
-        {agent: 'Build', rounds: 5},
-        'stopped',
-        'The workflow went to Build 5 times on its own. Keep going?',
-      ],
-      [
         'what would be lost if it were approved',
         'would_lose',
         {message: 'Its folder still has 1 commit on no branch.'},
@@ -739,17 +744,59 @@ describe('a card', () => {
       ).toEqual({kind, message, at: at(4)});
     });
 
-    it('is nothing once it went on since', async () => {
+    it.each([
+      [{why: 'stopped'}, 'Build stopped by you'],
+      [
+        {why: 'stopped', message: 'tukod was closed'},
+        'Build stopped: tukod was closed',
+      ],
+      [{why: 'told'}, 'Build paused: you told it to wait'],
+      [{why: 'told', message: 'the key'}, 'Build paused: the key'],
+      [
+        {why: 'failed', message: 'You hit your usage limit.'},
+        'Build failed: You hit your usage limit.',
+      ],
+      [{why: 'failed'}, 'Build failed: its turn ended early'],
+      [
+        {why: 'loop', message: 'went round 5 times on its own'},
+        'Build stopped: it went round 5 times on its own',
+      ],
+      [{why: 'unanswered'}, 'Build stopped: its question was removed'],
+    ] as const)(
+      'is an agent that stopped before it was through, and why: %o',
+      async (why, message) => {
+        const {message: _, ...was} = held;
+        expect(
+          await attention({
+            tasks: [task(1, {heldSends: [{...was, ...why}]})],
+            // What is held says it, whatever its story ends on.
+            events: [event(5, 'moved')],
+          }),
+        ).toEqual({kind: 'stopped', message, at: new Date(held.at)});
+      },
+    );
+
+    it('is nothing for one held back until a question is answered', async () => {
+      expect(
+        await attention({
+          tasks: [task(1, {heldSends: [{...held, why: 'waits'}]})],
+        }),
+      ).toBeNull();
+    });
+
+    it('is nothing once something else happened since', async () => {
       for (const type of [
         'moved',
         'item_started',
         'kept_going',
-        'stopped_here',
+        'turn_stuck',
+        'work_stopped',
+        'loop_stopped',
       ]) {
         expect(
           await attention({
             events: [
-              event(1, 'turn_stuck', {message: 'It crashed.'}),
+              event(1, 'would_lose', {message: 'A file.'}),
               event(2, type),
             ],
           }),
@@ -773,17 +820,17 @@ describe('a card', () => {
     });
 
     it('is nothing while its agents work, or have something queued', async () => {
-      const events = [event(1, 'turn_stuck', {message: 'It crashed.'})];
+      const tasks = [task(1, {heldSends: [held]})];
 
       expect(
         await attention({
-          events,
+          tasks,
           sessions: [session('s-build', 'build', {status: 'working'})],
         }),
       ).toBeNull();
       expect(
         await attention({
-          events,
+          tasks,
           sessions: [session('s-build', 'build', {queued: ['Next']})],
         }),
       ).toBeNull();
@@ -801,16 +848,117 @@ describe('a card', () => {
     });
   });
 
-  it('says whether something stopped that can go on: what was held back, unless it waits on an answer', async () => {
-    const stopped = async (changes: Partial<TaskState>) =>
-      (await setup({tasks: [task(1, changes)]}).service.getTask('t1')).stopped;
+  it('says what it is doing as a whole, and idle once it is approved or cancelled', async () => {
+    const stateNow = async (changes: Partial<TaskState>) => {
+      const {service, graphRunner} = setup({tasks: [task(1, changes)]});
+      graphRunner.stateOf.mockResolvedValue('paused');
+      return (await service.getTask('t1')).state;
+    };
 
-    expect(await stopped({})).toBe(false);
-    expect(await stopped({heldSend: held})).toBe(true);
-    // It goes on by itself once the question is answered.
-    expect(await stopped({heldSend: {...held, waits: true}})).toBe(false);
-    expect(await stopped({heldSend: held, approvedAt: at(1)})).toBe(false);
-    expect(await stopped({heldSend: held, cancelledAt: at(1)})).toBe(false);
+    expect(await stateNow({})).toBe('paused');
+    expect(await stateNow({approvedAt: at(1)})).toBe('idle');
+    expect(await stateNow({cancelledAt: at(1)})).toBe('idle');
+  });
+
+  describe('says of each named agent on it', () => {
+    const build = stoppedAgent('build', 'Build');
+    const rowsOf = async (given: Parameters<typeof setup>[0]) =>
+      (await setup(given).service.getTask('t1')).agents;
+
+    it('that it runs, since it was last told something', async () => {
+      for (const changes of [
+        {status: 'working'},
+        {queued: ['Next']},
+      ] satisfies Array<Partial<SessionState>>) {
+        expect(
+          await rowsOf({
+            sessions: [session('s-build', 'build', changes)],
+            events: [
+              event(2, 'prompt', {}, 's-build'),
+              event(4, 'prompt', {}, 's-build'),
+              event(5, 'message', {}, 's-build'),
+            ],
+            // It is at it again, whatever is still held back.
+            tasks: [task(1, {heldSends: [held]})],
+          }),
+        ).toEqual([{...build, running: true, at: at(4)}]);
+      }
+    });
+
+    it('that it asks for permission, or waits on a question it asked', async () => {
+      expect(
+        await rowsOf({
+          sessions: [session('s-build', 'build', {status: 'waiting'})],
+          events: [event(3, 'permission_asked', {}, 's-build')],
+        }),
+      ).toEqual([{...build, why: 'permission', at: at(3)}]);
+      expect(
+        await rowsOf({
+          sessions: [session('s-build', 'build')],
+          questions: [
+            question(1, {sessionId: 's-build', answeredAt: at(5)}),
+            question(2),
+            question(3, {sessionId: 's-build'}),
+          ],
+        }),
+      ).toEqual([{...build, why: 'question', question: 3, at: at(3)}]);
+    });
+
+    it("that it waits on another's question, when it can't go on before that is answered", async () => {
+      expect(
+        await rowsOf({
+          sessions: [session('s-build', 'build')],
+          tasks: [task(1, {heldSends: [{...held, why: 'waits'}]})],
+          questions: [question(2)],
+        }),
+      ).toEqual([{...build, why: 'question', question: 2, at: at(2)}]);
+    });
+
+    it('why it stopped before it was through, and that it can go on unless the task is closed', async () => {
+      const stoppedOn = (changes: Partial<TaskState>) =>
+        rowsOf({
+          sessions: [
+            session('s-build', 'build'),
+            session('s-review', 'reviewer'),
+          ],
+          tasks: [task(1, {heldSends: [held], ...changes})],
+        });
+      const failed = {
+        ...build,
+        why: 'failed',
+        message: 'it refused',
+        at: new Date(held.at),
+      };
+
+      expect(await stoppedOn({})).toEqual([
+        {...failed, canContinue: true},
+        {...stoppedAgent('reviewer', 'Reviewer'), why: 'finished'},
+      ]);
+      expect((await stoppedOn({cancelledAt: at(1)}))[0]).toEqual(failed);
+      expect((await stoppedOn({approvedAt: at(1)}))[0]).toEqual(failed);
+    });
+
+    it('that it is through, since its last turn ended', async () => {
+      expect(
+        await rowsOf({
+          sessions: [session('s-build', 'build')],
+          events: [event(6, 'stop', {}, 's-build')],
+        }),
+      ).toEqual([{...build, why: 'finished', at: at(6)}]);
+    });
+
+    it("nothing of one with no conversation on it, in the workflow's order", async () => {
+      expect(
+        (
+          await rowsOf({
+            sessions: [
+              session('s-review', 'reviewer'),
+              session('s-build', 'build'),
+            ],
+          })
+        ).map(a => a.name),
+      ).toEqual(['Build', 'Reviewer']);
+    });
   });
 });
 
@@ -1663,33 +1811,84 @@ describe('startWorkItem and finishWorkItem', () => {
   });
 });
 
-describe('what stopped, and approving anyway', () => {
+describe('stopping and continuing an agent, and approving anyway', () => {
   it('is told to the workflow, which says how it went', async () => {
     const {service, graphRunner} = setup();
-    graphRunner.keepGoing.mockResolvedValueOnce('Q1 isn’t answered yet.');
+    graphRunner.continueAgent.mockResolvedValueOnce('It is gone.');
     graphRunner.approveAnyway.mockResolvedValueOnce(false);
 
-    expect(await service.keepGoing('t1')).toBe('Q1 isn’t answered yet.');
-    expect(await service.keepGoing('t1')).toBeNull();
-    await service.stopHere('t1');
+    await service.stopAgent('t1', 'build');
+    expect(await service.continueAgent('t1', 'build')).toBe('It is gone.');
+    expect(await service.continueAgent('t1', 'reviewer')).toBeNull();
     expect(await service.approveAnyway('t1')).toBe(false);
     expect(await service.approveAnyway('t1')).toBe(true);
 
-    expect(graphRunner.keepGoing.mock.calls).toEqual([['t1'], ['t1']]);
-    expect(graphRunner.stopHere.mock.calls).toEqual([['t1']]);
+    expect(graphRunner.stopAgent.mock.calls).toEqual([['t1', 'build']]);
+    expect(graphRunner.continueAgent.mock.calls).toEqual([
+      ['t1', 'build'],
+      ['t1', 'reviewer'],
+    ]);
     expect(graphRunner.approveAnyway.mock.calls).toEqual([['t1'], ['t1']]);
+  });
+
+  it('starts the loop counts again before an agent goes on', async () => {
+    const {service, graphRunner} = setup();
+
+    await service.continueAgent('t1', 'build');
+
+    expect(graphRunner.personActed.mock.calls).toEqual([['t1']]);
+    expect(cameBefore(graphRunner.personActed, graphRunner.continueAgent)).toBe(
+      true,
+    );
   });
 
   it('is refused for a task that does not exist', async () => {
     const {service, graphRunner} = setup();
     const missing = new TaskNotFoundError('nope');
 
-    await expect(service.keepGoing('nope')).rejects.toStrictEqual(missing);
-    await expect(service.stopHere('nope')).rejects.toStrictEqual(missing);
+    await expect(service.stopAgent('nope', 'build')).rejects.toStrictEqual(
+      missing,
+    );
+    await expect(service.continueAgent('nope', 'build')).rejects.toStrictEqual(
+      missing,
+    );
     await expect(service.approveAnyway('nope')).rejects.toStrictEqual(missing);
-    expect(graphRunner.keepGoing).not.toHaveBeenCalled();
-    expect(graphRunner.stopHere).not.toHaveBeenCalled();
+    expect(graphRunner.stopAgent).not.toHaveBeenCalled();
+    expect(graphRunner.continueAgent).not.toHaveBeenCalled();
     expect(graphRunner.approveAnyway).not.toHaveBeenCalled();
+  });
+});
+
+describe('an agent pausing and resuming itself', () => {
+  it('is told to the workflow', async () => {
+    const {service, graphRunner} = setup({
+      sessions: [session('s-build', 'build')],
+    });
+    graphRunner.resume.mockResolvedValueOnce('Do W1');
+
+    await service.pauseSelf('s-build', 'the key');
+    await service.pauseSelf('s-build');
+    expect(await service.resumeSelf('s-build')).toBe('Do W1');
+    expect(await service.resumeSelf('s-build')).toBeNull();
+
+    expect(graphRunner.pause.mock.calls).toEqual([
+      ['s-build', 'the key'],
+      ['s-build', ''],
+    ]);
+    expect(graphRunner.resume.mock.calls).toEqual([
+      ['t1', 'build', 's-build'],
+      ['t1', 'build', 's-build'],
+    ]);
+  });
+
+  it('is refused for a chat', async () => {
+    const {service, graphRunner} = setup({sessions: [chat]});
+    const refused = new NotAnAgentSessionError('chat');
+
+    await expect(service.pauseSelf('chat')).rejects.toStrictEqual(refused);
+    await expect(service.resumeSelf('chat')).rejects.toStrictEqual(refused);
+    expect(graphRunner.pause).not.toHaveBeenCalled();
+    expect(graphRunner.resume).not.toHaveBeenCalled();
   });
 });
 
@@ -1714,7 +1913,7 @@ describe('useWorkflow', () => {
           task(2, {
             columnId: 'doing',
             lastAgentId: 'build',
-            heldSend: held,
+            heldSends: [held],
             sendCounts: {fix: 5},
           }),
           task(3, {columnId: 'review'}),
@@ -1738,7 +1937,7 @@ describe('useWorkflow', () => {
       {
         columnId: 'o-doing',
         lastAgentId: null,
-        heldSend: null,
+        heldSends: [],
         sendCounts: {},
       },
     ]);

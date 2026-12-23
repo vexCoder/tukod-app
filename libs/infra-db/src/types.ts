@@ -244,8 +244,12 @@ export interface WorkflowAgentRepository {
 /** What a node of a workflow's graph is: an event, a condition or an action. */
 export type NodeKind = 'event' | 'condition' | 'action';
 
-/** A node's way out: a check has `yes` and `no`; everything else has `out`. */
-export type NodePort = 'out' | 'yes' | 'no';
+/**
+ * A node's way out. A check has `yes` and `no`. A switch has one for each
+ * choice ticked in it, named by the choice, like a column's id or `idle`, and
+ * `other`. Everything else has `out`.
+ */
+export type NodePort = string;
 
 /**
  * One small panel of a workflow's graph. Its `type` says which event,
@@ -377,8 +381,8 @@ export interface TaskRecord extends Timestamps {
    * last stepped in, by node. Past five, a loop is stopped.
    */
   sendCounts: Record<string, number>;
-  /** The send a stopped loop held back, waiting for the person. */
-  heldSend: HeldSend | null;
+  /** What each of its agents stopped on before it was through: one each at most. */
+  heldSends: HeldSend[];
 }
 
 export type NewTask = Pick<
@@ -400,7 +404,7 @@ export type TaskChanges = Partial<
     | 'columnId'
     | 'lastAgentId'
     | 'sendCounts'
-    | 'heldSend'
+    | 'heldSends'
   >
 >;
 
@@ -575,9 +579,19 @@ export interface WorkItemRecord extends Timestamps {
 }
 
 /**
- * What an agent was told that didn't come through: a loop went round too
- * often on its own, its turn failed or was stopped, or it waits on an answer.
+ * Why an agent stopped before it was through: the person stopped it, or told
+ * it to stop or wait; its turn failed; a loop went round too often on its
+ * own; its question was taken back with no answer; or it waits for one.
  */
+export type HeldReason =
+  | 'stopped'
+  | 'told'
+  | 'failed'
+  | 'loop'
+  | 'unanswered'
+  | 'waits';
+
+/** What an agent was told that didn't come through, and why. */
 export interface HeldSend {
   /** The workflow's node that sent it. `null` when none did, like a comment. */
   nodeId: string | null;
@@ -587,8 +601,10 @@ export interface HeldSend {
   images?: Array<{mimeType: string; data: string}>;
   /** The workflow's event that led to it, like `comment_added`. */
   event?: string;
-  /** It goes on by itself once the task's questions are answered. */
-  waits?: true;
+  /** `waits` goes on by itself once the task's questions are answered; the rest once the person says. */
+  why: HeldReason;
+  /** What went wrong, or what it said it waits for. */
+  message?: string;
   /** When it was held. */
   at: string;
 }

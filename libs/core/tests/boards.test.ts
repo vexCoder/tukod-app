@@ -7,11 +7,12 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
   type BoardTask,
   ProjectBusyError,
-  REVIEW_WORKFLOW,
+  READY_MADE_WORKFLOWS,
   TaskClosedError,
   UnknownColumnError,
 } from '../src/index';
 import {git, makeRepo, type TestRepo} from './repo';
+import {REVIEW_WORKFLOW} from './review-workflow';
 import {servicesFor} from './services';
 
 // Real git, a lot of it: slow on some machines, slower with other test files at once.
@@ -28,7 +29,10 @@ beforeEach(async () => {
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
   agent = new FakeAgent();
   services = servicesFor(db, {agent, worktreeRoot: repo.worktreeRoot});
-  await services.workflowService.seedWorkflows();
+  await db.workflows.seedWorkflows([
+    ...READY_MADE_WORKFLOWS,
+    {name: 'Two agents', shape: REVIEW_WORKFLOW},
+  ]);
   ({id: projectId} = await services.projectService.addProject({
     folder: repo.repo,
     name: 'app',
@@ -78,6 +82,9 @@ async function card(taskId: string): Promise<BoardTask & {column: string}> {
   return {...task, column};
 }
 
+/** Its one named agent, as its ticket shows it. */
+const build = async (taskId: string) => (await card(taskId)).agents[0];
+
 /** Where each of its work items is, in order. */
 const items = async (taskId: string) =>
   (await card(taskId)).workItems.map(item => item.status);
@@ -89,6 +96,9 @@ async function prompts(taskId: string): Promise<string[]> {
     .filter(e => e.type === 'prompt')
     .map(e => (e.data as {text: string}).text);
 }
+
+/** What a comment is sent with, to an agent that isn't at work. */
+const NOTE = '(If this tells you to stop or wait, use pause.)';
 
 /** What happened to the task, by type, of these types. */
 async function story(taskId: string, ...types: string[]) {
@@ -125,10 +135,10 @@ function doing(
   };
 }
 
-/** Puts the project on the ready-made workflow with a Reviewer. */
+/** Puts the project on the workflow with a Reviewer. */
 async function reviewed() {
   const all = await services.workflowService.listWorkflows();
-  const found = all.find(w => w.name === 'Build and review');
+  const found = all.find(w => w.name === 'Two agents');
   await services.boardService.useWorkflow(projectId, found?.id ?? '');
 }
 
@@ -162,7 +172,8 @@ describe('starting a task', () => {
     expect(await card(id)).toMatchObject({
       status: 'in_progress',
       attention: null,
-      stopped: false,
+      state: 'idle',
+      agents: [{name: 'Build', running: false, why: 'finished'}],
     });
     const one = await services.workItemService.getWorkItem(id, 1);
     expect(one.outcome).toBe('Did W1.');
@@ -234,14 +245,19 @@ describe('starting a task', () => {
     await until(async () =>
       expect(await card(id)).toMatchObject({
         column: 'In progress',
-        stopped: true,
-        attention: {kind: 'stopped'},
+        state: 'paused',
+        attention: {
+          kind: 'stopped',
+          message: 'Build stopped: it went round 5 times on its own',
+        },
       }),
     );
 
     expect(await prompts(id)).toHaveLength(6);
-    await services.boardService.stopHere(id);
-    expect(await card(id)).toMatchObject({stopped: false, attention: null});
+    expect(await build(id)).toMatchObject({why: 'loop', canContinue: true});
+    // Moving it is the person's say too.
+    await move(id, 'To do');
+    expect(await card(id)).toMatchObject({state: 'idle', attention: null});
   });
 
   it('stops when it goes back to To do, keeping its changes, and goes on with what is left', async () => {
@@ -377,11 +393,14 @@ describe('questions', () => {
 
     await move(id, 'In progress');
     await until(async () =>
-      expect((await services.taskService.getTask(id))?.heldSend).not.toBeNull(),
+      expect((await services.taskService.getTask(id))?.heldSends).not.toEqual(
+        [],
+      ),
     );
     expect(await prompts(id)).toHaveLength(1);
     expect(await card(id)).toMatchObject({
-      stopped: false,
+      state: 'waiting',
+      agents: [{why: 'question', question: 1, canContinue: false}],
       attention: {kind: 'question', message: 'Which database?'},
     });
 
@@ -409,19 +428,32 @@ describe('when an agent stops', () => {
     await until(async () =>
       expect(await card(id)).toMatchObject({
         column: 'In progress',
-        stopped: true,
-        attention: {kind: 'stopped', message: 'You hit your usage limit.'},
+        state: 'paused',
+        agents: [
+          {
+            name: 'Build',
+            running: false,
+            why: 'failed',
+            message: 'You hit your usage limit.',
+            canContinue: true,
+          },
+        ],
+        attention: {
+          kind: 'stopped',
+          message: 'Build failed: You hit your usage limit.',
+        },
       }),
     );
     expect(await items(id)).toEqual(['todo']);
 
     broken = false;
-    expect(await services.boardService.keepGoing(id)).toBeNull();
+    const {id: agentId = ''} = (await build(id)) ?? {};
+    expect(await services.boardService.continueAgent(id, agentId)).toBeNull();
 
     await until(async () =>
       expect(await card(id)).toMatchObject({
         column: 'Review',
-        stopped: false,
+        state: 'idle',
         attention: null,
       }),
     );
@@ -444,15 +476,89 @@ describe('when an agent stops', () => {
     expect(await items(id)).toEqual(['todo']);
     expect(await card(id)).toMatchObject({
       column: 'In progress',
-      stopped: true,
+      state: 'paused',
       attention: {
         kind: 'stopped',
-        message: 'tukod was closed while W1 was being done.',
+        message: 'Build stopped: tukod was closed',
       },
     });
 
-    await services.boardService.keepGoing(id);
+    const {id: agentId = ''} = (await build(id)) ?? {};
+    await services.boardService.continueAgent(id, agentId);
     await until(async () => expect((await card(id)).column).toBe('Review'));
+  });
+});
+
+describe('stopping an agent', () => {
+  it('pauses the task, which nothing sets going until the person has it go on', async () => {
+    const id = await taskWith('Table', 'Login');
+    let hold = true;
+    agent.work = doing(id, async number => {
+      if (number === 2 && hold) await new Promise(() => {});
+    });
+    await move(id, 'In progress');
+    await until(async () =>
+      expect(await items(id)).toEqual(['done', 'active']),
+    );
+    expect(await card(id)).toMatchObject({
+      state: 'working',
+      agents: [{name: 'Build', running: true, why: null}],
+    });
+    const {id: agentId = ''} = (await build(id)) ?? {};
+
+    await services.boardService.stopAgent(id, agentId);
+
+    expect(await card(id)).toMatchObject({
+      column: 'In progress',
+      state: 'paused',
+      agents: [{running: false, why: 'stopped', canContinue: true}],
+      attention: {kind: 'stopped', message: 'Build stopped by you'},
+    });
+    expect(await items(id)).toEqual(['done', 'todo']);
+    expect(await prompts(id)).toHaveLength(1);
+
+    hold = false;
+    expect(await services.boardService.continueAgent(id, agentId)).toBeNull();
+    await until(async () => expect((await card(id)).column).toBe('Review'));
+    expect(await prompts(id)).toHaveLength(2);
+  });
+
+  it('by a comment that tells it to wait pauses it, and one that says go on ends that', async () => {
+    const id = await taskWith('Table');
+    const said: unknown[] = [];
+    const work = doing(id);
+    agent.work = async (text, options) => {
+      if (text.includes('Wait for me')) {
+        said.push(await use(options, 'pause', {reason: 'you'}));
+        return;
+      }
+      if (text.includes('Go on')) said.push(await use(options, 'resume', {}));
+      if (text.includes('commented')) return work('work items', options);
+      await use(options, 'start_work_item', {number: 1});
+      await new Promise(() => {});
+    };
+    await move(id, 'In progress');
+    await until(async () => expect(await items(id)).toEqual(['active']));
+
+    await services.boardService.commentOnTask(id, 'Wait for me');
+    await until(async () =>
+      expect(await card(id)).toMatchObject({
+        column: 'In progress',
+        state: 'paused',
+        agents: [{why: 'told', message: 'you', canContinue: true}],
+        attention: {message: 'Build paused: you'},
+      }),
+    );
+    expect(await prompts(id)).toHaveLength(2);
+
+    await services.boardService.commentOnTask(id, 'Go on');
+    await until(async () => expect((await card(id)).column).toBe('Review'));
+
+    expect(said).toEqual([
+      'Paused once your turn ends. End it now, with a short reply.',
+      'Carry on. Before you were paused, you were told:\nGo on with what you were doing on TUK-1.',
+    ]);
+    expect(await card(id)).toMatchObject({state: 'idle', attention: null});
   });
 });
 
@@ -495,30 +601,34 @@ describe('comments', () => {
     expect(await boardService.answererOf(id)).toBe('Build');
 
     expect(await told(id)).toEqual([
-      ['Build', 'The person commented on TUK-1: How will you do this?'],
+      [
+        'Build',
+        `The person commented on TUK-1: How will you do this?\n\n${NOTE}`,
+      ],
       [
         'Reviewer',
-        'The person commented on TUK-1, to you: @reviewer what about you?',
+        `The person commented on TUK-1, to you: @reviewer what about you?\n\n${NOTE}`,
       ],
-      ['Reviewer', 'The person commented on TUK-1: Sure?'],
-      ['Build', 'The person commented on TUK-1, to you: @build and you?'],
+      ['Reviewer', `The person commented on TUK-1: Sure?\n\n${NOTE}`],
+      [
+        'Build',
+        `The person commented on TUK-1, to you: @build and you?\n\n${NOTE}`,
+      ],
     ]);
     expect((await card(id)).column).toBe('To do');
     expect(await items(id)).toEqual(['todo']);
   });
 
-  it('while work goes on are answered after the turn, and the work goes on', async () => {
+  it('while work goes on interrupt it, are answered, and the work goes on with the same work item', async () => {
     const id = await taskWith('Table', 'Login');
-    let let1Go = () => {};
-    const gate = new Promise<void>(resolve => {
-      let1Go = resolve;
-    });
+    const work = doing(id);
     agent.work = async (text, options) => {
-      if (text.includes('commented')) return;
-      const number = text.startsWith('Do the work items') ? 1 : 2;
-      await use(options, 'start_work_item', {number});
-      if (number === 1) await gate;
-      await use(options, 'finish_work_item', {outcome: 'Done.'});
+      if (!text.includes('commented')) {
+        await use(options, 'start_work_item', {number: 1});
+        await new Promise(() => {});
+      }
+      await use(options, 'finish_work_item', {outcome: 'Plural.'});
+      await work('work items', options);
     };
     await move(id, 'In progress');
     await until(async () =>
@@ -526,14 +636,16 @@ describe('comments', () => {
     );
 
     await services.boardService.commentOnTask(id, 'Use plural names');
-    let1Go();
 
     await until(async () => expect((await card(id)).column).toBe('Review'));
-    expect(await prompts(id)).toEqual([
-      'Do the work items of TUK-1.',
-      'The person commented on TUK-1: Use plural names',
-      'Carry on with the rest of the work items.',
-    ]);
+    const [first, second, ...more] = await prompts(id);
+    expect(first).toBe('Do the work items of TUK-1.');
+    expect(second).toContain('The person commented on TUK-1: Use plural names');
+    expect(second).toContain('then carry on with what you were doing');
+    expect(more).toEqual([]);
+    expect(await story(id, 'work_stopped', 'turn_stuck')).toEqual([]);
+    const one = await services.workItemService.getWorkItem(id, 1);
+    expect(one.outcome).toBe('Plural.');
   });
 
   it('that ask for a change have it done where work gets done, once the agent moves it there', async () => {
@@ -555,7 +667,7 @@ describe('comments', () => {
     await until(async () => expect(await items(id)).toEqual(['done', 'done']));
     await until(async () => expect((await card(id)).column).toBe('Review'));
     expect((await prompts(id)).slice(1)).toEqual([
-      'The person commented on TUK-1: Make the button bigger\n\nChanged since last time:\n- The task is in "Review" now.',
+      `The person commented on TUK-1: Make the button bigger\n\n${NOTE}\n\nChanged since last time:\n- The task is in "Review" now.`,
       'Do the work items of TUK-1.\n\nChanged since last time:\n- The task is in "In progress" now.\n- W2: Bigger button',
     ]);
   });
@@ -730,7 +842,7 @@ describe('agents moving a task', () => {
   });
 });
 
-describe('the ready-made Build and review', () => {
+describe('two agents in turns', () => {
   it('has the Reviewer check before the person does, sending back what must change', async () => {
     await reviewed();
     const id = await taskWith('Table');
@@ -785,7 +897,7 @@ describe('the ready-made Build and review', () => {
     await until(async () =>
       expect(await card(id)).toMatchObject({
         column: 'In progress',
-        stopped: true,
+        state: 'paused',
         attention: {kind: 'stopped'},
       }),
     );
@@ -793,9 +905,6 @@ describe('the ready-made Build and review', () => {
     expect(await story(id, 'loop_stopped')).toEqual([
       {agent: 'Build', rounds: 5},
     ]);
-
-    await services.boardService.stopHere(id);
-    expect(await card(id)).toMatchObject({stopped: false, attention: null});
   });
 });
 
@@ -841,7 +950,7 @@ describe("the project's board", () => {
 
     await services.sessionService.stopAll();
     await until(async () =>
-      expect((await card(inProgress)).stopped).toBe(true),
+      expect((await card(inProgress)).state).toBe('paused'),
     );
     await reviewed();
 

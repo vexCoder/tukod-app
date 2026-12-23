@@ -946,7 +946,13 @@ export function describeDatabaseContract(
         await db.wires.createWire({
           workflowId: saved.id,
           fromNodeId: into.id,
-          fromPort: 'yes',
+          fromPort: doing.id,
+          toNodeId: send.id,
+        });
+        await db.wires.createWire({
+          workflowId: saved.id,
+          fromNodeId: into.id,
+          fromPort: 'other',
           toNodeId: send.id,
         });
         clockAt(6);
@@ -997,7 +1003,9 @@ export function describeDatabaseContract(
         ]);
         expect(links.map(w => [w.fromNodeId, w.fromPort, w.toNodeId])).toEqual([
           [nodes[0]?.id, 'out', nodes[1]?.id],
-          [nodes[1]?.id, 'yes', nodes[2]?.id],
+          // A switch's way out by a column is by the copy's own.
+          [nodes[1]?.id, columns[1]?.id, nodes[2]?.id],
+          [nodes[1]?.id, 'other', nodes[2]?.id],
         ]);
         expect(await db.columns.listColumnsByWorkflow(saved.id)).toHaveLength(
           2,
@@ -1196,7 +1204,7 @@ export function describeDatabaseContract(
           columnId: null,
           lastAgentId: null,
           sendCounts: {},
-          heldSend: null,
+          heldSends: [],
           createdAt: t(0),
           updatedAt: t(0),
         });
@@ -1289,12 +1297,23 @@ export function describeDatabaseContract(
           columnId: columns[1]?.id as string,
           lastAgentId: build.id,
           sendCounts: {send: 2},
-          heldSend: {
-            nodeId: 'send',
-            agentId: 'build',
-            text: 'Fix it.',
-            at: 'now',
-          },
+          heldSends: [
+            {
+              nodeId: 'send',
+              agentId: 'build',
+              text: 'Fix it.',
+              why: 'failed' as const,
+              message: 'no internet',
+              at: 'now',
+            },
+            {
+              nodeId: null,
+              agentId: 'review',
+              text: 'Look at it.',
+              why: 'stopped' as const,
+              at: 'now',
+            },
+          ],
         };
         clockAt(6);
 
@@ -1305,8 +1324,8 @@ export function describeDatabaseContract(
           ...changes,
           updatedAt: t(6),
         });
-        await db.tasks.updateTask(task.id, {heldSend: null});
-        expect((await db.tasks.getTask(task.id))?.heldSend).toBeNull();
+        await db.tasks.updateTask(task.id, {heldSends: []});
+        expect((await db.tasks.getTask(task.id))?.heldSends).toEqual([]);
         await db.workflowAgents.deleteAgent(build.id);
         expect((await db.tasks.getTask(task.id))?.lastAgentId).toBeNull();
       });

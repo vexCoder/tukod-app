@@ -33,7 +33,7 @@ const task: TaskState = {
   columnId: 'doing',
   lastAgentId: null,
   sendCounts: {},
-  heldSend: null,
+  heldSends: [],
   key: 'TUK-12',
   status: 'in_progress',
   ...stamped,

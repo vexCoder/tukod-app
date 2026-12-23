@@ -159,6 +159,34 @@ export function agentTools(
       },
     }),
     defineTool({
+      name: 'pause',
+      description:
+        'Pauses your work on the task, once your turn ends. Only when the person tells you to stop, wait or hold off: nothing sets you going again until they say. Then end your turn.',
+      input: z.object({
+        reason: z
+          .string()
+          .optional()
+          .describe('What you wait for, in a few words, like "the API key".'),
+      }),
+      run: async ({reason}) => {
+        await boardService.pauseSelf(sessionId, reason);
+        return 'Paused once your turn ends. End it now, with a short reply.';
+      },
+    }),
+    defineTool({
+      name: 'resume',
+      description:
+        "Takes your pause away. Only when you are paused and the person tells you to go on: then carry on with the work in this turn. A question of theirs isn't telling you to.",
+      input: z.object({}),
+      run: async () => {
+        const was = await boardService.resumeSelf(sessionId);
+        if (was === null) return "You aren't paused.";
+        return was === ''
+          ? 'Carry on.'
+          : `Carry on. Before you were paused, you were told:\n${was}`;
+      },
+    }),
+    defineTool({
       name: 'request_changes',
       description:
         "Asks for changes to what was done on the task, without making them. A change to a work item has it done again, told what to change; one that belongs to none is a new work item. It doesn't move the task.",

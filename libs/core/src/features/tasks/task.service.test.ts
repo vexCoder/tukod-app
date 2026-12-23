@@ -78,7 +78,7 @@ const task = (id: string, changes: Partial<TaskRecord> = {}): TaskRecord => ({
   columnId: 'backlog',
   lastAgentId: null,
   sendCounts: {},
-  heldSend: null,
+  heldSends: [],
   ...stamped,
   ...changes,
 });

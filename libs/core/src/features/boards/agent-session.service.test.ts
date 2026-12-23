@@ -63,7 +63,7 @@ const task: TaskState = {
   columnId: 'doing',
   lastAgentId: null,
   sendCounts: {},
-  heldSend: null,
+  heldSends: [],
   key: 'TUK-12',
   status: 'in_progress',
   ...stamped,
@@ -176,9 +176,10 @@ const board: Workflow = {
   ],
   wires: [
     wire('moved', 'out', 'is-doing'),
-    wire('is-doing', 'yes', 'do-items'),
+    wire('is-doing', 'doing', 'do-items'),
     wire('before', 'out', 'is-over'),
-    wire('is-over', 'yes', 'all-done'),
+    wire('is-over', 'review', 'all-done'),
+    wire('is-over', 'done', 'all-done'),
     wire('all-done', 'no', 'refuse'),
   ],
 };
@@ -574,6 +575,22 @@ describe('send', () => {
     ]);
   });
 
+  it('puts a note given with the message before what changed', async () => {
+    const taskChanges: Partial<TaskState> = {};
+    const {service, sessionService} = setup({taskChanges});
+    const noteOf = async (note?: string) => {
+      await service.send(task, build, 'Hm', note === undefined ? {} : {note});
+      return sessionService.send.mock.lastCall?.[2]?.note;
+    };
+
+    expect(await noteOf('(Answer it.)')).toBe('(Answer it.)');
+    taskChanges.columnId = 'review';
+    expect(await noteOf('(Answer it.)')).toBe(
+      '(Answer it.)\n\nChanged since last time:\n- The task is in "Review" now.',
+    );
+    expect(await noteOf()).toBeUndefined();
+  });
+
   it('notes only what changed in the blocks its instructions have', async () => {
     const saidWith = async (instructions: string) => {
       const taskChanges: Partial<TaskState> = {};
@@ -880,6 +897,8 @@ describe('sessionOptions', () => {
       'finish_work_item',
       'set_test_result',
       'ask_question',
+      'pause',
+      'resume',
       'request_changes',
       'move_task',
       'get_work_item_events',

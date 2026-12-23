@@ -31,6 +31,8 @@ export {
   type BoardWorkItem,
   type ChangeRequest,
   type TestCount,
+  type StoppedWhy,
+  type TaskAgent,
 } from './board.service';
 export {
   boardText,

@@ -214,7 +214,8 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
       id: randomUUID(),
       workflowId: record.id,
       fromNodeId: idOf(ids.node, wire.from, 'node'),
-      fromPort: wire.port,
+      // A switch's way out is named by the column it is for.
+      fromPort: ids.column.get(wire.port) ?? wire.port,
       toNodeId: idOf(ids.node, wire.to, 'node'),
       createdAt: at,
       updatedAt: at,

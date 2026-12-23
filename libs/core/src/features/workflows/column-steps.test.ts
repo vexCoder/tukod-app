@@ -105,7 +105,7 @@ describe('what coming into each column sets off', () => {
   });
 
   it.each(['to', 'in'])(
-    'is what comes after yes for the columns an "%s" check picks, and after no for the others',
+    'is what comes after each column ticked in a "%s" switch, and after other for the rest',
     which => {
       const workflow = board(
         [
@@ -116,8 +116,9 @@ describe('what coming into each column sets off', () => {
         ],
         [
           wire('moved', 'out', 'is'),
-          wire('is', 'yes', 'yes'),
-          wire('is', 'no', 'no'),
+          wire('is', 'doing', 'yes'),
+          wire('is', 'checking', 'yes'),
+          wire('is', 'other', 'no'),
         ],
       );
 
@@ -130,7 +131,28 @@ describe('what coming into each column sets off', () => {
     },
   );
 
-  it('is what comes after both ways of a check of the column it comes from, which could be any', () => {
+  it('is what each column ticked in a switch leads to, for that one only', () => {
+    const workflow = board(
+      [
+        moved,
+        isIn('to', ['doing', 'checking']),
+        send('work', 'Work.'),
+        send('look', 'Look.', 'a2'),
+      ],
+      [
+        wire('moved', 'out', 'is'),
+        wire('is', 'doing', 'work'),
+        wire('is', 'checking', 'look'),
+      ],
+    );
+
+    expect(sendsOf(workflow)).toEqual({
+      doing: ['Build: Work.'],
+      checking: ['Reviewer: Look.'],
+    });
+  });
+
+  it('is what comes after every way of a switch on the column it comes from, which could be any', () => {
     const workflow = board(
       [
         moved,
@@ -140,8 +162,8 @@ describe('what coming into each column sets off', () => {
       ],
       [
         wire('moved', 'out', 'is'),
-        wire('is', 'yes', 'yes'),
-        wire('is', 'no', 'no'),
+        wire('is', 'doing', 'yes'),
+        wire('is', 'other', 'no'),
       ],
     );
     const both = ['Build: Work.', 'Reviewer: Rest.'];
@@ -154,13 +176,13 @@ describe('what coming into each column sets off', () => {
     });
   });
 
-  it('is what comes after no when a check of the column has none picked', () => {
+  it('is what comes after other when a switch on the column has none ticked', () => {
     const workflow = board(
       [moved, isIn('to', undefined), send('yes', 'Work.'), send('no', 'Rest.')],
       [
         wire('moved', 'out', 'is'),
-        wire('is', 'yes', 'yes'),
-        wire('is', 'no', 'no'),
+        wire('is', 'doing', 'yes'),
+        wire('is', 'other', 'no'),
       ],
     );
     const rest = ['Build: Rest.'];
@@ -184,7 +206,7 @@ describe('what coming into each column sets off', () => {
       ],
       [
         wire('moved', 'out', 'is'),
-        wire('is', 'yes', 'who'),
+        wire('is', 'doing', 'who'),
         wire('who', 'yes', 'yes'),
         wire('who', 'no', 'no'),
       ],
@@ -211,7 +233,7 @@ describe('what coming into each column sets off', () => {
         wire('first', 'out', 'fresh'),
         wire('fresh', 'out', 'second'),
         wire('moved-too', 'out', 'is'),
-        wire('is', 'yes', 'third'),
+        wire('is', 'done', 'third'),
       ],
     );
 
@@ -237,7 +259,7 @@ describe('what coming into each column sets off', () => {
       ],
       [
         wire('moved', 'out', 'is'),
-        wire('is', 'yes', 'who'),
+        wire('is', 'doing', 'who'),
         wire('who', 'yes', 'work'),
         wire('who', 'no', 'work'),
         wire('work', 'out', 'is'),
@@ -259,7 +281,7 @@ describe('what coming into each column sets off', () => {
       [moved, isIn('to', ['doing']), ...sends],
       [
         wire('moved', 'out', 'is'),
-        ...sends.map(({id}) => wire('is', 'yes', id)),
+        ...sends.map(({id}) => wire('is', 'doing', id)),
       ],
     );
 
@@ -295,7 +317,7 @@ describe('needing every work item done', () => {
       [moving, isIn('in', ['doing']), allDone, block],
       [
         wire('moving', 'out', 'is'),
-        wire('is', 'yes', 'all-done'),
+        wire('is', 'doing', 'all-done'),
         wire('all-done', 'no', 'block'),
       ],
     );
@@ -308,7 +330,8 @@ describe('needing every work item done', () => {
       [moving, isIn('to', ['checking', 'done']), allDone, block],
       [
         wire('moving', 'out', 'is'),
-        wire('is', 'yes', 'all-done'),
+        wire('is', 'checking', 'all-done'),
+        wire('is', 'done', 'all-done'),
         wire('all-done', 'no', 'block'),
       ],
     );
@@ -351,7 +374,7 @@ describe('the column where work is done', () => {
   const telling = (...ids: string[]) =>
     board(
       [moved, isIn('to', ids), send('work', 'Work.')],
-      [wire('moved', 'out', 'is'), wire('is', 'yes', 'work')],
+      [wire('moved', 'out', 'is'), ...ids.map(id => wire('is', id, 'work'))],
     );
 
   it('is the first one where an agent is told something', () => {
@@ -383,15 +406,15 @@ describe("what comes after a node's way out", () => {
       [moved, check, one, two, other],
       [
         wire('moved', 'out', 'is'),
-        wire('is', 'yes', 'one'),
-        wire('is', 'yes', 'gone'),
-        wire('is', 'yes', 'two'),
-        wire('is', 'no', 'other'),
+        wire('is', 'doing', 'one'),
+        wire('is', 'doing', 'gone'),
+        wire('is', 'doing', 'two'),
+        wire('is', 'other', 'other'),
       ],
     );
 
-    expect(after(workflow, check, 'yes')).toEqual([one, two]);
-    expect(after(workflow, check, 'no')).toEqual([other]);
+    expect(after(workflow, check, 'doing')).toEqual([one, two]);
+    expect(after(workflow, check, 'other')).toEqual([other]);
     expect(after(workflow, check, 'out')).toEqual([]);
   });
 });

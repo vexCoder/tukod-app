@@ -27,8 +27,10 @@ const columnName = z.string().describe("The column's name.");
 const agentName = z.string().describe("The named agent's name.");
 const nodeId = z.string().describe("The node's id, as get_workflow gives it.");
 const way = z
-  .enum(['out', 'yes', 'no'])
-  .describe("The node's way out: out, or yes or no for a check.");
+  .string()
+  .describe(
+    "The node's way out: out; yes or no for a check; for Which column? a ticked column's name, for Which status? a ticked status, and other for the rest.",
+  );
 const category = z
   .enum(['unstarted', 'started', 'done'])
   .describe(
@@ -116,6 +118,12 @@ export function workflowTools({
     return node;
   };
 
+  /** A way out as it is kept: a switch's by a column is that column's id. */
+  const portOf = (whole: Workflow, from: string, named: string) =>
+    (nodeOf(whole, from).type === 'column_is' &&
+      whole.columns.find(c => c.id === named || same(c.name, named))?.id) ||
+    named;
+
   /** Settings with columns and named agents given by name turned to their ids. */
   const idsIn = (whole: Workflow, given: Record<string, unknown>) =>
     Object.fromEntries(
@@ -183,7 +191,9 @@ export function workflowTools({
             })),
             wires: whole.wires.map(w => ({
               from: w.fromNodeId,
-              way: w.fromPort,
+              way:
+                whole.columns.find(c => c.id === w.fromPort)?.name ??
+                w.fromPort,
               to: w.toNodeId,
             })),
             problems: problems.map(p => `${p.level}: ${p.message} ${p.fix}`),
@@ -196,7 +206,7 @@ export function workflowTools({
     defineTool({
       name: 'list_node_types',
       description:
-        "Every kind of node a workflow can have, as JSON: events start a chain, checks split it on yes or no, actions do one thing. Each with its ways out and its settings' defaults.",
+        "Every kind of node a workflow can have, as JSON: events start a chain, checks split it on yes or no, or by a choice, actions do one thing. Each with its ways out and its settings' defaults: Which column? has one more way out for each column in columnIds, and Which status? for each of states. After On agent finished, go on from Idle of a Which status?, so a paused or waiting agent isn't told to go on.",
       input: z.object({}),
       run: () =>
         Promise.resolve(
@@ -434,7 +444,7 @@ export function workflowTools({
         const whole = await target(workflow);
         await workflowService.addWire(whole.workflow.id, {
           fromNodeId: nodeOf(whole, from).id,
-          fromPort: port,
+          fromPort: portOf(whole, from, port),
           toNodeId: nodeOf(whole, to).id,
         });
         changed(whole);
@@ -449,7 +459,9 @@ export function workflowTools({
         const whole = await target(workflow);
         const wire = whole.wires.find(
           w =>
-            w.fromNodeId === from && w.fromPort === port && w.toNodeId === to,
+            w.fromNodeId === from &&
+            w.fromPort === portOf(whole, from, port) &&
+            w.toNodeId === to,
         );
         if (!wire) throw new WireNotFoundError(`${from} ${port} ${to}`);
         await workflowService.removeWire(wire.id);

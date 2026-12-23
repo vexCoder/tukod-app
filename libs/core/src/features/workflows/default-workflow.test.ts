@@ -9,11 +9,7 @@ import type {
   WorkflowShape,
 } from '@tukod/infra-db';
 import {describe, expect, it, vi} from 'vite-plus/test';
-import {
-  DEFAULT_WORKFLOW,
-  READY_MADE_WORKFLOWS,
-  REVIEW_WORKFLOW,
-} from './default-workflow';
+import {DEFAULT_WORKFLOW, READY_MADE_WORKFLOWS} from './default-workflow';
 import {
   INSTRUCTION_BLOCKS,
   isNodeType,
@@ -94,10 +90,9 @@ function eventsBefore(shape: WorkflowShape, ref: string): string[] {
 const blanksIn = (text: unknown) =>
   [...String(text).matchAll(/\{([^{}]*)\}/g)].map(([, name = '']) => name);
 
-it('are Default, which new projects get, then Build and review', () => {
+it('are only Default, which new projects get', () => {
   expect(READY_MADE_WORKFLOWS).toEqual([
     {name: 'Default', shape: DEFAULT_WORKFLOW},
-    {name: 'Build and review', shape: REVIEW_WORKFLOW},
   ]);
 });
 

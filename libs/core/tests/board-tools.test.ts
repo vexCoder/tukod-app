@@ -109,7 +109,7 @@ async function ownWorkflow(name: string) {
     /** Adds a node, and gives its id. */
     add: async (type: string, config: Record<string, unknown> = {}) =>
       (await workflowService.addNode(id, {type, x: 0, y: 0, config})).id,
-    wire: (from: string, port: 'out' | 'yes' | 'no', to: string) =>
+    wire: (from: string, port: string, to: string) =>
       workflowService.addWire(id, {
         fromNodeId: from,
         fromPort: port,
@@ -192,21 +192,22 @@ describe("a project's board tools", () => {
           .map(line => `  ${line}`.trimEnd()),
         '',
         '## Workflow',
-        '- Task moved',
-        '  → Is it in…? moving to "In progress"',
-        `    yes → Send to Build: "${defaultText('do-items')}"`,
-        '- Agent finished: Build',
-        '  → Is it in…? in "In progress"',
-        '    yes → All work items done?',
-        '      yes → Move it to "Review"',
-        `      no → Send to Build: "${defaultText('carry-on')}"`,
-        '- Before task moved',
-        '  → Is it in…? moving to "Review" or "Done"',
-        '    yes → All work items done?',
-        '      no → Block the move: "Finish first: {left}"',
-        '- Task moved',
-        '  → Is it in…? moving to "Done"',
-        `    yes → Send to Build: "${defaultText('hand-over')}"`,
+        '- On task moved',
+        '  → Which column? moving to "In progress" or "Done"',
+        `    In progress → Send to Build: "${defaultText('do-items')}"`,
+        `    Done → Send to Build: "${defaultText('hand-over')}"`,
+        '- On agent finished: Build',
+        '  → Which status? idle',
+        '    idle → Which column? in "In progress"',
+        '      In progress → Work items done?',
+        '        yes → Move it to "Review"',
+        `        no → Send to Build: "${defaultText('carry-on')}"`,
+        '- On before move',
+        '  → Which column? moving to "Review" or "Done"',
+        '    Review → Work items done?',
+        '      no → Block: "Finish first: {left}"',
+        '    Done → Work items done?',
+        '      no → Block: "Finish first: {left}"',
       ].join('\n'),
     );
   });
@@ -248,15 +249,15 @@ describe("a project's board tools", () => {
         '- Reviewer: claude-code',
         '',
         '## Workflow',
-        '- Task moved',
-        '  → Has the tag…? db or schema',
+        '- On task moved',
+        '  → Has tag? db or schema',
         '    yes → Send to Reviewer: "Look at it"',
         '      → Move task 3 to "To do"',
-        '        → Has the tag…? db or schema (above)',
-        '    no → Touches files…? src/db/**',
+        '        → Has tag? db or schema (above)',
+        '    no → Touches files? src/db/**',
         '      yes → Send to Reviewer: "Look at it"',
         '        → Move task 3 to "To do"',
-        '          → Has the tag…? db or schema (above)',
+        '          → Has tag? db or schema (above)',
       ].join('\n'),
     );
   });
@@ -278,7 +279,7 @@ describe("a project's board tools", () => {
       ['column_is', {columnIds: [todo, done], which: 'from'}],
       ['column_is', {columnIds: [todo], which: 'in'}],
       ['column_is', {columnIds: ['gone'], which: 'to'}],
-      ['column_is'],
+      ['column_is', {columnIds: []}],
       ['moved_by', {by: 'agent'}],
       ['refuse', {reason: 'Not yet.'}],
     );
@@ -287,7 +288,7 @@ describe("a project's board tools", () => {
       ['agent_is', {agentIds: [build]}],
       ['has_tag'],
       ['touches_files'],
-      ['task_is', {state: 'stuck'}],
+      ['task_is', {states: ['paused', 'idle']}],
       ['work_items_done'],
       ['test_cases_pass'],
       ['test_cases_pass', {atLeast: 3}],
@@ -307,28 +308,28 @@ describe("a project's board tools", () => {
     expect(text.slice(text.indexOf('## Workflow'))).toBe(
       [
         '## Workflow',
-        '- Before task moved',
-        '  → Is it in…? moving from "To do" or "Done"',
-        '  → Is it in…? in "To do"',
-        '  → Is it in…? moving to "?"',
-        '  → Is it in…? in ?',
-        '  → Moved by…? agent',
-        '  → Block the move: "Not yet."',
-        '- Agent finished: Build',
-        '  → Was it this agent? Build',
-        '  → Has the tag…? ?',
-        '  → Touches files…? ?',
-        '  → Are its agents…? stuck',
-        '  → All work items done?',
+        '- On before move',
+        '  → Which column? moving from "To do" or "Done"',
+        '  → Which column? in "To do"',
+        '  → Which column? moving to "?"',
+        '  → Which column? in ?',
+        '  → Moved by? agent',
+        '  → Block: "Not yet."',
+        '- On agent finished: Build',
+        '  → From agent? Build',
+        '  → Has tag? ?',
+        '  → Touches files? ?',
+        '  → Which status? paused or idle',
+        '  → Work items done?',
         '  → Test cases passed? all',
         '  → Test cases passed? at least 3',
-        '  → Room in the column? fewer than 2 in "Done"',
-        '- Agent failed: any agent',
+        '  → Column has room? fewer than 2 in "Done"',
+        '- On agent failed: any agent',
         '  → Move the next task in "To do" to "Done"',
         '  → Move the next task in the first not-started column to "Done"',
-        '  → Start a new conversation: Build',
-        '- Agent asked you something: Build',
-        '- Task created',
+        '  → Reset: Build',
+        '- On agent question: Build',
+        '- On task created',
       ].join('\n'),
     );
   });
@@ -364,7 +365,7 @@ describe("a project's board tools", () => {
     const byPerson = await add('moved_by', {by: 'person'});
     const refuse = await add('refuse', {reason: 'Not before review.'});
     await wire(before, 'out', toDone);
-    await wire(toDone, 'yes', byPerson);
+    await wire(toDone, done, byPerson);
     await wire(byPerson, 'yes', refuse);
     const task = await taskWith('Add sessions', 'Table');
 
@@ -503,7 +504,7 @@ describe("a project's board tools", () => {
 
     await until(async () =>
       expect(await prompts(task)).toEqual([
-        'The person commented on TUK-1: Use snake case.',
+        'The person commented on TUK-1: Use snake case.\n\n(If this tells you to stop or wait, use pause.)',
       ]),
     );
     await services.graphRunner.settle();

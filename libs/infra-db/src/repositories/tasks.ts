@@ -1,6 +1,12 @@
 import {randomUUID} from 'node:crypto';
 import {and, asc, eq, max} from 'drizzle-orm';
-import type {NewTask, TaskChanges, TaskRecord, TaskRepository} from '../types';
+import type {
+  HeldSend,
+  NewTask,
+  TaskChanges,
+  TaskRecord,
+  TaskRepository,
+} from '../types';
 import type {RepositoryContext} from './context';
 
 export class DrizzleTaskRepository implements TaskRepository {
@@ -26,7 +32,7 @@ export class DrizzleTaskRepository implements TaskRepository {
         columnId: task.columnId ?? null,
         lastAgentId: null,
         sendCounts: {},
-        heldSend: null,
+        heldSends: [],
         createdAt: now,
         updatedAt: now,
       };
@@ -42,7 +48,7 @@ export class DrizzleTaskRepository implements TaskRepository {
       .from(tasks)
       .where(eq(tasks.id, id))
       .limit(1);
-    return row ?? null;
+    return row ? recordOf(row) : null;
   }
 
   async getTaskByNumber(
@@ -55,25 +61,27 @@ export class DrizzleTaskRepository implements TaskRepository {
       .from(tasks)
       .where(and(eq(tasks.projectId, projectId), eq(tasks.number, number)))
       .limit(1);
-    return row ?? null;
+    return row ? recordOf(row) : null;
   }
 
-  listTasksByProject(projectId: string): Promise<TaskRecord[]> {
+  async listTasksByProject(projectId: string): Promise<TaskRecord[]> {
     const {tasks} = this.ctx.tables;
-    return this.ctx.db
+    const rows = await this.ctx.db
       .select()
       .from(tasks)
       .where(eq(tasks.projectId, projectId))
       .orderBy(asc(tasks.number));
+    return rows.map(recordOf);
   }
 
-  listTasksByColumn(columnId: string): Promise<TaskRecord[]> {
+  async listTasksByColumn(columnId: string): Promise<TaskRecord[]> {
     const {tasks} = this.ctx.tables;
-    return this.ctx.db
+    const rows = await this.ctx.db
       .select()
       .from(tasks)
       .where(eq(tasks.columnId, columnId))
       .orderBy(asc(tasks.createdAt), asc(tasks.number));
+    return rows.map(recordOf);
   }
 
   async updateTask(id: string, changes: TaskChanges): Promise<boolean> {
@@ -97,4 +105,11 @@ export class DrizzleTaskRepository implements TaskRepository {
     );
     return deleted.length > 0;
   }
+}
+
+/** A task as it is kept: with nothing held, its column may be empty. */
+function recordOf(
+  row: Omit<TaskRecord, 'heldSends'> & {heldSends: HeldSend[] | null},
+): TaskRecord {
+  return {...row, heldSends: row.heldSends ?? []};
 }

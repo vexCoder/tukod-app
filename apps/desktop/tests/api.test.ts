@@ -216,11 +216,7 @@ async function workflowWith(
       config,
     });
   /** Wires one node's way out to another. */
-  const wire = (
-    from: {id: string},
-    port: 'out' | 'yes' | 'no',
-    to: {id: string},
-  ) =>
+  const wire = (from: {id: string}, port: string, to: {id: string}) =>
     api.workflows.wires.addWire({
       workflowId: flow.id,
       fromNodeId: from.id,
@@ -853,6 +849,8 @@ describe('tasks', () => {
       'finish_work_item',
       'set_test_result',
       'ask_question',
+      'pause',
+      'resume',
       'request_changes',
       'move_task',
       'get_work_item_events',
@@ -1029,7 +1027,7 @@ describe('tasks', () => {
     });
     const refuse = await node('refuse', {reason: 'Its tests come first.'});
     await wire(before, 'out', intoDone);
-    await wire(intoDone, 'yes', refuse);
+    await wire(intoDone, columnId('Done'), refuse);
     await api.tasks.board.useWorkflow({projectId, workflowId: flow.id});
     const todo = columnId('To do');
     const done = columnId('Done');
@@ -1105,7 +1103,7 @@ describe('tasks', () => {
     ).toBe('BAD_REQUEST');
   });
 
-  it('holds back a Send that goes round more than five times, until the person says to keep going', async () => {
+  it('holds back a Send that goes round more than five times, until the person has its agent go on', async () => {
     const {projectId, task} = await taskIn(repo('linkhq'));
     const taskId = task.id;
     const {flow, node, wire} = await workflowWith('Again', [
@@ -1120,30 +1118,61 @@ describe('tasks', () => {
     await wire(await node('task_moved'), 'out', go);
     await wire(await node('session_finished'), 'out', again);
     await api.tasks.board.useWorkflow({projectId, workflowId: flow.id});
-    const stopped = async () => (await card(projectId, taskId)).stopped;
+    const state = async () => (await card(projectId, taskId)).state;
     const sent = async () => (await prompts(taskId)).map(([, text]) => text);
 
     await api.tasks.board.moveTask({taskId, to: 'Doing'});
-    await until(async () => expect(await stopped()).toBe(true));
+    await until(async () => expect(await state()).toBe('paused'));
 
     expect(await sent()).toEqual(['Go', ...Array<string>(5).fill('Again')]);
     expect((await card(projectId, taskId)).attention).toMatchObject({
       kind: 'stopped',
-      message: 'The workflow went to Looper 5 times on its own. Keep going?',
+      message: 'Looper stopped: it went round 5 times on its own',
     });
+    expect((await card(projectId, taskId)).agents).toMatchObject([
+      {
+        id: looper.id,
+        name: 'Looper',
+        running: false,
+        why: 'loop',
+        canContinue: true,
+      },
+    ]);
 
     // It sends what it held back, and may go round five more times.
-    expect(await api.tasks.board.keepGoing({taskId})).toBeNull();
+    const byAgent = {taskId, agentId: looper.id};
+    expect(await api.tasks.board.continueAgent(byAgent)).toBeNull();
     await until(async () => expect(await sent()).toHaveLength(11));
-    await until(async () => expect(await stopped()).toBe(true));
-    await api.tasks.board.stopHere({taskId});
+    await until(async () => expect(await state()).toBe('paused'));
+    expect(await sent()).toEqual(['Go', ...Array<string>(10).fill('Again')]);
+  }, 30_000);
+
+  it('stops an agent, and has it go on once the person says', async () => {
+    const {projectId, task} = await taskIn(repo('linkhq'));
+    const taskId = task.id;
+    await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
+    agent.work = () => new Promise(() => {});
+    await api.tasks.board.moveTask({taskId, to: 'In progress'});
+    await until(async () =>
+      expect((await card(projectId, taskId)).agents).toMatchObject([
+        {name: 'Build', running: true, why: null, canContinue: false},
+      ]),
+    );
+    const [build] = (await card(projectId, taskId)).agents;
+    const byAgent = {taskId, agentId: build?.id ?? ''};
+
+    await api.tasks.board.stopAgent(byAgent);
 
     expect(await card(projectId, taskId)).toMatchObject({
-      column: 'Doing',
-      stopped: false,
-      attention: null,
+      column: 'In progress',
+      state: 'paused',
+      agents: [{running: false, why: 'stopped', canContinue: true}],
     });
-    expect(await sent()).toEqual(['Go', ...Array<string>(10).fill('Again')]);
+    agent.work = doing(taskId, () => {});
+    expect(await api.tasks.board.continueAgent(byAgent)).toBeNull();
+    await until(async () =>
+      expect((await card(projectId, taskId)).column).toBe('Review'),
+    );
   }, 30_000);
 
   it("streams a project's tasks, with their work items and sessions, as they change", async () => {
@@ -1179,10 +1208,11 @@ describe('tasks', () => {
   it('puts a project on another workflow, its tasks in the columns of the same name, but not while its agents work', async () => {
     const {projectId, task} = await taskIn(repo('linkhq'));
     const taskId = task.id;
-    const review = (await api.workflows.listWorkflows()).find(
-      w => w.name === 'Build and review',
-    );
-    const workflowId = review?.id ?? '';
+    const [standard] = await api.workflows.listWorkflows();
+    const {id: workflowId} = await api.workflows.duplicateWorkflow({
+      id: standard?.id ?? '',
+      name: 'Mine',
+    });
     await api.tasks.workItems.addWorkItem({taskId, title: 'Schema'});
     let finish = () => {};
     agent.work = doing(
@@ -1211,7 +1241,7 @@ describe('tasks', () => {
     await api.tasks.board.useWorkflow({projectId, workflowId});
 
     const board = await api.tasks.board.getBoard({projectId});
-    expect(board?.workflow.name).toBe('Build and review');
+    expect(board?.workflow.name).toBe('Mine');
     expect((await card(projectId, taskId)).column).toBe('Review');
   }, 30_000);
 
@@ -1400,8 +1430,8 @@ describe('tasks', () => {
       api.tasks.board.moveTask({taskId: 'nope', to: 'Done'}),
       api.tasks.board.moveChecks({taskId: 'nope'}),
       api.tasks.board.answererOf({taskId: 'nope'}),
-      api.tasks.board.keepGoing({taskId: 'nope'}),
-      api.tasks.board.stopHere({taskId: 'nope'}),
+      api.tasks.board.stopAgent({taskId: 'nope', agentId: 'build'}),
+      api.tasks.board.continueAgent({taskId: 'nope', agentId: 'build'}),
       api.tasks.board.approveAnyway({taskId: 'nope'}),
     ]) {
       expect(await refusal(call)).toStrictEqual({
@@ -1515,7 +1545,7 @@ describe('workflows', () => {
     const first = await wire(moved, 'out', intoFix);
     // The same wire twice is one wire.
     expect(await wire(moved, 'out', intoFix)).toEqual(first);
-    await wire(intoFix, 'yes', send);
+    await wire(intoFix, fix.id, send);
 
     await api.workflows.columns.updateColumn({
       id: fix.id,
@@ -1534,7 +1564,6 @@ describe('workflows', () => {
 
     expect(await api.workflows.listWorkflows()).toMatchObject([
       {name: 'Default'},
-      {name: 'Build and review'},
       {id: workflowId, name: 'Bugs', usedBy: 0},
     ]);
     const saved = await api.workflows.getWorkflow({id: workflowId});
@@ -1583,7 +1612,7 @@ describe('workflows', () => {
       saved.wires.map(w => [w.fromNodeId, w.fromPort, w.toNodeId]),
     ).toEqual([
       [moved.id, 'out', intoFix.id],
-      [intoFix.id, 'yes', send.id],
+      [intoFix.id, fix.id, send.id],
     ]);
     expect(await api.workflows.problems({id: workflowId})).toEqual([]);
 
@@ -1608,7 +1637,6 @@ describe('workflows', () => {
     await api.workflows.removeWorkflow({id: workflowId});
     expect((await api.workflows.listWorkflows()).map(w => w.name)).toEqual([
       'Default',
-      'Build and review',
     ]);
   });
 
@@ -1630,7 +1658,6 @@ describe('workflows', () => {
       (await api.workflows.listWorkflows()).map(w => [w.name, w.usedBy]),
     ).toEqual([
       ['Default', 1],
-      ['Build and review', 0],
       ['Default copy', 0],
       ['Bugs', 0],
     ]);
@@ -1666,10 +1693,10 @@ describe('workflows', () => {
       ['event', 'session_stuck', ['out']],
       ['event', 'question_asked', ['out']],
       ['event', 'comment_added', ['out']],
-      ['condition', 'column_is', ['yes', 'no']],
+      ['condition', 'column_is', ['other']],
       ['condition', 'moved_by', ['yes', 'no']],
       ['condition', 'agent_is', ['yes', 'no']],
-      ['condition', 'task_is', ['yes', 'no']],
+      ['condition', 'task_is', ['other']],
       ['condition', 'work_items_done', ['yes', 'no']],
       ['condition', 'test_cases_pass', ['yes', 'no']],
       ['condition', 'has_tag', ['yes', 'no']],
@@ -1683,10 +1710,11 @@ describe('workflows', () => {
   });
 
   it('keeps the last saved workflow', async () => {
-    const [first, second] = await api.workflows.listWorkflows();
-    await api.workflows.removeWorkflow({id: second?.id as string});
-
+    const [first] = await api.workflows.listWorkflows();
     const id = first?.id as string;
+    const copy = await api.workflows.duplicateWorkflow({id});
+    await api.workflows.removeWorkflow({id: copy.id});
+
     expect(await refusal(api.workflows.removeWorkflow({id}))).toStrictEqual({
       code: 'BAD_REQUEST',
       cause: new LastWorkflowError(id),
@@ -1808,7 +1836,7 @@ describe('workflows', () => {
           fromPort: 'yes',
           toNodeId: intoFix.id,
         }),
-        new BadWireError('Task moved has no way out called "yes".'),
+        new BadWireError('On task moved has no way out called "yes".'),
       ],
       [
         api.workflows.wires.addWire({

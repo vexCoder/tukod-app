@@ -191,8 +191,9 @@ export class QuestionService {
   }
 
   /**
-   * Removes the question. An agent waiting on its answer is told to go on
-   * without one, unless it is the one removing it.
+   * Removes the question. An agent waiting on its answer is paused, and told
+   * there is none once the person says to go on; one still at work is told at
+   * once. One that removes its own just goes on.
    */
   async removeQuestion(
     taskId: string,
@@ -206,6 +207,7 @@ export class QuestionService {
       await this.tellAsker(
         question,
         `The person took back Q${number}, "${question.text}", without an answer. Go on as you think best.`,
+        {pause: true},
       );
     }
     await this.graphRunner.questionsSettled(taskId);
@@ -214,11 +216,13 @@ export class QuestionService {
   /**
    * Sends the agent that asked what came of it, as part of what it was
    * doing: not if the work item it was about was stopped since, to be done
-   * again.
+   * again. With `pause`, one that isn't at work is paused instead, to be told
+   * once it goes on.
    */
   private async tellAsker(
     {sessionId, workItemId, number}: QuestionRecord,
     text: string,
+    {pause = false}: {pause?: boolean} = {},
   ): Promise<void> {
     if (sessionId === null) return;
     const item =
@@ -238,10 +242,18 @@ export class QuestionService {
           (data as {number?: unknown}).number === number,
       );
       const event = (asked?.data as {event?: unknown} | undefined)?.event;
-      options.cause = {
-        event: typeof event === 'string' ? event : null,
-        byPerson: true,
-      };
+      const of = typeof event === 'string' ? event : null;
+      options.cause = {event: of, byPerson: true};
+      if (session.agentId !== null) {
+        if (pause && session.status === 'idle') {
+          await this.graphRunner.unanswered(session.taskId, session.agentId, {
+            text,
+            event: of,
+          });
+          return;
+        }
+        await this.graphRunner.answered(session.taskId, session.agentId);
+      }
     }
     // How the turn goes is in the session's log.
     this.sessionService.send(sessionId, text, options).catch(() => {});

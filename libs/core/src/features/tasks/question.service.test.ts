@@ -13,7 +13,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import type {BoardEvents} from '../boards/board-events';
 import type {GraphRunner} from '../boards/graph-runner';
 import {SessionNotFoundError} from '../sessions/session.errors';
-import type {TurnCause} from '../sessions/live-session';
+import type {SessionStatus, TurnCause} from '../sessions/live-session';
 import type {SessionService} from '../sessions/session.service';
 import {
   BlankAnswerError,
@@ -44,7 +44,7 @@ const task: TaskRecord = {
   columnId: 'todo',
   lastAgentId: null,
   sendCounts: {},
-  heldSend: null,
+  heldSends: [],
   ...stamped,
 };
 
@@ -99,11 +99,13 @@ const sessions = [
  * Mocks that answer the way the real ones do: `t1` is the only task, with
  * `items` (W3 being done now, and W4 done), `sessions` are the ones there
  * are, and they log and send what they are given. Each session's turn was set
- * off by its cause in `causes`. The graph runner runs no chains.
+ * off by its cause in `causes`, and it is working unless `statuses` says
+ * otherwise. The graph runner runs no chains.
  */
 function setup() {
   const items = [workItem(3), workItem(4, 'done')];
   const causes = new Map<string, TurnCause>();
+  const statuses = new Map<string, SessionStatus>();
   const events: SessionEventRecord[] = [];
   let questions: QuestionRecord[] = [];
   const log: Array<[string, string, unknown, string | null | undefined]> = [];
@@ -213,7 +215,11 @@ function setup() {
     getSession: vi.fn<SessionService['getSession']>().mockImplementation(id => {
       const found = sessions.find(s => s.id === id);
       return found
-        ? Promise.resolve({...found, status: 'working', queued: []})
+        ? Promise.resolve({
+            ...found,
+            status: statuses.get(id) ?? 'working',
+            queued: [],
+          })
         : Promise.reject(new SessionNotFoundError(id));
     }),
   };
@@ -223,6 +229,8 @@ function setup() {
     questionsSettled: vi
       .fn<GraphRunner['questionsSettled']>()
       .mockResolvedValue(),
+    unanswered: vi.fn<GraphRunner['unanswered']>().mockResolvedValue(),
+    answered: vi.fn<GraphRunner['answered']>().mockResolvedValue(),
   };
   const boardEvents = {changed: vi.fn<BoardEvents['changed']>()};
   // QuestionService only uses these methods, so only those are mocked.
@@ -242,6 +250,7 @@ function setup() {
     boardEvents,
     items,
     causes,
+    statuses,
     log,
     sent,
     questions: () => questions,
@@ -484,6 +493,24 @@ describe('questions an agent asks', () => {
         {workItemId: null, cause: {event: 'comment_added', byPerson: true}},
       ],
     ]);
+  });
+
+  it('lets go of what was held back for the agent before it is told the answer', async () => {
+    const {service, graphRunner, sessionService, statuses} = setup();
+    statuses.set('build', 'idle');
+    await service.askQuestion(
+      't1',
+      {text: 'Which?'},
+      {sessionId: 'build', workItemId: 'w3'},
+    );
+
+    await service.answerQuestion('t1', 1, {text: 'This one'});
+
+    expect(graphRunner.answered.mock.calls).toEqual([['t1', 'a-build']]);
+    expect(
+      graphRunner.answered.mock.invocationCallOrder[0] ?? Number.NaN,
+    ).toBeLessThan(sessionService.send.mock.invocationCallOrder[0] ?? 0);
+    expect(graphRunner.unanswered).not.toHaveBeenCalled();
   });
 
   it('sends the answer with no event when no event set the asking turn off', async () => {
@@ -860,7 +887,33 @@ describe('removeQuestion and listQuestions', () => {
     );
   });
 
-  it('tells an agent that waits for its answer to go on without one', async () => {
+  it('pauses an agent that waits for its answer, to be told there is none once it goes on', async () => {
+    const {service, graphRunner, sent, causes, statuses} = setup();
+    causes.set('build', {event: 'task_moved', byPerson: false});
+    await service.askQuestion(
+      't1',
+      {text: 'Which table?'},
+      {sessionId: 'build', workItemId: 'w3'},
+    );
+    statuses.set('build', 'idle');
+
+    await service.removeQuestion('t1', 1);
+
+    expect(sent).toEqual([]);
+    expect(graphRunner.unanswered.mock.calls).toEqual([
+      [
+        't1',
+        'a-build',
+        {
+          text: 'The person took back Q1, "Which table?", without an answer. Go on as you think best.',
+          event: 'task_moved',
+        },
+      ],
+    ]);
+    expect(graphRunner.answered).not.toHaveBeenCalled();
+  });
+
+  it('tells one still at work at once, pausing nothing', async () => {
     const {service, sent, causes} = setup();
     causes.set('build', {event: 'task_moved', byPerson: false});
     await service.askQuestion(

@@ -1,4 +1,5 @@
-import type {ColumnRecord, WorkflowNodeRecord} from '@tukod/infra-db';
+import type {ColumnRecord, NodePort, WorkflowNodeRecord} from '@tukod/infra-db';
+import {OTHER, portsOf} from './node-types';
 import type {Workflow} from './workflow.service';
 
 /** What a workflow does as a task comes into one of its columns. */
@@ -13,7 +14,7 @@ export interface ColumnSteps {
 /**
  * What coming into each column sets off, read from the workflow as it is
  * drawn. A check about anything but the column could go either way, so what
- * comes after both ways counts.
+ * comes after every way counts.
  */
 export function columnSteps(board: Workflow): ColumnSteps[] {
   return board.columns.map(column => {
@@ -62,7 +63,7 @@ function reachedBy(
     if (seen.has(node.id)) continue;
     seen.add(node.id);
     reached.push(node);
-    for (const port of waysOut(node, column, type)) {
+    for (const port of waysOut(board, node, column, type)) {
       queue.push(...after(board, node, port));
     }
   }
@@ -70,26 +71,27 @@ function reachedBy(
 }
 
 function waysOut(
-  {type, kind, config}: WorkflowNodeRecord,
+  board: Workflow,
+  node: WorkflowNodeRecord,
   column: ColumnRecord,
   event: string,
-): Array<'out' | 'yes' | 'no'> {
-  if (kind !== 'condition') return ['out'];
+): NodePort[] {
+  const {type, config} = node;
+  const ports = portsOf(node, board.columns);
   // Where it comes from could be any other column, and it's still there
   // before it moves.
   const now = event === 'before_task_moved' && config.which !== 'to';
   if (type !== 'column_is' || config.which === 'from' || now) {
-    return ['yes', 'no'];
+    return ports;
   }
-  const picked = Array.isArray(config.columnIds) ? config.columnIds : [];
-  return [picked.includes(column.id) ? 'yes' : 'no'];
+  return [ports.includes(column.id) ? column.id : OTHER];
 }
 
 /** The nodes wired to one of a node's ways out. */
 export function after(
   board: Workflow,
   node: WorkflowNodeRecord,
-  port: 'out' | 'yes' | 'no',
+  port: NodePort,
 ): WorkflowNodeRecord[] {
   return board.wires
     .filter(w => w.fromNodeId === node.id && w.fromPort === port)

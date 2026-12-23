@@ -1,5 +1,7 @@
 import type {PromptImage} from '@tukod/infra-agent';
 import type {
+  HeldReason,
+  HeldSend,
   ProjectRepository,
   QuestionRepository,
   SessionRecord,
@@ -14,8 +16,8 @@ import type {
 } from '@tukod/infra-db';
 import {
   sentPrompt,
+  type SendOptions,
   type SentPrompt,
-  type TurnCause,
   type TurnEnd,
 } from '../sessions/live-session';
 import type {SessionService} from '../sessions/session.service';
@@ -23,7 +25,12 @@ import {TaskNotFoundError} from '../tasks/task.errors';
 import type {TaskService} from '../tasks/task.service';
 import type {Leftovers, WorktreeService} from '../tasks/worktree.service';
 import {after, workColumn} from '../workflows/column-steps';
-import {isNodeType, type EventType} from '../workflows/node-types';
+import {
+  isNodeType,
+  OTHER,
+  type EventType,
+  type TaskStateName,
+} from '../workflows/node-types';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import type {AgentSessionService} from './agent-session.service';
 import type {BoardEvents} from './board-events';
@@ -98,6 +105,20 @@ const COMMENTED = 'The person commented on {task.key}: {comment}';
 const COMMENTED_TO_YOU =
   'The person commented on {task.key}, to you: {comment}';
 
+/** What an agent hears after a comment, so it stops only when it is told to. */
+const COMMENT_NOTE = '(If this tells you to stop or wait, use pause.)';
+
+/** What one that was working hears after it: it was cut short to read it. */
+const CUT_NOTE =
+  '(You were interrupted to read this. Answer it, then carry on with what you were doing. If this tells you to stop or wait, use pause instead.)';
+
+/** What a paused one hears after it: a question alone doesn't set it going. */
+const PAUSED_NOTE =
+  '(You are paused. If this tells you to go on, use resume, then carry on. Otherwise only answer it.)';
+
+/** What one that paused itself is told to go on: what it was told then was to wait. */
+const GO_ON = 'Go on with what you were doing on {task.key}.';
+
 /** A run of the graph for one event. */
 interface Run {
   board: Workflow;
@@ -125,8 +146,9 @@ interface Run {
  * A comment is answered whatever the workflow says: by the agents it names,
  * or else the last one on the task. A Send that goes round more than five
  * times for a task without the person stepping in is held back until they
- * say to keep going, and so is what a stuck, stopped or waiting agent was
- * told. A task in a done column is approved once its agents are through and
+ * say to continue, and so is what a stuck, stopped, paused or waiting agent
+ * was told: one thing for each agent. A comment interrupts the agent it is
+ * for, which then carries on. A task in a done column is approved once its agents are through and
  * nothing would be lost.
  */
 export class GraphRunner {
@@ -150,6 +172,14 @@ export class GraphRunner {
   private readonly agentMoves = new Map<string, AgentMove>();
   /** Sessions whose turn was stopped here, whose end then means nothing. */
   private readonly halted = new Set<string>();
+  /** Sessions whose turn a comment cut short: the comment's turn goes on with it. */
+  private readonly interrupted = new Set<string>();
+  /** Sessions that paused themselves in the turn they are on, and why. */
+  private readonly pauses = new Map<string, string>();
+  /** Paused sessions told to go on in the turn they are on, by the event they go on with. */
+  private readonly resumed = new Map<string, string>();
+  /** What was queued for a session as the person stopped it. */
+  private readonly dropped = new Map<string, string[]>();
 
   constructor({
     projectRepository,
@@ -243,8 +273,8 @@ export class GraphRunner {
   }
 
   /**
-   * Moves the task to the column, unless a Before task moved chain blocks it.
-   * Then every Task moved chain runs. Moved by the person, or to where tasks
+   * Moves the task to the column, unless an On before move chain blocks it.
+   * Then every On task moved chain runs. Moved by the person, or to where tasks
    * start, work going on or queued is stopped first, keeping its changes.
    * Moved by the person, an agent only answering a comment goes on. A move
    * into the column it is in does nothing.
@@ -361,7 +391,7 @@ export class GraphRunner {
         return this.move(taskId, work.id, 'person', 0);
       }
       if (!(await this.atWork(taskId))) {
-        await this.change(taskId, {heldSend: null});
+        await this.change(taskId, {heldSends: []});
         await this.runEvent(
           taskId,
           'task_moved',
@@ -374,35 +404,95 @@ export class GraphRunner {
   }
 
   /**
-   * Goes on with what stopped, by telling its agent the same again. Resolves
-   * with why it can't, or `null`.
+   * The person stops one of the task's agents: its changes stay, and it goes
+   * on only once they say. Resolves once it has stopped and can be told to.
+   * Does nothing if it isn't at anything.
    */
-  keepGoing(taskId: string): Promise<string | null> {
-    return this.locks.run(graphLock(taskId), () => this.goOn(taskId));
+  async stopAgent(taskId: string, agentId: string): Promise<void> {
+    const session = await this.sessionOf(taskId, agentId);
+    if (session === null || !isBusy(session)) return;
+    // Told to go on, it hears what was still to come too.
+    if (session.queued.length > 0) this.dropped.set(session.id, session.queued);
+    const over = this.sessionService.afterTurn(session.id);
+    await this.sessionService.stop(session.id);
+    await over;
+    await this.settle();
   }
 
   /**
-   * The task's last open question was answered or taken back: an agent that
-   * waited for it goes on.
+   * Has an agent that stopped go on, by telling it the same again. Resolves
+   * with why it can't, or `null`.
    */
-  questionsSettled(taskId: string): Promise<void> {
+  continueAgent(taskId: string, agentId: string): Promise<string | null> {
+    return this.locks.run(graphLock(taskId), () => this.goOn(taskId, agentId));
+  }
+
+  /** An agent was told to stop or wait: it is paused once its turn ends. */
+  pause(sessionId: string, reason: string): void {
+    this.resumed.delete(sessionId);
+    this.pauses.set(sessionId, reason.trim());
+  }
+
+  /**
+   * A paused agent was told to go on: it isn't paused anymore, and what it
+   * does from here is work. Resolves with what it was told before it stopped,
+   * or `null` if it wasn't paused.
+   */
+  resume(
+    taskId: string,
+    agentId: string,
+    sessionId: string,
+  ): Promise<string | null> {
     return this.locks.run(graphLock(taskId), async () => {
-      const {heldSend} = await this.task(taskId);
-      if (heldSend?.waits && !(await this.asked(taskId))) {
-        await this.goOn(taskId);
-      }
-      await this.approveIfDone(taskId);
+      const paused = this.pauses.delete(sessionId);
+      const held = await this.release(taskId, agentId);
+      if (held === null && !paused) return null;
+      this.resumed.set(sessionId, workEvent(held?.event));
+      return held?.text ?? '';
     });
   }
 
-  /** Lets go of what stopped: the task stays where it is. */
-  stopHere(taskId: string): Promise<void> {
+  /**
+   * An agent's question was taken back with no answer: it is paused, and told
+   * so once the person says to go on.
+   */
+  async unanswered(
+    taskId: string,
+    agentId: string,
+    {text, event}: {text: string; event: string | null},
+  ): Promise<void> {
+    await this.locks.run(graphLock(taskId), async () => {
+      const session = await this.sessionOf(taskId, agentId);
+      if (session !== null) await this.workItemTurns.stop(taskId, session.id);
+      await this.keep(taskId, {
+        nodeId: null,
+        agentId,
+        text,
+        event: workEvent(event),
+        why: 'unanswered',
+      });
+    });
+  }
+
+  /** An agent was told what it waited for: it isn't stopped anymore. */
+  async answered(taskId: string, agentId: string): Promise<void> {
+    await this.locks.run(graphLock(taskId), () =>
+      this.release(taskId, agentId),
+    );
+  }
+
+  /**
+   * The task's last open question was answered or taken back: agents that
+   * waited for it go on.
+   */
+  questionsSettled(taskId: string): Promise<void> {
     return this.locks.run(graphLock(taskId), async () => {
-      const task = await this.task(taskId);
-      if (task.heldSend === null) return;
-      await this.change(taskId, {heldSend: null, sendCounts: {}});
-      await this.forgetFurther(taskId);
-      await this.log(taskId, 'stopped_here', {});
+      if (!(await this.asked(taskId))) {
+        for (const {why, agentId} of (await this.task(taskId)).heldSends) {
+          if (why === 'waits') await this.goOn(taskId, agentId);
+        }
+      }
+      await this.approveIfDone(taskId);
     });
   }
 
@@ -434,20 +524,20 @@ export class GraphRunner {
     this.handling.add(handling);
   }
 
-  /** Tells the agent of what was held back the same again. */
-  private async goOn(taskId: string): Promise<string | null> {
+  /** Tells the agent what was held back for it again. */
+  private async goOn(taskId: string, agentId: string): Promise<string | null> {
     const task = await this.task(taskId);
     const closed = closedReason(task);
     if (closed !== null) return closed;
-    const {heldSend: held} = task;
+    const held = task.heldSends.find(h => h.agentId === agentId);
     const board = await this.workflowService.boardOf(task.projectId);
-    if (board === null || held === null) return null;
-    const agent = board.agents.find(a => a.id === held.agentId);
+    if (board === null || held === undefined) return null;
+    const agent = board.agents.find(a => a.id === agentId);
     if (!agent) {
       return 'The workflow no longer has the agent it was for. Move the task instead.';
     }
+    await this.release(taskId, agentId);
     await this.change(taskId, {
-      heldSend: null,
       sendCounts: held.nodeId === null ? {} : {[held.nodeId]: 1},
     });
     await this.log(taskId, 'kept_going', {agent: agent.name});
@@ -484,7 +574,13 @@ export class GraphRunner {
         q => q.sessionId === session.id && q.createdAt >= last.createdAt,
       );
       if (asked) continue;
-      const held = await this.hold(task.id, session, sentPrompt(last.data));
+      const held = await this.hold(
+        task.id,
+        session,
+        sentPrompt(last.data),
+        'stopped',
+        {message: 'tukod was closed'},
+      );
       if (!held && on?.sessionId !== session.id) continue;
       await this.log(task.id, 'turn_stuck', {
         message:
@@ -512,22 +608,65 @@ export class GraphRunner {
     const agent = board?.agents.find(a => a.id === agentId)?.name ?? 'An agent';
     this.boardEvents.changed(taskId);
 
-    if (end.stopReason !== 'end_turn') {
+    const stopped = end.stopReason === 'cancelled';
+    const cut = this.interrupted.delete(session.id);
+    if (cut && stopped) {
+      // The comment's turn goes on with it, its work item and its move.
+      if (further) this.workItemTurns.gotFurther(session.id);
+      return;
+    }
+    const pausedFor = this.pauses.get(session.id);
+    this.pauses.delete(session.id);
+    // A comment that told a paused agent to go on has it work again.
+    const resumed = this.resumed.get(session.id);
+    this.resumed.delete(session.id);
+    const queued = this.dropped.get(session.id) ?? [];
+    this.dropped.delete(session.id);
+    const work = isWork(end.cause) || resumed !== undefined;
+    const event = resumed ?? end.cause.event;
+
+    if (end.stopReason !== 'end_turn' || pausedFor !== undefined) {
       this.agentMoves.delete(session.id);
       // What it got further counts once it goes on and is through.
       if (further) this.workItemTurns.gotFurther(session.id);
-      const stopped = end.stopReason === 'cancelled';
-      const reason = reasonOf(end);
+      const failed = end.stopReason !== 'end_turn' && !stopped;
+      const reason = failed ? reasonOf(end) : (pausedFor ?? '');
       const item = await this.workItemTurns.stop(taskId, session.id);
-      const held = await this.hold(taskId, session, end.prompt);
+      const why = failed
+        ? 'failed'
+        : pausedFor === undefined
+          ? 'stopped'
+          : 'told';
+      const held =
+        why === 'told'
+          ? await this.keep(taskId, {
+              nodeId: null,
+              agentId,
+              text: await this.goOnText(task),
+              event: workEvent(event),
+              why,
+              ...(reason !== '' && {message: reason}),
+            })
+          : await this.hold(
+              taskId,
+              session,
+              {...end.prompt, text: [end.prompt.text, ...queued].join('\n\n')},
+              why,
+              {event, ...(failed && {message: reason})},
+            );
       // The person's own message to it failing is theirs to see and resend.
       if (item || held) {
-        await this.log(taskId, stopped ? 'work_stopped' : 'turn_stuck', {
+        await this.log(taskId, failed ? 'turn_stuck' : 'work_stopped', {
           agent,
-          message: stopped ? `${agent} was stopped.` : reason,
+          why,
+          message: failed
+            ? reason
+            : why === 'told'
+              ? `${agent} paused${reason === '' ? '.' : `: ${reason}`}`
+              : `${agent} was stopped.`,
         });
       }
-      if (!stopped) {
+      if (failed) {
         await this.runEvent(
           taskId,
           'session_stuck',
@@ -535,6 +674,7 @@ export class GraphRunner {
           0,
         );
       }
+      if (work) await this.finished(taskId, agentId, session.id, agent);
       return;
     }
 
@@ -546,6 +686,7 @@ export class GraphRunner {
     if (asked) {
       // What it got further counts once it goes on and is through.
       if (further) this.workItemTurns.gotFurther(session.id);
+      if (work) await this.finished(taskId, agentId, session.id, agent);
       return;
     }
     // Left on, a work item isn't done. One it has a question about waits.
@@ -563,33 +704,50 @@ export class GraphRunner {
     // Told to do work, it got none further while a question is open: it waits
     // for the answer, rather than being told to go on again and again.
     if (
-      isWork(end.cause) &&
+      work &&
       !further &&
       !moved &&
       open.length > 0 &&
       (await this.workLeft(taskId))
     ) {
-      await this.hold(taskId, session, end.prompt, true);
+      await this.hold(taskId, session, end.prompt, 'waits', {event});
+      await this.finished(taskId, agentId, session.id, agent);
       return;
     }
     // Work got further in answer to a comment counts too, unless the agent
     // moved the task: then what happens there goes on with it. While it waits
     // on the person, that isn't yet.
     const waits = open.some(q => q.sessionId === session.id);
-    if (!isWork(end.cause) && further && !moved && waits) {
+    if (!work && further && !moved && waits) {
       this.workItemTurns.gotFurther(session.id);
-    } else if (isWork(end.cause) || (further && !moved)) {
-      const reply = await this.sessionService.latestEvent(session.id, [
-        'message',
-      ]);
-      await this.runEvent(
-        taskId,
-        'session_finished',
-        {agentId, values: {reply: textIn(reply?.data), agent}},
-        0,
-      );
+    } else if (work || (further && !moved)) {
+      await this.finished(taskId, agentId, session.id, agent);
     }
     await this.approveIfDone(taskId);
+  }
+
+  /** An agent at the task's work stopped, whatever for: its events go off. */
+  private async finished(
+    taskId: string,
+    agentId: string,
+    sessionId: string,
+    agent: string,
+  ): Promise<void> {
+    const reply = await this.sessionService.latestEvent(sessionId, ['message']);
+    await this.runEvent(
+      taskId,
+      'session_finished',
+      {agentId, values: {reply: textIn(reply?.data), agent}},
+      0,
+    );
+  }
+
+  /** What one that paused itself is told once it goes on. */
+  private async goOnText(task: TaskRecord): Promise<string> {
+    const project = await this.projectRepository.getProject(task.projectId);
+    return project === null
+      ? GO_ON
+      : fillTemplate(GO_ON, taskValues(project, task));
   }
 
   /** What agents got further before no longer sets anything off. */
@@ -688,7 +846,7 @@ export class GraphRunner {
     }
     await this.change(taskId, {
       columnId: to.id,
-      ...(by !== 'workflow' && {heldSend: null}),
+      ...(by !== 'workflow' && {heldSends: []}),
     });
     if (by !== 'workflow') await this.forgetFurther(taskId);
     await this.log(taskId, 'moved', {
@@ -726,7 +884,7 @@ export class GraphRunner {
   private async runNode(
     run: Run,
     node: WorkflowNodeRecord,
-  ): Promise<'out' | 'yes' | 'no' | null> {
+  ): Promise<string | null> {
     if (!isNodeType(node.type)) return null;
     const config = node.config;
     if (node.kind === 'action' && run.checking) {
@@ -748,11 +906,19 @@ export class GraphRunner {
       case 'comment_added':
         return 'out';
 
+      // Switches: out by the choice it is, if it is ticked.
+      case 'column_is': {
+        const at = await this.columnFor(run, config.which);
+        return at !== null && list(config.columnIds).includes(at) ? at : OTHER;
+      }
+      case 'task_is': {
+        const state = await this.stateOf(run.task.id, run.input.agentId);
+        return list(config.states).includes(state) ? state : OTHER;
+      }
+
       // Conditions.
-      case 'column_is':
       case 'moved_by':
       case 'agent_is':
-      case 'task_is':
       case 'work_items_done':
       case 'test_cases_pass':
       case 'has_tag':
@@ -786,32 +952,16 @@ export class GraphRunner {
   ): Promise<boolean> {
     const config = node.config;
     const {task} = run;
-    const {from, to, by, agentId} = run.input;
+    const {by, agentId} = run.input;
     const items = () =>
       this.workItemRepository.listWorkItemsByTask(run.task.id);
     switch (node.type) {
-      case 'column_is': {
-        // Where it is now: a Move earlier in the chain may have moved it.
-        const now = async () =>
-          run.checking
-            ? task.columnId
-            : (await this.taskRepository.getTask(task.id))?.columnId;
-        const at =
-          config.which === 'from'
-            ? from
-            : config.which === 'to'
-              ? to
-              : await now();
-        return typeof at === 'string' && list(config.columnIds).includes(at);
-      }
       case 'moved_by':
         return by !== undefined && by === config.by;
       case 'agent_is':
         return (
           typeof agentId === 'string' && list(config.agentIds).includes(agentId)
         );
-      case 'task_is':
-        return (await this.stateOf(task.id)) === config.state;
       case 'work_items_done': {
         const all = await items();
         return all.length > 0 && all.every(item => item.status === 'done');
@@ -864,17 +1014,52 @@ export class GraphRunner {
     }
   }
 
-  /** What a task's agents are doing now. */
-  private async stateOf(
+  /** The column a check is about: where the task moves from or to, or is. */
+  private async columnFor(
+    {task, input, checking}: Run,
+    which: unknown,
+  ): Promise<string | null> {
+    if (which === 'from') return input.from ?? null;
+    if (which === 'to') return input.to ?? null;
+    if (checking) return task.columnId;
+    // Where it is now: a Move earlier in the chain may have moved it.
+    return (await this.taskRepository.getTask(task.id))?.columnId ?? null;
+  }
+
+  /**
+   * What the task's agents are doing now; with an agent, only that one, whose
+   * answering a comment isn't work. Waiting on the person comes first, and
+   * one that works before one that is paused.
+   */
+  async stateOf(
     taskId: string,
-  ): Promise<'working' | 'idle' | 'waiting' | 'stuck'> {
-    const sessions = await this.agentSessions(taskId);
-    if (sessions.some(s => s.status === 'waiting')) return 'waiting';
-    if (await this.asked(taskId, q => q.sessionId !== null)) return 'waiting';
-    if (sessions.some(isBusy)) return 'working';
-    const held = (await this.taskRepository.getTask(taskId))?.heldSend;
-    if (!held) return 'idle';
-    return held.waits ? 'waiting' : 'stuck';
+    agentId?: string | null,
+  ): Promise<TaskStateName> {
+    const only = agentId ?? null;
+    const sessions = (await this.agentSessions(taskId)).filter(
+      s => s.clearedAt === null && (only === null || s.agentId === only),
+    );
+    const held = (
+      (await this.taskRepository.getTask(taskId))?.heldSends ?? []
+    ).filter(h => only === null || h.agentId === only);
+    const asks = await this.asked(
+      taskId,
+      q =>
+        q.sessionId !== null &&
+        (only === null || sessions.some(s => s.id === q.sessionId)),
+    );
+    if (
+      asks ||
+      sessions.some(s => s.status === 'waiting') ||
+      held.some(h => h.why === 'waits')
+    ) {
+      return 'waiting';
+    }
+    const works = sessions.some(s =>
+      only === null ? isBusy(s) : this.sessionService.causes(s.id).some(isWork),
+    );
+    if (works) return 'working';
+    return held.length > 0 ? 'paused' : 'idle';
   }
 
   /** Why a move is blocked, with its blanks filled. */
@@ -939,33 +1124,74 @@ export class GraphRunner {
       }),
     );
     await this.workItemTurns.stop(taskId);
-    await this.change(taskId, {heldSend: null});
+    await this.change(taskId, {heldSends: []});
   }
 
   /**
-   * Keeps what an agent was told, to tell it again: it got stuck, was
-   * stopped, or `waits` on an answer. Resolves with false, keeping nothing,
-   * if that was the person's own message to it.
+   * Keeps what an agent was told, to tell it again. Resolves with false,
+   * keeping nothing, if that was the person's own message to it.
    */
   private async hold(
     taskId: string,
     session: SessionRecord,
     {text, images, source, cause}: SentPrompt,
-    waits = false,
+    why: HeldReason,
+    {
+      event = cause?.event,
+      message,
+    }: {event?: string | null; message?: string} = {},
   ): Promise<boolean> {
     if (session.agentId === null || (!source && !cause)) return false;
+    return this.keep(taskId, {
+      nodeId: source?.nodeId ?? null,
+      agentId: session.agentId,
+      text,
+      ...(images.length > 0 && {images}),
+      ...(typeof event === 'string' && {event}),
+      why,
+      ...(message !== undefined && {message}),
+    });
+  }
+
+  /**
+   * Holds something back for its agent, in place of what was before. A
+   * comment it was only answering is added to the work it is to go on with.
+   */
+  private async keep(
+    taskId: string,
+    held: Omit<HeldSend, 'at'>,
+  ): Promise<true> {
+    const {heldSends} = await this.task(taskId);
+    const before = heldSends.find(h => h.agentId === held.agentId);
+    const adds =
+      before !== undefined && isWork(before) && !isWork(held) ? before : null;
     await this.change(taskId, {
-      heldSend: {
-        nodeId: source?.nodeId ?? null,
-        agentId: session.agentId,
-        text,
-        ...(images.length > 0 && {images}),
-        ...(typeof cause?.event === 'string' && {event: cause.event}),
-        ...(waits && {waits}),
-        at: new Date().toISOString(),
-      },
+      heldSends: [
+        ...heldSends.filter(h => h !== before),
+        {
+          ...held,
+          ...(adds !== null && {
+            nodeId: adds.nodeId,
+            text: `${adds.text}\n\n${held.text}`,
+            event: adds.event,
+          }),
+          at: new Date().toISOString(),
+        },
+      ],
     });
     return true;
+  }
+
+  /** Lets go of what is held back for an agent. `null` if nothing is. */
+  private async release(
+    taskId: string,
+    agentId: string,
+  ): Promise<HeldSend | null> {
+    const {heldSends} = await this.task(taskId);
+    const held = heldSends.find(h => h.agentId === agentId);
+    if (held === undefined) return null;
+    await this.change(taskId, {heldSends: heldSends.filter(h => h !== held)});
+    return held;
   }
 
   private async send(run: Run, node: WorkflowNodeRecord): Promise<void> {
@@ -1000,7 +1226,11 @@ export class GraphRunner {
     await this.tell(task, agent, text, node?.id ?? null, run.type, images);
   }
 
-  /** Sends a named agent something about the task, without waiting. */
+  /**
+   * Sends a named agent something about the task, without waiting. A comment
+   * interrupts what the agent is on, which its turn then goes on with; from
+   * the workflow, it waits its turn, and takes the place of what is held back.
+   */
   private async tell(
     task: TaskRecord,
     agent: WorkflowAgentRecord,
@@ -1010,12 +1240,44 @@ export class GraphRunner {
     images: PromptImage[] = [],
   ): Promise<void> {
     await this.change(task.id, {lastAgentId: agent.id});
+    const comment = event === 'comment_added';
+    if (!comment) await this.release(task.id, agent.id);
+    const how = comment
+      ? await this.interrupting(task.id, agent.id)
+      : {event, options: {}};
     await this.agentSessionService.send(task, agent, text, {
       source: {from: 'Workflow', ...(nodeId !== null && {nodeId})},
-      cause: {event, byPerson: event === 'comment_added'},
+      ...how.options,
+      cause: {event: how.event, byPerson: comment},
       ...(images.length > 0 && {images}),
     });
     this.boardEvents.changed(task.id);
+  }
+
+  /** How a comment goes to an agent: over what it is on, and going on with it. */
+  private async interrupting(
+    taskId: string,
+    agentId: string,
+  ): Promise<{event: string; options: SendOptions}> {
+    const session = await this.sessionOf(taskId, agentId);
+    const {heldSends} = await this.task(taskId);
+    const paused =
+      heldSends.some(h => h.agentId === agentId && h.why !== 'waits') ||
+      (session !== null && this.pauses.has(session.id));
+    const cause =
+      session === null ? null : this.sessionService.currentCause(session.id);
+    if (session !== null && cause !== null) this.interrupted.add(session.id);
+    const works = cause !== null && isWork(cause);
+    const item =
+      session === null ? null : this.sessionService.currentItem(session.id);
+    return {
+      event: works ? (cause.event as string) : 'comment_added',
+      options: {
+        whenBusy: 'interrupt',
+        ...(item !== null && {workItemId: item}),
+        note: paused ? PAUSED_NOTE : works ? CUT_NOTE : COMMENT_NOTE,
+      },
+    };
   }
 
   /**
@@ -1036,13 +1298,12 @@ export class GraphRunner {
       });
       return true;
     }
-    await this.change(taskId, {
-      heldSend: {
-        nodeId: node.id,
-        agentId: agent.id,
-        ...what,
-        at: new Date().toISOString(),
-      },
+    await this.keep(taskId, {
+      nodeId: node.id,
+      agentId: agent.id,
+      ...what,
+      why: 'loop',
+      message: `went round ${count} times on its own`,
     });
     await this.log(taskId, 'loop_stopped', {agent: agent.name, rounds: count});
     return false;
@@ -1121,7 +1382,7 @@ export class GraphRunner {
   private async approveIfDone(taskId: string): Promise<void> {
     const task = await this.taskRepository.getTask(taskId);
     if (task === null || !(await this.isDone(task))) return;
-    if (task.heldSend !== null) return;
+    if (task.heldSends.length > 0) return;
     if ((await this.agentSessions(taskId)).some(isBusy)) return;
     if (await this.asked(taskId)) return;
     const leftovers = await this.worktreeService.leftovers(taskId);
@@ -1146,6 +1407,14 @@ export class GraphRunner {
     if (closedReason(task) !== null) return false;
     const columns = await this.workflowService.columnsOf(task.projectId);
     return columns.find(c => c.id === task.columnId)?.category === 'done';
+  }
+
+  /** The agent's session for the task as it is now. `null` if it has none. */
+  private async sessionOf(taskId: string, agentId: string) {
+    const sessions = await this.agentSessions(taskId);
+    return (
+      sessions.find(s => s.agentId === agentId && s.clearedAt === null) ?? null
+    );
   }
 
   private async agentSessions(taskId: string) {
@@ -1244,8 +1513,13 @@ function isBusy(session: {status: string; queued: unknown[]}): boolean {
 }
 
 /** It has an agent do the task's work, not only answer the person. */
-function isWork({event}: TurnCause): boolean {
-  return event !== null && event !== 'comment_added';
+function isWork({event}: {event?: string | null}): boolean {
+  return typeof event === 'string' && event !== 'comment_added';
+}
+
+/** What an agent goes on with, as work: what it was at, or its column's. */
+function workEvent(event: string | null | undefined): string {
+  return event && event !== 'comment_added' ? event : 'task_moved';
 }
 
 /** Why a turn ended without being done. */

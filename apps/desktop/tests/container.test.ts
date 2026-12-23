@@ -87,7 +87,6 @@ describe('the app container', () => {
     // The ready-made workflows are saved, and the project runs on the first.
     expect((await api.workflows.listWorkflows()).map(w => w.name)).toEqual([
       'Default',
-      'Build and review',
     ]);
     expect(
       (await api.tasks.board.getBoard({projectId: project.id}))?.columns.map(

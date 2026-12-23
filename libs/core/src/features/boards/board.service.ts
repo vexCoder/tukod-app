@@ -2,6 +2,8 @@ import type {PromptImage} from '@tukod/infra-agent';
 import type {
   ColumnRecord,
   FactRepository,
+  HeldReason,
+  HeldSend,
   ProjectRepository,
   QuestionRepository,
   SessionEventRecord,
@@ -18,6 +20,7 @@ import {TaskNotFoundError} from '../tasks/task.errors';
 import type {TaskService, TaskState} from '../tasks/task.service';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
 import type {WorkItemService} from '../tasks/work-item.service';
+import type {TaskStateName} from '../workflows/node-types';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import type {BoardEvents} from './board-events';
 import {
@@ -56,7 +59,7 @@ export interface TestCount {
 
 /**
  * What about a task waits on the person: a question to answer, an agent
- * asking permission, a move that was refused, work that stopped, or folders
+ * asking permission, a move that was refused, an agent that stopped, or folders
  * that would lose something if it were approved.
  */
 export interface Attention {
@@ -64,6 +67,37 @@ export interface Attention {
   message: string;
   /** Since when. */
   at: Date;
+}
+
+/**
+ * Why an agent isn't running: something is held back for it, it asked a
+ * question or for permission, or it is through.
+ */
+export type StoppedWhy =
+  | Exclude<HeldReason, 'waits'>
+  | 'question'
+  | 'permission'
+  | 'finished';
+
+/** One of a task's named agents, and what it is doing. */
+export interface TaskAgent {
+  id: string;
+  name: string;
+  /** The coding agent it runs on, like `claude-code`. */
+  agent: string;
+  sessionId: string;
+  /** It runs, or is stopped. */
+  running: boolean;
+  /** Why it is stopped. `null` while it runs. */
+  why: StoppedWhy | null;
+  /** What failed, or what it said it waits for. */
+  message: string | null;
+  /** The number of the question it waits on. */
+  question: number | null;
+  /** Since when it runs, or is stopped. `null` if not known. */
+  at: Date | null;
+  /** It stopped before it was through, so it can go on: `continueAgent`. */
+  canContinue: boolean;
 }
 
 /** A work item as its task's card counts it. */
@@ -78,8 +112,10 @@ export type BoardTask = TaskState & {
   sessions: SessionState[];
   /** What waits on the person. `null` for nothing. */
   attention: Attention | null;
-  /** Something stopped that can go on: `keepGoing` or `stopHere`. */
-  stopped: boolean;
+  /** What it is doing: working, waiting on the person, paused or idle. */
+  state: TaskStateName;
+  /** The named agents that work on it, in the workflow's order. */
+  agents: TaskAgent[];
 };
 
 /** What the person, or an agent for them, wants changed. */
@@ -99,15 +135,14 @@ export interface AgentMoveResult {
 /** What went wrong last is read from these, unless something came after. */
 const STORY_STATES = [
   'move_refused',
+  'would_lose',
+  // These mean something else happened since.
   'turn_stuck',
   'work_stopped',
   'loop_stopped',
-  'would_lose',
-  // These mean it went on since.
   'moved',
   'item_started',
   'kept_going',
-  'stopped_here',
   'approved',
 ] as const;
 
@@ -117,7 +152,7 @@ const TITLE_LENGTH = 80;
 /**
  * A project's board: its tasks, where they are, and what the person and the
  * agents do with them. The workflow decides what happens; the person can
- * always drag a task anywhere its Before task moved chains allow.
+ * always drag a task anywhere its On before move chains allow.
  */
 export class BoardService {
   private readonly projectRepository: ProjectRepository;
@@ -355,7 +390,8 @@ export class BoardService {
 
   /**
    * The person comments on a task: it's in its story, and the agents they
-   * name with an @ answer it, or else the last one on the task. Pictures on it go with it, and a comment may be
+   * name with an @ answer it, or else the last one on the task. It interrupts
+   * what they are on, which they then carry on with. Pictures on it go with it, and a comment may be
    * pictures only. Once the task is approved or cancelled, no one reads it.
    */
   async commentOnTask(
@@ -482,16 +518,38 @@ export class BoardService {
     return this.workItemTurns.finish(sessionId, note, number);
   }
 
-  /** Goes on with what stopped. Resolves with why it can't, or `null`. */
-  async keepGoing(taskId: string): Promise<string | null> {
+  /** The person stops one of the task's agents, until they say to go on. */
+  async stopAgent(taskId: string, agentId: string): Promise<void> {
     await this.task(taskId);
-    return this.graphRunner.keepGoing(taskId);
+    await this.graphRunner.stopAgent(taskId, agentId);
   }
 
-  /** Lets go of what stopped: the task stays where it is. */
-  async stopHere(taskId: string): Promise<void> {
+  /** Has an agent that stopped go on. Resolves with why it can't, or `null`. */
+  async continueAgent(taskId: string, agentId: string): Promise<string | null> {
     await this.task(taskId);
-    await this.graphRunner.stopHere(taskId);
+    await this.graphRunner.personActed(taskId);
+    return this.graphRunner.continueAgent(taskId, agentId);
+  }
+
+  /** A named agent was told to stop or wait: it is paused once its turn ends. */
+  async pauseSelf(sessionId: string, reason = ''): Promise<void> {
+    const {taskId, agentId} = await this.sessionService.getSession(sessionId);
+    if (taskId === null || agentId === null) {
+      throw new NotAnAgentSessionError(sessionId);
+    }
+    this.graphRunner.pause(sessionId, reason);
+  }
+
+  /**
+   * A paused named agent was told to go on. Resolves with what it was told
+   * before it stopped, or `null` if it wasn't paused.
+   */
+  async resumeSelf(sessionId: string): Promise<string | null> {
+    const {taskId, agentId} = await this.sessionService.getSession(sessionId);
+    if (taskId === null || agentId === null) {
+      throw new NotAnAgentSessionError(sessionId);
+    }
+    return this.graphRunner.resume(taskId, agentId, sessionId);
   }
 
   /**
@@ -533,7 +591,7 @@ export class BoardService {
       await this.taskRepository.updateTask(task.id, {
         columnId: sameColumn(was, columns)?.id ?? null,
         lastAgentId: null,
-        heldSend: null,
+        heldSends: [],
         sendCounts: {},
       });
       this.boardEvents.changed(task.id);
@@ -564,9 +622,70 @@ export class BoardService {
       },
       sessions,
       attention: open ? await this.attentionOf(task, sessions) : null,
-      // One that waits on an answer goes on by itself.
-      stopped: open && task.heldSend !== null && !task.heldSend.waits,
+      state: open ? await this.graphRunner.stateOf(task.id) : 'idle',
+      agents: await this.agentsOf(task, sessions),
     };
+  }
+
+  /** What each named agent with a session on the task is doing. */
+  private async agentsOf(
+    task: TaskState,
+    sessions: SessionState[],
+  ): Promise<TaskAgent[]> {
+    const board = await this.workflowService.boardOf(task.projectId);
+    const open = (
+      await this.questionRepository.listQuestionsByTask(task.id)
+    ).filter(q => q.answeredAt === null);
+    const rows = (board?.agents ?? []).map(async ({id, name, agent}) => {
+      const session = sessions.findLast(s => s.agentId === id);
+      if (!session) return [];
+      const row = {
+        id,
+        name,
+        agent,
+        sessionId: session.id,
+        running: false,
+        message: null,
+        question: null,
+        canContinue: false,
+      };
+      const since = async (type: string) =>
+        (await this.sessionService.latestEvent(session.id, [type]))
+          ?.createdAt ?? null;
+      if (session.status === 'waiting') {
+        const at = await since('permission_asked');
+        return [{...row, why: 'permission' as const, at}];
+      }
+      if (session.status !== 'idle' || session.queued.length > 0) {
+        return [{...row, running: true, why: null, at: await since('prompt')}];
+      }
+      const asked = open.find(q => q.sessionId === session.id);
+      const held = task.heldSends.find(h => h.agentId === id);
+      if (asked || held?.why === 'waits') {
+        const question = asked ?? open[0];
+        return [
+          {
+            ...row,
+            why: 'question' as const,
+            question: question?.number ?? null,
+            at: question?.createdAt ?? null,
+          },
+        ];
+      }
+      if (held) {
+        return [
+          {
+            ...row,
+            why: held.why as Exclude<HeldReason, 'waits'>,
+            message: held.message ?? null,
+            at: new Date(held.at),
+            canContinue: closedReason(task) === null,
+          },
+        ];
+      }
+      return [{...row, why: 'finished' as const, at: await since('stop')}];
+    });
+    return (await Promise.all(rows)).flat();
   }
 
   private async attentionOf(
@@ -601,6 +720,17 @@ export class BoardService {
     }
     if (sessions.some(s => s.status !== 'idle' || s.queued.length > 0)) {
       return null;
+    }
+    const held = task.heldSends.find(h => h.why !== 'waits');
+    if (held) {
+      const board = await this.workflowService.boardOf(task.projectId);
+      const agent =
+        board?.agents.find(a => a.id === held.agentId)?.name ?? 'An agent';
+      return {
+        kind: 'stopped',
+        message: stoppedText(agent, held),
+        at: new Date(held.at),
+      };
     }
     const story = await this.sessionService.storyOf(task);
     const last = await this.sessionService.latestEvent(story.id, STORY_STATES);
@@ -662,16 +792,31 @@ export class BoardService {
   }
 }
 
+/** Why an agent is stopped, in a few words, like `Build stopped by you`. */
+function stoppedText(agent: string, {why, message}: HeldSend): string {
+  switch (why) {
+    case 'failed':
+      return `${agent} failed: ${message ?? 'its turn ended early'}`;
+    case 'told':
+      return `${agent} paused: ${message ?? 'you told it to wait'}`;
+    case 'loop':
+      return `${agent} stopped: it ${message ?? 'went round too often on its own'}`;
+    case 'unanswered':
+      return `${agent} stopped: its question was removed`;
+    default:
+      return message === undefined
+        ? `${agent} stopped by you`
+        : `${agent} stopped: ${message}`;
+  }
+}
+
 /** What a task's latest state in its story says waits on the person. */
 function attentionFrom({
   type,
   data,
   createdAt: at,
 }: SessionEventRecord): Attention | null {
-  const {message, to, rounds, agent, told} = (data ?? {}) as Record<
-    string,
-    unknown
-  >;
+  const {message, to, told} = (data ?? {}) as Record<string, unknown>;
   const said = typeof message === 'string' ? message : '';
   switch (type) {
     case 'move_refused':
@@ -680,15 +825,6 @@ function attentionFrom({
       return {
         kind: 'refused',
         message: `Not moved to ${String(to)}. ${said}`,
-        at,
-      };
-    case 'turn_stuck':
-    case 'work_stopped':
-      return {kind: 'stopped', message: said, at};
-    case 'loop_stopped':
-      return {
-        kind: 'stopped',
-        message: `The workflow went to ${String(agent)} ${String(rounds)} times on its own. Keep going?`,
         at,
       };
     case 'would_lose':

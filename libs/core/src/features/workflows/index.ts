@@ -1,9 +1,5 @@
 export {type ColumnSteps, columnSteps, workColumn} from './column-steps';
-export {
-  DEFAULT_WORKFLOW,
-  READY_MADE_WORKFLOWS,
-  REVIEW_WORKFLOW,
-} from './default-workflow';
+export {DEFAULT_WORKFLOW, READY_MADE_WORKFLOWS} from './default-workflow';
 export {
   ACTION_TYPES,
   type ActionType,
@@ -15,7 +11,11 @@ export {
   isNodeType,
   NEW_AGENT_INSTRUCTIONS,
   NODE_TYPES,
+  OTHER,
+  portsOf,
   TASK_BLANKS,
+  TASK_STATES,
+  type TaskStateName,
   type NodeType,
   type NodeTypeInfo,
 } from './node-types';

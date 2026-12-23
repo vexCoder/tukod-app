@@ -6,6 +6,7 @@ import {procedure, router} from '../trpc/procedure';
 
 const byId = z.object({id: z.string()});
 const byProject = z.object({projectId: z.string()});
+const byAgent = z.object({taskId: z.string(), agentId: z.string()});
 const byTask = z.object({taskId: z.string()});
 const number = z.number().int().min(1);
 const byNumber = z.object({taskId: z.string(), number});
@@ -326,7 +327,7 @@ export const taskRouter = router({
     }),
     /**
      * The person drags a task to a column, by its id or name. The workflow's
-     * Before task moved chains may refuse it, saying why.
+     * On before move chains may refuse it, saying why.
      */
     moveTask: procedure
       .input(z.object({taskId: z.string(), to: z.string()}))
@@ -365,14 +366,18 @@ export const taskRouter = router({
       .mutation(({ctx, input: {taskId, ...request}}) =>
         ctx.boardService.requestChanges(taskId, request),
       ),
-    /** Goes on with what stopped. Gives why it can't, or `null`. */
-    keepGoing: procedure
-      .input(byTask)
-      .mutation(({ctx, input}) => ctx.boardService.keepGoing(input.taskId)),
-    /** Drops what stopped. */
-    stopHere: procedure
-      .input(byTask)
-      .mutation(({ctx, input}) => ctx.boardService.stopHere(input.taskId)),
+    /** The person stops one of its agents, keeping its changes. */
+    stopAgent: procedure
+      .input(byAgent)
+      .mutation(({ctx, input}) =>
+        ctx.boardService.stopAgent(input.taskId, input.agentId),
+      ),
+    /** Has an agent that stopped go on. Gives why it can't, or `null`. */
+    continueAgent: procedure
+      .input(byAgent)
+      .mutation(({ctx, input}) =>
+        ctx.boardService.continueAgent(input.taskId, input.agentId),
+      ),
     /** Approves the task though its folder still holds what would be lost. */
     approveAnyway: procedure
       .input(byTask)

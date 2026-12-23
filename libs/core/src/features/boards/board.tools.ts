@@ -3,7 +3,7 @@ import type {ColumnRecord, WorkflowNodeRecord} from '@tukod/infra-db';
 import {z} from 'zod';
 import {TaskNotFoundError} from '../tasks/task.errors';
 import type {TaskService, TaskState} from '../tasks/task.service';
-import {isNodeType, NODE_TYPES} from '../workflows/node-types';
+import {isNodeType, NODE_TYPES, portsOf} from '../workflows/node-types';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import type {BoardService, BoardTask} from './board.service';
 import type {MoveOutcome} from './graph-runner';
@@ -179,12 +179,13 @@ export function graphText(board: Workflow): string[] {
     indent: string,
     seen: Set<string>,
   ) => {
-    for (const port of ['out', 'yes', 'no'] as const) {
+    for (const port of portsOf(node, board.columns)) {
       const next = board.wires
         .filter(w => w.fromNodeId === node.id && w.fromPort === port)
         .flatMap(w => board.nodes.filter(n => n.id === w.toNodeId));
       for (const target of next) {
-        const label = port === 'out' ? '→' : `${port} →`;
+        const way = board.columns.find(c => c.id === port)?.name ?? port;
+        const label = port === 'out' ? '→' : `${way} →`;
         if (seen.has(target.id)) {
           lines.push(`${indent}${label} ${describe(target)} (above)`);
           continue;
@@ -201,7 +202,7 @@ export function graphText(board: Workflow): string[] {
   return lines;
 }
 
-/** One node as text, with its settings, like `Is it in…? moving to "Done"`. */
+/** One node as text, with its settings, like `Which column? moving to "Done"`. */
 function nodeText(board: Workflow, node: WorkflowNodeRecord): string {
   const label = isNodeType(node.type) ? NODE_TYPES[node.type].label : node.type;
   // A check's name is a question already.
@@ -235,7 +236,7 @@ function nodeText(board: Workflow, node: WorkflowNodeRecord): string {
     case 'agent_is':
       return `${named} ${each(c.agentIds, agent)}`;
     case 'task_is':
-      return `${named} ${String(c.state)}`;
+      return `${named} ${each(c.states, String)}`;
     case 'test_cases_pass':
       return `${named} ${typeof c.atLeast === 'number' ? `at least ${c.atLeast}` : 'all'}`;
     case 'has_tag':

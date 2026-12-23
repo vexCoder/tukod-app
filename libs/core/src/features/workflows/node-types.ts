@@ -1,4 +1,17 @@
-import type {NodeKind, NodePort} from '@tukod/infra-db';
+import type {
+  ColumnRecord,
+  NodeKind,
+  NodePort,
+  WorkflowNodeRecord,
+} from '@tukod/infra-db';
+
+/** What a task, or one of its agents, is doing. */
+export const TASK_STATES = ['working', 'waiting', 'paused', 'idle'] as const;
+
+export type TaskStateName = (typeof TASK_STATES)[number];
+
+/** A switch's way out for everything that isn't one of its ticked choices. */
+export const OTHER = 'other';
 
 /** Every event a workflow's graph can start from. Its task comes out. */
 export const EVENT_TYPES = [
@@ -11,7 +24,7 @@ export const EVENT_TYPES = [
   'comment_added',
 ] as const;
 
-/** Every check: the task in, and out on yes or no. */
+/** Every check: the task in, and out on yes or no, or by a choice. */
 export const CONDITION_TYPES = [
   'column_is',
   'moved_by',
@@ -41,11 +54,14 @@ export type NodeType = EventType | ConditionType | ActionType;
 export interface NodeTypeInfo {
   type: NodeType;
   kind: NodeKind;
-  /** Its name in the editor, like "Task moved". */
+  /** Its name in the editor, like "On task moved". */
   label: string;
   /** What it does, in a line. */
   description: string;
-  /** Its ways out. Block the move has none: it ends the chain. */
+  /**
+   * Its ways out. Block has none: it ends the chain. A switch has one more
+   * for each choice ticked in it: see `portsOf`.
+   */
   ports: NodePort[];
   /** What a new one is set to. */
   defaults: Record<string, unknown>;
@@ -84,6 +100,17 @@ const condition = (
   blanks: [],
 });
 
+/** A switch: out by the choice it is, or else by `other`. */
+const choice = (
+  type: ConditionType,
+  label: string,
+  description: string,
+  defaults: Record<string, unknown>,
+): NodeTypeInfo => ({
+  ...condition(type, label, description, defaults),
+  ports: [OTHER],
+});
+
 const action = (
   type: ActionType,
   label: string,
@@ -102,74 +129,74 @@ const action = (
 
 /** Every node a workflow can have, by type. */
 export const NODE_TYPES: Readonly<Record<NodeType, NodeTypeInfo>> = {
-  task_created: event('task_created', 'Task created', 'A task is made.'),
+  task_created: event('task_created', 'On task created', 'A task is made.'),
   before_task_moved: event(
     'before_task_moved',
-    'Before task moved',
+    'On before move',
     'A task is about to move, by a drag, an agent or a Move. Its chain may only check things and block the move.',
     ['from', 'to', 'by', 'left'],
   ),
   task_moved: event(
     'task_moved',
-    'Task moved',
+    'On task moved',
     'A task moved to another column.',
     ['from', 'to', 'by'],
   ),
   session_finished: event(
     'session_finished',
-    'Agent finished',
-    "An agent is through with what a Send told it, or finished a work item, and isn't waiting on you. Only answering a comment doesn't count.",
+    'On agent finished',
+    "An agent at a task's work stopped, whatever for: it is through, waits on you, or is paused. Which status? tells which. Only answering a comment doesn't count.",
     ['reply', 'agent'],
     {agentId: null},
   ),
   session_stuck: event(
     'session_stuck',
-    'Agent failed',
+    'On agent failed',
     "An agent's turn ended with an error, a refusal or a limit.",
     ['reason', 'agent'],
     {agentId: null},
   ),
   question_asked: event(
     'question_asked',
-    'Agent asked you something',
+    'On agent question',
     'An agent asked you a question about a task.',
     ['question', 'agent'],
     {agentId: null},
   ),
   comment_added: event(
     'comment_added',
-    'Comment added',
+    'On comment added',
     'You commented on a task. An agent answers it anyway: this is for anything more.',
     ['comment'],
   ),
 
-  column_is: condition(
+  column_is: choice(
     'column_is',
-    'Is it in…?',
-    'Where the task is, or is moving from or to: one of the columns you pick.',
+    'Which column?',
+    'Goes out by the column the task moved to, moved from, or is in. The ones not ticked go out by other.',
     {columnIds: [], which: 'in'},
   ),
   moved_by: condition(
     'moved_by',
-    'Moved by…?',
+    'Moved by?',
     'Who moved it: you, the workflow, or an agent.',
     {by: 'person'},
   ),
   agent_is: condition(
     'agent_is',
-    'Was it this agent?',
+    'From agent?',
     'The agent it came from is one of those you pick.',
     {agentIds: []},
   ),
-  task_is: condition(
+  task_is: choice(
     'task_is',
-    'Are its agents…?',
-    'What its agents are doing: working, idle, waiting on you, or stuck.',
-    {state: 'idle'},
+    'Which status?',
+    'Goes out by what the agent it came from is doing, or all of its agents: working, waiting on you, paused, or idle. The ones not ticked go out by other.',
+    {states: [...TASK_STATES]},
   ),
   work_items_done: condition(
     'work_items_done',
-    'All work items done?',
+    'Work items done?',
     'All of its work items are done, with none asked to change since.',
   ),
   test_cases_pass: condition(
@@ -180,19 +207,19 @@ export const NODE_TYPES: Readonly<Record<NodeType, NodeTypeInfo>> = {
   ),
   has_tag: condition(
     'has_tag',
-    'Has the tag…?',
+    'Has tag?',
     'One of its work items has one of these tags.',
     {tags: []},
   ),
   touches_files: condition(
     'touches_files',
-    'Touches files…?',
+    'Touches files?',
     'Its changes touch files like one of these, such as src/db/**.',
     {patterns: []},
   ),
   column_has_room: condition(
     'column_has_room',
-    'Room in the column?',
+    'Column has room?',
     'Fewer tasks than this are in a column: a cap on how many run at once.',
     {columnId: null, max: 3},
   ),
@@ -211,18 +238,46 @@ export const NODE_TYPES: Readonly<Record<NodeType, NodeTypeInfo>> = {
   ),
   refuse: action(
     'refuse',
-    'Block the move',
-    'Stops the move about to happen, saying why. Only after Before task moved.',
+    'Block',
+    'Stops the move about to happen, saying why. Only after On before move.',
     {reason: 'Finish first: {left}'},
     [],
   ),
   clear_session: action(
     'clear_session',
-    'Start a new conversation',
+    'Reset',
     "Ends an agent's conversation on the task, so the next message to it starts a new one.",
     {agentId: null},
   ),
 };
+
+/** The setting each switch keeps its ticked choices in. */
+const TICKED: Partial<Record<NodeType, string>> = {
+  column_is: 'columnIds',
+  task_is: 'states',
+};
+
+/**
+ * A node's ways out as it is set: for a switch, one for each choice ticked,
+ * the columns in the board's order, and `other` last. A column that is gone
+ * has none.
+ */
+export function portsOf(
+  {type, config}: Pick<WorkflowNodeRecord, 'type' | 'config'>,
+  columns: ReadonlyArray<Pick<ColumnRecord, 'id'>>,
+): NodePort[] {
+  if (!isNodeType(type)) return [];
+  const setting = TICKED[type];
+  const {ports} = NODE_TYPES[type];
+  if (setting === undefined) return ports;
+  const ticked = config[setting];
+  const choices: readonly string[] =
+    type === 'column_is' ? columns.map(c => c.id) : TASK_STATES;
+  return [
+    ...choices.filter(c => Array.isArray(ticked) && ticked.includes(c)),
+    ...ports,
+  ];
+}
 
 /** Whether `type` names a node a workflow can have. */
 export function isNodeType(type: string): type is NodeType {

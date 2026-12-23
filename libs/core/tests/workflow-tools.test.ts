@@ -74,7 +74,7 @@ describe("a chat's workflow tools", () => {
     const todo = whole.columns[0]!;
 
     expect(await call('list_workflows', {})).toBe(
-      '- Default: used by 1 project(s)\n- Build and review: used by 0 project(s)',
+      '- Default: used by 1 project(s)',
     );
     const got = JSON.parse(
       (await call('get_workflow', {workflow: ' default '})) as string,
@@ -103,7 +103,7 @@ describe("a chat's workflow tools", () => {
     expect(got.wires).toEqual(
       whole.wires.map(w => ({
         from: w.fromNodeId,
-        way: w.fromPort,
+        way: whole.columns.find(c => c.id === w.fromPort)?.name ?? w.fromPort,
         to: w.toNodeId,
       })),
     );
@@ -114,10 +114,8 @@ describe("a chat's workflow tools", () => {
       kind: string;
       ways: string[];
     }>;
-    expect(types.find(t => t.type === 'column_is')?.ways).toEqual([
-      'yes',
-      'no',
-    ]);
+    expect(types.find(t => t.type === 'column_is')?.ways).toEqual(['other']);
+    expect(types.find(t => t.type === 'moved_by')?.ways).toEqual(['yes', 'no']);
     expect(types.filter(t => t.kind === 'event').map(t => t.type)).toEqual([
       ...EVENT_TYPES,
     ]);
@@ -268,7 +266,7 @@ describe("a chat's workflow tools", () => {
     await call('add_wire', {
       workflow: 'Default',
       from: id,
-      way: 'yes',
+      way: 'in progress',
       to: sendId,
     });
 
@@ -291,7 +289,7 @@ describe("a chat's workflow tools", () => {
       now.wires
         .filter(w => w.toNodeId === sendId)
         .map(w => [w.fromNodeId, w.fromPort]),
-    ).toEqual([[id, 'yes']]);
+    ).toEqual([[id, doing!.id]]);
 
     await expect(
       call('add_wire', {
@@ -304,20 +302,35 @@ describe("a chat's workflow tools", () => {
     await call('add_wire', {
       workflow: 'Default',
       from: id,
-      way: 'no',
+      way: 'other',
       to: sendId,
     });
     await call('remove_wire', {
       workflow: 'Default',
       from: id,
-      way: 'no',
+      way: 'other',
       to: sendId,
     });
     expect(
       (await defaultWorkflow()).wires
         .filter(w => w.toNodeId === sendId)
         .map(w => [w.fromNodeId, w.fromPort]),
-    ).toEqual([[id, 'yes']]);
+    ).toEqual([[id, doing!.id]]);
+    // Unticked, its way out goes, and with it the wire.
+    await call('update_node', {
+      workflow: 'Default',
+      node: id,
+      config: {columnIds: ['Review']},
+    });
+    expect(
+      (await defaultWorkflow()).wires.some(w => w.toNodeId === sendId),
+    ).toBe(false);
+    await call('add_wire', {
+      workflow: 'Default',
+      from: id,
+      way: 'Review',
+      to: sendId,
+    });
     await call('remove_node', {workflow: 'Default', node: id});
 
     now = await defaultWorkflow();
@@ -380,17 +393,12 @@ describe("a chat's workflow tools", () => {
     await call('remove_workflow', {workflow: 'Heavy'});
 
     const all = await services.workflowService.listWorkflows();
-    expect(all.map(w => w.name)).toEqual([
-      'Default',
-      'Build and review',
-      'Hotfix',
-    ]);
+    expect(all.map(w => w.name)).toEqual(['Default', 'Hotfix']);
     expect(workflowsTold).toHaveLength(4);
-    await call('remove_workflow', {workflow: 'Hotfix'});
     await expect(
       call('remove_workflow', {workflow: 'Default'}),
     ).rejects.toStrictEqual(new WorkflowInUseError(all[0]!.id, 1));
-    await call('remove_workflow', {workflow: 'Build and review'});
+    await call('remove_workflow', {workflow: 'Hotfix'});
     await expect(
       call('remove_workflow', {workflow: 'Default'}),
     ).rejects.toStrictEqual(new LastWorkflowError(all[0]!.id));

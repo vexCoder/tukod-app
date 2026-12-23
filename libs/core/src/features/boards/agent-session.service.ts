@@ -137,13 +137,14 @@ export class AgentSessionService {
     const now = await this.toldBy(agent, await this.task(task.id));
     await this.sessionService.keepTold(session.id, now);
     // One that hasn't started yet starts with it all as it is now.
-    const note =
+    const changed =
       session.agentSessionId === null || session.told === null
         ? null
         : changedSince(session.told, now);
+    const note = [options.note, changed].filter(text => text).join('\n\n');
     const turn = this.sessionService.send(session.id, text, {
       ...options,
-      ...(note !== null && {note}),
+      ...(note !== '' && {note}),
     });
     turn.catch(() => {});
     return {session, turn};

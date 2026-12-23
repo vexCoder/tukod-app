@@ -23,6 +23,8 @@ import {
   isNodeType,
   NEW_AGENT_INSTRUCTIONS,
   NODE_TYPES,
+  portsOf,
+  TASK_STATES,
   type NodeType,
 } from './node-types';
 import {
@@ -311,7 +313,10 @@ export class WorkflowService {
     }
   }
 
-  /** Deletes a column. One with tasks in it stays, and so do the one for new tasks and the done one. */
+  /**
+   * Deletes a column, with the wires out of the switches that went by it. One
+   * with tasks in it stays, and so do the one for new tasks and the done one.
+   */
   async removeColumn(columnId: string): Promise<void> {
     const column = await this.columnRepository.getColumn(columnId);
     if (column === null) throw new ColumnNotFoundError(columnId);
@@ -320,6 +325,13 @@ export class WorkflowService {
     }
     const tasks = await this.taskRepository.listTasksByColumn(columnId);
     if (tasks.length > 0) throw new ColumnInUseError(columnId);
+    for (const wire of await this.wireRepository.listWiresByWorkflow(
+      column.workflowId,
+    )) {
+      if (wire.fromPort === columnId) {
+        await this.wireRepository.deleteWire(wire.id);
+      }
+    }
     await this.columnRepository.deleteColumn(columnId);
   }
 
@@ -372,7 +384,8 @@ export class WorkflowService {
 
   /**
    * Adds a node of a type the workflow can have, set to the type's defaults
-   * and then what's given. An action for an agent starts with the first one.
+   * and then what's given. An action for an agent starts with the first one,
+   * and Which column? with every column ticked.
    */
   async addNode(
     workflowId: string,
@@ -392,6 +405,11 @@ export class WorkflowService {
       config: {
         ...info.defaults,
         ...(first && {agentId: first.id}),
+        ...(info.type === 'column_is' && {
+          columnIds: (
+            await this.columnRepository.listColumnsByWorkflow(workflowId)
+          ).map(c => c.id),
+        }),
         ...input.config,
       },
       x: input.x,
@@ -399,7 +417,10 @@ export class WorkflowService {
     });
   }
 
-  /** Moves a node, or changes its settings. */
+  /**
+   * Moves a node, or changes its settings. A choice no longer ticked in a
+   * switch takes the wires out of it along.
+   */
   async updateNode(nodeId: string, edit: NodeEdit): Promise<void> {
     const node = await this.nodeRepository.getNode(nodeId);
     if (node === null) throw new NodeNotFoundError(nodeId);
@@ -410,6 +431,21 @@ export class WorkflowService {
         config: {...node.config, ...edit.config},
       }),
     });
+    if (edit.config === undefined) return;
+    const columns = await this.columnRepository.listColumnsByWorkflow(
+      node.workflowId,
+    );
+    const ports = portsOf(
+      {type: node.type, config: {...node.config, ...edit.config}},
+      columns,
+    );
+    for (const wire of await this.wireRepository.listWiresByWorkflow(
+      node.workflowId,
+    )) {
+      if (wire.fromNodeId === nodeId && !ports.includes(wire.fromPort)) {
+        await this.wireRepository.deleteWire(wire.id);
+      }
+    }
   }
 
   /** Removes a node with its wires. */
@@ -421,10 +457,10 @@ export class WorkflowService {
 
   /**
    * Wires a node's way out to another node of the same workflow. Nothing
-   * goes into an event, and a node's ways out are the ones its type has.
+   * goes into an event, and a node's ways out are the ones it has as it is set.
    */
   async addWire(workflowId: string, input: WireInput): Promise<WireRecord> {
-    const {nodes, wires} = await this.getWorkflow(workflowId);
+    const {nodes, wires, columns} = await this.getWorkflow(workflowId);
     const from = nodes.find(n => n.id === input.fromNodeId);
     if (!from) throw new NodeNotFoundError(input.fromNodeId);
     const to = nodes.find(n => n.id === input.toNodeId);
@@ -437,8 +473,7 @@ export class WorkflowService {
         'Nothing is wired into an event: it starts a chain.',
       );
     }
-    const ports = isNodeType(from.type) ? NODE_TYPES[from.type].ports : [];
-    if (!ports.includes(input.fromPort)) {
+    if (!portsOf(from, columns).includes(input.fromPort)) {
       throw new BadWireError(
         `${labelOf(from)} has no way out called "${input.fromPort}".`,
       );
@@ -544,9 +579,26 @@ export function problemsOf({
     add({
       level: 'error',
       message: 'No agent is ever told anything, so nothing happens to tasks.',
-      fix: 'Wire an event, like Task moved, through to a Send.',
+      fix: 'Wire an event, like On task moved, through to a Send.',
     });
   }
+
+  /** It leads to a Send or a Move with no Which status? before it. */
+  const goesOnPaused = (start: WorkflowNodeRecord): boolean => {
+    const seen = new Set<string>();
+    const queue = [...(next.get(start.id) ?? [])];
+    while (queue.length > 0) {
+      const id = queue.shift() as string;
+      const type = byId.get(id)?.type;
+      if (seen.has(id) || type === 'task_is') continue;
+      if (type === 'send' || type === 'move') return true;
+      seen.add(id);
+      queue.push(...(next.get(id) ?? []));
+    }
+    return false;
+  };
+  const isTaskState = (value: string) =>
+    TASK_STATES.some(state => state === value);
 
   for (const node of nodes) {
     const config = node.config;
@@ -586,6 +638,22 @@ export function problemsOf({
         level: 'error',
         message: `${label} has no column.`,
         fix: 'Pick its column.',
+        nodeId: node.id,
+      });
+    }
+    if (type === 'task_is' && none('states', isTaskState)) {
+      add({
+        level: 'error',
+        message: `${label} has no status.`,
+        fix: 'Tick a status.',
+        nodeId: node.id,
+      });
+    }
+    if (type === 'session_finished' && goesOnPaused(node)) {
+      add({
+        level: 'warning',
+        message: `${label} goes on even when the agent is paused or waits on you.`,
+        fix: 'Put Which status? after it, and go on from Idle.',
         nodeId: node.id,
       });
     }
@@ -653,16 +721,16 @@ export function problemsOf({
     if (inBefore.has(node.id) && node.kind === 'action' && type !== 'refuse') {
       add({
         level: 'error',
-        message: `${label} comes after Before task moved, which can only check and block.`,
-        fix: 'Move it after Task moved instead.',
+        message: `${label} comes after On before move, which can only check and block.`,
+        fix: 'Move it after On task moved instead.',
         nodeId: node.id,
       });
     }
     if (type === 'refuse' && !inBefore.has(node.id)) {
       add({
         level: 'error',
-        message: `${label} only works after Before task moved.`,
-        fix: 'Wire it after Before task moved.',
+        message: `${label} only works after On before move.`,
+        fix: 'Wire it after On before move.',
         nodeId: node.id,
       });
     }

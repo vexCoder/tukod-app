@@ -41,7 +41,7 @@ const task: TaskRecord = {
   columnId: 'todo',
   lastAgentId: null,
   sendCounts: {},
-  heldSend: null,
+  heldSends: [],
   ...stamped,
 };
 

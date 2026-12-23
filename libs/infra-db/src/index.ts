@@ -33,6 +33,7 @@ export type {
   GoalChanges,
   GoalRecord,
   GoalRepository,
+  HeldReason,
   HeldSend,
   MilestoneChanges,
   MilestoneRecord,

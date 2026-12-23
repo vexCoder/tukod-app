@@ -183,7 +183,7 @@ export const workflowRouter = router({
         z.object({
           workflowId: z.string(),
           fromNodeId: z.string(),
-          fromPort: z.enum(['out', 'yes', 'no']),
+          fromPort: z.string().min(1),
           toNodeId: z.string(),
         }),
       )
