@@ -99,6 +99,8 @@ export interface QueuedPrompt {
   text: string;
   /** Pictures sent with it. */
   images: PromptImage[];
+  /** The answers it tells, if that is what it is. */
+  answers?: SentAnswer[];
   /** When it was sent. */
   at: Date;
 }
@@ -121,6 +123,18 @@ export interface PromptSource {
   nodeId?: string;
   /** Who it shows as from, like "Workflow". */
   from: string;
+}
+
+/** An answer to one of the agent's questions, as a prompt tells it. */
+export interface SentAnswer {
+  taskId: string;
+  /** The question's number, like 2 for Q2. */
+  number: number;
+  question: string;
+  /** In words. `null` for one skipped for now. */
+  answer: string | null;
+  /** The answer it was told before, when this one changes it. */
+  was?: string;
 }
 
 export interface SendOptions {
@@ -152,9 +166,15 @@ export interface SendOptions {
   cause?: TurnCause;
   /**
    * Told after the text, and only true now, like what changed since last
-   * time: sent again, it would be out of date.
+   * time: sent again, it would be out of date. One given as a function is
+   * worked out as the turn starts.
    */
-  note?: string;
+  note?: string | (() => Promise<string | undefined>);
+  /**
+   * The answers the text tells the agent, when that is what it is. The queue
+   * and the log keep them, to show as the person's own.
+   */
+  answers?: SentAnswer[];
   /** Pictures sent with the text, like a pasted screenshot. */
   images?: PromptImage[];
   /**
@@ -190,7 +210,8 @@ type Queued =
       workItemId: string | null;
       cause: TurnCause;
       logCause: boolean;
-      note: string | undefined;
+      note: SendOptions['note'];
+      answers: SentAnswer[] | undefined;
       resolve: (stopReason: StopReason) => void;
       reject: (error: unknown) => void;
     }
@@ -221,6 +242,8 @@ export class LiveSession {
   private logCause = false;
   /** What the running turn's prompt was told after its text. */
   private turnNote: string | undefined;
+  /** The answers the running turn's prompt tells, when that is what it is. */
+  private turnAnswers: SentAnswer[] | undefined;
   /** The running turn's prompt's id, when its sender gave one. */
   private turnPromptId: string | undefined;
 
@@ -318,7 +341,15 @@ export class LiveSession {
       status,
       queued: this.queue.flatMap(item =>
         item.kind === 'prompt'
-          ? [{id: item.id, text: item.text, images: item.images, at: item.at}]
+          ? [
+              {
+                id: item.id,
+                text: item.text,
+                images: item.images,
+                ...(item.answers !== undefined && {answers: item.answers}),
+                at: item.at,
+              },
+            ]
           : [],
       ),
     };
@@ -338,6 +369,7 @@ export class LiveSession {
       workItemId = null,
       cause,
       note,
+      answers,
       images = [],
       id,
     }: SendOptions = {},
@@ -359,6 +391,7 @@ export class LiveSession {
         cause: cause ?? {event: null, byPerson: source === undefined},
         logCause: cause !== undefined,
         note,
+        answers,
         resolve,
         reject,
       };
@@ -564,7 +597,10 @@ export class LiveSession {
           const startedAt = new Date();
           this.turnItem = item;
           this.logCause = next.logCause;
-          this.turnNote = next.note;
+          const note =
+            typeof next.note === 'function' ? await next.note() : next.note;
+          this.turnNote = note;
+          this.turnAnswers = next.answers;
           this.turnPromptId = next.logId ? next.id : undefined;
           const prompt: SentPrompt = {
             text: next.text,
@@ -576,9 +612,7 @@ export class LiveSession {
           this.lastFailure = null;
           try {
             const stopReason = await this.runTurn(
-              next.note === undefined
-                ? next.text
-                : `${next.text}\n\n${next.note}`,
+              note === undefined ? next.text : `${next.text}\n\n${note}`,
               next.images,
               next.view,
               next.source,
@@ -758,6 +792,7 @@ export class LiveSession {
       this.turnSource === undefined &&
       !this.logCause &&
       this.turnNote === undefined &&
+      this.turnAnswers === undefined &&
       this.turnPromptId === undefined
     ) {
       return event;
@@ -769,6 +804,7 @@ export class LiveSession {
         ...(this.turnSource !== undefined && {source: this.turnSource}),
         ...(this.logCause && {cause: this.turnCause}),
         ...(this.turnNote !== undefined && {note: this.turnNote}),
+        ...(this.turnAnswers !== undefined && {answers: this.turnAnswers}),
         ...(this.turnPromptId !== undefined && {id: this.turnPromptId}),
       },
     };

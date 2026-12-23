@@ -11,6 +11,7 @@ export {
   type PromptSource,
   type QueuedPrompt,
   type SendOptions,
+  type SentAnswer,
   type SessionStatus,
   type SessionUpdate,
   type StatusUpdate,

@@ -1430,6 +1430,8 @@ export function describeDatabaseContract(
           chosenOptions: [],
           customAnswer: null,
           answeredAt: null,
+          skippedAt: null,
+          toldAnswer: null,
           workItemId: null,
           sessionId: null,
           createdAt: t(0),
@@ -1540,6 +1542,46 @@ export function describeDatabaseContract(
           third,
         ]);
         expect(await db.questions.listQuestionsByWorkItem('nope')).toEqual([]);
+      });
+
+      it('lists what a session asked, on any task, in the order it asked, with what it was told last', async () => {
+        const {project, task} = await newTask();
+        const other = await db.tasks.createTask({
+          projectId: project.id,
+          type: 'feat',
+          title: 'Another',
+          goal: '',
+          scope: '',
+        });
+        const asking = await db.sessions.createSession({
+          projectId: project.id,
+          agent: 'claude-code',
+        });
+        const ask = (taskId: string, text: string, sessionId?: string) =>
+          db.questions.createQuestion({
+            taskId,
+            text,
+            options: [],
+            multiple: false,
+            ...(sessionId !== undefined && {sessionId}),
+          });
+        clockAt(1);
+        const first = await ask(other.id, 'Which table?', asking.id);
+        clockAt(2);
+        await ask(task.id, 'Who answers?');
+        const second = await ask(task.id, 'Which index?', asking.id);
+        const skipped = new Date();
+        await db.questions.updateQuestion(first.id, {
+          skippedAt: skipped,
+          toldAnswer: '',
+        });
+
+        expect(first).toMatchObject({skippedAt: null, toldAnswer: null});
+        expect(await db.questions.listQuestionsBySession(asking.id)).toEqual([
+          {...first, skippedAt: skipped, toldAnswer: '', updatedAt: skipped},
+          second,
+        ]);
+        expect(await db.questions.listQuestionsBySession('nope')).toEqual([]);
       });
 
       it('keeps a question, unlinked, when the session or work item that asked it goes', async () => {

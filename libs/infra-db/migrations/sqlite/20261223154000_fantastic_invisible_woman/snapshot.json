@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "1d19176c-1a92-4e30-b85a-54b37a0cfbdf",
+  "id": "bd68f389-e59f-44e0-9ae4-ced221a279fc",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
@@ -766,6 +766,26 @@
       "table": "questions",
       "name": "answered_at",
       "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "questions",
+      "name": "skipped_at",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "questions",
+      "name": "told_answer",
+      "type": "text",
       "notNull": false,
       "autoincrement": false,
       "default": null,

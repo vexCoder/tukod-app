@@ -853,6 +853,9 @@ describe('tasks', () => {
       'finish_work_item',
       'set_test_result',
       'ask_question',
+      'answer_question',
+      'change_question',
+      'remove_question',
       'pause',
       'resume',
       'request_changes',
@@ -1265,6 +1268,68 @@ describe('tasks', () => {
         q.customAnswer,
       ]),
     ).toEqual([[[0, 1], 'and Gemini']]);
+  });
+
+  it('shows a chat what it asked, one message told with what was picked, and tells it all the answers in one', async () => {
+    const {projectId, task} = await taskIn(repo('linkhq'));
+    const taskId = task.id;
+    const chat = await api.sessions.getProjectSession({projectId});
+    const heard: string[] = [];
+    agent.work = async (text, {tools = []}) => {
+      heard.push(text);
+      if (text !== 'Plan it') return;
+      const ask = tools.find(t => t.name === 'ask_question') as AgentTool;
+      for (const question of ['Which table?', 'Which index?', 'Who?']) {
+        await ask.run(ask.input.parse({task: 'LIN-1', text: question}));
+      }
+    };
+    const {questions} = api.tasks;
+    const shown = async () =>
+      (await questions.listChatQuestions({sessionId: chat.id})).map(q => [
+        q.taskKey,
+        q.number,
+        q.customAnswer,
+      ]);
+    await api.sessions.sendMessage({sessionId: chat.id, text: 'Plan it'});
+    expect(await shown()).toEqual([
+      ['LIN-1', 1, null],
+      ['LIN-1', 2, null],
+      ['LIN-1', 3, null],
+    ]);
+
+    await questions.answerQuestion({
+      taskId,
+      number: 1,
+      answer: {text: 'facts'},
+      together: true,
+    });
+    await api.sessions.sendMessage({
+      sessionId: chat.id,
+      text: 'Is one needed?',
+      question: {taskId, number: 2},
+    });
+    await questions.skipQuestion({taskId, number: 3});
+    expect(await shown()).toEqual([
+      ['LIN-1', 1, 'facts'],
+      ['LIN-1', 2, null],
+      ['LIN-1', 3, null],
+    ]);
+    await questions.answerQuestion({
+      taskId,
+      number: 2,
+      answer: {text: 'By name'},
+      together: true,
+    });
+
+    await until(async () => expect(heard).toHaveLength(3));
+    const [, asked, told] = heard;
+    expect(asked).toContain('In front of them now: Q2, "Which index?".');
+    expect(asked).toContain('Q1: facts');
+    expect(told).toContain('- answered Q1, "Which table?": facts');
+    expect(told).toContain('- answered Q2, "Which index?": By name');
+    expect(told).toContain('- skipped Q3, "Who?", for now.');
+    // Told, only what is still open stays there.
+    expect(await shown()).toEqual([['LIN-1', 3, null]]);
   });
 
   it("names tasks by their project's key", async () => {
@@ -2374,6 +2439,8 @@ describe('sessions', () => {
       'create_task',
       'update_task',
       'ask_question',
+      'answer_question',
+      'change_question',
       'remove_question',
       'add_milestone',
       'update_milestone',

@@ -27,6 +27,8 @@ export class DrizzleQuestionRepository implements QuestionRepository {
         chosenOptions: [],
         customAnswer: null,
         answeredAt: null,
+        skippedAt: null,
+        toldAnswer: null,
         workItemId: question.workItemId ?? null,
         sessionId: question.sessionId ?? null,
         createdAt: now,
@@ -76,6 +78,15 @@ export class DrizzleQuestionRepository implements QuestionRepository {
       .from(questions)
       .where(eq(questions.workItemId, workItemId))
       .orderBy(asc(questions.number));
+  }
+
+  listQuestionsBySession(sessionId: string): Promise<QuestionRecord[]> {
+    const {questions} = this.ctx.tables;
+    return this.ctx.db
+      .select()
+      .from(questions)
+      .where(eq(questions.sessionId, sessionId))
+      .orderBy(asc(questions.createdAt), asc(questions.number));
   }
 
   async updateQuestion(id: string, changes: QuestionChanges): Promise<boolean> {

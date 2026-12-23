@@ -2,6 +2,14 @@ import {defineTool, type AgentTool} from '@tukod/infra-agent';
 import {z} from 'zod';
 import type {SessionService} from '../sessions/session.service';
 import type {TaskService} from '../tasks/task.service';
+import {
+  ANSWER_FOR,
+  answerShape,
+  askShape,
+  changeShape,
+  questionNumber,
+  recordAnswer,
+} from '../tasks/question.tools';
 import {describeTask, type TaskTextServices} from '../tasks/task.tools';
 import type {AgentSessionService} from './agent-session.service';
 import type {BoardService} from './board.service';
@@ -130,24 +138,9 @@ export function agentTools(
     defineTool({
       name: 'ask_question',
       description:
-        'Asks the person something about the task that is theirs to decide. Give options when there are clear choices, and say if several can be picked; they can still answer in their own words. Then end your turn: their answer is sent to you here once they answer.',
+        'Asks the person something about the task that is theirs to decide, a yes you need before you go on too. Give options when there are clear choices, and say if several can be picked; they can still answer in their own words. Then end your turn: their answer is sent to you here once they answer.',
       input: z.object({
-        text: z.string(),
-        options: z
-          .array(
-            z.object({
-              label: z.string(),
-              description: z
-                .string()
-                .optional()
-                .describe('What picking it means.'),
-            }),
-          )
-          .optional(),
-        multiple: z
-          .boolean()
-          .optional()
-          .describe('Whether several options can be picked. Defaults to one.'),
+        ...askShape,
       }),
       run: async question => {
         const asked = await textServices.questionService.askQuestion(
@@ -156,6 +149,43 @@ export function agentTools(
           {sessionId, workItemId: sessionService.currentItem(sessionId)},
         );
         return `Asked Q${asked.number}. End your turn: the answer is sent to you here once the person answers.`;
+      },
+    }),
+    defineTool({
+      name: 'answer_question',
+      description: ANSWER_FOR,
+      input: z.object({number: questionNumber, ...answerShape}),
+      run: async ({number, ...answer}) => {
+        await recordAnswer(
+          textServices.questionService,
+          taskId,
+          number,
+          answer,
+          sessionId,
+        );
+        return `Recorded the answer to Q${number}. Carry on with what waited for it.`;
+      },
+    }),
+    defineTool({
+      name: 'change_question',
+      description:
+        "Changes what an open question asks, or its options, as when talking it over made it a different one. What you don't give stays.",
+      input: z.object({number: questionNumber, ...changeShape}),
+      run: async ({number, ...edit}) => {
+        await textServices.questionService.changeQuestion(taskId, number, edit);
+      },
+    }),
+    defineTool({
+      name: 'remove_question',
+      description:
+        'Removes a question you asked, as when talking settled that it needs no answer.',
+      input: z.object({number: questionNumber}),
+      run: async ({number}) => {
+        await textServices.questionService.removeQuestion(
+          taskId,
+          number,
+          sessionId,
+        );
       },
     }),
     defineTool({

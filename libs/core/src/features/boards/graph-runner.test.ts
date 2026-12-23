@@ -231,6 +231,8 @@ const question = (
   chosenOptions: [],
   customAnswer: answered ? 'Yes' : null,
   answeredAt: answered ? new Date(0) : null,
+  skippedAt: null,
+  toldAnswer: null,
   workItemId,
   sessionId,
   ...stamped,

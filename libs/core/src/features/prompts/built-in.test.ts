@@ -1,5 +1,9 @@
 import {describe, expect, it} from 'vite-plus/test';
-import {agentInstructions, type AgentScopeText} from './built-in';
+import {
+  agentInstructions,
+  type AgentScopeText,
+  chatInstructions,
+} from './built-in';
 
 type Column = AgentScopeText['columns'][number];
 
@@ -126,6 +130,32 @@ describe('agentInstructions', () => {
 
     expect(section(text, 'The board')?.[0]).toBe(
       '- The task is in "no column" now. You are told when that changes.',
+    );
+  });
+});
+
+describe('what every agent is told alike', () => {
+  it('is to ask before it connects to anything shared or live, in a chat as on a task', () => {
+    const rule = section(told(), 'Databases and services');
+
+    expect(rule?.join('\n')).toContain(
+      'To use one, ask first with ask_question',
+    );
+    expect(rule?.join('\n')).toContain('only reading it too');
+    expect(
+      section(chatInstructions('tukod'), 'Databases and services'),
+    ).toEqual(rule);
+  });
+});
+
+describe('where the chat ends and a task begins', () => {
+  it('is said on both sides: the chat plans and passes on, the agent does the task', () => {
+    const chat = chatInstructions('tukod');
+
+    expect(chat).toContain('You never change code.');
+    expect(chat).toContain('pass it on with comment_on_task');
+    expect(section(told(), 'You and the chat')?.join('\n')).toContain(
+      'What is inside this task is yours alone',
     );
   });
 });

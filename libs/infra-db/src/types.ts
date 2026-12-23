@@ -462,6 +462,13 @@ export interface QuestionRecord extends Timestamps {
   customAnswer: string | null;
   /** When it was answered. `null` until it is. */
   answeredAt: Date | null;
+  /** When the person skipped it for now, in the chat that asked. It is still open. */
+  skippedAt: Date | null;
+  /**
+   * The answer the session that asked it heard last, in words: empty for one
+   * it heard was skipped, `null` before it heard any.
+   */
+  toldAnswer: string | null;
   /**
    * The work item whose agent asked it, which it is linked to. `null` for one
    * asked any other way, or once that work item is gone.
@@ -489,6 +496,8 @@ export type QuestionChanges = Partial<
     | 'chosenOptions'
     | 'customAnswer'
     | 'answeredAt'
+    | 'skippedAt'
+    | 'toldAnswer'
   >
 >;
 
@@ -504,6 +513,8 @@ export interface QuestionRepository {
   listQuestionsByTask(taskId: string): Promise<QuestionRecord[]>;
   /** The questions the work item's agent asked, by number. */
   listQuestionsByWorkItem(workItemId: string): Promise<QuestionRecord[]>;
+  /** The questions the session asked, on any task, in the order it asked. */
+  listQuestionsBySession(sessionId: string): Promise<QuestionRecord[]>;
   updateQuestion(id: string, changes: QuestionChanges): Promise<boolean>;
   deleteQuestion(id: string): Promise<boolean>;
 }

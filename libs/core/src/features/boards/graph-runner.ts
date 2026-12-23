@@ -1277,7 +1277,7 @@ export class GraphRunner {
   private async interrupting(
     taskId: string,
     agentId: string,
-  ): Promise<{event: string; options: SendOptions}> {
+  ): Promise<{event: string; options: SendOptions & {note?: string}}> {
     const session = await this.sessionOf(taskId, agentId);
     const {heldSends} = await this.task(taskId);
     const paused =

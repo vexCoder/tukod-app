@@ -176,9 +176,7 @@ describe("a project's session options", () => {
     expect(options.systemPrompt?.text).toContain(
       'You are the chat in tukod for the project',
     );
-    expect(options.systemPrompt?.text).toContain(
-      "Don't change the project's code yourself",
-    );
+    expect(options.systemPrompt?.text).toContain('You never change code');
     expect(options.systemPrompt?.text).toContain(
       '- Never call Xero: It is production (key: rule.no-xero)',
     );

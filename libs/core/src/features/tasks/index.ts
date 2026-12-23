@@ -11,11 +11,15 @@ export {
   BlankQuestionError,
   InvalidOptionError,
   OneOptionOnlyError,
+  QuestionAnsweredError,
   QuestionNotFoundError,
+  UnknownOptionError,
 } from './question.errors';
 export {
   type Answer,
   answerText,
+  type AnswerOptions,
+  type ChatQuestion,
   type QuestionInput,
   QuestionService,
   type QuestionServiceDeps,

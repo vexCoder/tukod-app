@@ -1,4 +1,5 @@
 import type {
+  ProjectRepository,
   QuestionOption,
   QuestionRecord,
   QuestionRepository,
@@ -7,7 +8,8 @@ import type {
 } from '@tukod/infra-db';
 import type {BoardEvents} from '../boards/board-events';
 import type {GraphRunner} from '../boards/graph-runner';
-import type {SendOptions} from '../sessions/live-session';
+import type {Locks} from '../boards/locks';
+import type {SendOptions, SentAnswer} from '../sessions/live-session';
 import type {SessionService} from '../sessions/session.service';
 import {
   BlankAnswerError,
@@ -15,17 +17,20 @@ import {
   BlankQuestionError,
   InvalidOptionError,
   OneOptionOnlyError,
+  QuestionAnsweredError,
   QuestionNotFoundError,
 } from './question.errors';
 import {TaskNotFoundError} from './task.errors';
 
 export interface QuestionServiceDeps {
+  projectRepository: ProjectRepository;
   taskRepository: TaskRepository;
   questionRepository: QuestionRepository;
   workItemRepository: WorkItemRepository;
   sessionService: SessionService;
   graphRunner: GraphRunner;
   boardEvents: BoardEvents;
+  locks: Locks;
 }
 
 /** The agent that asked a question: its session, and the work item it was doing, if any. */
@@ -51,34 +56,58 @@ export interface Answer {
   text?: string;
 }
 
+export interface AnswerOptions {
+  /**
+   * Given in the chat that asked: it hears its answers together, in one
+   * message, once each of its questions is answered or skipped. Otherwise
+   * each answer is sent to its agent at once.
+   */
+  together?: boolean;
+  /** The session whose agent records what the person told it. */
+  bySessionId?: string;
+}
+
+/** A question as the chat that asked it shows it. */
+export interface ChatQuestion extends QuestionRecord {
+  /** The task it is on, like TUK-12. */
+  taskKey: string;
+}
+
 /**
  * A task's questions: what is still to be decided, numbered Q1, Q2, … An
  * agent asks them, or the person adds them; the person answers. A question
  * an agent asked is in its session's log, linked to the work item it was
- * doing, and the answer goes back to that agent, to go on with.
+ * doing, and the answer goes back to that agent, to go on with. What each
+ * was told last is kept, so a changed answer is told as one.
  */
 export class QuestionService {
+  private readonly projectRepository: ProjectRepository;
   private readonly taskRepository: TaskRepository;
   private readonly questionRepository: QuestionRepository;
   private readonly workItemRepository: WorkItemRepository;
   private readonly sessionService: SessionService;
   private readonly graphRunner: GraphRunner;
   private readonly boardEvents: BoardEvents;
+  private readonly locks: Locks;
 
   constructor({
+    projectRepository,
     taskRepository,
     questionRepository,
     workItemRepository,
     sessionService,
     graphRunner,
     boardEvents,
+    locks,
   }: QuestionServiceDeps) {
+    this.projectRepository = projectRepository;
     this.taskRepository = taskRepository;
     this.questionRepository = questionRepository;
     this.workItemRepository = workItemRepository;
     this.sessionService = sessionService;
     this.graphRunner = graphRunner;
     this.boardEvents = boardEvents;
+    this.locks = locks;
   }
 
   /** By number. */
@@ -89,6 +118,19 @@ export class QuestionService {
   /** The questions the work item's agent asked, by number. */
   listWorkItemQuestions(workItemId: string): Promise<QuestionRecord[]> {
     return this.questionRepository.listQuestionsByWorkItem(workItemId);
+  }
+
+  /**
+   * What a chat asked that is still the person's to see there, in the order
+   * it asked: what is open, a skipped one too, and what they picked that it
+   * hasn't heard yet. Each with the key of its task.
+   */
+  async listChatQuestions(sessionId: string): Promise<ChatQuestion[]> {
+    return (await this.askedByChat(sessionId)).flatMap(({question, key}) =>
+      question.answeredAt === null || isNews(question)
+        ? [{...question, taskKey: key}]
+        : [],
+    );
   }
 
   /**
@@ -145,14 +187,15 @@ export class QuestionService {
 
   /**
    * Saves the answer, replacing any before it. An agent's question has its
-   * answer logged in that agent's session, and sent to it to go on with. If
-   * the work item it asked about was stopped since, the answer waits in the
-   * plan for when it is done again.
+   * answer logged in that agent's session, and sent to it to go on with,
+   * unless it records the answer itself. If the work item it asked about was
+   * stopped since, the answer waits in the plan for when it is done again.
    */
   async answerQuestion(
     taskId: string,
     number: number,
     answer: Answer,
+    {together, bySessionId}: AnswerOptions = {},
   ): Promise<QuestionRecord> {
     const question = await this.question(taskId, number);
     const chosenOptions = [...new Set(answer.options ?? [])].sort(
@@ -168,26 +211,123 @@ export class QuestionService {
     if (chosenOptions.length === 0 && customAnswer === null) {
       throw new BlankAnswerError();
     }
-    const changes = {chosenOptions, customAnswer, answeredAt: new Date()};
-    await this.questionRepository.updateQuestion(question.id, changes);
+    const changes = {
+      chosenOptions,
+      customAnswer,
+      answeredAt: new Date(),
+      skippedAt: null,
+    };
     const answered = {...question, ...changes, updatedAt: changes.answeredAt};
+    const said = answerText(answered) ?? '';
+    // One that records it itself knows it already.
+    const itself =
+      bySessionId !== undefined && question.sessionId === bySessionId;
+    if (itself) answered.toldAnswer = said;
+    await this.questionRepository.updateQuestion(question.id, {
+      ...changes,
+      ...(itself && {toldAnswer: said}),
+    });
     this.boardEvents.changed(taskId);
-    await this.graphRunner.personActed(taskId);
+    if (bySessionId === undefined) await this.graphRunner.personActed(taskId);
     if (question.sessionId !== null) {
-      const said = answerText(answered) ?? '';
       await this.sessionService.log(
         question.sessionId,
         'question_answered',
         {number, answer: said},
         question.workItemId,
       );
-      await this.tellAsker(
-        question,
-        `The person answered Q${number}, "${question.text}": ${said}`,
-      );
+      if (!itself && !together && said !== question.toldAnswer) {
+        const news = sentAnswer(answered);
+        const sent = await this.tellAsker(
+          question,
+          `The person ${sayAnswer(news, `Q${number}`)}`,
+          {answers: [news], note: await this.stillOpen(taskId, number)},
+        );
+        if (sent) {
+          answered.toldAnswer = said;
+          await this.questionRepository.updateQuestion(question.id, {
+            toldAnswer: said,
+          });
+        }
+      }
+      await this.tellTogether(question.sessionId);
     }
     await this.graphRunner.questionsSettled(taskId);
     return answered;
+  }
+
+  /**
+   * Leaves the question for later, in the chat that asked: it stays open on
+   * the task, and that chat goes on without it. Nothing for one answered.
+   */
+  async skipQuestion(taskId: string, number: number): Promise<void> {
+    const question = await this.question(taskId, number);
+    if (question.answeredAt !== null) return;
+    await this.questionRepository.updateQuestion(question.id, {
+      skippedAt: new Date(),
+    });
+    this.boardEvents.changed(taskId);
+    if (question.sessionId !== null) {
+      await this.tellTogether(question.sessionId);
+    }
+  }
+
+  /**
+   * Changes what an open question asks, as when talking it over settled it
+   * differently. What isn't given stays. One that was skipped comes up again.
+   */
+  async changeQuestion(
+    taskId: string,
+    number: number,
+    edit: Partial<QuestionInput>,
+  ): Promise<void> {
+    const text = edit.text?.trim();
+    if (text === '') throw new BlankQuestionError();
+    const options = edit.options?.map(optionOf);
+    const question = await this.question(taskId, number);
+    if (question.answeredAt !== null) throw new QuestionAnsweredError(number);
+    await this.questionRepository.updateQuestion(question.id, {
+      ...(text !== undefined && {text}),
+      ...(options !== undefined && {options}),
+      ...(edit.multiple !== undefined && {multiple: edit.multiple}),
+      skippedAt: null,
+      toldAnswer: null,
+    });
+    this.boardEvents.changed(taskId);
+  }
+
+  /**
+   * What a chat is told with the person's message while questions it asked
+   * wait for them: which one is in front of them, what they picked so far and
+   * what is still open. None when it asked nothing that waits.
+   */
+  async messageNote(
+    sessionId: string,
+    shown?: {taskId: string; number: number},
+  ): Promise<string | undefined> {
+    const asked = await this.askedByChat(sessionId);
+    const open = asked.filter(({question}) => question.answeredAt === null);
+    const picked = asked.filter(({question}) => isNews(question));
+    if (open.length === 0) return undefined;
+    const name = namesFor([...open, ...picked]);
+    const front = open.find(
+      ({question}) =>
+        question.taskId === shown?.taskId && question.number === shown.number,
+    );
+    const answered = picked.filter(({question}) => question.answeredAt);
+    return [
+      '(Questions you asked wait for the person.',
+      ...(front
+        ? [`In front of them now: ${name(front)}, "${front.question.text}".`]
+        : []),
+      ...(answered.length > 0
+        ? [
+            `Picked so far, still theirs to change: ${answered.map(one => `${name(one)}: ${answerText(one.question)}`).join('; ')}.`,
+          ]
+        : []),
+      `Still open: ${open.map(name).join(', ')}.`,
+      "This message isn't an answer unless it says so. If it is one, record it with answer_question.)",
+    ].join(' ');
   }
 
   /**
@@ -210,29 +350,99 @@ export class QuestionService {
         {pause: true},
       );
     }
+    if (question.sessionId !== null) {
+      await this.tellTogether(question.sessionId);
+    }
     await this.graphRunner.questionsSettled(taskId);
+  }
+
+  /**
+   * Sends a chat every answer it hasn't heard, in one message, once none of
+   * its questions waits: each is answered or skipped. One at work hears them
+   * once its turn ends. Not for a task's agent.
+   */
+  private tellTogether(sessionId: string): Promise<void> {
+    return this.locks.run(`answers:${sessionId}`, async () => {
+      const asked = await this.askedByChat(sessionId);
+      if (asked.some(({question}) => waits(question))) return;
+      const news = asked.filter(({question}) => isNews(question));
+      if (news.length === 0) return;
+      for (const {question} of news) {
+        await this.questionRepository.updateQuestion(question.id, {
+          toldAnswer: heardAs(question),
+        });
+      }
+      const answers = news.map(({question}) => sentAnswer(question));
+      this.sessionService
+        .send(sessionId, togetherText(news, answers), {answers})
+        .catch(() => {});
+      for (const taskId of new Set(answers.map(a => a.taskId))) {
+        this.boardEvents.changed(taskId);
+      }
+    });
+  }
+
+  /**
+   * What a chat asked, with the key of the task each is on, in the order it
+   * asked. None of a task that is over, or for a task's own agent.
+   */
+  private async askedByChat(sessionId: string): Promise<Asked[]> {
+    const session = await this.sessionService.getSession(sessionId);
+    if (session.taskId !== null) return [];
+    const questions =
+      await this.questionRepository.listQuestionsBySession(sessionId);
+    const keys = new Map<string, string>();
+    for (const taskId of new Set(questions.map(q => q.taskId))) {
+      const task = await this.taskRepository.getTask(taskId);
+      if (task && task.archivedAt === null && task.cancelledAt === null) {
+        const project = await this.projectRepository.getProject(task.projectId);
+        keys.set(taskId, `${project?.key}-${task.number}`);
+      }
+    }
+    return questions.flatMap(question => {
+      const key = keys.get(question.taskId);
+      return key === undefined ? [] : [{question, key}];
+    });
+  }
+
+  /** What else on the task waits for an answer, for whoever hears this one. */
+  private async stillOpen(
+    taskId: string,
+    number: number,
+  ): Promise<string | undefined> {
+    const open = (
+      await this.questionRepository.listQuestionsByTask(taskId)
+    ).filter(q => q.answeredAt === null && q.number !== number);
+    if (open.length === 0) return undefined;
+    return `Still open: ${open.map(q => `Q${q.number}`).join(', ')}. Do only what doesn't depend on ${open.length === 1 ? 'it' : 'them'}.`;
   }
 
   /**
    * Sends the agent that asked what came of it, as part of what it was
    * doing: not if the work item it was about was stopped since, to be done
    * again. With `pause`, one that isn't at work is paused instead, to be told
-   * once it goes on.
+   * once it goes on. Gives whether it was sent.
    */
   private async tellAsker(
     {sessionId, workItemId, number}: QuestionRecord,
     text: string,
-    {pause = false}: {pause?: boolean} = {},
-  ): Promise<void> {
-    if (sessionId === null) return;
+    {
+      pause = false,
+      answers,
+      note,
+    }: {pause?: boolean; answers?: SentAnswer[]; note?: string} = {},
+  ): Promise<boolean> {
+    if (sessionId === null) return false;
     const item =
       workItemId === null
         ? null
         : await this.workItemRepository.getWorkItem(workItemId);
-    if (item?.status === 'todo') return;
+    if (item?.status === 'todo') return false;
     const session = await this.sessionService.getSession(sessionId);
     const options: SendOptions = {
       workItemId: item?.status === 'active' ? item.id : null,
+      ...(answers !== undefined && {answers}),
+      ...(note !== undefined && {note}),
     };
     if (session.taskId !== null) {
       const events = await this.sessionService.listEvents(sessionId);
@@ -250,13 +460,14 @@ export class QuestionService {
             text,
             event: of,
           });
-          return;
+          return false;
         }
         await this.graphRunner.answered(session.taskId, session.agentId);
       }
     }
     // How the turn goes is in the session's log.
     this.sessionService.send(sessionId, text, options).catch(() => {});
+    return true;
   }
 
   private async question(
@@ -285,6 +496,70 @@ export function answerText(question: QuestionRecord): string | null {
     ...labels,
     ...(question.customAnswer ? [question.customAnswer] : []),
   ].join(', ');
+}
+
+/** A question a chat asked, and the key of the task it is on. */
+interface Asked {
+  question: QuestionRecord;
+  key: string;
+}
+
+/** It is still to be answered or skipped, in the chat that asked it. */
+function waits({answeredAt, skippedAt}: QuestionRecord): boolean {
+  return answeredAt === null && skippedAt === null;
+}
+
+/** What its asker is to hear of it, as `toldAnswer` keeps it. */
+function heardAs(question: QuestionRecord): string | null {
+  return answerText(question) ?? (question.skippedAt === null ? null : '');
+}
+
+/** Its asker hasn't heard what became of it. */
+function isNews(question: QuestionRecord): boolean {
+  const heard = heardAs(question);
+  return heard !== null && heard !== question.toldAnswer;
+}
+
+function sentAnswer(question: QuestionRecord): SentAnswer {
+  const {taskId, number, text, toldAnswer} = question;
+  return {
+    taskId,
+    number,
+    question: text,
+    answer: answerText(question),
+    ...(toldAnswer !== null && toldAnswer !== '' && {was: toldAnswer}),
+  };
+}
+
+/** What became of one question, after "The person ". */
+function sayAnswer({question, answer, was}: SentAnswer, name: string): string {
+  if (answer === null) {
+    return `skipped ${name}, "${question}", for now. It stays open on the task.`;
+  }
+  return was === undefined
+    ? `answered ${name}, "${question}": ${answer}`
+    : `changed their answer to ${name}, "${question}", from "${was}" to: ${answer}`;
+}
+
+/** How each is named: Q2, or with its task when they are on several. */
+function namesFor(asked: Asked[]): (one: Asked) => string {
+  const several = new Set(asked.map(({key}) => key)).size > 1;
+  return ({question, key}) =>
+    several ? `${key} Q${question.number}` : `Q${question.number}`;
+}
+
+/** One message with all of them: a line each, when there are several. */
+function togetherText(asked: Asked[], answers: SentAnswer[]): string {
+  const name = namesFor(asked);
+  const said = answers.map((answer, at) =>
+    sayAnswer(answer, name(asked[at] as Asked)),
+  );
+  const [only] = said;
+  if (said.length === 1) return `The person ${only}`;
+  return [
+    `Your questions on ${[...new Set(asked.map(({key}) => key))].join(', ')}. The person:`,
+    ...said.map(text => `- ${text}`),
+  ].join('\n');
 }
 
 function optionOf(option: {

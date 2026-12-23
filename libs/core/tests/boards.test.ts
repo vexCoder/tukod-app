@@ -383,6 +383,39 @@ describe('questions', () => {
     expect(files.map(f => [f.path, f.owners])).toEqual([['users.ts', [1]]]);
   });
 
+  it('can be talked over in comments, and answered in one: the agent records it and carries on', async () => {
+    const id = await taskWith('Table');
+    const rest = doing(id);
+    agent.work = async (text, options) => {
+      if (text.startsWith('Do the work items')) {
+        await use(options, 'ask_question', {
+          text: 'Which name?',
+          options: [{label: 'users'}, {label: 'people'}],
+        });
+        return;
+      }
+      if (!text.includes('the second')) return;
+      await use(options, 'answer_question', {number: 1, options: ['people']});
+      await rest('Do the work items', options);
+    };
+    await move(id, 'In progress');
+    await until(async () =>
+      expect((await card(id)).attention).toMatchObject({kind: 'question'}),
+    );
+
+    await services.boardService.commentOnTask(id, 'What is the difference?');
+    await until(async () => expect(await prompts(id)).toHaveLength(2));
+    await services.graphRunner.settle();
+    // Talking about it isn't answering it.
+    expect((await card(id)).attention).toMatchObject({kind: 'question'});
+    await services.boardService.commentOnTask(id, 'Ok, the second');
+
+    await until(async () => expect((await card(id)).column).toBe('Review'));
+    expect(await prompts(id)).toHaveLength(3);
+    const [question] = await services.questionService.listQuestions(id);
+    expect(question).toMatchObject({chosenOptions: [1]});
+  });
+
   it('left open have an agent that can not go on wait, told the answer once it comes', async () => {
     const id = await taskWith('Table');
     await services.questionService.askQuestion(id, {text: 'Which database?'});

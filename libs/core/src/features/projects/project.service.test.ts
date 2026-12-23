@@ -841,6 +841,8 @@ describe('sessionOptions', () => {
       'create_task',
       'update_task',
       'ask_question',
+      'answer_question',
+      'change_question',
       'remove_question',
       'add_milestone',
       'update_milestone',

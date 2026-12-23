@@ -7,6 +7,7 @@ import {
   QuestionNotFoundError,
   TagNotFoundError,
   TaskNotFoundError,
+  UnknownOptionError,
   TestCaseNotFoundError,
   taskTools,
   WorkItemActiveError,
@@ -89,6 +90,8 @@ describe("a project's task tools", () => {
       'create_task',
       'update_task',
       'ask_question',
+      'answer_question',
+      'change_question',
       'remove_question',
       'add_milestone',
       'update_milestone',
@@ -466,6 +469,56 @@ describe("a project's task tools", () => {
     expect(
       await services.workItemService.listWorkItems((await taskOf('TUK-1')).id),
     ).toEqual([]);
+  });
+
+  it('let the person talk a question over, and tell the chat all its answers in one message', async () => {
+    await call('create_task', {type: 'feat', title: 'Sessions'});
+    const task = await taskOf('TUK-1');
+    const {questionService, sessionService} = services;
+    const chat = await sessionService.createProjectSession(projectId);
+    const inChat = taskTools(services, projectId, chat.id);
+    const use = (name: string, input: Record<string, unknown>) => {
+      const tool = inChat.find(t => t.name === name) as AgentTool;
+      return tool.run(tool.input.parse({task: 'TUK-1', ...input}));
+    };
+    await use('ask_question', {
+      text: 'Which table?',
+      options: [{label: 'facts'}, {label: 'tags'}],
+    });
+    await use('ask_question', {text: 'Which index?'});
+    await use('ask_question', {text: 'Who reviews?'});
+    const together = {together: true};
+    await questionService.answerQuestion(task.id, 1, {options: [0]}, together);
+    const prompts = async () =>
+      (await db.sessionEvents.listEventsBySession(chat.id))
+        .filter(e => e.type === 'prompt')
+        .map(e => e.data as {text: string; answers?: unknown[]});
+
+    // Talked over: Claude hears which one, and records what they chose.
+    expect(
+      await questionService.messageNote(chat.id, {taskId: task.id, number: 2}),
+    ).toContain('In front of them now: Q2, "Which index?".');
+    await expect(
+      use('answer_question', {number: 1, options: ['tasks']}),
+    ).rejects.toStrictEqual(new UnknownOptionError(1, 'tasks'));
+    await use('answer_question', {number: 2, text: 'By name'});
+    await use('change_question', {number: 3, text: 'Who tests it?'});
+    expect(await prompts()).toEqual([]);
+    await questionService.skipQuestion(task.id, 3);
+
+    await vi.waitFor(async () => expect(await prompts()).toHaveLength(1));
+    const [told] = await prompts();
+    expect(told?.text).toBe(
+      [
+        'Your questions on TUK-1. The person:',
+        '- answered Q1, "Which table?": facts',
+        '- skipped Q3, "Who tests it?", for now. It stays open on the task.',
+      ].join('\n'),
+    );
+    expect(told?.answers).toHaveLength(2);
+    expect(await call('get_task', {task: 'TUK-1'})).toContain(
+      '- Q2: Which index?\n  Answer: By name\n- Q3: Who tests it?\n  Not answered yet.',
+    );
   });
 
   it("ask the person as the chat they're used in, which hears the answer", async () => {

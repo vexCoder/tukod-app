@@ -154,6 +154,7 @@ export function servicesFor(
     sessionService,
     graphRunner: lazy.graphRunner,
     boardEvents,
+    locks,
   });
   const testCaseService = new TestCaseService({
     ...repositories,

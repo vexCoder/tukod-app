@@ -16,6 +16,14 @@ import type {WorkflowService} from '../workflows/workflow.service';
 import type {GoalService} from './goal.service';
 import type {MilestoneService} from './milestone.service';
 import {answerText, type QuestionService} from './question.service';
+import {
+  ANSWER_FOR,
+  answerShape,
+  askShape,
+  changeShape,
+  questionNumber,
+  recordAnswer,
+} from './question.tools';
 import type {TestCaseService} from './test-case.service';
 import {TaskNotFoundError} from './task.errors';
 import {TASK_TYPES, type TaskService, type TaskState} from './task.service';
@@ -183,25 +191,10 @@ export function taskTools(
     defineTool({
       name: 'ask_question',
       description:
-        "Asks the person something about the task that is still to be decided. Give options when there are clear choices, and say if several can be picked; they can still answer in their own words. It doesn't wait: their answer is sent to you here once they answer, and get_task shows it.",
+        "Asks the person something about the task that is still to be decided. Give options when there are clear choices, and say if several can be picked; they can still answer in their own words. It doesn't wait: they answer here in the chat, one question at a time, or on the task. End your turn once you have asked what you need: their answers are sent to you together, and get_task shows them. Don't list the same questions in your reply too.",
       input: z.object({
         task: taskKey,
-        text: z.string(),
-        options: z
-          .array(
-            z.object({
-              label: z.string(),
-              description: z
-                .string()
-                .optional()
-                .describe('What picking it means.'),
-            }),
-          )
-          .optional(),
-        multiple: z
-          .boolean()
-          .optional()
-          .describe('Whether several options can be picked. Defaults to one.'),
+        ...askShape,
       }),
       run: async ({task, ...question}) => {
         const found = await ownTask(task);
@@ -214,8 +207,29 @@ export function taskTools(
       },
     }),
     defineTool({
+      name: 'answer_question',
+      description: `${ANSWER_FOR} It isn't sent back to you.`,
+      input: z.object({task: taskKey, number: questionNumber, ...answerShape}),
+      run: async ({task, number: n, ...answer}) => {
+        const found = await ownTask(task);
+        await recordAnswer(questionService, found.id, n, answer, sessionId);
+        return `Recorded the answer to Q${n}.`;
+      },
+    }),
+    defineTool({
+      name: 'change_question',
+      description:
+        "Changes what an open question asks, or its options, as when talking it over made it a different one. What you don't give stays.",
+      input: z.object({task: taskKey, number: questionNumber, ...changeShape}),
+      run: async ({task, number: n, ...edit}) => {
+        const found = await ownTask(task);
+        await questionService.changeQuestion(found.id, n, edit);
+      },
+    }),
+    defineTool({
       name: 'remove_question',
-      description: 'Removes a question, by number.',
+      description:
+        'Removes a question, by number, as when talking settled that it needs no answer.',
       input: z.object({task: taskKey, number}),
       run: async ({task, number: n}) => {
         const found = await ownTask(task);

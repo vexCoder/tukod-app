@@ -1,5 +1,7 @@
 import type {
   NewQuestion,
+  ProjectRecord,
+  ProjectRepository,
   QuestionRecord,
   QuestionRepository,
   SessionEventRecord,
@@ -12,6 +14,7 @@ import type {
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import type {BoardEvents} from '../boards/board-events';
 import type {GraphRunner} from '../boards/graph-runner';
+import {Locks} from '../boards/locks';
 import {SessionNotFoundError} from '../sessions/session.errors';
 import type {SessionStatus, TurnCause} from '../sessions/live-session';
 import type {SessionService} from '../sessions/session.service';
@@ -21,6 +24,7 @@ import {
   BlankQuestionError,
   InvalidOptionError,
   OneOptionOnlyError,
+  QuestionAnsweredError,
   QuestionNotFoundError,
 } from './question.errors';
 import {answerText, QuestionService} from './question.service';
@@ -97,7 +101,7 @@ const sessions = [
 ];
 
 /**
- * Mocks that answer the way the real ones do: `t1` is the only task, with
+ * Mocks that answer the way the real ones do: `t1` and `t2` are the tasks, with
  * `items` (W3 being done now, and W4 done), `sessions` are the ones there
  * are, and they log and send what they are given. Each session's turn was set
  * off by its cause in `causes`, and it is working unless `statuses` says
@@ -105,6 +109,7 @@ const sessions = [
  */
 function setup() {
   const items = [workItem(3), workItem(4, 'done')];
+  const tasks = [task, {...task, id: 't2', number: 2}];
   const causes = new Map<string, TurnCause>();
   const statuses = new Map<string, SessionStatus>();
   const events: SessionEventRecord[] = [];
@@ -114,7 +119,14 @@ function setup() {
   const taskRepository = {
     getTask: vi
       .fn<TaskRepository['getTask']>()
-      .mockImplementation(id => Promise.resolve(id === 't1' ? task : null)),
+      .mockImplementation(id =>
+        Promise.resolve(tasks.find(t => t.id === id) ?? null),
+      ),
+  };
+  const projectRepository = {
+    getProject: vi
+      .fn<ProjectRepository['getProject']>()
+      .mockResolvedValue({id: 'p1', key: 'TUK'} as ProjectRecord),
   };
   const questionRepository = {
     createQuestion: vi
@@ -133,6 +145,8 @@ function setup() {
           chosenOptions: [],
           customAnswer: null,
           answeredAt: null,
+          skippedAt: null,
+          toldAnswer: null,
           workItemId: input.workItemId ?? null,
           sessionId: input.sessionId ?? null,
           ...stamped,
@@ -157,6 +171,11 @@ function setup() {
       .fn<QuestionRepository['listQuestionsByWorkItem']>()
       .mockImplementation(workItemId =>
         Promise.resolve(questions.filter(q => q.workItemId === workItemId)),
+      ),
+    listQuestionsBySession: vi
+      .fn<QuestionRepository['listQuestionsBySession']>()
+      .mockImplementation(sessionId =>
+        Promise.resolve(questions.filter(q => q.sessionId === sessionId)),
       ),
     updateQuestion: vi
       .fn<QuestionRepository['updateQuestion']>()
@@ -236,12 +255,14 @@ function setup() {
   const boardEvents = {changed: vi.fn<BoardEvents['changed']>()};
   // QuestionService only uses these methods, so only those are mocked.
   const service = new QuestionService({
+    projectRepository: projectRepository as unknown as ProjectRepository,
     taskRepository: taskRepository as unknown as TaskRepository,
     questionRepository: questionRepository as unknown as QuestionRepository,
     workItemRepository: workItemRepository as unknown as WorkItemRepository,
     sessionService: sessionService as unknown as SessionService,
     graphRunner: graphRunner as unknown as GraphRunner,
     boardEvents: boardEvents as unknown as BoardEvents,
+    locks: new Locks(),
   });
   return {
     service,
@@ -250,6 +271,7 @@ function setup() {
     graphRunner,
     boardEvents,
     items,
+    tasks,
     causes,
     statuses,
     log,
@@ -486,12 +508,35 @@ describe('questions an agent asks', () => {
       [
         'build',
         'The person answered Q1, "Where do tokens live?": The OS keychain, for now',
-        {workItemId: 'w3', cause: {event: 'task_moved', byPerson: true}},
+        {
+          workItemId: 'w3',
+          cause: {event: 'task_moved', byPerson: true},
+          answers: [
+            {
+              taskId: 't1',
+              number: 1,
+              question: 'Where do tokens live?',
+              answer: 'The OS keychain, for now',
+            },
+          ],
+          note: "Still open: Q2. Do only what doesn't depend on it.",
+        },
       ],
       [
         'build',
         'The person answered Q2, "And the rest?": In the database',
-        {workItemId: null, cause: {event: 'comment_added', byPerson: true}},
+        {
+          workItemId: null,
+          cause: {event: 'comment_added', byPerson: true},
+          answers: [
+            {
+              taskId: 't1',
+              number: 2,
+              question: 'And the rest?',
+              answer: 'In the database',
+            },
+          ],
+        },
       ],
     ]);
   });
@@ -524,7 +569,7 @@ describe('questions an agent asks', () => {
 
     await service.answerQuestion('t1', 1, {text: 'Yes'});
 
-    expect(sent.map(([, , options]) => options)).toEqual([
+    expect(sent.map(([, , options]) => options)).toMatchObject([
       {workItemId: null, cause: {event: null, byPerson: true}},
     ]);
   });
@@ -543,7 +588,17 @@ describe('questions an agent asks', () => {
       [
         'chat',
         'The person answered Q1, "Which table?": facts',
-        {workItemId: null},
+        {
+          workItemId: null,
+          answers: [
+            {
+              taskId: 't1',
+              number: 1,
+              question: 'Which table?',
+              answer: 'facts',
+            },
+          ],
+        },
       ],
     ]);
   });
@@ -584,7 +639,13 @@ describe('questions an agent asks', () => {
       [
         'build',
         'The person answered Q1, "Which name?": users',
-        {workItemId: null, cause: {event: 'task_moved', byPerson: true}},
+        {
+          workItemId: null,
+          cause: {event: 'task_moved', byPerson: true},
+          answers: [
+            {taskId: 't1', number: 1, question: 'Which name?', answer: 'users'},
+          ],
+        },
       ],
     ]);
   });
@@ -677,7 +738,12 @@ describe('answerQuestion', () => {
 
     const answered = await service.answerQuestion('t1', 1, {options: [1]});
 
-    const changes = {chosenOptions: [1], customAnswer: null, answeredAt: now};
+    const changes = {
+      chosenOptions: [1],
+      customAnswer: null,
+      answeredAt: now,
+      skippedAt: null,
+    };
     expect(questionRepository.updateQuestion).toHaveBeenCalledWith(
       'q1',
       changes,
@@ -842,6 +908,8 @@ describe('answerText', () => {
     chosenOptions: [] as number[],
     customAnswer: null as string | null,
     answeredAt: null as Date | null,
+    skippedAt: null,
+    toldAnswer: null,
     workItemId: null,
     sessionId: null,
     createdAt: now,
@@ -993,5 +1061,318 @@ describe('whoever watches the board', () => {
       new QuestionNotFoundError(1),
     );
     expect(told()).toHaveLength(3);
+  });
+});
+
+describe('answers in the chat that asked', () => {
+  const CHAT = {sessionId: 'chat', workItemId: null};
+  const TOGETHER = {together: true};
+
+  /** The chat, done talking, asked these of t1: Q1, Q2, … */
+  async function asked(...texts: string[]) {
+    const all = setup();
+    all.statuses.set('chat', 'idle');
+    for (const text of texts) {
+      await all.service.askQuestion('t1', {text}, CHAT);
+    }
+    return all;
+  }
+
+  it('are sent together, once the last is answered or skipped, each as picked last', async () => {
+    const {service, sent, questions} = await asked('Where?', 'When?', 'Who?');
+
+    await service.answerQuestion('t1', 1, {text: 'Here'}, TOGETHER);
+    await service.answerQuestion('t1', 1, {text: 'There'}, TOGETHER);
+    await service.skipQuestion('t1', 2);
+    expect(sent).toEqual([]);
+    await service.answerQuestion('t1', 3, {text: 'Me'}, TOGETHER);
+
+    expect(sent).toEqual([
+      [
+        'chat',
+        [
+          'Your questions on TUK-1. The person:',
+          '- answered Q1, "Where?": There',
+          '- skipped Q2, "When?", for now. It stays open on the task.',
+          '- answered Q3, "Who?": Me',
+        ].join('\n'),
+        {
+          answers: [
+            {taskId: 't1', number: 1, question: 'Where?', answer: 'There'},
+            {taskId: 't1', number: 2, question: 'When?', answer: null},
+            {taskId: 't1', number: 3, question: 'Who?', answer: 'Me'},
+          ],
+        },
+      ],
+    ]);
+    expect(questions().map(q => q.toldAnswer)).toEqual(['There', '', 'Me']);
+    expect(questions()[1]?.answeredAt).toBeNull();
+  });
+
+  it('are named with their tasks when they are on several, leaving out a task that is over', async () => {
+    const {service, sent, tasks} = await asked('Where?', 'When?');
+    tasks.push({...task, id: 't3', number: 3, archivedAt: now});
+    await service.askQuestion('t2', {text: 'Who?'}, CHAT);
+    await service.askQuestion('t3', {text: 'Why?'}, CHAT);
+
+    await service.answerQuestion('t1', 1, {text: 'Here'}, TOGETHER);
+    await service.answerQuestion('t1', 2, {text: 'Now'}, TOGETHER);
+    await service.answerQuestion('t2', 1, {text: 'Me'}, TOGETHER);
+
+    expect(sent.map(([, text]) => text)).toEqual([
+      [
+        'Your questions on TUK-1, TUK-2. The person:',
+        '- answered TUK-1 Q1, "Where?": Here',
+        '- answered TUK-1 Q2, "When?": Now',
+        '- answered TUK-2 Q1, "Who?": Me',
+      ].join('\n'),
+    ]);
+  });
+
+  it('are sent one by one once changed after, with what it was; not when picked the same again', async () => {
+    const {service, sent} = await asked('Where?', 'When?');
+    await service.answerQuestion('t1', 1, {text: 'Here'}, TOGETHER);
+    await service.answerQuestion('t1', 2, {text: 'Now'}, TOGETHER);
+
+    await service.answerQuestion('t1', 1, {text: 'Here'}, TOGETHER);
+    await service.answerQuestion('t1', 1, {text: 'There'}, TOGETHER);
+
+    expect(sent.slice(1)).toEqual([
+      [
+        'chat',
+        'The person changed their answer to Q1, "Where?", from "Here" to: There',
+        {
+          answers: [
+            {
+              taskId: 't1',
+              number: 1,
+              question: 'Where?',
+              answer: 'There',
+              was: 'Here',
+            },
+          ],
+        },
+      ],
+    ]);
+  });
+
+  it('given on the task go at once, alone, and the rest once that was the last', async () => {
+    const {service, sent} = await asked('Where?', 'When?');
+    await service.answerQuestion('t1', 1, {text: 'Here'}, TOGETHER);
+
+    await service.answerQuestion('t1', 2, {text: 'Now'});
+    await service.answerQuestion('t1', 2, {text: 'Later'});
+
+    expect(sent.map(([, text]) => text)).toEqual([
+      'The person answered Q2, "When?": Now',
+      'The person answered Q1, "Where?": Here',
+      'The person changed their answer to Q2, "When?", from "Now" to: Later',
+    ]);
+  });
+
+  it('are sent once the question they waited on is taken away', async () => {
+    const {service, sent} = await asked('Where?', 'When?');
+    await service.answerQuestion('t1', 1, {text: 'Here'}, TOGETHER);
+
+    await service.removeQuestion('t1', 2, 'chat');
+
+    expect(sent.map(([, text]) => text)).toEqual([
+      'The person answered Q1, "Where?": Here',
+    ]);
+  });
+});
+
+describe('an answer the agent that asked records itself', () => {
+  it("isn't told it, or taken for something the person did, but is in the log", async () => {
+    const {service, sent, log, graphRunner, questions} = setup();
+    await service.askQuestion(
+      't1',
+      {text: 'Which?'},
+      {sessionId: 'build', workItemId: 'w3'},
+    );
+
+    await service.answerQuestion(
+      't1',
+      1,
+      {text: 'This one'},
+      {bySessionId: 'build'},
+    );
+
+    expect(sent).toEqual([]);
+    expect(log.at(-1)).toEqual([
+      'build',
+      'question_answered',
+      {number: 1, answer: 'This one'},
+      'w3',
+    ]);
+    expect(graphRunner.personActed).not.toHaveBeenCalled();
+    expect(graphRunner.questionsSettled).toHaveBeenCalledWith('t1');
+    expect(questions()[0]).toMatchObject({
+      customAnswer: 'This one',
+      toldAnswer: 'This one',
+    });
+
+    await service.answerQuestion('t1', 1, {text: 'That one'});
+    expect(sent.map(([, text]) => text)).toEqual([
+      'The person changed their answer to Q1, "Which?", from "This one" to: That one',
+    ]);
+  });
+
+  it("reaches the agent that asked, when another's records it", async () => {
+    const {service, sent} = setup();
+    await service.askQuestion(
+      't1',
+      {text: 'Which?'},
+      {sessionId: 'build', workItemId: 'w3'},
+    );
+
+    await service.answerQuestion(
+      't1',
+      1,
+      {text: 'This one'},
+      {bySessionId: 'chat'},
+    );
+
+    expect(sent.map(([to, text]) => [to, text])).toEqual([
+      ['build', 'The person answered Q1, "Which?": This one'],
+    ]);
+  });
+});
+
+describe('skipping a question', () => {
+  it('changes nothing about one answered, and refuses one that is not there', async () => {
+    const {service, questions} = setup();
+    await service.askQuestion('t1', {text: 'Which?'});
+    await service.answerQuestion('t1', 1, {text: 'This one'});
+
+    await service.skipQuestion('t1', 1);
+
+    expect(questions()[0]).toMatchObject({
+      customAnswer: 'This one',
+      skippedAt: null,
+    });
+    await expect(service.skipQuestion('t1', 9)).rejects.toStrictEqual(
+      new QuestionNotFoundError(9),
+    );
+  });
+
+  it('is undone by answering it', async () => {
+    const {service, questions} = setup();
+    await service.askQuestion('t1', {text: 'Which?'});
+    await service.skipQuestion('t1', 1);
+    expect(questions()[0]?.skippedAt).toEqual(now);
+
+    await service.answerQuestion('t1', 1, {text: 'This one'});
+
+    expect(questions()[0]?.skippedAt).toBeNull();
+  });
+});
+
+describe('changing a question', () => {
+  it('changes only what is given, trimmed, and has a skipped one come up again', async () => {
+    const {service, questions, boardEvents} = setup();
+    await service.askQuestion('t1', {
+      text: 'Which?',
+      options: [{label: 'This'}],
+      multiple: true,
+    });
+    await service.skipQuestion('t1', 1);
+    boardEvents.changed.mockClear();
+
+    await service.changeQuestion('t1', 1, {text: ' Which one? '});
+    expect(questions()[0]).toMatchObject({
+      text: 'Which one?',
+      options: [{label: 'This', description: null}],
+      multiple: true,
+      skippedAt: null,
+      toldAnswer: null,
+    });
+    await service.changeQuestion('t1', 1, {
+      options: [{label: ' That ', description: ' Better '}],
+      multiple: false,
+    });
+
+    expect(questions()[0]).toMatchObject({
+      text: 'Which one?',
+      options: [{label: 'That', description: 'Better'}],
+      multiple: false,
+    });
+    expect(boardEvents.changed.mock.calls).toEqual([['t1'], ['t1']]);
+  });
+
+  it('is refused for one answered, a blank one, or one that is not there', async () => {
+    const {service, questions} = setup();
+    await service.askQuestion('t1', {text: 'Which?'});
+
+    await expect(
+      service.changeQuestion('t1', 1, {text: ' '}),
+    ).rejects.toStrictEqual(new BlankQuestionError());
+    await expect(
+      service.changeQuestion('t1', 1, {options: [{label: ' '}]}),
+    ).rejects.toStrictEqual(new BlankOptionLabelError());
+    await expect(
+      service.changeQuestion('t1', 9, {text: 'x'}),
+    ).rejects.toStrictEqual(new QuestionNotFoundError(9));
+    await service.answerQuestion('t1', 1, {text: 'This one'});
+    await expect(
+      service.changeQuestion('t1', 1, {text: 'x'}),
+    ).rejects.toStrictEqual(new QuestionAnsweredError(1));
+    expect(questions()[0]?.text).toBe('Which?');
+  });
+});
+
+describe('what a chat is told with a message while its questions wait', () => {
+  const CHAT = {sessionId: 'chat', workItemId: null};
+
+  it('is which one is in front of the person, what they picked so far, and what is open', async () => {
+    const {service, statuses} = setup();
+    statuses.set('chat', 'idle');
+    for (const text of ['Where?', 'When?', 'Who?']) {
+      await service.askQuestion('t1', {text}, CHAT);
+    }
+    await service.answerQuestion('t1', 1, {text: 'Here'}, {together: true});
+
+    expect(await service.messageNote('chat', {taskId: 't1', number: 2})).toBe(
+      '(Questions you asked wait for the person. In front of them now: Q2, "When?". Picked so far, still theirs to change: Q1: Here. Still open: Q2, Q3. This message isn\'t an answer unless it says so. If it is one, record it with answer_question.)',
+    );
+    expect(await service.messageNote('chat')).toBe(
+      "(Questions you asked wait for the person. Picked so far, still theirs to change: Q1: Here. Still open: Q2, Q3. This message isn't an answer unless it says so. If it is one, record it with answer_question.)",
+    );
+  });
+
+  it("is nothing when none waits, or for a task's own agent", async () => {
+    const {service} = setup();
+    await service.askQuestion(
+      't1',
+      {text: 'Which?'},
+      {sessionId: 'build', workItemId: null},
+    );
+
+    expect(await service.messageNote('chat')).toBeUndefined();
+    expect(await service.messageNote('build')).toBeUndefined();
+  });
+});
+
+describe('the questions a chat shows', () => {
+  it('are what is open, skipped or not, and what it has not heard yet, with their tasks', async () => {
+    const {service, statuses} = setup();
+    const chat = {sessionId: 'chat', workItemId: null};
+    statuses.set('chat', 'idle');
+    await service.askQuestion('t1', {text: 'Where?'}, chat);
+    await service.answerQuestion('t1', 1, {text: 'Here'});
+    await service.askQuestion('t1', {text: 'When?'}, chat);
+    await service.askQuestion('t2', {text: 'Who?'}, chat);
+    await service.askQuestion('t1', {text: 'Why?'}, chat);
+    await service.answerQuestion('t1', 2, {text: 'Now'}, {together: true});
+    await service.skipQuestion('t1', 3);
+
+    expect(
+      (await service.listChatQuestions('chat')).map(q => [q.taskKey, q.text]),
+    ).toEqual([
+      ['TUK-1', 'When?'],
+      ['TUK-2', 'Who?'],
+      ['TUK-1', 'Why?'],
+    ]);
+    expect(await service.listChatQuestions('build')).toEqual([]);
   });
 });

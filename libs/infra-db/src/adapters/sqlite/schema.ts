@@ -285,6 +285,8 @@ export const questions = sqliteTable(
       .notNull(),
     customAnswer: text('custom_answer'),
     answeredAt: time('answered_at'),
+    skippedAt: time('skipped_at'),
+    toldAnswer: text('told_answer'),
     workItemId: text('work_item_id').references(() => workItems.id, {
       onDelete: 'set null',
     }),

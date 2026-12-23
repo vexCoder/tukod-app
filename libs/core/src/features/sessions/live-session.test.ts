@@ -459,6 +459,62 @@ describe('a note after a prompt', () => {
   });
 });
 
+describe('the answers a prompt tells', () => {
+  const answers = [
+    {taskId: 't1', number: 1, question: 'Which one?', answer: 'The first'},
+  ];
+
+  it('are kept with it in the queue and the log, and not with the next', async () => {
+    const {live, agent, events} = setup();
+    let go!: () => void;
+    agent.work = text =>
+      text === 'Go'
+        ? new Promise<void>(resolve => {
+            go = resolve;
+          })
+        : undefined;
+    const first = live.send('Go');
+    const told = live.send('Q1: The first', {answers});
+    const next = live.send('Thanks');
+
+    expect(live.status.queued.map(q => q.answers)).toEqual([
+      answers,
+      undefined,
+    ]);
+    await vi.waitFor(() => expect(go).toBeDefined());
+    go();
+    await Promise.all([first, told, next]);
+
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'Go'},
+      {text: 'Q1: The first', answers},
+      {text: 'Thanks'},
+    ]);
+  });
+});
+
+describe('a note worked out as its turn starts', () => {
+  it('keeps its place in the queue, and says what is true then', async () => {
+    const {live, agent, events} = setup();
+    let open = 'Q1, Q2';
+    agent.work = text => {
+      if (text === 'Go') open = 'Q2';
+    };
+
+    await Promise.all([
+      live.send('Go'),
+      live.send('Why?', {note: () => Promise.resolve(`Still open: ${open}.`)}),
+      live.send('Thanks', {note: () => Promise.resolve(undefined)}),
+    ]);
+
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'Go'},
+      {text: 'Why?\n\nStill open: Q2.', note: 'Still open: Q2.'},
+      {text: 'Thanks'},
+    ]);
+  });
+});
+
 describe('sentPrompt', () => {
   const source = {from: 'Workflow', nodeId: 'n1'};
   const cause = {event: 'task_moved', byPerson: false};

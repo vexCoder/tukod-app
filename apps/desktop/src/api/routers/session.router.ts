@@ -60,7 +60,9 @@ export const sessionRouter = router({
    * `queue` waits for it and `interrupt` stops it and goes next. `view` is
    * where the person is in the app as they send it, like "TUK-3's board":
    * the agent is told before the text when it changed. `id` is the
-   * sender's own, which the queue and then the log keep.
+   * sender's own, which the queue and then the log keep. While questions a
+   * chat asked wait, it is told which: `question` is the one in front of the
+   * person.
    */
   sendMessage: procedure
     .input(
@@ -71,10 +73,16 @@ export const sessionRouter = router({
         view: z.string().optional(),
         images,
         id: z.string().optional(),
+        question: z
+          .object({taskId: z.string(), number: z.number().int().min(1)})
+          .optional(),
       }),
     )
-    .mutation(({ctx, input: {sessionId, text, ...options}}) =>
-      ctx.sessionService.send(sessionId, text, options),
+    .mutation(({ctx, input: {sessionId, text, question, ...options}}) =>
+      ctx.sessionService.send(sessionId, text, {
+        ...options,
+        note: () => ctx.questionService.messageNote(sessionId, question),
+      }),
     ),
   /**
    * Deletes one of the project's chats with its messages, stopping its turn

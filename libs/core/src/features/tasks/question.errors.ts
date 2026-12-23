@@ -18,6 +18,27 @@ export class BlankQuestionError extends Error {
   }
 }
 
+/** The question is answered, so what it asks can't change anymore. */
+export class QuestionAnsweredError extends Error {
+  override readonly name = 'QuestionAnsweredError';
+
+  constructor(readonly number: number) {
+    super(`Q${number} is answered already. Ask a new one instead.`);
+  }
+}
+
+/** An answer names an option the question doesn't have. */
+export class UnknownOptionError extends Error {
+  override readonly name = 'UnknownOptionError';
+
+  constructor(
+    readonly number: number,
+    readonly label: string,
+  ) {
+    super(`Q${number} has no option "${label}".`);
+  }
+}
+
 /** One of the options has an empty label. */
 export class BlankOptionLabelError extends Error {
   override readonly name = 'BlankOptionLabelError';

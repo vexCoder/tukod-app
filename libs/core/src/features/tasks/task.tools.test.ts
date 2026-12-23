@@ -71,6 +71,8 @@ const question = (
   multiple: false,
   chosenOptions: [],
   customAnswer: null,
+  skippedAt: null,
+  toldAnswer: null,
   answeredAt: null,
   workItemId: null,
   sessionId: null,

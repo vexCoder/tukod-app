@@ -103,6 +103,15 @@ export const taskRouter = router({
     listQuestions: procedure
       .input(byTask)
       .query(({ctx, input}) => ctx.questionService.listQuestions(input.taskId)),
+    /**
+     * What a chat asked and the person still has in front of them: what is
+     * open, and what they picked that it hasn't heard yet. In the order asked.
+     */
+    listChatQuestions: procedure
+      .input(z.object({sessionId: z.string()}))
+      .query(({ctx, input}) =>
+        ctx.questionService.listChatQuestions(input.sessionId),
+      ),
     askQuestion: procedure
       .input(
         z.object({
@@ -125,7 +134,9 @@ export const taskRouter = router({
       ),
     /**
      * Options picked, counting from 0, the person's own words, or both. A
-     * question that takes one option takes at most one.
+     * question that takes one option takes at most one. `together` is for
+     * one answered in the chat that asked: it hears its answers in one
+     * message, once each of its questions is answered or skipped.
      */
     answerQuestion: procedure
       .input(
@@ -136,6 +147,7 @@ export const taskRouter = router({
             options: z.array(z.number().int().min(0)).optional(),
             text: z.string().optional(),
           }),
+          together: z.boolean().optional(),
         }),
       )
       .mutation(({ctx, input}) =>
@@ -143,7 +155,14 @@ export const taskRouter = router({
           input.taskId,
           input.number,
           input.answer,
+          {together: input.together},
         ),
+      ),
+    /** Leaves it for later in the chat that asked. It stays open on the task. */
+    skipQuestion: procedure
+      .input(byNumber)
+      .mutation(({ctx, input}) =>
+        ctx.questionService.skipQuestion(input.taskId, input.number),
       ),
     removeQuestion: procedure
       .input(byNumber)

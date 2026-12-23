@@ -131,7 +131,7 @@ export class AgentSessionService {
     task: Pick<TaskRecord, 'id' | 'projectId'>,
     agent: WorkflowAgentRecord,
     text: string,
-    options: SendOptions,
+    options: SendOptions & {note?: string},
   ): Promise<{session: SessionState; turn: Promise<StopReason>}> {
     const session = await this.sessionFor(task, agent);
     const now = await this.toldBy(agent, await this.task(task.id));

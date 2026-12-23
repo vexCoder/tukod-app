@@ -103,6 +103,8 @@ CREATE TABLE `questions` (
 	`chosen_options` text NOT NULL,
 	`custom_answer` text,
 	`answered_at` integer,
+	`skipped_at` integer,
+	`told_answer` text,
 	`work_item_id` text,
 	`session_id` text,
 	`created_at` integer NOT NULL,
