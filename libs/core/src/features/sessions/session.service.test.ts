@@ -623,6 +623,39 @@ describe("tasks' sessions", () => {
     expect(sessionEventRepository.listEventsByTask).toHaveBeenCalledWith('t1');
   });
 
+  it("reads a task's tool calls as the agent of each one's session words them", async () => {
+    const {service, events} = setup([
+      {...taskSession('s1'), agent: 'claude-code'},
+      taskSession('s2', 'review'),
+    ]);
+    const data = {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'c1',
+      name: 'Bash',
+      title: 'npm test',
+      kind: 'execute',
+      rawInput: {command: 'npm test', description: 'Run the tests'},
+    };
+    const call = (id: string, sessionId: string): SessionEventRecord => ({
+      id,
+      sessionId,
+      seq: 1,
+      createdAt: new Date(0),
+      type: 'tool_call',
+      data,
+      workItemId: null,
+    });
+    events.push(call('e1', 's1'), call('e2', 's2'));
+
+    expect((await service.listTaskEvents('t1')).map(e => e.data)).toEqual([
+      {
+        ...data,
+        reading: {command: 'npm test', description: 'Run the tests'},
+      },
+      data,
+    ]);
+  });
+
   it('says which work item the turn running now does and what set it off, and neither when nothing runs', () => {
     const {service, lives} = setup();
     const live = liveMock({status: 'working', queued: []});

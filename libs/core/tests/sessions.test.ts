@@ -790,6 +790,59 @@ describe('watch', () => {
     expect((await sessions.listEvents(id)).length).toBe(9);
   });
 
+  it("hears each tool call with what it says, read as its coding agent words it, saved long ago or just now, while the log keeps the agent's own update", async () => {
+    const sessions = service();
+    const {id} = await sessions.createProjectSession(projectId, {
+      agent: 'claude-code',
+    });
+    const call = {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'c1',
+      name: 'Bash',
+      title: 'npm test',
+      kind: 'execute',
+      rawInput: {command: 'npm test', description: 'Run the tests'},
+    };
+    const result = {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'c1',
+      status: 'completed',
+      content: [
+        {
+          type: 'content',
+          content: {type: 'text', text: '```console\n2 passed\n```'},
+        },
+      ],
+      _meta: {claudeCode: {toolName: 'Bash'}},
+    };
+    await db.sessionEvents.createEvent({
+      sessionId: id,
+      createdAt: new Date(0),
+      type: 'tool_call',
+      data: call,
+    });
+
+    const heard: unknown[] = [];
+    sessions.watch(id, update => {
+      if (update.type === 'event') heard.push(update.event.data);
+    });
+    await sessions.log(id, 'tool_update', result);
+
+    await vi.waitFor(() =>
+      expect(heard).toEqual([
+        {
+          ...call,
+          reading: {command: 'npm test', description: 'Run the tests'},
+        },
+        {...result, reading: {output: '2 passed'}},
+      ]),
+    );
+    expect(await log(id)).toEqual([
+      ['tool_call', call],
+      ['tool_update', result],
+    ]);
+  });
+
   it('hears the text streamed so far when it starts mid-message', async () => {
     const sessions = service();
     const {id} = await sessions.getProjectSession(projectId);

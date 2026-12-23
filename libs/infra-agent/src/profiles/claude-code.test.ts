@@ -262,4 +262,69 @@ describe('ClaudeCode’s context', () => {
 
     expect(await new ClaudeCode().readContext(channel)).toBeNull();
   });
+
+  it("knows a tool by its name, or the adapter's own where the update has none", () => {
+    const claude = new ClaudeCode();
+
+    expect(claude.toolOf({toolCallId: 'c1', name: 'Bash'})).toBe('Bash');
+    expect(
+      claude.toolOf({
+        toolCallId: 'c1',
+        _meta: {claudeCode: {toolName: 'mcp__tukod__get_board'}},
+      }),
+    ).toBe('mcp__tukod__get_board');
+    expect(claude.toolOf({toolCallId: 'c1'})).toBeNull();
+  });
+
+  it("reads a command's description, and no other tool's", () => {
+    const claude = new ClaudeCode();
+    const of = (tool: string, input: unknown) =>
+      claude.descriptionOf({tool, input});
+
+    expect(
+      of('Bash', {command: 'npm test', description: 'Run the tests'}),
+    ).toBe('Run the tests');
+    expect(of('PowerShell', {command: 'ls'})).toBeNull();
+    // An agent's task and a tag have a description too, which isn't what it does.
+    expect(
+      of('Task', {description: 'Find the bug', prompt: 'Look'}),
+    ).toBeNull();
+    expect(of('Bash', null)).toBeNull();
+    expect(of('ToolSearch', {query: 'select:x'})).toBe('Loaded its tools');
+  });
+
+  it("takes the one outer fence off a command's output, and leaves everything else", () => {
+    const claude = new ClaudeCode();
+    const of = (text: string, {tool = 'Bash', ended = true} = {}) =>
+      claude.outputOf({tool, text, ended});
+
+    expect(of('```console\n$ ok\n\n  2 passed\n```')).toBe(
+      '$ ok\n\n  2 passed',
+    );
+    // A failed command's fence has no name.
+    expect(of('```\nExit code 1\n```')).toBe('Exit code 1');
+    // A longer one, around output with a fence of its own.
+    expect(of('````console\n# Notes\n```ts\nlet a;\n```\n````')).toBe(
+      '# Notes\n```ts\nlet a;\n```',
+    );
+    expect(of('```console\n\n```')).toBe('');
+    expect(of('no fence')).toBe('no fence');
+    expect(of('```ts\nlet a;\n```', {tool: 'Read'})).toBe('```ts\nlet a;\n```');
+  });
+
+  it("doesn't take the description shown before a command has output for its output", () => {
+    const claude = new ClaudeCode();
+
+    expect(
+      claude.outputOf({tool: 'Bash', text: 'Run the tests', ended: false}),
+    ).toBe('');
+    // What a command has printed so far is in its fence.
+    expect(
+      claude.outputOf({
+        tool: 'Bash',
+        text: '```console\n1 passed\n```',
+        ended: false,
+      }),
+    ).toBe('1 passed');
+  });
 });

@@ -22,6 +22,7 @@ import {
   PermissionRequestNotFoundError,
   SessionNotFoundError,
 } from './session.errors';
+import {withReading} from './tool-reading';
 
 export interface LiveSessionDeps {
   agentHost: AgentHost<LiveSession>;
@@ -266,6 +267,8 @@ export class LiveSession {
     (decision: PermissionDecision) => void
   >();
   private readonly watchers = new Set<Watcher>();
+  /** The coding agent its events come from, once a watcher or a turn needs it. */
+  private agent = '';
   /** Who is waiting for the turn running now to end. */
   private readonly turnEnds: Array<() => void> = [];
   /** The message or thought streaming in now, as far as watchers have heard. */
@@ -468,12 +471,16 @@ export class LiveSession {
     let watching = true;
     this.inOrder(async () => {
       if (!watching) return;
+      const session = await this.sessionRepository.getSession(this.sessionId);
+      this.agent = session?.agent ?? '';
       const missed = await this.sessionEventRepository.listEventsBySession(
         this.sessionId,
         afterSeq,
       );
       watcher({type: 'status', ...this.heard});
-      for (const event of missed) watcher({type: 'event', event});
+      for (const event of missed) {
+        watcher({type: 'event', event: withReading(event, this.agent)});
+      }
       if (this.draft) watcher({type: 'text', chunk: this.draft});
       this.watchers.add(watcher);
     });
@@ -690,6 +697,7 @@ export class LiveSession {
     // A session that doesn't exist fails before the agent starts or the log
     // hears of it.
     const record = current ? null : await this.record();
+    if (record !== null) this.agent = record.agent;
     const run =
       current?.run ?? this.agentHost.run((record as SessionRecord).agent);
     const turn = (async () => {
@@ -892,7 +900,7 @@ export class LiveSession {
           if (DRAFT_ENDS.has(record.type)) this.draft = null;
           // The agent has been told it, now that it is saved as sent.
           this.lastContext = contextIn([record]) ?? this.lastContext;
-          this.tell({type: 'event', event: record});
+          this.tell({type: 'event', event: withReading(record, this.agent)});
           resolve(record);
         } catch (error) {
           // What comes after it still runs.

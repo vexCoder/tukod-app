@@ -1,3 +1,4 @@
+import type {ToolCallUpdate} from '@agentclientprotocol/sdk/unstable';
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 import {z} from 'zod';
@@ -108,6 +109,18 @@ export function toReport(params: unknown, sessionId: string): unknown {
   };
 }
 
+/** Claude Code's tools that run a command. */
+const TERMINALS = new Set(['Bash', 'PowerShell']);
+
+/** The tool's name, which the adapter gives in its `_meta` with every update. */
+const ToolMeta = z.object({claudeCode: z.object({toolName: z.string()})});
+
+/** A command's input, with what it does in Claude's own words. */
+const Described = z.object({command: z.string(), description: z.string()});
+
+/** What a command's output comes in: one fence around all of it. */
+const FENCED = /^(`{3,})(?:console)?\r?\n([\s\S]*?)\r?\n?\1\s*$/;
+
 /** Claude Code, through its ACP adapter. It uses the login of the `claude` CLI. */
 export class ClaudeCode extends AgentProfile {
   readonly id = 'claude-code';
@@ -212,5 +225,47 @@ export class ClaudeCode extends AgentProfile {
       if (typeof command === 'string') return command;
     }
     return super.commandOf(call);
+  }
+
+  /** An update of a call has its tool only in the adapter's `_meta`. */
+  override toolOf(update: ToolCallUpdate): string | null {
+    const meta = ToolMeta.safeParse(update._meta);
+    return (
+      super.toolOf(update) ??
+      (meta.success ? meta.data.claudeCode.toolName : null)
+    );
+  }
+
+  /** Its terminal tools say what a command does in `input.description`. */
+  override descriptionOf({
+    tool,
+    input,
+  }: {
+    tool: string | null;
+    input: unknown;
+  }): string | null {
+    // It has nothing to say for itself: it loads other tools' definitions.
+    if (tool === 'ToolSearch') return 'Loaded its tools';
+    const said = Described.safeParse(input);
+    return said.success ? said.data.description : null;
+  }
+
+  /**
+   * A command's output comes in a fence. Until it has any, the adapter shows
+   * the command's description in its place, with no fence.
+   */
+  override outputOf({
+    tool,
+    text,
+    ended,
+  }: {
+    tool: string | null;
+    text: string;
+    ended: boolean;
+  }): string {
+    if (tool === null || !TERMINALS.has(tool)) return text;
+    const fenced = FENCED.exec(text);
+    if (fenced) return fenced[2] ?? '';
+    return ended ? text : '';
   }
 }

@@ -171,7 +171,7 @@ async function open(stream: Stream, profile: AgentProfile): Promise<Opened> {
       peer,
       sessionId,
       configOptions,
-      call => profile.commandOf(call),
+      profile,
       new Set(tools.map(tool => profile.toolNameOf(TOOL_SERVER, tool.name))),
       {
         listen,

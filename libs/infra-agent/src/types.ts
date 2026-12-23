@@ -45,12 +45,29 @@ export interface ToolCall {
   changes: FileChange[];
   /** The command line, for `execute` calls. */
   command: string | null;
-  /** The text the call produced, like command output. */
+  /** What the agent says the call does, in its own words, if it said. */
+  description: string | null;
+  /** The text the call produced, like command output, without the agent's own wrapping. */
   output: string;
   /** The tool's input, in the agent's own shape. */
   input: unknown;
   /** The tool's raw result, in the agent's own shape. */
   rawOutput: unknown;
+}
+
+/**
+ * What one update of a tool call says, in fields every agent shares: only
+ * what this update says itself. Its agent's profile reads it.
+ */
+export interface ToolReading {
+  /** Which of tukod's own tools it calls, by its name here, like `get_board`. */
+  ownTool?: string;
+  /** The command line, for an `execute` call. */
+  command?: string;
+  /** What the agent says the call does, in its own words. */
+  description?: string;
+  /** The text it produced, without the agent's own wrapping. */
+  output?: string;
 }
 
 export interface PermissionRequest {

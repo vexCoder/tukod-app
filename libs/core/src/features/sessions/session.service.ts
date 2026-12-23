@@ -29,6 +29,7 @@ import {
   PermissionRequestNotFoundError,
   SessionNotFoundError,
 } from './session.errors';
+import {withReading} from './tool-reading';
 
 /** How each session starts, by what it belongs to: a project, or a task's named agent. */
 export interface SessionScopes {
@@ -327,9 +328,17 @@ export class SessionService {
     return this.sessionEventRepository.listEventsByWorkItem(workItemId);
   }
 
-  /** Everything logged for a task, from all its sessions, in the order it happened. */
-  listTaskEvents(taskId: string): Promise<SessionEventRecord[]> {
-    return this.sessionEventRepository.listEventsByTask(taskId);
+  /**
+   * Everything logged for a task, from all its sessions, in the order it
+   * happened, each tool call with what it says (see withReading).
+   */
+  async listTaskEvents(taskId: string): Promise<SessionEventRecord[]> {
+    const sessions = await this.sessionRepository.listSessionsByTask(taskId);
+    const agents = new Map(sessions.map(s => [s.id, s.agent]));
+    const events = await this.sessionEventRepository.listEventsByTask(taskId);
+    return events.map(event =>
+      withReading(event, agents.get(event.sessionId) ?? ''),
+    );
   }
 
   /** What set off the session's turn running now; `null` when none is. */

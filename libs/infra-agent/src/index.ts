@@ -1,4 +1,4 @@
-export {listAgents, startAgent} from './agents';
+export {listAgents, readToolUpdate, startAgent} from './agents';
 export {defineTool} from './tools';
 export {
   AgentImagesUnsupportedError,
@@ -43,6 +43,7 @@ export type {
   TextChunk,
   ToolCall,
   ToolKind,
+  ToolReading,
   ToolStatus,
   Usage,
 } from './types';

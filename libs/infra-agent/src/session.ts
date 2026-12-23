@@ -8,7 +8,7 @@ import {
 } from '@agentclientprotocol/sdk/unstable';
 import {ChunkJoiner, type Chunk, type ChunkKind} from './chunks';
 import {toSettings} from './settings';
-import {ToolCalls, type ReadCommand} from './tool-calls';
+import {ToolCalls, type ToolWays} from './tool-calls';
 import {
   AgentImagesUnsupportedError,
   AgentLoginRequiredError,
@@ -75,7 +75,7 @@ export function createSession(
   peer: ClientContext,
   sessionId: string,
   configOptions: SessionConfigOption[],
-  readCommand: ReadCommand,
+  toolWays: ToolWays,
   /** Names of tukod's own tools for this session: allowed without asking. */
   ownTools: ReadonlySet<string> = new Set(),
   /** The agent's own ways, past ACP's methods, from its profile. */
@@ -90,7 +90,7 @@ export function createSession(
     canSeeImages?: boolean;
   } = {},
 ): SessionController {
-  const toolCalls = new ToolCalls(readCommand);
+  const toolCalls = new ToolCalls(toolWays);
   const on = {
     message: new Listeners<string>(),
     chunk: new Listeners<TextChunk>(),

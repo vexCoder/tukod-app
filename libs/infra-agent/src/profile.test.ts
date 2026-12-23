@@ -21,6 +21,19 @@ describe('AgentProfile', () => {
     expect(new Plain().commandOf({title: '', input: {}})).toBeNull();
   });
 
+  it("takes a tool's name from ACP's field, no description and the output as it came", () => {
+    const plain = new Plain();
+
+    expect(plain.toolOf({toolCallId: 'c1', name: 'Shell'})).toBe('Shell');
+    expect(plain.toolOf({toolCallId: 'c1'})).toBeNull();
+    expect(
+      plain.descriptionOf({tool: 'Shell', input: {description: 'Look'}}),
+    ).toBeNull();
+    expect(
+      plain.outputOf({tool: 'Shell', text: '```\nok\n```', ended: true}),
+    ).toBe('```\nok\n```');
+  });
+
   it('reads no context and opens sessions with no _meta, unless a profile has its own way', async () => {
     const used: string[] = [];
     const channel = {

@@ -3,7 +3,14 @@ import type {
   ToolCallLocation,
   ToolCallUpdate,
 } from '@agentclientprotocol/sdk/unstable';
-import type {FileChange, ToolCall, ToolKind, ToolStatus} from './types';
+import {TOOL_SERVER} from './tools';
+import type {
+  FileChange,
+  ToolCall,
+  ToolKind,
+  ToolReading,
+  ToolStatus,
+} from './types';
 
 interface State {
   id: string;
@@ -11,12 +18,13 @@ interface State {
   title: string;
   kind: ToolKind | null;
   status: ToolStatus | null;
-  content: ToolCallContent[];
   /** Every file change seen, latest per path. Kept even when later content replaces the diff. */
   changes: FileChange[];
   locations: ToolCallLocation[];
   rawInput: unknown;
   rawOutput: unknown;
+  description: string | null;
+  output: string;
 }
 
 /** Reads the command line out of an `execute` call. Comes from the agent profile. */
@@ -24,6 +32,59 @@ export type ReadCommand = (call: {
   title: string;
   input: unknown;
 }) => string | null;
+
+/** How one agent words its tool calls: the parts of its profile a reading needs. */
+export interface ToolWays {
+  commandOf: ReadCommand;
+  toolNameOf(server: string, tool: string): string;
+  /** The tool's own name, where the update says it. */
+  toolOf(update: ToolCallUpdate): string | null;
+  descriptionOf(call: {tool: string | null; input: unknown}): string | null;
+  outputOf(call: {tool: string | null; text: string; ended: boolean}): string;
+}
+
+/** What one update of a tool call says, read the agent's own way. */
+export function readToolCall(
+  update: ToolCallUpdate,
+  ways: ToolWays,
+): ToolReading {
+  const tool = ways.toolOf(update);
+  const own = ways.toolNameOf(TOOL_SERVER, '');
+  const command =
+    update.kind === 'execute'
+      ? ways.commandOf({
+          title: update.title ?? '',
+          input: update.rawInput ?? null,
+        })
+      : null;
+  const description = ways.descriptionOf({
+    tool,
+    input: update.rawInput ?? null,
+  });
+  return {
+    ...(tool?.startsWith(own) && {ownTool: tool.slice(own.length)}),
+    ...(command !== null && {command}),
+    ...(description !== null && {description}),
+    ...(update.content && {
+      output: ways.outputOf({
+        tool,
+        text: textOf(update.content),
+        ended: update.status === 'completed' || update.status === 'failed',
+      }),
+    }),
+  };
+}
+
+/** The text in a call's content, a line for each piece. */
+function textOf(content: ToolCallContent[]): string {
+  return content
+    .flatMap(item =>
+      item.type === 'content' && item.content.type === 'text'
+        ? [item.content.text]
+        : [],
+    )
+    .join('\n');
+}
 
 /**
  * Keeps every tool call of a session. ACP sends a call in pieces: fields in an
@@ -33,7 +94,7 @@ export type ReadCommand = (call: {
 export class ToolCalls {
   private readonly calls = new Map<string, State>();
 
-  constructor(private readonly readCommand: ReadCommand) {}
+  constructor(private readonly ways: ToolWays) {}
 
   apply(update: ToolCallUpdate): {call: ToolCall; changed: boolean} {
     const previous: State = this.calls.get(update.toolCallId) ?? {
@@ -42,12 +103,14 @@ export class ToolCalls {
       title: '',
       kind: null,
       status: null,
-      content: [],
       changes: [],
       locations: [],
       rawInput: null,
       rawOutput: null,
+      description: null,
+      output: '',
     };
+    const {description, output} = readToolCall(update, this.ways);
     // A field that is missing or null keeps its earlier value.
     const next: State = {
       ...previous,
@@ -56,9 +119,10 @@ export class ToolCalls {
       kind: update.kind ?? previous.kind,
       status: update.status ?? previous.status,
       locations: update.locations ?? previous.locations,
+      description: description ?? previous.description,
+      output: output ?? previous.output,
     };
     if (update.content) {
-      next.content = update.content;
       next.changes = mergeChanges(previous.changes, update.content);
     }
     if (update.rawInput !== undefined) next.rawInput = update.rawInput;
@@ -66,7 +130,7 @@ export class ToolCalls {
 
     this.calls.set(next.id, next);
     const changed = JSON.stringify(next) !== JSON.stringify(previous);
-    return {call: view(next, this.readCommand), changed};
+    return {call: view(next, call => this.ways.commandOf(call)), changed};
   }
 }
 
@@ -89,13 +153,6 @@ function mergeChanges(
 
 function view(state: State, readCommand: ReadCommand): ToolCall {
   const {changes} = state;
-  const output = state.content
-    .flatMap(item =>
-      item.type === 'content' && item.content.type === 'text'
-        ? [item.content.text]
-        : [],
-    )
-    .join('\n');
   const kind = state.kind ?? 'other';
   return {
     id: state.id,
@@ -114,7 +171,8 @@ function view(state: State, readCommand: ReadCommand): ToolCall {
       kind === 'execute'
         ? readCommand({title: state.title, input: state.rawInput})
         : null,
-    output,
+    description: state.description,
+    output: state.output,
     input: state.rawInput,
     rawOutput: state.rawOutput,
   };

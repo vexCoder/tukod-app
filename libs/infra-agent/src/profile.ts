@@ -1,3 +1,4 @@
+import type {ToolCallUpdate} from '@agentclientprotocol/sdk/unstable';
 import {startProcess} from './connect';
 import type {Agent, AgentChannel, AgentCommand, SessionOptions} from './types';
 
@@ -33,6 +34,37 @@ export abstract class AgentProfile {
    */
   toolNameOf(server: string, tool: string): string {
     return `mcp__${server}__${tool}`;
+  }
+
+  /**
+   * The tool's own name, like `Bash`, where an update of its call says it.
+   * ACP has a field for it.
+   */
+  toolOf(update: ToolCallUpdate): string | null {
+    return update.name ?? null;
+  }
+
+  /**
+   * What the agent says a call does, in its own words. ACP has no field for
+   * it, so by default none does.
+   */
+  descriptionOf(call: {tool: string | null; input: unknown}): string | null {
+    void call;
+    return null;
+  }
+
+  /**
+   * The text a call produced, out of whatever the agent wraps it in.
+   * `ended` when this is the call's result. By default, it is as it came.
+   */
+  outputOf({
+    text,
+  }: {
+    tool: string | null;
+    text: string;
+    ended: boolean;
+  }): string {
+    return text;
   }
 
   /**

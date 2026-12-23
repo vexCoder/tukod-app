@@ -1,11 +1,19 @@
 import {describe, expect, it} from 'vite-plus/test';
-import {ToolCalls} from './tool-calls';
+import {readToolCall, ToolCalls, type ToolWays} from './tool-calls';
 
-const byTitle = (call: {title: string}) => call.title || null;
+/** An agent that words its calls the plain way, unless told. */
+const ways = (own: Partial<ToolWays> = {}): ToolWays => ({
+  commandOf: call => call.title || null,
+  toolNameOf: (server, tool) => `${server}/${tool}`,
+  toolOf: update => update.name ?? null,
+  descriptionOf: () => null,
+  outputOf: ({text}) => text,
+  ...own,
+});
 
 describe('ToolCalls', () => {
   it('starts a call with defaults for what the agent left out', () => {
-    const calls = new ToolCalls(byTitle);
+    const calls = new ToolCalls(ways());
 
     expect(calls.apply({toolCallId: 'c1'}).call).toEqual({
       id: 'c1',
@@ -16,6 +24,7 @@ describe('ToolCalls', () => {
       files: [],
       changes: [],
       command: null,
+      description: null,
       output: '',
       input: null,
       rawOutput: null,
@@ -23,7 +32,7 @@ describe('ToolCalls', () => {
   });
 
   it('replaces fields an update sends, and keeps the ones it leaves out or nulls', () => {
-    const calls = new ToolCalls(byTitle);
+    const calls = new ToolCalls(ways());
     calls.apply({
       toolCallId: 'c1',
       name: 'Write',
@@ -48,7 +57,7 @@ describe('ToolCalls', () => {
   });
 
   it('adds file changes up across updates, keeping the latest per file', () => {
-    const calls = new ToolCalls(byTitle);
+    const calls = new ToolCalls(ways());
     calls.apply({
       toolCallId: 'c1',
       content: [{type: 'diff', path: '/a.txt', oldText: null, newText: '1'}],
@@ -74,7 +83,7 @@ describe('ToolCalls', () => {
   });
 
   it('lists each file once, from locations and changes', () => {
-    const calls = new ToolCalls(byTitle);
+    const calls = new ToolCalls(ways());
 
     const {call} = calls.apply({
       toolCallId: 'c1',
@@ -86,7 +95,7 @@ describe('ToolCalls', () => {
   });
 
   it('takes the output from the latest text content only', () => {
-    const calls = new ToolCalls(byTitle);
+    const calls = new ToolCalls(ways());
     calls.apply({
       toolCallId: 'c1',
       content: [{type: 'content', content: {type: 'text', text: 'old'}}],
@@ -105,10 +114,13 @@ describe('ToolCalls', () => {
   });
 
   it('reads the command only for execute calls, through the given reader', () => {
-    const calls = new ToolCalls(({input}) =>
-      typeof input === 'object' && input !== null && 'cmd' in input
-        ? String(input.cmd)
-        : null,
+    const calls = new ToolCalls(
+      ways({
+        commandOf: ({input}) =>
+          typeof input === 'object' && input !== null && 'cmd' in input
+            ? String(input.cmd)
+            : null,
+      }),
     );
 
     const run = calls.apply({
@@ -127,7 +139,7 @@ describe('ToolCalls', () => {
   });
 
   it('says whether an update changed anything', () => {
-    const calls = new ToolCalls(byTitle);
+    const calls = new ToolCalls(ways());
     calls.apply({toolCallId: 'c1', title: 'Read'});
 
     expect(calls.apply({toolCallId: 'c1'}).changed).toBe(false);
@@ -137,9 +149,83 @@ describe('ToolCalls', () => {
   });
 
   it('keeps calls apart by id', () => {
-    const calls = new ToolCalls(byTitle);
+    const calls = new ToolCalls(ways());
     calls.apply({toolCallId: 'c1', title: 'One'});
 
     expect(calls.apply({toolCallId: 'c2'}).call.title).toBe('');
+  });
+
+  it('keeps what the agent said a call does, and its output out of its wrapping', () => {
+    const calls = new ToolCalls(
+      ways({
+        descriptionOf: ({input}) => (input === null ? null : 'Run the tests'),
+        outputOf: ({text, ended}) => (ended ? text.slice(1, -1) : ''),
+      }),
+    );
+    calls.apply({toolCallId: 'c1', rawInput: {cmd: 'npm test'}});
+
+    const {call} = calls.apply({
+      toolCallId: 'c1',
+      status: 'completed',
+      content: [{type: 'content', content: {type: 'text', text: '<ok>'}}],
+    });
+
+    expect(call).toMatchObject({description: 'Run the tests', output: 'ok'});
+  });
+});
+
+describe('readToolCall', () => {
+  it('says only what the update itself does', () => {
+    expect(
+      readToolCall({toolCallId: 'c1', status: 'completed'}, ways()),
+    ).toEqual({});
+    expect(
+      readToolCall({toolCallId: 'c1', kind: 'execute', title: 'ls'}, ways()),
+    ).toEqual({command: 'ls'});
+    expect(
+      readToolCall(
+        {toolCallId: 'c1', kind: 'read', title: 'Read a.ts'},
+        ways(),
+      ),
+    ).toEqual({});
+  });
+
+  it("tells tukod's own tools from another server's, whatever the agent calls them", () => {
+    const own = (name: string) =>
+      readToolCall({toolCallId: 'c1', name}, ways());
+
+    expect(own('tukod/get_board')).toEqual({ownTool: 'get_board'});
+    expect(own('linear/get_board')).toEqual({});
+  });
+
+  it('asks the agent for the description and the output, saying if the call has ended', () => {
+    const asked: unknown[] = [];
+    const heard = ways({
+      toolOf: () => 'Shell',
+      descriptionOf: call => {
+        asked.push(call);
+        return 'List the files';
+      },
+      outputOf: call => {
+        asked.push(call);
+        return 'a.ts';
+      },
+    });
+
+    expect(
+      readToolCall(
+        {
+          toolCallId: 'c1',
+          status: 'failed',
+          rawInput: {cmd: 'ls'},
+          content: [{type: 'content', content: {type: 'text', text: '|a.ts|'}}],
+        },
+        heard,
+      ),
+    ).toEqual({description: 'List the files', output: 'a.ts'});
+    expect(asked).toEqual([
+      {tool: 'Shell', input: {cmd: 'ls'}},
+      {tool: 'Shell', text: '|a.ts|', ended: true},
+    ]);
   });
 });

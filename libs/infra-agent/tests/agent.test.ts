@@ -629,6 +629,7 @@ describe('infra-agent', () => {
       files: [FILE],
       changes: [{path: FILE, oldText: null, newText: 'hi'}],
       command: null,
+      description: null,
       output: 'Created',
       input: {file_path: FILE, content: 'hi'},
       rawOutput: null,
