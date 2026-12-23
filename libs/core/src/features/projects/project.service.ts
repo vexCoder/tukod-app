@@ -25,6 +25,7 @@ import {
 import type {BoardEvents} from '../boards/board-events';
 import type {WorkflowEvents} from '../workflows/workflow-events';
 import {workflowTools} from '../workflows/workflow.tools';
+import type {ProjectEvents} from './project-events';
 import {projectTools} from './project.tools';
 import type {TagService} from './tag.service';
 
@@ -38,6 +39,7 @@ export interface ProjectServiceDeps extends Omit<
   tagService: TagService;
   sessionService: SessionService;
   workflowEvents: WorkflowEvents;
+  projectEvents: ProjectEvents;
   boardEvents: BoardEvents;
   /** tukod's own folder, where a chat with no project runs. */
   homeDir: string;
@@ -83,6 +85,7 @@ export class ProjectService {
   /** What the session's task tools work through. */
   private readonly taskToolServices: TaskToolServices;
   private readonly workflowEvents: WorkflowEvents;
+  private readonly projectEvents: ProjectEvents;
   private readonly boardEvents: BoardEvents;
   private readonly homeDir: string;
 
@@ -101,11 +104,13 @@ export class ProjectService {
     boardService,
     sessionService,
     workflowEvents,
+    projectEvents,
     boardEvents,
     homeDir,
   }: ProjectServiceDeps) {
     this.homeDir = homeDir;
     this.workflowEvents = workflowEvents;
+    this.projectEvents = projectEvents;
     this.boardEvents = boardEvents;
     this.projectRepository = projectRepository;
     this.sessionService = sessionService;
@@ -335,6 +340,7 @@ export class ProjectService {
             projectService: this,
             factService: this.factService,
             tagService: this.tagService,
+            projectEvents: this.projectEvents,
           },
           projectId,
         ),

@@ -2,6 +2,7 @@
 // what a card says and does, what a
 // refused move says, and which cards the window bar's filters leave.
 import type {BoardTask, Column, Task, TaskAgent, Workflow} from '@/lib/api';
+import type {BoardFilters, CardStatus} from '@/stores/task-filters';
 
 /** Each column's cards, by task id, in the tasks' order. */
 export function cardsByColumn(
@@ -13,6 +14,51 @@ export function cardsByColumn(
       column.id,
       tasks.filter(t => t.columnId === column.id).map(t => t.id),
     ]),
+  );
+}
+
+/** A column's tasks in the list. */
+export interface TaskGroup {
+  column: Column;
+  tasks: BoardTask[];
+}
+
+/** The tasks by column, in the columns' order, leaving out a column with none. */
+export function tasksByColumn(
+  columns: readonly Column[],
+  tasks: readonly BoardTask[],
+): TaskGroup[] {
+  return columns
+    .map(column => ({
+      column,
+      tasks: tasks.filter(task => task.columnId === column.id),
+    }))
+    .filter(group => group.tasks.length > 0);
+}
+
+/** How many of the tasks are still to do: neither in a done column nor cancelled. */
+export function openTasks(
+  columns: ReadonlyArray<Pick<Column, 'id' | 'category'>>,
+  tasks: ReadonlyArray<Pick<Task, 'columnId' | 'cancelledAt'>>,
+): number {
+  const done = columns.filter(c => c.category === 'done').map(c => c.id);
+  return tasks.filter(
+    task =>
+      task.cancelledAt === null &&
+      !(task.columnId !== null && done.includes(task.columnId)),
+  ).length;
+}
+
+/** When the task last changed: itself, what its agents do, or what it waits on. */
+export function changedAt(
+  task: Pick<BoardTask, 'updatedAt' | 'sessions' | 'attention'>,
+): Date {
+  return new Date(
+    Math.max(
+      task.updatedAt.getTime(),
+      ...task.sessions.map(session => session.updatedAt.getTime()),
+      task.attention?.at.getTime() ?? 0,
+    ),
   );
 }
 
@@ -177,15 +223,7 @@ export function itemsDone(
   };
 }
 
-/** What a card is, as the Status filter picks it. */
-export type CardStatus =
-  | 'working'
-  | 'waiting'
-  | 'paused'
-  | 'idle'
-  | 'approved'
-  | 'cancelled';
-
+/** Each of them, in the order they are offered. */
 export const CARD_STATUSES: ReadonlyArray<{value: CardStatus; label: string}> =
   [
     {value: 'working', label: 'Working'},
@@ -213,16 +251,6 @@ export function statusWord(task: Parameters<typeof cardStatusOf>[0]): string {
   const status = cardStatusOf(task);
   return CARD_STATUSES.find(s => s.value === status)!.label;
 }
-
-/** What the window bar's filters pick. Each empty one leaves every card. */
-export interface BoardFilters {
-  /** Columns by id: only these columns show. */
-  columns: string[];
-  types: string[];
-  statuses: CardStatus[];
-}
-
-export const NO_FILTERS: BoardFilters = {columns: [], types: [], statuses: []};
 
 /**
  * Whether the card passes every filter but the columns'. A cancelled task

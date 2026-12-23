@@ -8,7 +8,7 @@ import {OctagonX, Pencil, Trash2} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 import {messageOf, type Project} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
-import {usePlaces} from '@/stores/places';
+import {TASKS_PAGES, tasksPageOf, usePlaces} from '@/stores/places';
 import {useProjectEditor} from '@/stores/project-editor';
 import {useRemoveProject} from '../api/projects';
 import {
@@ -107,7 +107,7 @@ export function useProjectActions(project: Project): ProjectActions {
       else {
         // Its first page.
         await navigate({
-          to: '/projects/$projectId/tasks',
+          to: TASKS_PAGES[tasksPageOf(places, next.id)],
           params: {projectId: next.id},
         });
       }

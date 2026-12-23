@@ -4,6 +4,9 @@ import {viewOf, workflowNameOf} from './view';
 describe('viewOf', () => {
   it("names a project's pages by the route they are on", () => {
     expect(viewOf('/projects/$projectId/tasks')).toBe("the project's board");
+    expect(viewOf('/projects/$projectId/list')).toBe(
+      "the list of the project's tasks",
+    );
     expect(viewOf('/projects/$projectId/facts')).toBe("the project's facts");
   });
 

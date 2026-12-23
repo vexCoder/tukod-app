@@ -6,6 +6,7 @@ import {useProject} from '@/api/projects';
 import {useTasks} from '@/api/tasks';
 import {messageOf, type TaskType} from '@/lib/api';
 import {useDialogs} from '@/stores/dialogs';
+import {TASKS_PAGES} from '@/stores/places';
 import {useCreateTask} from '../../api/tasks';
 import {nextKey} from '../../utils/board/board';
 import {TASK_TYPES} from '../../utils/board/filters';
@@ -64,7 +65,7 @@ function NewTaskForm({
   const {data: tasks} = useTasks(projectId);
   const create = useCreateTask();
   const navigate = useNavigate();
-  const onBoard = useOnBoard(projectId);
+  const onTasks = useOnTasks(projectId);
   const [draft, setDraft] = useState<Draft>(() => ({
     title: '',
     type: 'feat',
@@ -87,8 +88,8 @@ function NewTaskForm({
         ...(scope !== '' && {scope}),
       });
       onClose();
-      // On the board, its card slides in behind the dialog.
-      if (!onBoard) {
+      // On the board or the list, it slides in behind the dialog.
+      if (!onTasks) {
         await navigate({
           to: '/projects/$projectId/tasks/$taskId',
           params: {projectId, taskId: task.id},
@@ -154,11 +155,12 @@ function NewTaskForm({
   );
 }
 
-/** Whether the project's board is the screen shown. */
-function useOnBoard(projectId: string): boolean {
+/** Whether the project's board, or its list, is the screen shown. */
+function useOnTasks(projectId: string): boolean {
   const routeId = useRouterState({select: s => s.matches.at(-1)?.routeId});
   const params = useParams({strict: false});
   return (
-    routeId === '/projects/$projectId/tasks' && params.projectId === projectId
+    (routeId === TASKS_PAGES.board || routeId === TASKS_PAGES.list) &&
+    params.projectId === projectId
   );
 }

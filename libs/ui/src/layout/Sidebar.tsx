@@ -22,8 +22,9 @@ export function Sidebar({title, actions, children}: SidebarProps) {
         </span>
         {actions}
       </div>
-      {/* 12 to the first page, with the column's two 1 gaps. */}
-      <div className="h-10 shrink-0" />
+      {/* 12 to the first page, with the column's two 1 gaps; a section
+          brings its own. */}
+      <div className="h-10 shrink-0 has-[+_[data-sidebar-section]]:h-0" />
       {children}
     </nav>
   );

@@ -16,6 +16,7 @@ export interface ViewNames {
 
 /** Each route the agent is told of, as it reads. */
 const VIEWS: Partial<Record<RouteId, (names: ViewNames) => string>> = {
+  '/projects/$projectId/list': () => "the list of the project's tasks",
   '/projects/$projectId/tasks': () => "the project's board",
   '/projects/$projectId/overview': () => "the project's overview",
   '/projects/$projectId/facts': () => "the project's facts",

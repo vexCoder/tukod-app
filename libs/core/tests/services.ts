@@ -10,6 +10,7 @@ import {
   AgentSessionService,
   AppSettingsService,
   BoardEvents,
+  ProjectEvents,
   BoardService,
   WorkflowEvents,
   CodingAgentService,
@@ -95,6 +96,7 @@ export function servicesFor(
   const locks = new Locks();
   const boardEvents = new BoardEvents();
   const workflowEvents = new WorkflowEvents();
+  const projectEvents = new ProjectEvents();
 
   let projectService: ProjectService | null = null;
   let agentSessionService: AgentSessionService | null = null;
@@ -218,6 +220,7 @@ export function servicesFor(
     boardService,
     sessionService,
     workflowEvents,
+    projectEvents,
     boardEvents,
     homeDir,
   });
@@ -264,6 +267,7 @@ export function servicesFor(
     runningSessionService,
     boardEvents,
     workflowEvents,
+    projectEvents,
     stopListening,
   };
 }

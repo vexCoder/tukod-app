@@ -13,6 +13,7 @@ import {SettingsScreen} from '@/features/settings/components/SettingsScreen';
 import {SettingsSidebar} from '@/features/settings/components/SettingsSidebar';
 import {pageOf} from '@/features/settings/utils/pages';
 import {BoardScreen} from '@/features/tasks/components/board/BoardScreen';
+import {ListScreen} from '@/features/tasks/components/list/ListScreen';
 import {ChangesScreen} from '@/features/tasks/components/changes/ChangesScreen';
 import {TaskScreen} from '@/features/tasks/components/task/TaskScreen';
 import {WorkItemScreen} from '@/features/tasks/components/work-item/WorkItemScreen';
@@ -62,6 +63,11 @@ export function ProjectLayout() {
       <Outlet />
     </AppFrame>
   );
+}
+
+/** The project's tasks as a list. */
+export function ListRoute() {
+  return <ListScreen projectId={project.useParams().projectId} />;
 }
 
 /** The project's board. */

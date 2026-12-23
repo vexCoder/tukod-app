@@ -4,38 +4,30 @@ import {
   type BoardColumnInfo,
   BoardLayout,
   BoardToast,
-  type BoardToastValue,
-  Button,
-  EmptyLayout,
-  EmptyState,
-  PageTitle,
 } from '@tukod/ui';
-import {ListChecks, Plus, SquareKanban} from 'lucide-react';
+import {SquareKanban} from 'lucide-react';
 import {useRef, useState} from 'react';
-import {ScreenBar} from '@/components/layout/bar-slots';
-import {messageOf, type Workflow} from '@/lib/api';
+import type {Workflow} from '@/lib/api';
 import {useDialogs} from '@/stores/dialogs';
 import {
   useBoard,
   useBoardTasks,
   useMoveChecks,
-  useMoveTask,
   useWatchBoard,
 } from '../../api/board';
-import {useApproval} from '../../hooks/use-approval';
+import {useFilters} from '../../hooks/use-filters';
+import {useMoves} from '../../hooks/use-moves';
 import {
-  type BoardFilters as Filters,
   cardsByColumn,
   firstColumn,
-  NO_FILTERS,
   passes,
-  type Refused,
   refusalWords,
   shownColumns,
 } from '../../utils/board/board';
-import {BoardFilters} from './BoardFilters';
+import {BoardBar} from './BoardBar';
+import {NoBoard} from './NoBoard';
+import {NoTasks} from './NoTasks';
 import {TaskCard} from './TaskCard';
-import {WorkflowPicker} from './WorkflowPicker';
 
 /**
  * The project's board: its tasks in the workflow's columns, which the
@@ -45,41 +37,10 @@ import {WorkflowPicker} from './WorkflowPicker';
  */
 export function BoardScreen({projectId}: {projectId: string}) {
   const {data: board} = useBoard(projectId);
-  if (board === null) return <NoBoard projectId={projectId} />;
+  if (board === null) {
+    return <NoBoard projectId={projectId} title="Board" icon={SquareKanban} />;
+  }
   return <ProjectBoard projectId={projectId} board={board} />;
-}
-
-/** The project's workflow is gone: it picks another. */
-function NoBoard({projectId}: {projectId: string}) {
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <>
-      <ScreenBar>
-        <PageTitle title="Board" />
-      </ScreenBar>
-      <EmptyLayout>
-        <EmptyState
-          icon={SquareKanban}
-          title="No workflow yet"
-          action={
-            <WorkflowPicker
-              projectId={projectId}
-              value={null}
-              onError={setError}
-            />
-          }
-        >
-          {error ?? 'The board’s columns come from a workflow. Pick one.'}
-        </EmptyState>
-      </EmptyLayout>
-    </>
-  );
-}
-
-/** A move of a task the workflow refused, until it moves again. */
-interface Refusal extends Refused {
-  /** The column it was in, and snapped back to. */
-  columnId: string | null;
 }
 
 /** The card picked up, and which columns would refuse it, once tukod says. */
@@ -98,17 +59,13 @@ function ProjectBoard({
 }) {
   useWatchBoard(projectId);
   const {data: tasks} = useBoardTasks(projectId);
-  const move = useMoveTask(projectId);
   const moveChecks = useMoveChecks();
   const openNewTask = useDialogs(s => s.openNewTask);
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
-  const [refusals, setRefusals] = useState<Record<string, Refusal>>({});
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [toast, setToast] = useState<BoardToastValue | null>(null);
+  const [filters, setFilters] = useFilters(projectId, board.columns);
   const [picked, setPicked] = useState<Picked | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const pickups = useRef(0);
-  const approval = useApproval(projectId);
+  const moves = useMoves(projectId, board);
 
   const byId = new Map(tasks.map(task => [task.id, task]));
   const nameOf = (id: string) =>
@@ -130,15 +87,10 @@ function ProjectBoard({
     }
   }
 
-  const forget = <T,>(old: Record<string, T>, id: string) => {
-    const {[id]: _gone, ...rest} = old;
-    return rest;
-  };
-
   function pickUp(taskId: string): void {
     const pickup = ++pickups.current;
     setPicked({taskId, checks: null});
-    setErrors(old => forget(old, taskId));
+    moves.forgetError(taskId);
     moveChecks(taskId).then(
       checks =>
         setPicked(old =>
@@ -151,66 +103,33 @@ function ProjectBoard({
     );
   }
 
-  async function dropped(
-    taskId: string,
-    from: string,
-    to: string,
-  ): Promise<void> {
+  function dropped(taskId: string, to: string): void {
     setPicked(null);
     const task = byId.get(taskId);
     // A column keeps the board's order: only moving to another counts.
-    if (from === to || !task) return;
-    setRefusals(old => forget(old, taskId));
-    const column = board.columns.find(c => c.id === to);
-    if (column?.category === 'done') {
-      approval.ask(task, column);
-      return;
-    }
-    try {
-      const result = await move.mutateAsync({taskId, to});
-      if (!result.moved && result.refusal !== null) {
-        const words = refusalWords(task.key, nameOf(to), result.refusal);
-        const id = `refused-${taskId}-${Date.now()}`;
-        setRefusals(old => ({
-          ...old,
-          [taskId]: {text: words.line, id, columnId: result.columnId},
-        }));
-        setToast({
-          id,
-          text: words.toast,
-          note: `refused by ${board.workflow.name}`,
-        });
-      }
-    } catch (error) {
-      setErrors(old => ({...old, [taskId]: messageOf(error)}));
-    }
+    if (task) void moves.move(task, to);
   }
 
   return (
     <>
-      <ScreenBar>
-        <PageTitle title="Board" count={shown.length}>
-          <BoardFilters
-            columns={board.columns}
-            tasks={tasks}
-            value={filters}
-            onValueChange={setFilters}
-          />
-          <WorkflowPicker
-            projectId={projectId}
-            value={board.workflow.id}
-            onError={setNotice}
-          />
-        </PageTitle>
-      </ScreenBar>
+      <BoardBar
+        title="Board"
+        count={shown.length}
+        projectId={projectId}
+        board={board}
+        tasks={tasks}
+        filters={filters}
+        onFiltersChange={setFilters}
+        onError={setNotice}
+      />
       <BoardLayout
         notice={notice}
-        toast={<BoardToast toast={toast} onClose={() => setToast(null)} />}
+        toast={<BoardToast toast={moves.toast} onClose={moves.closeToast} />}
       >
         <Board
           columns={info}
           value={cardsByColumn(columns, shown)}
-          onMove={(_value, {key, from, to}) => void dropped(key, from, to)}
+          onMove={(_value, {key, to}) => dropped(key, to)}
           onPickUp={pickUp}
           onPutDown={() => setPicked(null)}
           refused={refused}
@@ -227,36 +146,17 @@ function ProjectBoard({
           renderCard={id => {
             const task = byId.get(id);
             if (!task) return null;
-            const refusal = refusals[id];
             return (
               <TaskCard
                 task={task}
-                // Until it moves on from where it snapped back to.
-                refused={
-                  refusal && refusal.columnId === task.columnId ? refusal : null
-                }
-                error={errors[id] ?? null}
+                refused={moves.refusedOf(task)}
+                error={moves.errorOf(task)}
               />
             );
           }}
           empty={column =>
             tasks.length === 0 && column === first?.id ? (
-              <EmptyState
-                size="column"
-                icon={ListChecks}
-                title="No tasks yet"
-                action={
-                  <Button
-                    kind="primary"
-                    icon={Plus}
-                    onClick={() => openNewTask(projectId)}
-                  >
-                    New task
-                  </Button>
-                }
-              >
-                Add one, or ask Claude in the chat to plan it with you.
-              </EmptyState>
+              <NoTasks projectId={projectId} size="column" />
             ) : null
           }
           footer={column =>
@@ -267,7 +167,7 @@ function ProjectBoard({
           }
         />
       </BoardLayout>
-      {approval.dialog}
+      {moves.dialog}
     </>
   );
 }

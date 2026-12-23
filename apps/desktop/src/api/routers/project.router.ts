@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {listen} from '../trpc/listen';
 import {procedure, router} from '../trpc/procedure';
 
 const projectInput = z.object({
@@ -50,6 +51,14 @@ export const projectRouter = router({
   removeProject: procedure
     .input(z.object({id: z.string()}))
     .mutation(({ctx, input}) => ctx.projectService.removeProject(input.id)),
+
+  /** The id of each project whose facts or tags an agent changed. */
+  watchChanges: procedure.subscription(async function* ({ctx, signal}) {
+    yield* listen<string>(
+      listener => ctx.projectEvents.watch(listener),
+      signal ?? new AbortController().signal,
+    );
+  }),
 
   facts: router({
     listFacts: procedure

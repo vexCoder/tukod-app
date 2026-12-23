@@ -1,6 +1,7 @@
 import {defineTool, type AgentTool} from '@tukod/infra-agent';
 import {z} from 'zod';
 import type {FactService} from './fact.service';
+import type {ProjectEvents} from './project-events';
 import type {ProjectService} from './project.service';
 import {TagNotFoundError} from './tag.errors';
 import type {TagService} from './tag.service';
@@ -10,6 +11,7 @@ export interface ProjectToolServices {
   projectService: ProjectService;
   factService: FactService;
   tagService: TagService;
+  projectEvents: ProjectEvents;
 }
 
 /** The ids of the project's tags with these names. */
@@ -40,6 +42,12 @@ export function projectTools(
   services: ProjectToolServices,
   projectId: string,
 ): AgentTool[] {
+  /** Tells whoever watches, once the change is made. */
+  const changed = async <T>(change: Promise<T>): Promise<T> => {
+    const made = await change;
+    services.projectEvents.changed(projectId);
+    return made;
+  };
   return [
     defineTool({
       name: 'get_project_details',
@@ -70,34 +78,38 @@ export function projectTools(
           .describe("Names of the project's tags this fact is about."),
       }),
       run: async ({key, label, value, tags = []}) =>
-        services.factService.setFact(projectId, {
-          key,
-          label,
-          value,
-          tagIds: await tagIds(services, projectId, tags),
-        }),
+        changed(
+          services.factService.setFact(projectId, {
+            key,
+            label,
+            value,
+            tagIds: await tagIds(services, projectId, tags),
+          }),
+        ),
     }),
     defineTool({
       name: 'remove_fact',
       description: 'Removes the fact with this key.',
       input: z.object({key: z.string()}),
-      run: ({key}) => services.factService.removeFact(projectId, key),
+      run: ({key}) => changed(services.factService.removeFact(projectId, key)),
     }),
     defineTool({
       name: 'add_tag',
       description:
         'Adds a tag, a name for a part of the project that facts and work can be about.',
       input: z.object({name: z.string()}),
-      run: ({name}) => services.tagService.addTag(projectId, name),
+      run: ({name}) => changed(services.tagService.addTag(projectId, name)),
     }),
     defineTool({
       name: 'rename_tag',
       description: 'Renames a tag. Facts keep it.',
       input: z.object({name: z.string(), newName: z.string()}),
       run: async ({name, newName}) =>
-        services.tagService.renameTag(
-          await tagId(services, projectId, name),
-          newName,
+        changed(
+          services.tagService.renameTag(
+            await tagId(services, projectId, name),
+            newName,
+          ),
         ),
     }),
     defineTool({
@@ -105,7 +117,9 @@ export function projectTools(
       description: 'Removes a tag, and takes it off every fact.',
       input: z.object({name: z.string()}),
       run: async ({name}) =>
-        services.tagService.removeTag(await tagId(services, projectId, name)),
+        changed(
+          services.tagService.removeTag(await tagId(services, projectId, name)),
+        ),
     }),
   ];
 }

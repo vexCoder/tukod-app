@@ -15,12 +15,17 @@ import {
   ListChecks,
   NotebookText,
   Plus,
+  Rows3,
   SquareKanban,
   Tag,
 } from 'lucide-react';
-import {useProject} from '@/api/projects';
+import {useProject, useProjectChanges} from '@/api/projects';
 import {useTasks} from '@/api/tasks';
+import {useFacts} from '@/features/projects/api/facts';
+import {useTags} from '@/features/projects/api/tags';
+import {useBoard, useWatchBoard} from '@/features/tasks/api/board';
 import {useTaskActions} from '@/features/tasks/hooks/use-task-actions';
+import {openTasks} from '@/features/tasks/utils/board/board';
 import type {Task} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
 import {useDialogs} from '@/stores/dialogs';
@@ -34,20 +39,40 @@ const PAGES = [
   {page: 'folders', label: 'Folders', icon: Folder},
 ] as const;
 
+/** A sidebar item's count: none at 0. */
+const counted = (count: number) => (count > 0 ? {count} : {});
+
 /**
- * The open project's pages: its board, its details, and its active tasks'
- * pages. Its chats are in the chat's switcher.
+ * The open project's pages: its tasks as a list and a board, its details,
+ * and its active tasks' pages, with how many there are of each. Its chats
+ * are in the chat's switcher.
  */
 export function ProjectSidebar({projectId}: {projectId: string}) {
   const {data: project} = useProject(projectId);
   const {data: tasks} = useTasks(projectId);
+  const {data: board} = useBoard(projectId);
+  const {data: facts} = useFacts(projectId);
+  const {data: tags} = useTags(projectId);
+  useProjectChanges(projectId);
   const openNewTask = useDialogs(s => s.openNewTask);
   const routeId = useRouterState({select: s => s.matches.at(-1)?.routeId});
   const {taskId: openTaskId} = useParams({strict: false});
   /** The page shown is this one, of this task if it is a task's. */
   const at = (route: string, taskId?: string) =>
     routeId === route && (taskId === undefined || taskId === openTaskId);
+  // The board, the list and a task's pages watch the board themselves.
+  useWatchBoard(
+    projectId,
+    !PAGES.some(({page}) => at(`/projects/$projectId/${page}`)),
+  );
   if (!project) return null;
+  const counts = {
+    overview: 0,
+    facts: facts.length,
+    tags: tags.length,
+    // Its repo, then its other folders.
+    folders: 1 + project.folders.length,
+  };
   // A cancelled task is listed, faint, only while one of its pages is open.
   const active = tasks.filter(
     t => isActive(t) || (t.id === openTaskId && t.cancelledAt !== null),
@@ -65,19 +90,28 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
         />
       }
     >
-      <SidebarItem
-        icon={SquareKanban}
-        label="Board"
-        count={tasks.filter(t => t.cancelledAt === null).length}
-        open={at('/projects/$projectId/tasks')}
-        render={<Link to="/projects/$projectId/tasks" params={{projectId}} />}
-      />
+      <SidebarSection title="Tasks">
+        <SidebarItem
+          icon={Rows3}
+          label="List"
+          open={at('/projects/$projectId/list')}
+          render={<Link to="/projects/$projectId/list" params={{projectId}} />}
+        />
+        <SidebarItem
+          icon={SquareKanban}
+          label="Board"
+          {...counted(openTasks(board?.columns ?? [], tasks))}
+          open={at('/projects/$projectId/tasks')}
+          render={<Link to="/projects/$projectId/tasks" params={{projectId}} />}
+        />
+      </SidebarSection>
       <SidebarSection title="Project">
         {PAGES.map(({page, label, icon}) => (
           <SidebarItem
             key={page}
             icon={icon}
             label={label}
+            {...counted(counts[page])}
             open={at(`/projects/$projectId/${page}`)}
             render={
               <Link to={`/projects/$projectId/${page}`} params={{projectId}} />
@@ -158,8 +192,7 @@ function TaskEntry({
             nested
             icon={GitCompare}
             label="Changes"
-            // Nothing changed, no count.
-            {...(files > 0 && {count: files})}
+            {...counted(files)}
             open={changes}
             render={
               <Link

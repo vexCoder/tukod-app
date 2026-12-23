@@ -19,6 +19,7 @@ import {
   TagService,
   TaskService,
   TestCaseService,
+  ProjectEvents,
   WorkflowEvents,
   WorkflowService,
   WorkItemService,
@@ -82,6 +83,7 @@ export interface Cradle extends ApiContext {
   locks: Locks;
   boardEvents: BoardEvents;
   workflowEvents: WorkflowEvents;
+  projectEvents: ProjectEvents;
   worktreeRoot: string;
   homeDir: string;
   projectRepository: ProjectRepository;
@@ -173,6 +175,7 @@ export async function createAppContainer({
     locks: asClass(Locks).singleton(),
     boardEvents: asClass(BoardEvents).singleton(),
     workflowEvents: asClass(WorkflowEvents).singleton(),
+    projectEvents: asClass(ProjectEvents).singleton(),
     worktreeRoot: asValue(worktreeRoot),
     homeDir: asValue(homeDir),
     logger: asValue(logger),

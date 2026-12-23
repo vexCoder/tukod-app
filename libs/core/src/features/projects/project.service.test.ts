@@ -23,6 +23,7 @@ import type {TagService} from './tag.service';
 import type {BoardEvents} from '../boards/board-events';
 import type {BoardService} from '../boards/board.service';
 import type {WorkflowEvents} from '../workflows/workflow-events';
+import type {ProjectEvents} from './project-events';
 import {chatInstructions, homeChatInstructions} from '../prompts/built-in';
 import {workflowTools} from '../workflows/workflow.tools';
 import type {
@@ -131,6 +132,7 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     testCaseService: {} as TestCaseService,
     boardService: {} as BoardService,
     workflowEvents: {} as WorkflowEvents,
+    projectEvents: {} as ProjectEvents,
     boardEvents: {} as BoardEvents,
     homeDir: '/home/tukod',
   });

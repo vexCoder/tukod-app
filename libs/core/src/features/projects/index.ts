@@ -18,6 +18,7 @@ export {
   ProjectNotFoundError,
   UnknownBaseBranchError,
 } from './project.errors';
+export {ProjectEvents} from './project-events';
 export {type ProjectToolServices, projectTools} from './project.tools';
 export {
   type ProjectEdit,

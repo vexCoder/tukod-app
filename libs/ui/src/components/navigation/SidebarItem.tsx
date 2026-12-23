@@ -109,7 +109,11 @@ export function SidebarSection({
   defaultOpen = true,
 }: SidebarSectionProps) {
   return (
-    <Collapsible defaultOpen={defaultOpen} className="flex flex-col gap-1">
+    <Collapsible
+      defaultOpen={defaultOpen}
+      data-sidebar-section=""
+      className="flex flex-col gap-1"
+    >
       <CollapsibleTrigger className="group flex cursor-default items-center gap-4 px-20 pt-14 pb-4 text-small font-semibold text-faint outline-none hover:text-muted focus-visible:text-fg-soft">
         {title}
         <Icon

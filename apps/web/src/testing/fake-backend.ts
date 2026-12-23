@@ -814,6 +814,7 @@ export class FakeBackend {
   private readonly runningWatchers = new Set<Emit<RunningSession[]>>();
   /** Who hears a workflow changed other than from its editor. */
   private readonly workflowWatchers = new Set<Emit<string>>();
+  private readonly projectWatchers = new Set<Emit<string>>();
   private readonly boardWatchers = new Map<string, Set<Emit<BoardTask[]>>>();
 
   /** The API, procedure by procedure, as the screens call it. */
@@ -969,6 +970,12 @@ export class FakeBackend {
   workflowChanged(workflowId: string): void {
     // A copy, so a watcher that stops while it is told doesn't change who hears.
     for (const emit of Array.from(this.workflowWatchers)) emit(workflowId);
+  }
+
+  /** Says an agent's tools changed the project's facts or tags. */
+  detailsChanged(projectId: string): void {
+    // A copy, so a watcher that stops while it is told doesn't change who hears.
+    for (const emit of Array.from(this.projectWatchers)) emit(projectId);
   }
 
   agentDoes(sessionId: string, step: AgentStep): void {
@@ -1234,6 +1241,11 @@ export class FakeBackend {
         }),
       },
       projects: {
+        watchChanges: (_input, emit) => {
+          this.calls.push({path: 'projects.watchChanges', input: undefined});
+          this.projectWatchers.add(emit);
+          return () => this.projectWatchers.delete(emit);
+        },
         inspectFolder: call('projects.inspectFolder', ({folder}) =>
           this.inspect(folder),
         ),

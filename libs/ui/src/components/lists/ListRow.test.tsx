@@ -147,6 +147,30 @@ describe('ListRow', () => {
 });
 
 describe('RowMeta in a column', () => {
+  it('starts at its column’s left where it is asked to, at its right otherwise', async () => {
+    await render(
+      <>
+        <RowMeta width={80} align="start" label="start">
+          1/6
+        </RowMeta>
+        <RowMeta width={80} label="end">
+          1/6
+        </RowMeta>
+      </>,
+    );
+    const gapBefore = (name: string) => {
+      const cell = page.getByLabelText(name).element();
+      const words = document.createRange();
+      words.selectNodeContents(cell);
+      return (
+        words.getBoundingClientRect().left - cell.getBoundingClientRect().left
+      );
+    };
+
+    expect(gapBefore('1/6 start')).toBe(0);
+    expect(gapBefore('1/6 end')).toBeGreaterThan(40);
+  });
+
   it('sits 12 from the next piece of the row’s meta', async () => {
     await render(
       <ListRow

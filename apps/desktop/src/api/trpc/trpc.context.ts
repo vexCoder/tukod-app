@@ -6,6 +6,7 @@ import type {
   FactService,
   GoalService,
   MilestoneService,
+  ProjectEvents,
   ProjectService,
   QuestionService,
   RunningSessionService,
@@ -63,6 +64,7 @@ export interface Logger {
  */
 export interface ApiContext {
   projectService: ProjectService;
+  projectEvents: ProjectEvents;
   factService: FactService;
   tagService: TagService;
   workflowService: WorkflowService;

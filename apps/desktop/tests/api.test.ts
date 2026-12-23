@@ -1535,6 +1535,31 @@ describe('tasks', () => {
   });
 });
 
+describe('a project’s changes', () => {
+  it('tell which project an agent added a fact to', async () => {
+    const {id: projectId} = await api.projects.addProject({
+      folder: repo('linkhq'),
+      baseBranch: 'dev',
+    });
+    const chat = await api.sessions.getProjectSession({projectId});
+    await api.sessions.sendMessage({sessionId: chat.id, text: 'hello'});
+    // The tools the chat's agent was given, run as it would run them.
+    const tools = agent.started.at(-1)?.options.tools ?? [];
+    const addTag = tools.find(t => t.name === 'add_tag');
+    const stream = await api.projects.watchChanges();
+    const heard = (async () => {
+      for await (const id of stream) return id;
+    })();
+
+    await addTag?.run(addTag.input.parse({name: 'api'}));
+
+    expect(await heard).toBe(projectId);
+    expect(
+      (await api.projects.tags.listTags({projectId})).map(t => t.name),
+    ).toEqual(['api']);
+  });
+});
+
 describe('workflows', () => {
   it('lets a chat change a workflow, and tells the editor which', async () => {
     const {id: projectId} = await api.projects.addProject({

@@ -11,23 +11,25 @@ import {
   boardTask,
   taskAgent,
 } from '../../testing/records';
+import {type CardStatus, NO_FILTERS} from '@/stores/task-filters';
 import {
   CARD_STATUSES,
-  type CardStatus,
   cardLineOf,
   cardsByColumn,
   cardStatusOf,
+  changedAt,
   changedTasks,
   doneColumn,
   firstColumn,
   isWorking,
   itemsDone,
   nextKey,
-  NO_FILTERS,
+  openTasks,
   passes,
   refusalWords,
   shownColumns,
   statusWord,
+  tasksByColumn,
   workingNames,
 } from './board';
 
@@ -92,6 +94,54 @@ describe('cardsByColumn', () => {
       review: [],
       done: [],
     });
+  });
+});
+
+describe('tasksByColumn', () => {
+  it('groups the tasks in the columns’ order, leaving out a column with none', () => {
+    const one = boardTask(1, {columnId: 'review'});
+    const two = boardTask(2, {columnId: 'todo'});
+    const three = boardTask(3, {columnId: 'review'});
+
+    const groups = tasksByColumn(COLUMNS, [one, two, three]);
+
+    expect(groups).toEqual([
+      {column: COLUMNS[0], tasks: [two]},
+      {column: COLUMNS[2], tasks: [one, three]},
+    ]);
+  });
+});
+
+describe('openTasks', () => {
+  it('counts the tasks neither in a done column nor cancelled', () => {
+    expect(
+      openTasks(COLUMNS, [
+        boardTask(1, {columnId: 'todo'}),
+        boardTask(2, {columnId: 'review'}),
+        boardTask(3, {columnId: 'done'}),
+        boardTask(4, {columnId: 'todo', cancelledAt: AT}),
+        boardTask(5, {columnId: null}),
+      ]),
+    ).toBe(3);
+  });
+});
+
+describe('changedAt', () => {
+  const later = (minutes: number) => new Date(AT.getTime() + minutes * 60_000);
+
+  it('is when the task, one of its agents or what it waits on changed last', () => {
+    const task = {updatedAt: AT, sessions: [], attention: null};
+    const session = agentSession('s1', 'idle', {updatedAt: later(5)});
+
+    expect(changedAt(task)).toEqual(AT);
+    expect(changedAt({...task, sessions: [session]})).toEqual(later(5));
+    expect(
+      changedAt({
+        ...task,
+        sessions: [session],
+        attention: {kind: 'question', message: 'Which?', at: later(9)},
+      }),
+    ).toEqual(later(9));
   });
 });
 

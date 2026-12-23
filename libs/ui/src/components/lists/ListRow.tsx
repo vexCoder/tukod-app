@@ -132,6 +132,8 @@ export interface RowMetaProps {
   label?: string;
   /** Its column's width in pixels, so the rows' meta lines up, right-aligned. */
   width?: number;
+  /** In its column, at the left instead, as counts with an icon are. */
+  align?: 'start';
 }
 
 /** One faint piece of a row's meta, like `1/6` work items or `12m`. */
@@ -142,6 +144,7 @@ export function RowMeta({
   done,
   label,
   width,
+  align,
 }: RowMetaProps) {
   if (children === undefined || children === null || children === '') {
     if (width === undefined) return null;
@@ -153,7 +156,8 @@ export function RowMeta({
       style={width === undefined ? undefined : {width}}
       className={cn(
         'flex items-center gap-6 text-small',
-        width !== undefined && 'shrink-0 justify-end',
+        width !== undefined && 'shrink-0',
+        width !== undefined && align === undefined && 'justify-end',
         done ? 'text-done' : 'text-faint',
         mono && 'font-mono',
       )}

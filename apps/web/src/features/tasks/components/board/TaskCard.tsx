@@ -1,14 +1,6 @@
 import {Link} from '@tanstack/react-router';
-import {AgentSwitch, EventLine, KanbanCard, TextAction} from '@tukod/ui';
-import {
-  Ban,
-  CircleHelp,
-  CircleStop,
-  Hammer,
-  type LucideIcon,
-  Play,
-  TriangleAlert,
-} from 'lucide-react';
+import {AgentSwitch, KanbanCard, TextAction} from '@tukod/ui';
+import {Play} from 'lucide-react';
 import type {BoardTask} from '@/lib/api';
 import {useAgentSwitch} from '../../hooks/use-agent-switch';
 import {useWouldLose} from '../../hooks/use-would-lose';
@@ -16,18 +8,9 @@ import {
   cardLineOf,
   isWorking,
   itemsDone,
-  type LineAbout,
   type Refused,
 } from '../../utils/board/board';
-
-const ICONS: Record<LineAbout, LucideIcon> = {
-  question: CircleHelp,
-  permission: TriangleAlert,
-  refused: Ban,
-  stopped: CircleStop,
-  would_lose: TriangleAlert,
-  working: Hammer,
-};
+import {TaskLine} from './TaskLine';
 
 export interface TaskCardProps {
   task: BoardTask;
@@ -64,16 +47,7 @@ export function TaskCard({task, refused = null, error = null}: TaskCardProps) {
         event={
           (line || wrong) && (
             <>
-              {line && (
-                <EventLine
-                  tone={line.tone}
-                  icon={ICONS[line.about]}
-                  of={line.of}
-                  id={line.id}
-                >
-                  {line.text}
-                </EventLine>
-              )}
+              {line && <TaskLine line={line} />}
               {wrong && (
                 <p role="alert" className="text-small text-failed">
                   {wrong}

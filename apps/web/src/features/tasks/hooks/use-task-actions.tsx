@@ -7,6 +7,7 @@ import {ConfirmDialog, type MenuAction, TextAction} from '@tukod/ui';
 import {CircleX, Pencil, RotateCcw, Trash2} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 import {messageOf, type Task} from '@/lib/api';
+import {TASKS_PAGES, tasksPageOf, usePlaces} from '@/stores/places';
 import {useCancelTask, useRemoveTask, useRestoreTask} from '../api/tasks';
 
 export interface TaskActions {
@@ -23,7 +24,8 @@ export interface TaskActions {
 /**
  * A task's actions. Restoring happens at once; cancelling and removing ask
  * first. A task removed while one of its pages shows goes back to its
- * project's board; anywhere else, the page stays.
+ * project's board, or its list if that was used last; anywhere else, the
+ * page stays.
  */
 export function useTaskActions(
   task: Task,
@@ -129,7 +131,9 @@ export function useTaskActions(
             await remove.mutateAsync({id: task.id});
             if (shown.taskId === task.id) {
               await navigate({
-                to: '/projects/$projectId/tasks',
+                to: TASKS_PAGES[
+                  tasksPageOf(usePlaces.getState(), task.projectId)
+                ],
                 params: {projectId: task.projectId},
               });
             }

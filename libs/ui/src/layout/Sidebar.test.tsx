@@ -3,6 +3,7 @@ import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {box, byText} from '../test-layout';
 import {styleOf} from '../test-utils';
+import {SidebarSection} from '../components/navigation/SidebarItem';
 import {Sidebar} from './Sidebar';
 
 // The measurements are the design's (design/tukod.figcraft, size/sidebar and
@@ -32,5 +33,19 @@ describe('Sidebar', () => {
     const actions = box(page.getByRole('button', {name: 'New task'}).element());
     expect(edge.right - 1 - actions.right).toBe(16);
     expect(box(byText('Overview')).top - box(head).bottom).toBe(12);
+  });
+
+  it('leaves a section that comes first to its own room above', async () => {
+    await render(
+      <Sidebar title="tukod">
+        <SidebarSection title="Tasks">
+          <a href="#list">List</a>
+        </SidebarSection>
+      </Sidebar>,
+    );
+
+    const head = byText('tukod').parentElement!;
+    const heading = page.getByRole('button', {name: 'Tasks'}).element();
+    expect(box(heading).top - box(head).bottom).toBe(2);
   });
 });

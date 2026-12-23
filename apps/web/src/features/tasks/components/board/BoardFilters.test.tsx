@@ -3,10 +3,7 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {boardColumn, boardTask} from '../../testing/records';
-import {
-  type BoardFilters as Filters,
-  NO_FILTERS,
-} from '../../utils/board/board';
+import {type BoardFilters as Filters, NO_FILTERS} from '@/stores/task-filters';
 import {BoardFilters} from './BoardFilters';
 
 const at = new Date('2026-12-01T10:00:00');

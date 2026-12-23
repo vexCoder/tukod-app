@@ -36,9 +36,10 @@ export function useBoardTasks(projectId: string) {
  * Keeps the project's tasks current as the board tells of each change. What
  * a task's own pages show is asked for again with it: its activity, work
  * items, test cases and questions, and its diff when its work items moved
- * on. Only what is on screen is read again.
+ * on. Only what is on screen is read again. `off` leaves it to another part
+ * of the screen that watches the board.
  */
-export function useWatchBoard(projectId: string) {
+export function useWatchBoard(projectId: string, off = false) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const key = trpc.tasks.board.listTasks.queryKey({projectId});
@@ -46,6 +47,7 @@ export function useWatchBoard(projectId: string) {
     trpc.tasks.board.watchBoard.subscriptionOptions(
       {projectId},
       {
+        enabled: !off,
         onData: tasks => {
           const changed = changedTasks(queryClient.getQueryData(key), tasks);
           queryClient.setQueryData(key, tasks);

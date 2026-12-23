@@ -9,6 +9,7 @@ import {
 import {FileX} from 'lucide-react';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import type {BoardTask, Task, Workflow} from '@/lib/api';
+import {TASKS_PAGES, tasksPageOf, usePlaces} from '@/stores/places';
 import {useBoard, useBoardTasks, useWatchBoard} from '../../api/board';
 import {useTask} from '../../api/tasks';
 import {lockedBy, ReadOnly} from '../../hooks/read-only';
@@ -42,12 +43,13 @@ export function TaskScreen({
   const {data: board} = useBoard(projectId);
   const {data: tasks} = useBoardTasks(projectId);
   const onBoard = tasks.find(t => t.id === taskId);
+  const from = usePlaces(s => tasksPageOf(s, projectId));
   return (
     <>
       <ScreenBar>
         <BackButton
-          to="Board"
-          render={<Link to="/projects/$projectId/tasks" params={{projectId}} />}
+          to={from === 'list' ? 'List' : 'Board'}
+          render={<Link to={TASKS_PAGES[from]} params={{projectId}} />}
         />
       </ScreenBar>
       {!task || !onBoard ? (

@@ -51,6 +51,28 @@ afterEach(async () => {
 });
 
 describe("a project's tools", () => {
+  it('tell whoever watches the project once a fact or a tag changed, and not when nothing did', async () => {
+    const told: string[] = [];
+    services.projectEvents.watch(id => told.push(id));
+
+    await call('get_project_details', {});
+    expect(told).toEqual([]);
+    await call('add_tag', {name: 'api'});
+    await call('set_fact', {
+      key: 'people.will',
+      label: 'Will',
+      value: 'Product owner',
+      tags: ['api'],
+    });
+    await call('rename_tag', {name: 'api', newName: 'http'});
+    await call('remove_fact', {key: 'people.will'});
+    await call('remove_tag', {name: 'http'});
+    expect(told).toEqual(Array(5).fill(projectId));
+
+    await call('remove_tag', {name: 'http'}).catch(() => {});
+    expect(told).toHaveLength(5);
+  });
+
   it('are the details tool, the fact tools and the tag tools', () => {
     expect(tools.map(t => t.name)).toEqual([
       'get_project_details',

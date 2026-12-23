@@ -17,7 +17,12 @@ import type {ReactNode} from 'react';
 import {pageOf, type SettingsPage} from '@/features/settings/utils/pages';
 import {messageOf} from '@/lib/api';
 import type {Trpc} from '@/lib/trpc';
-import {usePlaces} from '@/stores/places';
+import {
+  TASKS_PAGES,
+  type TasksPage,
+  tasksPageOf,
+  usePlaces,
+} from '@/stores/places';
 import {AppFrame} from './layout/AppFrame';
 import {
   BoardRoute,
@@ -25,6 +30,7 @@ import {
   FactsRoute,
   FirstLaunchRoute,
   FoldersRoute,
+  ListRoute,
   OverviewRoute,
   NoWorkflowsRoute,
   ProjectLayout,
@@ -58,7 +64,7 @@ const homeRoute = createRoute({
     const project = projects.find(p => p.id === last) ?? projects[0];
     if (project) {
       throw redirect({
-        to: '/projects/$projectId/tasks',
+        to: TASKS_PAGES[tasksPageOf(usePlaces.getState(), project.id)],
         params: {projectId: project.id},
       });
     }
@@ -81,6 +87,16 @@ const projectRoute = createRoute({
       queryClient.ensureQueryData(
         trpc.sessions.listProjectSessions.queryOptions({projectId}),
       ),
+      // What the sidebar counts.
+      queryClient.ensureQueryData(
+        trpc.tasks.board.getBoard.queryOptions({projectId}),
+      ),
+      queryClient.ensureQueryData(
+        trpc.projects.facts.listFacts.queryOptions({projectId}),
+      ),
+      queryClient.ensureQueryData(
+        trpc.projects.tags.listTags.queryOptions({projectId}),
+      ),
     ]);
     if (project) usePlaces.getState().setLastProject(projectId);
   },
@@ -91,16 +107,23 @@ const projectIndexRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: '/',
   beforeLoad: ({params}) => {
-    throw redirect({to: '/projects/$projectId/tasks', params});
+    const page = tasksPageOf(usePlaces.getState(), params.projectId);
+    throw redirect({to: TASKS_PAGES[page], params});
   },
 });
 
-/** The project's board. */
-const boardRoute = createRoute({
-  getParentRoute: () => projectRoute,
-  path: 'tasks',
-  loader: ({context: {queryClient, trpc}, params: {projectId}}) =>
-    Promise.all([
+/** What the board and the list of the project's tasks show, and that it was used last. */
+const tasksLoader =
+  (page: TasksPage) =>
+  ({
+    context: {queryClient, trpc},
+    params: {projectId},
+  }: {
+    context: RouterContext;
+    params: {projectId: string};
+  }) => {
+    usePlaces.getState().setTasksPage(projectId, page);
+    return Promise.all([
       queryClient.ensureQueryData(
         trpc.tasks.board.getBoard.queryOptions({projectId}),
       ),
@@ -108,7 +131,22 @@ const boardRoute = createRoute({
         trpc.tasks.board.listTasks.queryOptions({projectId}),
       ),
       queryClient.ensureQueryData(trpc.workflows.listWorkflows.queryOptions()),
-    ]),
+    ]);
+  };
+
+/** The project's tasks as a list. */
+const listRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: 'list',
+  loader: tasksLoader('list'),
+  component: ListRoute,
+});
+
+/** The project's board. */
+const boardRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: 'tasks',
+  loader: tasksLoader('board'),
   component: BoardRoute,
 });
 
@@ -333,6 +371,7 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   projectRoute.addChildren([
     projectIndexRoute,
+    listRoute,
     boardRoute,
     overviewRoute,
     factsRoute,

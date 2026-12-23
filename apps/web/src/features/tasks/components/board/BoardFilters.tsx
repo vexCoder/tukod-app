@@ -1,10 +1,7 @@
 import {Filter} from '@tukod/ui';
 import type {BoardTask, Column} from '@/lib/api';
-import {
-  type BoardFilters as Filters,
-  CARD_STATUSES,
-  cardStatusOf,
-} from '../../utils/board/board';
+import type {BoardFilters as Filters} from '@/stores/task-filters';
+import {CARD_STATUSES, cardStatusOf} from '../../utils/board/board';
 import {typeOptions} from '../../utils/board/filters';
 
 export interface BoardFiltersProps {
