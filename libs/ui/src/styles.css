@@ -417,3 +417,11 @@
     background-color: var(--color-gray-12);
   }
 }
+
+/* An area whose sideways scrollbar shows without the pointer over it, like a
+   board with a column cut off. */
+@utility scrollbar-x-shown {
+  &::-webkit-scrollbar-thumb:horizontal:not(:hover) {
+    background-color: var(--color-strong);
+  }
+}

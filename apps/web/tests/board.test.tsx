@@ -209,6 +209,64 @@ describe('the project’s board', () => {
       .toBeVisible();
   });
 
+  describe('in a window its columns don’t fit', () => {
+    beforeEach(async () => {
+      await page.viewport(900, 700);
+    });
+    /** The columns' scroll area: what is cut off is in it. */
+    const area = () => {
+      let element = column('To do').element().parentElement!;
+      while (getComputedStyle(element).overflowX !== 'auto') {
+        element = element.parentElement!;
+      }
+      return element;
+    };
+    const press = (type: string, target: Element, x: number, y: number) =>
+      target.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          isPrimary: true,
+          pointerId: 1,
+          pointerType: 'mouse',
+          clientX: x,
+          clientY: y,
+        }),
+      );
+
+    it('reaches the last column with the wheel, with room after it as before the first', async () => {
+      await openBoard();
+      const box = (name: string) =>
+        column(name).element().getBoundingClientRect();
+      const start = box('To do').left - area().getBoundingClientRect().left;
+
+      await userEvent.wheel(card(FIX), {delta: {y: 2000}});
+
+      await expect
+        .poll(() =>
+          Math.round(area().getBoundingClientRect().right - box('Done').right),
+        )
+        .toBe(Math.round(start));
+    });
+
+    it('scrolls towards the edge a card is dragged to', async () => {
+      await openBoard();
+      const fix = card(FIX).element();
+      const from = fix.getBoundingClientRect();
+      const page = area().getBoundingClientRect();
+      expect(area().scrollLeft).toBe(0);
+
+      press('pointerdown', fix, from.left + 40, from.top + 20);
+      press('pointermove', fix, from.left + 80, from.top + 20);
+      press('pointermove', fix, page.right - 6, from.top + 20);
+
+      await expect.poll(() => area().scrollLeft).toBeGreaterThan(100);
+      press('pointercancel', fix, page.right - 6, from.top + 20);
+    });
+  });
+
   it('moves a card as an agent or the workflow moves its task', async () => {
     const {backend, task, column: columns} = await openBoard();
 

@@ -203,7 +203,10 @@ function ProjectBoard({
           />
         </PageTitle>
       </ScreenBar>
-      <BoardLayout notice={notice}>
+      <BoardLayout
+        notice={notice}
+        toast={<BoardToast toast={toast} onClose={() => setToast(null)} />}
+      >
         <Board
           columns={info}
           value={cardsByColumn(columns, shown)}
@@ -263,12 +266,6 @@ function ProjectBoard({
             )
           }
         />
-        {/* The toast, at the board's bottom centre, 28 up, kept in view. */}
-        <div className="pointer-events-none sticky bottom-14 z-10 h-0">
-          <div className="pointer-events-auto absolute bottom-14 left-1/2 w-max max-w-[90%] -translate-x-1/2">
-            <BoardToast toast={toast} onClose={() => setToast(null)} />
-          </div>
-        </div>
       </BoardLayout>
       {approval.dialog}
     </>
