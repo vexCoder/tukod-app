@@ -65,6 +65,52 @@ describe('NewTaskDialog', () => {
       .toBeVisible();
   });
 
+  it('asks for no env or file while there is only the project’s own', async () => {
+    const {projectId} = await mountDialog(async (b, projectId) => {
+      await b.api.projects.files.addFile({projectId, path: 'app.key'});
+    });
+    useDialogs.getState().openNewTask(projectId);
+
+    await expect.element(title()).toBeVisible();
+    expect(dialog().getByRole('combobox').elements()).toEqual([]);
+  });
+
+  it('gives the task the env and the versions picked, each Default until then', async () => {
+    const {backend, projectId} = await mountDialog(async (b, projectId) => {
+      const {envs, files} = b.api.projects;
+      await envs.addEnv({projectId, name: 'Local'});
+      b.disk.set('W:\\test.key', 'test');
+      for (const path of ['app.key', 'other.key']) {
+        const {id: fileId} = await files.addFile({projectId, path});
+        await files.addVersion({
+          fileId,
+          name: 'Test',
+          source: {upload: 'W:\\test.key'},
+        });
+      }
+    });
+    useDialogs.getState().openNewTask(projectId);
+    const field = (name: string) =>
+      dialog().getByRole('combobox', {name, exact: true});
+    await expect.element(field('Env')).toHaveTextContent('Default');
+    await expect.element(field('other.key')).toHaveTextContent('Default');
+
+    await field('Env').click();
+    await page.getByRole('option', {name: 'Local'}).click();
+    await field('app.key').click();
+    await page.getByRole('option', {name: 'Test'}).click();
+    await title().fill('Google auth');
+    await addTask().click();
+
+    await expect.poll(() => created(backend)).toHaveLength(1);
+    const [env] = backend.envs;
+    const [version] = backend.versions;
+    expect(created(backend)[0]).toMatchObject({
+      envId: env!.id,
+      files: [{fileId: version!.fileId, versionId: version!.id}],
+    });
+  });
+
   it('can’t add a task until its title has more than spaces', async () => {
     const {projectId} = await mountDialog();
     useDialogs.getState().openNewTask(projectId);

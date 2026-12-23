@@ -1,5 +1,6 @@
 import type {
   ColumnRecord,
+  PickedBy,
   ProjectRecord,
   ProjectRepository,
   TaskCleaning,
@@ -11,6 +12,10 @@ import {FolderInUseError, type Git} from '@tukod/infra-git';
 import type {BoardEvents} from '../boards/board-events';
 import type {GraphRunner} from '../boards/graph-runner';
 import type {Locks} from '../boards/locks';
+import type {
+  TaskFilesInput,
+  TaskFilesService,
+} from '../files/task-files.service';
 import {ProjectNotFoundError} from '../projects/project.errors';
 import type {WorkflowService} from '../workflows/workflow.service';
 import {
@@ -25,6 +30,7 @@ export interface TaskServiceDeps {
   taskRepository: TaskRepository;
   workflowService: WorkflowService;
   worktreeService: WorktreeService;
+  taskFilesService: Pick<TaskFilesService, 'picksFor'>;
   graphRunner: GraphRunner;
   boardEvents: BoardEvents;
   git: Git;
@@ -70,7 +76,7 @@ export interface TaskInput {
   scope?: string;
 }
 
-export interface NewTaskInput extends TaskInput {
+export interface NewTaskInput extends TaskInput, TaskFilesInput {
   /**
    * The branch its folder starts from, as the project's rules say; the
    * project's usual one when left out.
@@ -92,6 +98,7 @@ export class TaskService {
   private readonly taskRepository: TaskRepository;
   private readonly workflowService: WorkflowService;
   private readonly worktreeService: WorktreeService;
+  private readonly taskFilesService: Pick<TaskFilesService, 'picksFor'>;
   private readonly graphRunner: GraphRunner;
   private readonly boardEvents: BoardEvents;
   private readonly git: Git;
@@ -102,6 +109,7 @@ export class TaskService {
     taskRepository,
     workflowService,
     worktreeService,
+    taskFilesService,
     graphRunner,
     boardEvents,
     git,
@@ -111,6 +119,7 @@ export class TaskService {
     this.taskRepository = taskRepository;
     this.workflowService = workflowService;
     this.worktreeService = worktreeService;
+    this.taskFilesService = taskFilesService;
     this.graphRunner = graphRunner;
     this.boardEvents = boardEvents;
     this.git = git;
@@ -121,9 +130,13 @@ export class TaskService {
    * Makes the task and its folder, from the branch it is given (the
    * project's usual one without), in the board's first column that isn't
    * started; in none, if the project has no workflow. If the folder can't be
-   * made, neither is the task.
+   * made, neither is the task. `by` says who picked its env and files.
    */
-  async createTask(projectId: string, input: NewTaskInput): Promise<TaskState> {
+  async createTask(
+    projectId: string,
+    input: NewTaskInput,
+    by: PickedBy = {kind: 'person'},
+  ): Promise<TaskState> {
     const title = taskTitle(input.title);
     const project = await this.project(projectId);
     const branches = await this.git.listBranches(project.path);
@@ -131,6 +144,7 @@ export class TaskService {
     if (!branches.includes(from)) {
       throw new NoBaseBranchError(from);
     }
+    const picks = await this.taskFilesService.picksFor(projectId, input, by);
     const task = await this.taskRepository.createTask({
       projectId,
       title,
@@ -139,6 +153,7 @@ export class TaskService {
       type: input.type,
       fromBranch: from,
       columnId: firstColumn(await this.workflowService.columnsOf(projectId)),
+      ...picks,
     });
     let worktreePath: string;
     try {

@@ -98,7 +98,6 @@ describe('add', () => {
       folders: [],
       baseBranch: 'dev',
       workflowId: null,
-      envLogins: [],
       createdAt: now,
       updatedAt: now,
     });
@@ -169,7 +168,6 @@ describe('create', () => {
       folders: [],
       baseBranch: 'dev',
       workflowId: null,
-      envLogins: [],
       createdAt: now,
       updatedAt: now,
     });

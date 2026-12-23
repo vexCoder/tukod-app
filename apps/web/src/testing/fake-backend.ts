@@ -3,17 +3,20 @@
 // order, and the same refusals with the same words. Agents are replaced by
 // saved answers: a test says what the agent does on its next turn.
 import type {
-  EnvLogin,
   Attention,
   BoardTask,
   ContextReport,
   Chat,
   Column,
   ColumnColor,
+  Env,
+  EnvFile,
   Fact,
+  FileVersion,
   Goal,
   Milestone,
   Project,
+  ProjectFile,
   Question,
   QueuedMessage,
   RefusedWire,
@@ -712,6 +715,40 @@ function titleFrom(text: string): string {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 40)).trimEnd()}…`;
 }
 
+/** An env as it is listed: not what is in it. */
+function listedEnv(env: Env & {files: EnvFile[]}): Env {
+  const {files: _, ...listed} = env;
+  return listed;
+}
+
+/** A version as it is listed: how large it is, not what is in it. */
+const sized = ({
+  content,
+  ...version
+}: Omit<FileVersion, 'size'> & {content: string}): FileVersion => ({
+  ...version,
+  size: content.length,
+});
+
+/** By name, ignoring case. */
+const byName = <T extends {name: string}>(all: T[]): T[] =>
+  [...all].sort((a, b) =>
+    a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1,
+  );
+
+/** An env's or a version's name, trimmed; refused as the real one does. */
+function versionName(name: string, others: Array<{name: string}>): string {
+  const trimmed = name.trim();
+  if (trimmed === '') throw new Error('It needs a name.');
+  const taken = ['Default', ...others.map(o => o.name)].find(
+    other => other.toLowerCase() === trimmed.toLowerCase(),
+  );
+  if (taken !== undefined) {
+    throw new Error(`There is already one called "${taken}".`);
+  }
+  return trimmed;
+}
+
 export class FakeBackend {
   private ids = 0;
   /** What `pickFolder` answers next, in order. `null` is a cancel. */
@@ -719,13 +756,19 @@ export class FakeBackend {
   /** Folders in git repos: their root and branches. */
   readonly repos: Array<{root: string; branches: string[]}> = [];
   readonly projects: Project[] = [];
-  /** What each project's .env files connect to elsewhere, by its id. */
-  private readonly liveEnv = new Map<
-    string,
-    Array<Pick<EnvLogin, 'name' | 'files'>>
-  >();
   readonly facts: Fact[] = [];
   readonly tags: Tag[] = [];
+  /** The envs added, with what is in each. */
+  readonly envs: Array<Env & {files: EnvFile[]}> = [];
+  /** Each project's own .env files, by its id. Set by a test. */
+  readonly ownEnv = new Map<string, EnvFile[]>();
+  /** The projects' files, and their versions with what is in each. */
+  readonly files: Array<Omit<ProjectFile, 'inProject' | 'versions'>> = [];
+  readonly versions: Array<Omit<FileVersion, 'size'> & {content: string}> = [];
+  /** What is in the files on this computer, by full path; one with a `\0` isn't text. Set by a test. */
+  readonly disk = new Map<string, string>();
+  /** The paths git doesn't ignore. Set by a test. */
+  readonly kept = new Set<string>();
   readonly workflows: Array<Workflow['workflow']> = [];
   readonly columns: Column[] = [];
   readonly agents: WorkflowAgent[] = [];
@@ -905,20 +948,11 @@ export class FakeBackend {
       folders: [],
       baseBranch: 'dev',
       workflowId: this.workflows[0]?.id ?? null,
-      envLogins: [],
       ...this.stamps(),
       ...fields,
     };
     this.projects.push(project);
     return project;
-  }
-
-  /** Puts names that connect to other computers in the project's .env files. */
-  addLiveLogins(projectId: string, ...names: string[]): void {
-    this.liveEnv.set(
-      projectId,
-      names.map(name => ({name, files: ['.env']})),
-    );
   }
 
   /** A workflow with the default columns, agent and graph. */
@@ -1291,6 +1325,7 @@ export class FakeBackend {
           'dialogs.pickFolder',
           () => this.picks.shift() ?? null,
         ),
+        pickFile: call('dialogs.pickFile', () => this.picks.shift() ?? null),
       },
       window: {
         minimize: call('window.minimize', () => {
@@ -1364,41 +1399,6 @@ export class FakeBackend {
           }
           this.remove(this.projects, this.project(id));
         }),
-        envLogins: {
-          listLogins: call(
-            'projects.envLogins.listLogins',
-            ({projectId}): EnvLogin[] => {
-              const {envLogins} = this.project(projectId);
-              return (this.liveEnv.get(projectId) ?? []).map(login => {
-                const pick = envLogins.find(p => p.name === login.name);
-                return {
-                  ...login,
-                  choice: pick?.choice ?? null,
-                  local: pick?.local ?? null,
-                };
-              });
-            },
-          ),
-          pickLogins: call(
-            'projects.envLogins.pickLogins',
-            ({projectId, picks}) => {
-              const project = this.project(projectId);
-              for (const {name, choice, local} of picks) {
-                // The real one looks at every host in it.
-                if (choice === 'local' && !local?.includes('localhost')) {
-                  throw new Error(
-                    `Say what ${name} is on this computer, like postgres://localhost:5432/app.`,
-                  );
-                }
-              }
-              const names = new Set(picks.map(p => p.name));
-              project.envLogins = [
-                ...project.envLogins.filter(p => !names.has(p.name)),
-                ...picks,
-              ];
-            },
-          ),
-        },
         facts: {
           listFacts: call('projects.facts.listFacts', ({projectId}) => {
             this.project(projectId);
@@ -1496,6 +1496,157 @@ export class FakeBackend {
             for (const item of this.workItems) {
               item.tagIds = item.tagIds.filter(t => t !== id);
             }
+          }),
+        },
+        envs: {
+          listEnvs: call('projects.envs.listEnvs', ({projectId}) => {
+            this.project(projectId);
+            return byName(this.envs.filter(e => e.projectId === projectId)).map(
+              listedEnv,
+            );
+          }),
+          readEnv: call('projects.envs.readEnv', ({projectId, id}) =>
+            this.envFiles(projectId, id),
+          ),
+          addEnv: call(
+            'projects.envs.addEnv',
+            ({projectId, name, copyOf, text = ''}) => {
+              const own = this.envFiles(projectId, null);
+              const env = {
+                id: this.id('env'),
+                projectId,
+                name: versionName(
+                  name,
+                  this.envs.filter(e => e.projectId === projectId),
+                ),
+                files:
+                  copyOf === undefined
+                    ? [{path: own[0]?.path ?? '.env', text}]
+                    : structuredClone(this.envFiles(projectId, copyOf)),
+                ...this.stamps(),
+              };
+              this.envs.push(env);
+              return listedEnv(env);
+            },
+          ),
+          renameEnv: call('projects.envs.renameEnv', ({id, name}) => {
+            const env = this.env(id);
+            env.name = versionName(
+              name,
+              this.envs.filter(
+                e => e.projectId === env.projectId && e.id !== id,
+              ),
+            );
+          }),
+          saveEnv: call('projects.envs.saveEnv', ({id, files}) => {
+            this.env(id).files = files;
+          }),
+          removeEnv: call('projects.envs.removeEnv', ({id}) => {
+            const env = this.env(id);
+            this.refuseInUse(env.name, task => task.envId === id);
+            this.remove(this.envs, env);
+          }),
+        },
+        files: {
+          listFiles: call('projects.files.listFiles', ({projectId}) => {
+            this.project(projectId);
+            return this.files
+              .filter(f => f.projectId === projectId)
+              .sort((a, b) => (a.path < b.path ? -1 : 1))
+              .map(file => this.projectFile(file.id));
+          }),
+          addFile: call(
+            'projects.files.addFile',
+            ({projectId, path: typed}) => {
+              const project = this.project(projectId);
+              // As the real one: from the project's folder, with /.
+              const path = typed
+                .trim()
+                .replace(`${project.path}\\`, '')
+                .replaceAll('\\', '/');
+              if (path === '' || path.startsWith('..') || path.includes(':')) {
+                throw new Error(
+                  `"${typed}" isn't a file in the project's folder.`,
+                );
+              }
+              if (/(^|\/)\.env(\.|$)/.test(path)) {
+                throw new Error(`${path} is on the Env page.`);
+              }
+              if (
+                this.files.some(
+                  f => f.projectId === projectId && f.path === path,
+                )
+              ) {
+                throw new Error(`${path} is already here.`);
+              }
+              if (this.kept.has(path)) {
+                throw new Error(
+                  `Git doesn't ignore ${path}, so another version of it would show as a change of the task. Add it to .gitignore first.`,
+                );
+              }
+              const file = {
+                id: this.id('file'),
+                projectId,
+                path,
+                ...this.stamps(),
+              };
+              this.files.push(file);
+              return this.projectFile(file.id);
+            },
+          ),
+          removeFile: call('projects.files.removeFile', ({id}) => {
+            for (const version of this.versions.filter(v => v.fileId === id)) {
+              this.refuseVersionInUse(version);
+            }
+            for (const version of this.versions.filter(v => v.fileId === id)) {
+              this.remove(this.versions, version);
+            }
+            this.remove(this.files, this.file(id));
+          }),
+          addVersion: call(
+            'projects.files.addVersion',
+            ({fileId, name, source}) => {
+              const version = {
+                id: this.id('version'),
+                fileId,
+                name: versionName(
+                  name,
+                  this.versions.filter(v => v.fileId === fileId),
+                ),
+                content:
+                  'upload' in source
+                    ? this.onDisk(source.upload)
+                    : this.versionContent(fileId, source.copyOf),
+                ...this.stamps(),
+              };
+              this.versions.push(version);
+              return sized(version);
+            },
+          ),
+          renameVersion: call('projects.files.renameVersion', ({id, name}) => {
+            const version = this.version(id);
+            version.name = versionName(
+              name,
+              this.versions.filter(
+                v => v.fileId === version.fileId && v.id !== id,
+              ),
+            );
+          }),
+          saveVersion: call('projects.files.saveVersion', ({id, content}) => {
+            this.version(id).content =
+              'upload' in content ? this.onDisk(content.upload) : content.text;
+          }),
+          readVersion: call('projects.files.readVersion', ({fileId, id}) => {
+            const content = this.versionContent(fileId, id);
+            return {
+              text: content.includes('\0') ? null : content,
+              size: content.length,
+            };
+          }),
+          removeVersion: call('projects.files.removeVersion', ({id}) => {
+            const version = this.version(id);
+            this.refuseVersionInUse(version);
+            this.remove(this.versions, version);
           }),
         },
       },
@@ -1757,8 +1908,13 @@ export class FakeBackend {
             lastAgentId: null,
             sendCounts: {},
             heldSends: [],
+            envId: null,
+            envBy: null,
+            filePicks: [],
             ...this.stamps(),
           };
+          this.pick(task, input);
+          if (task.envId === null) task.envBy = null;
           this.tasks.push(task);
           this.boardChanged(task.id);
           return this.stateOf(task);
@@ -1771,6 +1927,10 @@ export class FakeBackend {
             edit.title = edit.title.trim();
           }
           Object.assign(task, edit, {updatedAt: new Date()});
+          this.boardChanged(id);
+        }),
+        setFiles: call('tasks.setFiles', ({id, ...picks}) => {
+          this.pick(this.task(id), picks);
           this.boardChanged(id);
         }),
         cancelTask: call('tasks.cancelTask', ({id}) => {
@@ -2681,6 +2841,101 @@ export class FakeBackend {
     const project = this.projects.find(p => p.id === id);
     if (!project) throw new Error(`There is no project "${id}".`);
     return project;
+  }
+
+  private env(id: string): Env & {files: EnvFile[]} {
+    const env = this.envs.find(e => e.id === id);
+    if (!env) throw new Error(`There is no env "${id}".`);
+    return env;
+  }
+
+  /** What is in an env: the project's own files for `null`. */
+  private envFiles(projectId: string, id: string | null): EnvFile[] {
+    this.project(projectId);
+    return id === null
+      ? (this.ownEnv.get(projectId) ?? [])
+      : this.env(id).files;
+  }
+
+  private file(id: string) {
+    const file = this.files.find(f => f.id === id);
+    if (!file)
+      throw new Error(`"${id}" isn't one of the project's files here.`);
+    return file;
+  }
+
+  /** The file as it is listed. */
+  private projectFile(id: string): ProjectFile {
+    const file = this.file(id);
+    return {
+      ...file,
+      inProject: this.disk.has(this.ownPath(id)),
+      versions: byName(this.versions.filter(v => v.fileId === id)).map(sized),
+    };
+  }
+
+  /** Where the project has its own of the file. */
+  private ownPath(fileId: string): string {
+    const {projectId, path} = this.file(fileId);
+    return `${this.project(projectId).path}\\${path.replaceAll('/', '\\')}`;
+  }
+
+  private onDisk(path: string): string {
+    const content = this.disk.get(path);
+    if (content === undefined) throw new Error(`There is no file at ${path}.`);
+    return content;
+  }
+
+  private version(id: string) {
+    const version = this.versions.find(v => v.id === id);
+    if (!version) throw new Error(`There is no version "${id}".`);
+    return version;
+  }
+
+  private versionContent(fileId: string, id: string | null): string {
+    return id === null
+      ? this.onDisk(this.ownPath(fileId))
+      : this.version(id).content;
+  }
+
+  private refuseVersionInUse({id, name}: {id: string; name: string}): void {
+    this.refuseInUse(name, t => t.filePicks.some(p => p.versionId === id));
+  }
+
+  /** As the real one: what a task that isn't archived has is kept. */
+  private refuseInUse(name: string, has: (task: TaskRecord) => boolean): void {
+    const keys = this.tasks
+      .filter(t => t.archivedAt === null && has(t))
+      .map(t => this.stateOf(t).key);
+    if (keys.length === 0) return;
+    throw new Error(
+      `${keys.join(', ')} ${keys.length === 1 ? 'has' : 'have'} ${name}. Pick another there first.`,
+    );
+  }
+
+  /** Gives the task what the person picked; what isn't given stays. */
+  private pick(
+    task: TaskRecord,
+    {
+      envId,
+      files = [],
+    }: {
+      envId?: string | null | undefined;
+      files?: Array<{fileId: string; versionId: string | null}> | undefined;
+    },
+  ): void {
+    const by = {kind: 'person'} as const;
+    if (envId !== undefined && envId !== task.envId) {
+      if (envId !== null) this.env(envId);
+      Object.assign(task, {envId, envBy: by});
+    }
+    for (const {fileId, versionId} of files) {
+      this.file(fileId);
+      task.filePicks = task.filePicks.filter(p => p.fileId !== fileId);
+      if (versionId === null) continue;
+      this.version(versionId);
+      task.filePicks.push({fileId, versionId, by});
+    }
   }
 
   private tag(id: string): Tag {

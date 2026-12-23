@@ -5,6 +5,9 @@ import {DrizzleAppSettingsRepository} from '../../repositories/app-settings';
 import {DrizzleCodingAgentRepository} from '../../repositories/coding-agents';
 import {DrizzleColumnRepository} from '../../repositories/columns';
 import {DrizzleCounterRepository} from '../../repositories/counters';
+import {DrizzleEnvRepository} from '../../repositories/envs';
+import {DrizzleFileVersionRepository} from '../../repositories/file-versions';
+import {DrizzleProjectFileRepository} from '../../repositories/project-files';
 import {DrizzleFactRepository} from '../../repositories/facts';
 import {DrizzleGoalRepository} from '../../repositories/goals';
 import {DrizzleMilestoneRepository} from '../../repositories/milestones';
@@ -43,6 +46,9 @@ export class SqliteAdapter extends DatabaseAdapter<'sqlite'> {
       counters: new DrizzleCounterRepository(ctx),
       facts: new DrizzleFactRepository(ctx),
       tags: new DrizzleTagRepository(ctx),
+      envs: new DrizzleEnvRepository(ctx),
+      projectFiles: new DrizzleProjectFileRepository(ctx),
+      fileVersions: new DrizzleFileVersionRepository(ctx),
       workflows: new DrizzleWorkflowRepository(ctx),
       columns: new DrizzleColumnRepository(ctx),
       workflowAgents: new DrizzleWorkflowAgentRepository(ctx),

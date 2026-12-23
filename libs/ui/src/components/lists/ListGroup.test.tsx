@@ -36,6 +36,37 @@ describe('ListGroup', () => {
   });
 });
 
+describe('a group’s actions', () => {
+  it('are at the end of its band, and leave it open or closed as it was', async () => {
+    let pressed = 0;
+    await render(
+      <ListGroup
+        title="Local"
+        defaultOpen={false}
+        actions={
+          <button type="button" onClick={() => (pressed += 1)}>
+            Rename
+          </button>
+        }
+      >
+        <p>DB_HOST</p>
+      </ListGroup>,
+    );
+    const band = page.getByRole('button', {name: 'Local'});
+    const action = page.getByRole('button', {name: 'Rename'});
+
+    await action.click();
+
+    expect(pressed).toBe(1);
+    await expect.element(band).toHaveAttribute('aria-expanded', 'false');
+    const edge = band.element().getBoundingClientRect();
+    const {right, top, bottom} = action.element().getBoundingClientRect();
+    expect(edge.right - right).toBe(20);
+    expect(top).toBeGreaterThanOrEqual(edge.top);
+    expect(bottom).toBeLessThanOrEqual(edge.bottom);
+  });
+});
+
 describe('rows in a group', () => {
   it('line up past the band’s chevron, and stand at the edge outside one', async () => {
     await render(

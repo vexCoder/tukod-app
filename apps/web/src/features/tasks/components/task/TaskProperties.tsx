@@ -28,6 +28,7 @@ import {refusalWords, statusWord} from '../../utils/board/board';
 import {agentRows} from '../../utils/task/agents';
 import {SideWorkItems} from './SideWorkItems';
 import {TaskContext} from './TaskContext';
+import {TaskFiles} from './TaskFiles';
 
 export interface TaskPropertiesProps {
   task: BoardTask;
@@ -40,7 +41,7 @@ export interface TaskPropertiesProps {
 /**
  * Beside its page: the column it is in and what it is doing, where it can
  * go, its named agents with what stops or continues each, its work items, its
- * folder and its agents' context.
+ * env and files, its folder and its agents' context.
  */
 export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
   const move = useMoveTask(task.projectId);
@@ -109,6 +110,8 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
 
       <Agents task={task} named={named} />
       <SideWorkItems task={task} />
+
+      <TaskFiles task={task} />
 
       <Property label="Folder">
         {task.worktreePath !== null ? (

@@ -5,6 +5,7 @@ import {servicesFor} from './services';
 import {
   boardTools,
   FactNotFoundError,
+  projectFilesTools,
   projectTools,
   taskTools,
   workflowTools,
@@ -204,6 +205,7 @@ describe("a project's session options", () => {
     );
     expect(options.tools?.map(t => t.name)).toEqual([
       ...tools.map(t => t.name),
+      ...projectFilesTools(services, projectId).map(t => t.name),
       ...taskTools(services, projectId).map(t => t.name),
       ...boardTools(services, projectId).map(t => t.name),
       ...workflowTools(services).map(t => t.name),

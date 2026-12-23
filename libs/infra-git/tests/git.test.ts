@@ -351,6 +351,26 @@ describe('env files', () => {
   });
 });
 
+describe('ignored paths', () => {
+  it('knows what git ignores, there or not, and not what it keeps', async () => {
+    const folder = repoWithUser('app');
+    writeFileSync(join(folder, 'kept.key'), 'one');
+    commit(folder, 'Keep a key');
+    writeFileSync(join(folder, '.gitignore'), '*.key\nsecrets/\n');
+    writeFileSync(join(folder, 'mine.key'), 'two');
+
+    expect(await git.isIgnored(folder, 'mine.key')).toBe(true);
+    expect(await git.isIgnored(folder, 'later/other.key')).toBe(true);
+    expect(await git.isIgnored(folder, 'secrets/a.json')).toBe(true);
+    expect(await git.isIgnored(folder, 'kept.key')).toBe(false);
+    expect(await git.isIgnored(folder, 'notes.txt')).toBe(false);
+  });
+
+  it('fails where there is no repo, rather than say it isn’t ignored', async () => {
+    await expect(git.isIgnored(dir, 'a.key')).rejects.toBeInstanceOf(Error);
+  });
+});
+
 describe('snapshots', () => {
   it('saves the folder as it is under a ref, on no branch, changing nothing in it', async () => {
     const folder = repoWithUser('app');

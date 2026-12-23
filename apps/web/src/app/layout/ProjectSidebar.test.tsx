@@ -130,6 +130,8 @@ describe('ProjectSidebar', () => {
       'Facts (open)',
       'Tags',
       'Folders, 1',
+      'Env, 1',
+      'Files',
     ]);
   });
 
@@ -167,6 +169,8 @@ describe('ProjectSidebar', () => {
       'Facts, 1',
       'Tags',
       'Folders, 2',
+      'Env, 1',
+      'Files',
     ]);
 
     // As an agent's tools do: the change is made, then told.
@@ -181,7 +185,25 @@ describe('ProjectSidebar', () => {
 
     await expect
       .poll(() => links().slice(2))
-      .toEqual(['Overview', 'Facts, 2', 'Tags, 1', 'Folders, 2']);
+      .toEqual([
+        'Overview',
+        'Facts, 2',
+        'Tags, 1',
+        'Folders, 2',
+        'Env, 1',
+        'Files',
+      ]);
+  });
+
+  it('counts Default among the envs, and the files', async () => {
+    await openSidebar({
+      seed: async ({api}, {projectId}) => {
+        await api.projects.envs.addEnv({projectId, name: 'Local'});
+        await api.projects.files.addFile({projectId, path: 'app.key'});
+      },
+    });
+
+    expect(links().slice(-2)).toEqual(['Env, 2', 'Files, 1']);
   });
 
   it('counts the board again as a task moves, on a page that doesn’t show it', async () => {
@@ -246,7 +268,7 @@ describe('ProjectSidebar', () => {
   it('opens the one active task to its pages', async () => {
     await openSidebar({titles: ['Google auth']});
 
-    expect(links().slice(6)).toEqual(['Task', 'Changes']);
+    expect(links().slice(8)).toEqual(['Task', 'Changes']);
   });
 
   it('counts the files the task changed on its Changes, and links to them', async () => {
@@ -294,7 +316,7 @@ describe('ProjectSidebar', () => {
         `/projects/${projectId}/tasks/${task['Short links']}/changes`,
     });
 
-    expect(links().slice(6)).toEqual(['Task', 'Changes (open)']);
+    expect(links().slice(8)).toEqual(['Task', 'Changes (open)']);
     await expect
       .element(sidebar().getByRole('button', {name: 'LIN-1 Google auth'}))
       .toHaveAttribute('aria-expanded', 'false');
@@ -308,7 +330,7 @@ describe('ProjectSidebar', () => {
         `/projects/${projectId}/tasks/${task['Short links']}`,
     });
 
-    expect(links().slice(6)).toEqual(['Task (open)', 'Changes']);
+    expect(links().slice(8)).toEqual(['Task (open)', 'Changes']);
     await expect
       .element(sidebar().getByRole('button', {name: 'LIN-2 Short links'}))
       .toHaveAttribute('aria-expanded', 'true');
@@ -325,7 +347,7 @@ describe('ProjectSidebar', () => {
         `/projects/${projectId}/tasks/${task['Google auth']}/items/3`,
     });
 
-    expect(links().slice(6)).toEqual(['Task (open)', 'Changes']);
+    expect(links().slice(8)).toEqual(['Task (open)', 'Changes']);
   });
 
   it('opens a New task dialog for the project', async () => {

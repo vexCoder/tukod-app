@@ -34,6 +34,9 @@ import type {
   TestCaseService,
   WorkItemService,
 } from '../tasks';
+import type {EnvService} from '../files/env.service';
+import type {ProjectFileService} from '../files/project-file.service';
+import type {TaskFilesService} from '../files/task-files.service';
 import type {SessionService} from '../sessions/session.service';
 import type {WorkflowService} from '../workflows/workflow.service';
 
@@ -60,7 +63,6 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
           ...project,
           folders: project.folders ?? [],
           workflowId: project.workflowId ?? null,
-          envLogins: [],
           createdAt: new Date(),
           updatedAt: new Date(),
         }),
@@ -132,6 +134,9 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     workflowService: workflowService as unknown as WorkflowService,
     testCaseService: {} as TestCaseService,
     boardService: {} as BoardService,
+    taskFilesService: {} as TaskFilesService,
+    envService: {} as EnvService,
+    projectFileService: {} as ProjectFileService,
     workflowEvents: {} as WorkflowEvents,
     projectEvents: {} as ProjectEvents,
     boardEvents: {} as BoardEvents,
@@ -165,7 +170,6 @@ const linkhq: ProjectRecord = {
   folders: [],
   baseBranch: 'dev',
   workflowId: null,
-  envLogins: [],
   createdAt: now,
   updatedAt: now,
 };
@@ -241,7 +245,6 @@ describe('add', () => {
     expect(project).toEqual({
       id: 'p1',
       ...saved,
-      envLogins: [],
       createdAt: now,
       updatedAt: now,
     });
@@ -418,7 +421,6 @@ describe('create', () => {
       folders: [],
       baseBranch: 'dev',
       workflowId: 'wf1',
-      envLogins: [],
       createdAt: now,
       updatedAt: now,
     });
@@ -638,7 +640,6 @@ const tukod: ProjectRecord = {
   folders: [],
   baseBranch: 'dev',
   workflowId: null,
-  envLogins: [],
   createdAt: new Date(0),
   updatedAt: new Date(0),
 };
@@ -843,10 +844,20 @@ describe('sessionOptions', () => {
       'add_tag',
       'rename_tag',
       'remove_tag',
+      'add_env',
+      'read_env',
+      'update_env',
+      'remove_env',
+      'add_file',
+      'remove_file',
+      'add_file_version',
+      'update_file_version',
+      'remove_file_version',
       'list_tasks',
       'get_task',
       'create_task',
       'update_task',
+      'list_envs',
       'ask_question',
       'answer_question',
       'change_question',

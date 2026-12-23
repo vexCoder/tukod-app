@@ -15,8 +15,8 @@ import type {
 } from '@tukod/infra-git';
 import {beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import type {Locks} from '../boards/locks';
+import type {TaskFilesService} from '../files/task-files.service';
 import {ProjectNotFoundError} from '../projects/project.errors';
-import type {EnvLoginService} from '../projects/env-login.service';
 import {lineOwners, type OwnedFile} from './line-owners';
 import {TaskNotFoundError} from './task.errors';
 import {WorktreeService} from './worktree.service';
@@ -38,26 +38,13 @@ const missing = vi.hoisted(
     }),
 );
 
-// Their contract: a path exists if a file or folder is there; copyFile and
-// readFile fail for a file that isn't, and copyFile for a folder that isn't;
-// mkdir makes the folder.
+// Their contract: a path exists if a file or folder is there; readFile fails
+// for a file that isn't.
 vi.mock('node:fs', () => ({
   existsSync: (path: string) => disk.files.has(path) || disk.folders.has(path),
 }));
-vi.mock('node:fs/promises', async () => {
-  const {dirname} = await import('node:path');
+vi.mock('node:fs/promises', () => {
   return {
-    mkdir: (path: string) => {
-      disk.folders.add(path);
-      return Promise.resolve(undefined);
-    },
-    copyFile: (from: string, to: string) => {
-      const content = disk.files.get(from);
-      if (content === undefined) return Promise.reject(missing(from));
-      if (!disk.folders.has(dirname(to))) return Promise.reject(missing(to));
-      disk.files.set(to, content);
-      return Promise.resolve();
-    },
     readFile: (path: string) => {
       const content = disk.files.get(path);
       if (content === undefined) return Promise.reject(missing(path));
@@ -83,7 +70,6 @@ const project: ProjectRecord = {
   folders: [],
   baseBranch: 'dev',
   workflowId: null,
-  envLogins: [],
   ...stamped,
 };
 
@@ -104,6 +90,9 @@ const task = (changes: Partial<TaskRecord> = {}): TaskRecord => ({
   lastAgentId: null,
   sendCounts: {},
   heldSends: [],
+  envId: null,
+  envBy: null,
+  filePicks: [],
   ...stamped,
   ...changes,
 });
@@ -286,10 +275,8 @@ function setup({
       .fn<() => Promise<string>>()
       .mockImplementation(() => Promise.resolve(settings.root)),
   };
-  const envLoginService = {
-    copyFiles: vi
-      .fn<EnvLoginService['copyFiles']>()
-      .mockImplementation(() => Promise.resolve()),
+  const taskFilesService = {
+    fillFolder: vi.fn<TaskFilesService['fillFolder']>().mockResolvedValue(),
   };
   const fake = fakeGit();
   fake.refs.set(ref('base'), 'c-base');
@@ -301,11 +288,11 @@ function setup({
     taskRepository: taskRepository as unknown as TaskRepository,
     workItemRepository: workItemRepository as unknown as WorkItemRepository,
     appSettingsService,
-    envLoginService,
+    taskFilesService,
   });
   return {
     service,
-    envLoginService,
+    taskFilesService,
     settings,
     ...fake,
     taskRepository,
@@ -351,14 +338,16 @@ describe('makeFolder', () => {
     expect(git.addWorktree.mock.calls).toEqual([[repo, made, 'dev']]);
   });
 
-  it("has the project's .env files copied into it, once it is there", async () => {
-    const {service, git, envLoginService} = setup({stored: fresh});
+  it('has its env and files put in once the folder is there', async () => {
+    const {service, git, taskFilesService} = setup({stored: fresh});
 
     await service.makeFolder(project, fresh, 'dev');
 
-    expect(envLoginService.copyFiles.mock.calls).toEqual([[project, path]]);
+    expect(taskFilesService.fillFolder.mock.calls).toEqual([
+      [project, fresh, path],
+    ]);
     expect(firstCall(git.addWorktree)).toBeLessThan(
-      firstCall(envLoginService.copyFiles),
+      firstCall(taskFilesService.fillFolder),
     );
   });
 
@@ -376,15 +365,15 @@ describe('makeFolder', () => {
     expect(firstCall(git.addWorktree)).toBeLessThan(firstCall(git.head));
   });
 
-  it("fails as git does when the folder can't be made, copying nothing and keeping no start", async () => {
-    const {service, git, envLoginService} = setup({stored: fresh});
+  it("fails as git does when the folder can't be made, putting nothing in and keeping no start", async () => {
+    const {service, git, taskFilesService} = setup({stored: fresh});
     const refused = new Error(`fatal: '${path}' already exists`);
     git.addWorktree.mockRejectedValue(refused);
 
     await expect(service.makeFolder(project, fresh, 'dev')).rejects.toBe(
       refused,
     );
-    expect(envLoginService.copyFiles).not.toHaveBeenCalled();
+    expect(taskFilesService.fillFolder).not.toHaveBeenCalled();
     expect(git.setRef).not.toHaveBeenCalled();
   });
 });

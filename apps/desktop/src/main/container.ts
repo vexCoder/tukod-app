@@ -5,19 +5,21 @@ import {
   BoardEvents,
   BoardService,
   CodingAgentService,
-  EnvLoginService,
+  EnvService,
   FactService,
   GoalService,
   GraphRunner,
   Locks,
   MilestoneService,
   NodeFolderAccess,
+  ProjectFileService,
   ProjectService,
   QuestionService,
   RunningSessionService,
   SessionService,
   sessionScopes,
   TagService,
+  TaskFilesService,
   TaskService,
   TestCaseService,
   ProjectEvents,
@@ -39,9 +41,12 @@ import {
   type ColumnRepository,
   type CounterRepository,
   type Database,
+  type EnvRepository,
   type FactRepository,
+  type FileVersionRepository,
   type GoalRepository,
   type MilestoneRepository,
+  type ProjectFileRepository,
   type ProjectRepository,
   type QuestionRepository,
   type SessionEventRepository,
@@ -90,6 +95,9 @@ export interface Cradle extends ApiContext {
   projectRepository: ProjectRepository;
   counterRepository: CounterRepository;
   factRepository: FactRepository;
+  envRepository: EnvRepository;
+  projectFileRepository: ProjectFileRepository;
+  fileVersionRepository: FileVersionRepository;
   tagRepository: TagRepository;
   workflowRepository: WorkflowRepository;
   columnRepository: ColumnRepository;
@@ -198,6 +206,20 @@ export async function createAppContainer({
     factService: asClass(FactService).singleton(),
     tagService: asClass(TagService).singleton(),
 
+    // Envs and files
+    envRepository: asFunction(
+      ({database}: Cradle) => database.envs,
+    ).singleton(),
+    projectFileRepository: asFunction(
+      ({database}: Cradle) => database.projectFiles,
+    ).singleton(),
+    fileVersionRepository: asFunction(
+      ({database}: Cradle) => database.fileVersions,
+    ).singleton(),
+    taskFilesService: asClass(TaskFilesService).singleton(),
+    envService: asClass(EnvService).singleton(),
+    projectFileService: asClass(ProjectFileService).singleton(),
+
     // Workflows
     workflowRepository: asFunction(
       ({database}: Cradle) => database.workflows,
@@ -235,7 +257,6 @@ export async function createAppContainer({
     testCaseRepository: asFunction(
       ({database}: Cradle) => database.testCases,
     ).singleton(),
-    envLoginService: asClass(EnvLoginService).singleton(),
     worktreeService: asClass(WorktreeService).singleton(),
     taskService: asClass(TaskService)
       .singleton()

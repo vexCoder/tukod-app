@@ -21,6 +21,14 @@ const links = {
   tagIds: z.array(z.string()).optional(),
 };
 
+/** The env a task has, and its versions of the project's files: `null` for Default. */
+const taskFiles = {
+  envId: z.string().nullable().optional(),
+  files: z
+    .array(z.object({fileId: z.string(), versionId: z.string().nullable()}))
+    .optional(),
+};
+
 /**
  * What the UI can ask of tasks and their plans: questions, milestones, goals
  * and work items. A task's parts are named by their number in it, like W3.
@@ -44,6 +52,7 @@ export const taskRouter = router({
         scope: z.string().optional(),
         /** The branch its worktree starts from; the project's usual one without. */
         from: z.string().optional(),
+        ...taskFiles,
       }),
     )
     .mutation(({ctx, input: {projectId, ...task}}) =>
@@ -61,6 +70,15 @@ export const taskRouter = router({
     )
     .mutation(({ctx, input: {id, ...edit}}) =>
       ctx.taskService.updateTask(id, edit),
+    ),
+  /**
+   * Gives it another env, `null` for Default, or other versions of its files,
+   * in its folder at once. What isn't given stays.
+   */
+  setFiles: procedure
+    .input(z.object({id: z.string(), ...taskFiles}))
+    .mutation(({ctx, input: {id, ...files}}) =>
+      ctx.taskFilesService.setFiles(id, files, {kind: 'person'}),
     ),
   cancelTask: procedure
     .input(byId)

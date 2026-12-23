@@ -9,4 +9,3 @@ export {
   CleaningBanner,
   type CleaningBannerProps,
 } from './CancelledBanner';
-export {LoginsBanner, type LoginsBannerProps} from './LoginsBanner';

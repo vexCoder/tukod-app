@@ -1,6 +1,5 @@
 import {
   AddRow,
-  EnvLogins,
   GLIDE,
   Icon,
   IconButton,
@@ -19,12 +18,11 @@ import {
   FolderOpen,
   FolderPlus,
   GripVertical,
-  KeyRound,
   X,
 } from 'lucide-react';
 import {AnimatePresence, Reorder, useDragControls} from 'motion/react';
 import {type KeyboardEvent, useRef, useState} from 'react';
-import {useEnvLogins, useProject, usePickLogins} from '@/api/projects';
+import {useProject} from '@/api/projects';
 import {usePickFolder} from '../../api/projects';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {messageOf, type Project} from '@/lib/api';
@@ -155,51 +153,8 @@ function Folders({project}: {project: Project}) {
             <AddRow label="Add folder" onAdd={() => setAdding(true)} />
           )}
         </ListGroup>
-        <Logins projectId={project.id} />
       </ListLayout>
     </>
-  );
-}
-
-/**
- * What the project's .env files connect to on other computers, and what its
- * tasks get of it; and that asking first is only a rule for its agents.
- */
-function Logins({projectId}: {projectId: string}) {
-  const {data: logins} = useEnvLogins(projectId);
-  const pick = usePickLogins(projectId);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  if (!logins) return null;
-  return (
-    <ListGroup
-      icon={<Icon icon={KeyRound} className="text-muted" />}
-      title="Logins in .env"
-      count={logins.length}
-    >
-      <div className="flex max-w-720 flex-col gap-10 px-40 py-12">
-        {logins.length === 0 ? (
-          <p className="text-small text-faint">
-            Nothing in its .env files connects to another computer.
-          </p>
-        ) : (
-          <EnvLogins
-            logins={logins}
-            onSave={picks =>
-              pick.mutateAsync({projectId, picks}).then(
-                () => setRefusal(null),
-                (e: unknown) => setRefusal(messageOf(e)),
-              )
-            }
-            error={refusal}
-          />
-        )}
-        <p className="text-small text-faint">
-          <span className="text-fg-soft">Rule only.</span> Agents are told to
-          ask you before they connect to anything on another computer. tukod
-          can’t block it.
-        </p>
-      </div>
-    </ListGroup>
   );
 }
 

@@ -135,22 +135,28 @@ describe('agentInstructions', () => {
 });
 
 describe('what every agent is told alike', () => {
-  it('is to ask before it connects to anything shared or live, in a chat as on a task', () => {
+  it('is that everything is local, and to ask before it connects to anything outside, in a chat as on a task', () => {
     const rule = section(told(), 'Databases and services');
 
     expect(rule?.join('\n')).toContain(
       'To use one, ask first with ask_question',
     );
-    expect(rule?.join('\n')).toContain('only reading it too');
+    expect(rule?.[0]).toMatch(/^- Everything is local: /);
+    expect(rule?.join('\n')).toContain(
+      'Ask before you connect to anything outside it, only to read too.',
+    );
     expect(
       section(chatInstructions('tukod'), 'Databases and services'),
     ).toEqual(rule);
   });
 });
 
-it("tells a task's agent not to get back what its .env files go without", () => {
+it("tells a task's agent to pick an env with use_env, and the chat which to give a task", () => {
   expect(section(told(), 'Your folder')?.join('\n')).toContain(
-    "tukod left that out on purpose: don't take it from the project's own folder.",
+    "use use_env rather than copying them from the project's own folder.",
+  );
+  expect(chatInstructions('tukod')).toContain(
+    'the env it should have if the project has more than its own .env: list_envs shows them.',
   );
 });
 

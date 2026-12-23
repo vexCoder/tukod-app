@@ -64,7 +64,6 @@ const project: ProjectRecord = {
   folders: [],
   baseBranch: 'dev',
   workflowId: 'flow',
-  envLogins: [],
   ...stamped,
 };
 
@@ -85,6 +84,9 @@ const task = (number: number, changes: Partial<TaskState> = {}): TaskState => ({
   lastAgentId: null,
   sendCounts: {},
   heldSends: [],
+  envId: null,
+  envBy: null,
+  filePicks: [],
   key: `TUK-${number}`,
   status: 'planning',
   ...stamped,

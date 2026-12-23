@@ -29,7 +29,6 @@ const project: ProjectRecord = {
   folders: [],
   baseBranch: 'dev',
   workflowId: null,
-  envLogins: [],
   createdAt: new Date(0),
   updatedAt: new Date(0),
 };

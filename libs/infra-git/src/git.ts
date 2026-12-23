@@ -12,6 +12,9 @@ const execFileAsync = promisify(execFile);
 /** Git's exit code for a fatal error, like a folder that isn't in a repo. */
 const FATAL = 128;
 
+/** What `git check-ignore` exits with for a path that isn't ignored. */
+const NOT_IGNORED = 1;
+
 /** Enough for a large diff or file list. */
 const MAX_OUTPUT = 256 * 1024 * 1024;
 
@@ -206,6 +209,20 @@ export class Git {
       .split('\0')
       .filter(path => path !== '' && !path.endsWith('/'))
       .filter(path => /^\.env(\..+)?$/.test(basename(path)));
+  }
+
+  /**
+   * Whether git ignores this path of the repo, whether or not a file is
+   * there. One it already keeps isn't ignored.
+   */
+  async isIgnored(repo: string, path: string): Promise<boolean> {
+    try {
+      await gitIn(repo, 'check-ignore', '--quiet', '--', path);
+      return true;
+    } catch (error) {
+      if (exitCode(error) === NOT_IGNORED) return false;
+      throw error;
+    }
   }
 
   /**

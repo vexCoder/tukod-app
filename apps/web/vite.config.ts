@@ -24,6 +24,7 @@ export default defineConfig({
       '@trpc/client',
       '@trpc/server/observable',
       '@trpc/tanstack-react-query',
+      '@tukod/tool-env',
       '@tukod/ui',
       'lucide-react',
       'motion/react',

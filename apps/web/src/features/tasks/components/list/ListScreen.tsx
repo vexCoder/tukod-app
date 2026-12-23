@@ -1,7 +1,6 @@
 import {ColumnMark, EmptyState, Icon, ListGroup, ListLayout} from '@tukod/ui';
 import {Archive, Rows3} from 'lucide-react';
 import {useState} from 'react';
-import {LiveLogins} from '@/components/live-logins/LiveLogins';
 import {useNow} from '@/hooks/use-now';
 import type {BoardTask, Workflow} from '@/lib/api';
 import {useBoard, useBoardTasks, useWatchBoard} from '../../api/board';
@@ -70,7 +69,6 @@ function TaskList({projectId, board}: {projectId: string; board: Workflow}) {
         onFiltersChange={setFilters}
         onError={setNotice}
       />
-      <LiveLogins projectId={projectId} />
       <ListLayout
         notice={notice}
         empty={

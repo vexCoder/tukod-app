@@ -11,6 +11,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import type {BoardEvents} from '../boards/board-events';
 import type {GraphRunner} from '../boards/graph-runner';
 import type {Locks} from '../boards/locks';
+import {EnvNotFoundError} from '../files/files.errors';
+import type {TaskFilesService} from '../files/task-files.service';
 import {ProjectNotFoundError} from '../projects/project.errors';
 import type {WorkflowService} from '../workflows/workflow.service';
 import {
@@ -33,7 +35,6 @@ const project: ProjectRecord = {
   folders: [],
   baseBranch: 'dev',
   workflowId: 'wf1',
-  envLogins: [],
   ...stamped,
 };
 
@@ -81,6 +82,9 @@ const task = (id: string, changes: Partial<TaskRecord> = {}): TaskRecord => ({
   lastAgentId: null,
   sendCounts: {},
   heldSends: [],
+  envId: null,
+  envBy: null,
+  filePicks: [],
   ...stamped,
   ...changes,
 });
@@ -160,6 +164,20 @@ function setup(
       .mockResolvedValue(folder),
     removeFolder: vi.fn<WorktreeService['removeFolder']>().mockResolvedValue(),
   };
+  // As the real one: what is picked is `by`'s, and nothing is without a word.
+  const taskFilesService = {
+    picksFor: vi
+      .fn<TaskFilesService['picksFor']>()
+      .mockImplementation((_, {envId = null, files = []}, by) =>
+        Promise.resolve({
+          envId,
+          envBy: envId === null ? null : by,
+          filePicks: files.flatMap(({fileId, versionId}) =>
+            versionId === null ? [] : [{fileId, versionId, by}],
+          ),
+        }),
+      ),
+  };
   const graphRunner = {
     fire: vi.fn<GraphRunner['fire']>().mockResolvedValue(),
     halt: vi.fn<GraphRunner['halt']>().mockResolvedValue(),
@@ -181,6 +199,7 @@ function setup(
     taskRepository: taskRepository as unknown as TaskRepository,
     workflowService: workflowService as unknown as WorkflowService,
     worktreeService: worktreeService as unknown as WorktreeService,
+    taskFilesService,
     graphRunner: graphRunner as unknown as GraphRunner,
     boardEvents: boardEvents as unknown as BoardEvents,
     git: git as unknown as Git,
@@ -191,6 +210,7 @@ function setup(
     taskRepository,
     workflowService,
     worktreeService,
+    taskFilesService,
     graphRunner,
     boardEvents,
     git,
@@ -231,6 +251,9 @@ describe('createTask', () => {
       type: 'chore',
       fromBranch: 'dev',
       columnId: 'backlog',
+      envId: null,
+      envBy: null,
+      filePicks: [],
     });
     expect(workflowService.columnsOf).toHaveBeenCalledWith('p1');
     expect(created).toEqual({
@@ -346,6 +369,46 @@ describe('createTask', () => {
     });
   });
 
+  it('keeps the env and versions it is to have, and who picked them, before its folder is made', async () => {
+    const {service, taskRepository, taskFilesService, worktreeService} =
+      setup();
+    const picks = {envId: 'e1', files: [{fileId: 'f1', versionId: 'v1'}]};
+
+    await service.createTask(
+      'p1',
+      {type: 'feat', title: 'Sessions', ...picks},
+      {kind: 'chat'},
+    );
+
+    expect(taskFilesService.picksFor).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining(picks),
+      {kind: 'chat'},
+    );
+    const kept = {
+      envId: 'e1',
+      envBy: {kind: 'chat'},
+      filePicks: [{fileId: 'f1', versionId: 'v1', by: {kind: 'chat'}}],
+    };
+    expect(taskRepository.createTask).toHaveBeenCalledWith(
+      expect.objectContaining(kept),
+    );
+    expect(worktreeService.makeFolder.mock.calls[0]?.[1]).toMatchObject(kept);
+  });
+
+  it('makes nothing when an env it is to have isn’t the project’s', async () => {
+    const {service, taskRepository, taskFilesService, worktreeService} =
+      setup();
+    const refused = new EnvNotFoundError('other');
+    taskFilesService.picksFor.mockRejectedValue(refused);
+
+    await expect(
+      service.createTask('p1', {type: 'feat', title: 'A', envId: 'other'}),
+    ).rejects.toBe(refused);
+    expect(taskRepository.createTask).not.toHaveBeenCalled();
+    expect(worktreeService.makeFolder).not.toHaveBeenCalled();
+  });
+
   it('refuses a branch to start from that isn’t there, making nothing', async () => {
     const {service, worktreeService, taskRepository} = setup();
 
@@ -404,6 +467,9 @@ describe('createTask', () => {
       type: 'feat',
       fromBranch: 'dev',
       columnId: 'backlog',
+      envId: null,
+      envBy: null,
+      filePicks: [],
     });
   });
 

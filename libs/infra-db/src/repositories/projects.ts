@@ -19,7 +19,6 @@ export class DrizzleProjectRepository implements ProjectRepository {
       ...project,
       folders: project.folders ?? [],
       workflowId: project.workflowId ?? null,
-      envLogins: [],
       createdAt: now,
       updatedAt: now,
     };

@@ -77,6 +77,12 @@ export function usePickFolder() {
   return useMutation(trpc.dialogs.pickFolder.mutationOptions());
 }
 
+/** Asks for a file, in the folder given if one is. `null` if it is cancelled. */
+export function usePickFile() {
+  const trpc = useTRPC();
+  return useMutation(trpc.dialogs.pickFile.mutationOptions());
+}
+
 /**
  * Removes a project: its tasks, with their folders, its chats, facts and
  * tags go; its repo stays. Its caches are left to whoever moves away from it.

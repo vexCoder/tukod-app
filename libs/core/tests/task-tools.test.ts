@@ -89,6 +89,7 @@ describe("a project's task tools", () => {
       'get_task',
       'create_task',
       'update_task',
+      'list_envs',
       'ask_question',
       'answer_question',
       'change_question',

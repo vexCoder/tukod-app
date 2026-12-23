@@ -21,3 +21,6 @@ export class Locks {
     return result;
   }
 }
+
+/** A task's folder is filled, snapshotted, read and removed one at a time. */
+export const folderLock = (taskId: string) => `folder:${taskId}`;

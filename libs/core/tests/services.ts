@@ -14,7 +14,7 @@ import {
   BoardService,
   WorkflowEvents,
   CodingAgentService,
-  EnvLoginService,
+  EnvService,
   FactService,
   GoalService,
   GraphRunner,
@@ -22,12 +22,14 @@ import {
   Locks,
   MilestoneService,
   NodeFolderAccess,
+  ProjectFileService,
   ProjectService,
   QuestionService,
   RunningSessionService,
   SessionService,
   sessionScopes,
   TagService,
+  TaskFilesService,
   TaskService,
   TestCaseService,
   WorkflowService,
@@ -77,6 +79,9 @@ export function servicesFor(
     counterRepository: db.counters,
     factRepository: db.facts,
     tagRepository: db.tags,
+    envRepository: db.envs,
+    projectFileRepository: db.projectFiles,
+    fileVersionRepository: db.fileVersions,
     workflowRepository: db.workflows,
     columnRepository: db.columns,
     workflowAgentRepository: db.workflowAgents,
@@ -125,13 +130,24 @@ export function servicesFor(
     folderAccess: new NodeFolderAccess(),
     worktreeRoot,
   });
-  const envLoginService = new EnvLoginService({...repositories, git});
+  const taskFilesService = new TaskFilesService({
+    ...repositories,
+    git,
+    locks,
+    boardEvents,
+  });
+  const envService = new EnvService({...repositories, git, taskFilesService});
+  const projectFileService = new ProjectFileService({
+    ...repositories,
+    git,
+    taskFilesService,
+  });
   const worktreeService = new WorktreeService({
     ...repositories,
     git,
     locks,
     appSettingsService,
-    envLoginService,
+    taskFilesService,
   });
   const agentHost = new AgentHost<LiveSession>({
     agentStarter: {agentId: 'fake', start: () => Promise.resolve(agent)},
@@ -170,6 +186,7 @@ export function servicesFor(
     ...repositories,
     workflowService,
     worktreeService,
+    taskFilesService,
     graphRunner: lazy.graphRunner,
     boardEvents,
     git,
@@ -219,7 +236,10 @@ export function servicesFor(
     ...textServices,
     git,
     factService,
+    envService,
+    projectFileService,
     taskService,
+    taskFilesService,
     boardService,
     sessionService,
     workflowEvents,
@@ -232,9 +252,9 @@ export function servicesFor(
     ...textServices,
     projectService,
     taskService,
+    taskFilesService,
     sessionService,
     boardService,
-    envLoginService,
   });
   const runningSessionService = new RunningSessionService({
     ...repositories,
@@ -265,7 +285,9 @@ export function servicesFor(
     graphRunner,
     workItemTurns,
     worktreeService,
-    envLoginService,
+    taskFilesService,
+    envService,
+    projectFileService,
     agentHost,
     codingAgentService,
     appSettingsService,

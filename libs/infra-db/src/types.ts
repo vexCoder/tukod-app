@@ -28,21 +28,6 @@ export interface ProjectRecord extends Timestamps {
   baseBranch: string;
   /** The workflow its board runs on. `null` while it has none. */
   workflowId: string | null;
-  /** What its tasks get of what its .env files connect to on other computers. */
-  envLogins: EnvLoginPick[];
-}
-
-/**
- * What the person picked for a name in the project's .env files that
- * connects to another computer: a task goes without it, gets one on this
- * computer in its place, or gets it as it is.
- */
-export interface EnvLoginPick {
-  /** Like DATABASE_URL. What it is set to is never kept. */
-  name: string;
-  choice: 'leave_out' | 'local' | 'allow';
-  /** What goes in its place, for `local`. */
-  local: string | null;
 }
 
 /** A new project. With no folders given, it has none. */
@@ -53,7 +38,7 @@ export type NewProject = Pick<
   Partial<Pick<ProjectRecord, 'folders' | 'workflowId'>>;
 
 export type ProjectChanges = Partial<
-  Pick<ProjectRecord, 'name' | 'folders' | 'workflowId' | 'envLogins'>
+  Pick<ProjectRecord, 'name' | 'folders' | 'workflowId'>
 >;
 
 /** A count per project that only goes up: 1, 2, 3, … */
@@ -76,6 +61,95 @@ export interface ProjectRepository {
    * sessions. `false` if there is no such project.
    */
   deleteProject(id: string): Promise<boolean>;
+}
+
+/** One .env file of an env. */
+export interface EnvFile {
+  /** From the project's folder, with forward slashes: `.env`, `api/.env`. */
+  path: string;
+  text: string;
+}
+
+/**
+ * The .env files a task can get in place of the project's own, under a name,
+ * like Local. The project's own are Default, which isn't one of these.
+ */
+export interface EnvRecord extends Timestamps {
+  id: string;
+  projectId: string;
+  /** Unique within the project. */
+  name: string;
+  files: EnvFile[];
+}
+
+export type NewEnv = Pick<EnvRecord, 'projectId' | 'name' | 'files'>;
+export type EnvChanges = Partial<Pick<EnvRecord, 'name' | 'files'>>;
+
+export interface EnvRepository {
+  createEnv(env: NewEnv): Promise<EnvRecord>;
+  getEnv(id: string): Promise<EnvRecord | null>;
+  /** By name, ignoring case. */
+  listEnvsByProject(projectId: string): Promise<EnvRecord[]>;
+  /** `false` if there is no such env. */
+  updateEnv(id: string, changes: EnvChanges): Promise<boolean>;
+  /** Tasks that had it have none after. `false` if there is no such env. */
+  deleteEnv(id: string): Promise<boolean>;
+}
+
+/** A file git ignores that a project's tasks get too, by its path. */
+export interface ProjectFileRecord extends Timestamps {
+  id: string;
+  projectId: string;
+  /** From the project's folder, with forward slashes. Unique within it. */
+  path: string;
+}
+
+export interface ProjectFileRepository {
+  createFile(
+    file: Pick<ProjectFileRecord, 'projectId' | 'path'>,
+  ): Promise<ProjectFileRecord>;
+  getFile(id: string): Promise<ProjectFileRecord | null>;
+  /** By path. */
+  listFilesByProject(projectId: string): Promise<ProjectFileRecord[]>;
+  /** Its versions go with it. `false` if there is no such file. */
+  deleteFile(id: string): Promise<boolean>;
+}
+
+/**
+ * What a task can get at a file's path in place of the project's own, under
+ * a name. The project's own is Default, which isn't one of these.
+ */
+export interface FileVersionRecord extends Timestamps {
+  id: string;
+  fileId: string;
+  /** Unique within the file. */
+  name: string;
+  content: Uint8Array;
+}
+
+/** A version without what is in it. */
+export type FileVersionInfo = Omit<FileVersionRecord, 'content'> & {
+  /** In bytes. */
+  size: number;
+};
+
+export type NewFileVersion = Pick<
+  FileVersionRecord,
+  'fileId' | 'name' | 'content'
+>;
+export type FileVersionChanges = Partial<
+  Pick<FileVersionRecord, 'name' | 'content'>
+>;
+
+export interface FileVersionRepository {
+  createVersion(version: NewFileVersion): Promise<FileVersionRecord>;
+  getVersion(id: string): Promise<FileVersionRecord | null>;
+  /** By name, ignoring case. */
+  listVersionsByFile(fileId: string): Promise<FileVersionInfo[]>;
+  /** `false` if there is no such version. */
+  updateVersion(id: string, changes: FileVersionChanges): Promise<boolean>;
+  /** `false` if there is no such version. */
+  deleteVersion(id: string): Promise<boolean>;
 }
 
 /**
@@ -410,13 +484,37 @@ export interface TaskRecord extends Timestamps {
   sendCounts: Record<string, number>;
   /** What each of its agents stopped on before it was through: one each at most. */
   heldSends: HeldSend[];
+  /** The env its folder has. `null` for Default, the project's own .env files. */
+  envId: string | null;
+  /** Who picked its env. `null` while nobody did. */
+  envBy: PickedBy | null;
+  /** The project's files it has a version of. Of the others it has Default. */
+  filePicks: FilePick[];
 }
 
 export type NewTask = Pick<
   TaskRecord,
   'projectId' | 'title' | 'goal' | 'scope' | 'type'
 > &
-  Partial<Pick<TaskRecord, 'fromBranch' | 'columnId'>>;
+  Partial<
+    Pick<
+      TaskRecord,
+      'fromBranch' | 'columnId' | 'envId' | 'envBy' | 'filePicks'
+    >
+  >;
+
+/** Who picked an env, or a file's version, for a task. */
+export type PickedBy =
+  | {kind: 'person'}
+  | {kind: 'chat'}
+  | {kind: 'agent'; name: string};
+
+/** Which version of one of the project's files a task has. */
+export interface FilePick {
+  fileId: string;
+  versionId: string;
+  by: PickedBy;
+}
 
 export type TaskChanges = Partial<
   Pick<
@@ -433,6 +531,9 @@ export type TaskChanges = Partial<
     | 'lastAgentId'
     | 'sendCounts'
     | 'heldSends'
+    | 'envId'
+    | 'envBy'
+    | 'filePicks'
   >
 >;
 
@@ -938,6 +1039,9 @@ export interface Database {
   readonly counters: CounterRepository;
   readonly facts: FactRepository;
   readonly tags: TagRepository;
+  readonly envs: EnvRepository;
+  readonly projectFiles: ProjectFileRepository;
+  readonly fileVersions: FileVersionRepository;
   readonly workflows: WorkflowRepository;
   readonly columns: ColumnRepository;
   readonly workflowAgents: WorkflowAgentRepository;

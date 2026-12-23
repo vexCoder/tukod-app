@@ -27,6 +27,9 @@ import type {WorkflowEvents} from '../workflows/workflow-events';
 import {workflowTools} from '../workflows/workflow.tools';
 import type {ProjectEvents} from './project-events';
 import {projectTools} from './project.tools';
+import type {EnvService} from '../files/env.service';
+import type {ProjectFileService} from '../files/project-file.service';
+import {projectFilesTools} from '../files/project-files.tools';
 import type {TagService} from './tag.service';
 
 export interface ProjectServiceDeps extends Omit<
@@ -37,6 +40,8 @@ export interface ProjectServiceDeps extends Omit<
   git: Git;
   factService: FactService;
   tagService: TagService;
+  envService: EnvService;
+  projectFileService: ProjectFileService;
   sessionService: SessionService;
   workflowEvents: WorkflowEvents;
   projectEvents: ProjectEvents;
@@ -81,6 +86,8 @@ export class ProjectService {
   private readonly git: Git;
   private readonly factService: FactService;
   private readonly tagService: TagService;
+  private readonly envService: EnvService;
+  private readonly projectFileService: ProjectFileService;
   private readonly sessionService: SessionService;
   /** What the session's task tools work through. */
   private readonly taskToolServices: TaskToolServices;
@@ -94,6 +101,8 @@ export class ProjectService {
     git,
     factService,
     tagService,
+    envService,
+    projectFileService,
     taskService,
     questionService,
     milestoneService,
@@ -102,6 +111,7 @@ export class ProjectService {
     workflowService,
     testCaseService,
     boardService,
+    taskFilesService,
     sessionService,
     workflowEvents,
     projectEvents,
@@ -117,6 +127,8 @@ export class ProjectService {
     this.git = git;
     this.factService = factService;
     this.tagService = tagService;
+    this.envService = envService;
+    this.projectFileService = projectFileService;
     this.taskToolServices = {
       taskService,
       questionService,
@@ -126,6 +138,7 @@ export class ProjectService {
       workflowService,
       testCaseService,
       boardService,
+      taskFilesService,
       tagService,
     };
   }
@@ -340,6 +353,15 @@ export class ProjectService {
             projectService: this,
             factService: this.factService,
             tagService: this.tagService,
+            projectEvents: this.projectEvents,
+          },
+          projectId,
+        ),
+        ...projectFilesTools(
+          {
+            envService: this.envService,
+            projectFileService: this.projectFileService,
+            taskFilesService: this.taskToolServices.taskFilesService,
             projectEvents: this.projectEvents,
           },
           projectId,

@@ -5,6 +5,8 @@ import {EmptyLayout, EmptyState} from '@tukod/ui';
 import {FolderX, Workflow} from 'lucide-react';
 import {useProject, useProjects} from '@/api/projects';
 import {FactsScreen} from '@/features/projects/components/facts/FactsScreen';
+import {EnvScreen} from '@/features/projects/components/env/EnvScreen';
+import {FilesScreen} from '@/features/projects/components/files/FilesScreen';
 import {FoldersScreen} from '@/features/projects/components/folders/FoldersScreen';
 import {FirstLaunch} from '@/features/projects/components/list/FirstLaunch';
 import {OverviewScreen} from '@/features/projects/components/overview/OverviewScreen';
@@ -89,6 +91,14 @@ export function TagsRoute() {
 
 export function FoldersRoute() {
   return <FoldersScreen projectId={project.useParams().projectId} />;
+}
+
+export function EnvRoute() {
+  return <EnvScreen projectId={project.useParams().projectId} />;
+}
+
+export function FilesRoute() {
+  return <FilesScreen projectId={project.useParams().projectId} />;
 }
 
 export function TaskRoute() {

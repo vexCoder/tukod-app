@@ -109,6 +109,76 @@ describe('TaskProperties', () => {
     });
   });
 
+  describe('Env and Files', () => {
+    /** An env and a file with a version, besides the project's own. */
+    async function more(b: FakeBackend, {projectId}: Seeded) {
+      const {envs, files} = b.api.projects;
+      const env = await envs.addEnv({projectId, name: 'Local'});
+      b.disk.set('W:\\test.key', 'test');
+      const file = await files.addFile({projectId, path: 'app.key'});
+      const version = await files.addVersion({
+        fileId: file.id,
+        name: 'Test',
+        source: {upload: 'W:\\test.key'},
+      });
+      return {env, version};
+    }
+    const pickerOf = (name: string) =>
+      page.getByRole('combobox', {name, exact: true});
+
+    it('aren’t there while there is only the project’s own', async () => {
+      await openProperties();
+      await expect.element(property('Env')).not.toBeInTheDocument();
+      await expect.element(property('Files')).not.toBeInTheDocument();
+    });
+
+    it('give it another env or version, and say who set it', async () => {
+      const {backend, taskId} = await openProperties(async (b, seeded) => {
+        const {env} = await more(b, seeded);
+        const task = b.tasks.find(t => t.id === seeded.taskId)!;
+        Object.assign(task, {
+          envId: env.id,
+          envBy: {kind: 'agent', name: 'Build'},
+        });
+      });
+      await expect.element(pickerOf('Env')).toHaveTextContent('Local');
+      await expect
+        .element(property('Env').getByText('set by Build'))
+        .toBeVisible();
+      await expect.element(pickerOf('app.key')).toHaveTextContent('Default');
+
+      await pickerOf('Env').click();
+      await page.getByRole('option', {name: 'Default'}).click();
+      await expect
+        .element(property('Env').getByText('set by you'))
+        .toBeVisible();
+      await pickerOf('app.key').click();
+      await page.getByRole('option', {name: 'Test'}).click();
+      await expect
+        .element(property('Files').getByText('set by you'))
+        .toBeVisible();
+
+      const [version] = backend.versions;
+      expect(callsTo(backend, 'tasks.setFiles')).toEqual([
+        {id: taskId, envId: null},
+        {
+          id: taskId,
+          files: [{fileId: version!.fileId, versionId: version!.id}],
+        },
+      ]);
+    });
+
+    it('only say which it has while the task is cancelled', async () => {
+      await openProperties(async (b, seeded) => {
+        await more(b, seeded);
+        await b.api.tasks.cancelTask({id: seeded.taskId});
+      });
+      expect(says('Env')()).toBe('Default');
+      expect(says('Files')()).toBe('app.keyDefault');
+      expect(page.getByRole('combobox').elements()).toEqual([]);
+    });
+  });
+
   describe('Move to', () => {
     it('offers every column but the one it is in', async () => {
       await openProperties((b, {taskId, column}) =>

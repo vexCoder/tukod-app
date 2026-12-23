@@ -1,7 +1,8 @@
 import {useNavigate, useParams, useRouterState} from '@tanstack/react-router';
-import {Dialog, Icon, Segmented, TextField} from '@tukod/ui';
+import {Dialog, Icon, Segmented, Select, TextField} from '@tukod/ui';
 import {CircleX} from 'lucide-react';
 import {Suspense, useState} from 'react';
+import {useEnvs, useFiles} from '@/api/files';
 import {useProject} from '@/api/projects';
 import {useTasks} from '@/api/tasks';
 import {messageOf, type TaskType} from '@/lib/api';
@@ -10,6 +11,7 @@ import {TASKS_PAGES} from '@/stores/places';
 import {useCreateTask} from '../../api/tasks';
 import {nextKey} from '../../utils/board/board';
 import {TASK_TYPES} from '../../utils/board/filters';
+import {DEFAULT, pickable, versionOptions} from '../../utils/files/picks';
 
 const TYPES = TASK_TYPES.map(type => ({value: type, label: type}));
 
@@ -50,6 +52,10 @@ interface Draft {
   type: TaskType;
   goal: string;
   scope: string;
+  /** `null` for Default. */
+  envId: string | null;
+  /** The version of each file that isn't Default, by the file's id. */
+  versions: Record<string, string>;
 }
 
 function NewTaskForm({
@@ -63,6 +69,8 @@ function NewTaskForm({
 }) {
   const {data: project} = useProject(projectId);
   const {data: tasks} = useTasks(projectId);
+  const {data: envs} = useEnvs(projectId);
+  const files = pickable(useFiles(projectId).data);
   const create = useCreateTask();
   const navigate = useNavigate();
   const onTasks = useOnTasks(projectId);
@@ -71,6 +79,8 @@ function NewTaskForm({
     type: 'feat',
     goal: '',
     scope: '',
+    envId: null,
+    versions: {},
   }));
   const [error, setError] = useState<string | null>(null);
   const edit = (change: Partial<Draft>) => setDraft(d => ({...d, ...change}));
@@ -86,6 +96,13 @@ function NewTaskForm({
         type: draft.type,
         ...(goal !== '' && {goal}),
         ...(scope !== '' && {scope}),
+        ...(draft.envId !== null && {envId: draft.envId}),
+        ...(Object.keys(draft.versions).length > 0 && {
+          files: Object.entries(draft.versions).map(([fileId, versionId]) => ({
+            fileId,
+            versionId,
+          })),
+        }),
       });
       onClose();
       // On the board or the list, it slides in behind the dialog.
@@ -142,6 +159,29 @@ function NewTaskForm({
         placeholder="What’s in it, and what isn’t"
         hint="Optional."
       />
+      {/* Only once there is more than the project's own to pick from. */}
+      {envs.length > 0 && (
+        <Select
+          label="Env"
+          options={versionOptions(envs)}
+          value={draft.envId ?? DEFAULT}
+          onValueChange={id => edit({envId: id === DEFAULT ? null : id})}
+        />
+      )}
+      {files.map(file => (
+        <Select
+          key={file.id}
+          label={file.path}
+          options={versionOptions(file.versions)}
+          value={draft.versions[file.id] ?? DEFAULT}
+          onValueChange={id => {
+            const {[file.id]: _, ...others} = draft.versions;
+            edit({
+              versions: id === DEFAULT ? others : {...others, [file.id]: id},
+            });
+          }}
+        />
+      ))}
       {error && (
         <p
           role="alert"

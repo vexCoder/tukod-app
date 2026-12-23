@@ -34,6 +34,9 @@ export class DrizzleTaskRepository implements TaskRepository {
         lastAgentId: null,
         sendCounts: {},
         heldSends: [],
+        envId: task.envId ?? null,
+        envBy: task.envBy ?? null,
+        filePicks: task.filePicks ?? [],
         createdAt: now,
         updatedAt: now,
       };

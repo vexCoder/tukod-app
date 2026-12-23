@@ -125,7 +125,6 @@ export function describeDatabaseContract(
           baseBranch: 'dev',
           createdAt: t(0),
           workflowId: null,
-          envLogins: [],
           updatedAt: t(0),
         };
         expect(project).toEqual(expected);
@@ -227,18 +226,6 @@ export function describeDatabaseContract(
         });
         await db.projects.updateProject(id, {folders: []});
         expect((await db.projects.getProject(id))?.folders).toEqual([]);
-      });
-
-      it('keeps what was picked for its live logins, none at first', async () => {
-        const {id, envLogins} = await newProject('app');
-        const picks = [
-          {name: 'A_URL', choice: 'allow' as const, local: null},
-          {name: 'B_URL', choice: 'local' as const, local: 'redis://localhost'},
-        ];
-
-        expect(envLogins).toEqual([]);
-        await db.projects.updateProject(id, {envLogins: picks});
-        expect((await db.projects.getProject(id))?.envLogins).toEqual(picks);
       });
 
       it('removes a project', async () => {
@@ -499,6 +486,191 @@ export function describeDatabaseContract(
         ]);
         expect(await db.tags.getTag(dbTag.id)).toBeNull();
         expect(await db.tags.deleteTag(dbTag.id)).toBe(false);
+      });
+    });
+
+    describe('envs', () => {
+      const files = [{path: '.env', text: 'DB_HOST=localhost\n'}];
+
+      it('keeps an env with its files, renames and changes it, and stamps when', async () => {
+        const app = await newProject('app');
+
+        const env = await db.envs.createEnv({
+          projectId: app.id,
+          name: 'Local',
+          files,
+        });
+
+        expect(env).toEqual({
+          id: env.id,
+          projectId: app.id,
+          name: 'Local',
+          files,
+          createdAt: t(0),
+          updatedAt: t(0),
+        });
+        expect(await db.envs.getEnv(env.id)).toEqual(env);
+        clockAt(2);
+        const more = [...files, {path: 'api/.env', text: 'PORT=1'}];
+        expect(
+          await db.envs.updateEnv(env.id, {name: 'Docker', files: more}),
+        ).toBe(true);
+        expect(await db.envs.getEnv(env.id)).toEqual({
+          ...env,
+          name: 'Docker',
+          files: more,
+          updatedAt: t(2),
+        });
+        expect(await db.envs.getEnv('nope')).toBeNull();
+        expect(await db.envs.updateEnv('nope', {name: 'x'})).toBe(false);
+      });
+
+      it("lists a project's envs by name, ignoring case, and refuses the same name twice in one", async () => {
+        const app = await newProject('app');
+        const other = await newProject('other');
+        for (const [projectId, name] of [
+          [app.id, 'Staging'],
+          [app.id, 'local'],
+          [other.id, 'local'],
+        ] as const) {
+          await db.envs.createEnv({projectId, name, files: []});
+        }
+
+        expect(
+          (await db.envs.listEnvsByProject(app.id)).map(env => env.name),
+        ).toEqual(['local', 'Staging']);
+        await expect(
+          db.envs.createEnv({projectId: app.id, name: 'local', files: []}),
+        ).rejects.toBeInstanceOf(Error);
+      });
+
+      it('leaves a task that had a deleted env with none', async () => {
+        const {project, task} = await newTask();
+        const env = await db.envs.createEnv({
+          projectId: project.id,
+          name: 'Local',
+          files,
+        });
+        await db.tasks.updateTask(task.id, {
+          envId: env.id,
+          envBy: {kind: 'agent', name: 'Build'},
+        });
+        expect(await db.tasks.getTask(task.id)).toMatchObject({
+          envId: env.id,
+          envBy: {kind: 'agent', name: 'Build'},
+        });
+
+        expect(await db.envs.deleteEnv(env.id)).toBe(true);
+
+        expect((await db.tasks.getTask(task.id))?.envId).toBeNull();
+        expect(await db.envs.deleteEnv(env.id)).toBe(false);
+      });
+    });
+
+    describe('project files', () => {
+      it("lists a project's files by path, one of each", async () => {
+        const app = await newProject('app');
+        const key = await db.projectFiles.createFile({
+          projectId: app.id,
+          path: 'config/key.json',
+        });
+        const cert = await db.projectFiles.createFile({
+          projectId: app.id,
+          path: 'certs/local.pem',
+        });
+
+        expect(key).toEqual({
+          id: key.id,
+          projectId: app.id,
+          path: 'config/key.json',
+          createdAt: t(0),
+          updatedAt: t(0),
+        });
+        expect(await db.projectFiles.getFile(key.id)).toEqual(key);
+        expect(await db.projectFiles.getFile('nope')).toBeNull();
+        expect(await db.projectFiles.listFilesByProject(app.id)).toEqual([
+          cert,
+          key,
+        ]);
+        await expect(
+          db.projectFiles.createFile({projectId: app.id, path: key.path}),
+        ).rejects.toBeInstanceOf(Error);
+      });
+
+      it('keeps the bytes of each version, and lists them by name with their size', async () => {
+        const app = await newProject('app');
+        const file = await db.projectFiles.createFile({
+          projectId: app.id,
+          path: 'key.bin',
+        });
+        const bytes = new Uint8Array([0, 255, 10, 0, 7]);
+        const test = await db.fileVersions.createVersion({
+          fileId: file.id,
+          name: 'Test',
+          content: bytes,
+        });
+        const mine = await db.fileVersions.createVersion({
+          fileId: file.id,
+          name: 'mine',
+          content: new Uint8Array(),
+        });
+
+        const found = await db.fileVersions.getVersion(test.id);
+        expect(found).toMatchObject({fileId: file.id, name: 'Test'});
+        expect([...(found?.content ?? [])]).toEqual([...bytes]);
+        const info = (id: string, name: string, size: number) => ({
+          id,
+          fileId: file.id,
+          name,
+          size,
+          createdAt: t(0),
+          updatedAt: t(0),
+        });
+        expect(await db.fileVersions.listVersionsByFile(file.id)).toEqual([
+          info(mine.id, 'mine', 0),
+          info(test.id, 'Test', 5),
+        ]);
+        await expect(
+          db.fileVersions.createVersion({
+            fileId: file.id,
+            name: 'Test',
+            content: bytes,
+          }),
+        ).rejects.toBeInstanceOf(Error);
+      });
+
+      it('changes and deletes a version, and drops them all with their file', async () => {
+        const app = await newProject('app');
+        const file = await db.projectFiles.createFile({
+          projectId: app.id,
+          path: 'key.bin',
+        });
+        const make = (name: string) =>
+          db.fileVersions.createVersion({
+            fileId: file.id,
+            name,
+            content: new Uint8Array([1]),
+          });
+        const [one, two] = [await make('one'), await make('two')];
+        clockAt(4);
+
+        expect(
+          await db.fileVersions.updateVersion(one.id, {
+            content: new Uint8Array([1, 2]),
+          }),
+        ).toBe(true);
+        expect(
+          await db.fileVersions.updateVersion(one.id, {name: 'first'}),
+        ).toBe(true);
+        const changed = await db.fileVersions.getVersion(one.id);
+        expect(changed).toMatchObject({name: 'first', updatedAt: t(4)});
+        expect([...(changed?.content ?? [])]).toEqual([1, 2]);
+        expect(await db.fileVersions.deleteVersion(two.id)).toBe(true);
+        expect(await db.fileVersions.deleteVersion(two.id)).toBe(false);
+
+        expect(await db.projectFiles.deleteFile(file.id)).toBe(true);
+        expect(await db.fileVersions.getVersion(one.id)).toBeNull();
+        expect(await db.projectFiles.deleteFile(file.id)).toBe(false);
       });
     });
 
@@ -1219,6 +1391,9 @@ export function describeDatabaseContract(
           lastAgentId: null,
           sendCounts: {},
           heldSends: [],
+          envId: null,
+          envBy: null,
+          filePicks: [],
           createdAt: t(0),
           updatedAt: t(0),
         });

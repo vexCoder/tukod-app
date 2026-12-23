@@ -9,8 +9,10 @@ import {
   SidebarTask,
 } from '@tukod/ui';
 import {
+  Files,
   Folder,
   GitCompare,
+  KeyRound,
   List,
   ListChecks,
   NotebookText,
@@ -19,6 +21,7 @@ import {
   SquareKanban,
   Tag,
 } from 'lucide-react';
+import {useEnvs, useFiles} from '@/api/files';
 import {useProject, useProjectChanges} from '@/api/projects';
 import {useTasks} from '@/api/tasks';
 import {useFacts} from '@/features/projects/api/facts';
@@ -38,6 +41,8 @@ const PAGES = [
   {page: 'facts', label: 'Facts', icon: List},
   {page: 'tags', label: 'Tags', icon: Tag},
   {page: 'folders', label: 'Folders', icon: Folder},
+  {page: 'env', label: 'Env', icon: KeyRound},
+  {page: 'files', label: 'Files', icon: Files},
 ] as const;
 
 /** A sidebar item's count: none at 0. */
@@ -54,6 +59,8 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
   const {data: board} = useBoard(projectId);
   const {data: facts} = useFacts(projectId);
   const {data: tags} = useTags(projectId);
+  const {data: envs} = useEnvs(projectId);
+  const {data: files} = useFiles(projectId);
   useProjectChanges(projectId);
   const openNewTask = useDialogs(s => s.openNewTask);
   const routeId = useRouterState({select: s => s.matches.at(-1)?.routeId});
@@ -73,6 +80,9 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
     tags: tags.length,
     // Its repo, then its other folders.
     folders: 1 + project.folders.length,
+    // Default, then the ones added.
+    env: 1 + envs.length,
+    files: files.length,
   };
   // A cancelled or archived task is listed, faint, only while one of its
   // pages is open.

@@ -8,7 +8,6 @@ import {
 import {SquareKanban} from 'lucide-react';
 import {useRef, useState} from 'react';
 import type {Workflow} from '@/lib/api';
-import {LiveLogins} from '@/components/live-logins/LiveLogins';
 import {useDialogs} from '@/stores/dialogs';
 import {
   useBoard,
@@ -124,7 +123,6 @@ function ProjectBoard({
         onFiltersChange={setFilters}
         onError={setNotice}
       />
-      <LiveLogins projectId={projectId} />
       <BoardLayout
         notice={notice}
         toast={<BoardToast toast={moves.toast} onClose={moves.closeToast} />}

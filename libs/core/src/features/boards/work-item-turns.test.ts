@@ -40,6 +40,9 @@ const task: TaskRecord = {
   lastAgentId: null,
   sendCounts: {},
   heldSends: [],
+  envId: null,
+  envBy: null,
+  filePicks: [],
   ...stamped,
 };
 

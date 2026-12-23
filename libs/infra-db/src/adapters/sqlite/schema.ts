@@ -1,6 +1,7 @@
 // The SQLite tables, as Drizzle `sqliteTable(...)` definitions. Private to this
 // adapter. After changing this file, see CLAUDE.md's Database section.
 import {
+  blob,
   index,
   integer,
   primaryKey,
@@ -14,10 +15,12 @@ import type {
   ColumnCategory,
   ColumnColor,
   CodeFont,
-  EnvLoginPick,
+  EnvFile,
+  FilePick,
   HeldSend,
   NodeKind,
   NodePort,
+  PickedBy,
   QuestionOption,
   TaskCleaning,
   TaskType,
@@ -76,10 +79,6 @@ export const projects = sqliteTable(
     workflowId: text('workflow_id').references(() => workflows.id, {
       onDelete: 'no action',
     }),
-    /** What its tasks get of what its .env files connect to elsewhere. */
-    envLogins: text('env_logins', {mode: 'json'})
-      .$type<EnvLoginPick[]>()
-      .notNull(),
     ...stamps(),
   },
   t => [
@@ -144,6 +143,51 @@ export const factTags = sqliteTable(
     position: integer('position').notNull(),
   },
   t => [primaryKey({columns: [t.factId, t.tagId]})],
+);
+
+/** A project's envs: the .env files a task can get in place of its own. */
+export const envs = sqliteTable(
+  'project_envs',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, {onDelete: 'cascade'}),
+    name: text('name').notNull(),
+    /** Only ever read whole, so they are kept as one value. */
+    files: text('files', {mode: 'json'}).$type<EnvFile[]>().notNull(),
+    ...stamps(),
+  },
+  t => [uniqueIndex('project_envs_name').on(t.projectId, t.name)],
+);
+
+/** The files git ignores that a project's tasks get, each by its path. */
+export const projectFiles = sqliteTable(
+  'project_files',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, {onDelete: 'cascade'}),
+    path: text('path').notNull(),
+    ...stamps(),
+  },
+  t => [uniqueIndex('project_files_path').on(t.projectId, t.path)],
+);
+
+/** What a task can get at a file's path in place of the project's own. */
+export const fileVersions = sqliteTable(
+  'project_file_versions',
+  {
+    id: text('id').primaryKey(),
+    fileId: text('file_id')
+      .notNull()
+      .references(() => projectFiles.id, {onDelete: 'cascade'}),
+    name: text('name').notNull(),
+    content: blob('content', {mode: 'buffer'}).notNull(),
+    ...stamps(),
+  },
+  t => [uniqueIndex('project_file_versions_name').on(t.fileId, t.name)],
 );
 
 /** The workflows projects' boards run on. */
@@ -264,6 +308,9 @@ export const tasks = sqliteTable(
       .$type<Record<string, number>>()
       .notNull(),
     heldSends: text('held_send', {mode: 'json'}).$type<HeldSend[]>(),
+    envId: text('env_id').references(() => envs.id, {onDelete: 'set null'}),
+    envBy: text('env_by', {mode: 'json'}).$type<PickedBy>(),
+    filePicks: text('file_picks', {mode: 'json'}).$type<FilePick[]>().notNull(),
     ...stamps(),
   },
   t => [

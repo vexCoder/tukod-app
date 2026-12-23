@@ -10,6 +10,8 @@ import type {
 } from '@tukod/infra-db';
 import {z} from 'zod';
 import type {BoardService} from '../boards/board.service';
+import {LIST_ENVS, taskFilesShape} from '../files/files.tools';
+import type {TaskFilesService} from '../files/task-files.service';
 import {TagNotFoundError} from '../projects/tag.errors';
 import type {TagService} from '../projects/tag.service';
 import type {WorkflowService} from '../workflows/workflow.service';
@@ -44,6 +46,7 @@ export interface TaskTextServices {
 export interface TaskToolServices extends TaskTextServices {
   taskService: TaskService;
   boardService: BoardService;
+  taskFilesService: TaskFilesService;
 }
 
 /** The task as it is now, as text for an agent. See taskText. */
@@ -90,6 +93,7 @@ export function taskTools(
 ): AgentTool[] {
   const {
     taskService,
+    taskFilesService,
     questionService,
     milestoneService,
     goalService,
@@ -166,27 +170,46 @@ export function taskTools(
           .describe(
             "The branch its folder starts from, as the project's rules say. Without one, the project's usual branch.",
           ),
+        ...taskFilesShape,
       }),
       run: async input => {
-        const task = await taskService.createTask(projectId, input);
+        const {env, files, ...plan} = input;
+        const task = await taskService.createTask(
+          projectId,
+          {...plan, ...(await taskFilesService.idsOf(projectId, {env, files}))},
+          {kind: 'chat'},
+        );
         return `Created ${task.key}.`;
       },
     }),
     defineTool({
       name: 'update_task',
       description:
-        "Changes a task's title, type, goal or scope. What isn't given stays.",
+        "Changes a task's title, type, goal or scope, or the env and files its folder has. What isn't given stays.",
       input: z.object({
         task: taskKey,
         title: z.string().optional(),
         type: taskType.optional(),
         goal: z.string().optional(),
         scope: z.string().optional(),
+        ...taskFilesShape,
       }),
-      run: async ({task, ...edit}) => {
+      run: async ({task, env, files, ...edit}) => {
         const found = await ownTask(task);
+        const picked = await taskFilesService.idsOf(projectId, {env, files});
         await taskService.updateTask(found.id, edit);
+        await taskFilesService.setFiles(found.id, picked, {kind: 'chat'});
       },
+    }),
+    defineTool({
+      name: 'list_envs',
+      description: `${LIST_ENVS} With a task, also which of them it has.`,
+      input: z.object({task: taskKey.optional()}),
+      run: async ({task}) =>
+        taskFilesService.describe(
+          projectId,
+          task === undefined ? undefined : await ownTask(task),
+        ),
     }),
     defineTool({
       name: 'ask_question',

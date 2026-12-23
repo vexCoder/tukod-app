@@ -22,6 +22,8 @@ const VIEWS: Partial<Record<RouteId, (names: ViewNames) => string>> = {
   '/projects/$projectId/facts': () => "the project's facts",
   '/projects/$projectId/tags': () => "the project's tags",
   '/projects/$projectId/folders': () => "the project's folders",
+  '/projects/$projectId/env': () => "the project's envs",
+  '/projects/$projectId/files': () => "the project's files",
   '/projects/$projectId/tasks/$taskId/': ({task}) => `${task}'s page`,
   '/projects/$projectId/tasks/$taskId/changes': ({task}) => `${task}'s changes`,
   '/projects/$projectId/tasks/$taskId/items/$number': ({task, item}) =>

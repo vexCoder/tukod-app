@@ -27,7 +27,9 @@ import {AppFrame} from './layout/AppFrame';
 import {
   BoardRoute,
   ChangesRoute,
+  EnvRoute,
   FactsRoute,
+  FilesRoute,
   FirstLaunchRoute,
   FoldersRoute,
   ListRoute,
@@ -96,6 +98,12 @@ const projectRoute = createRoute({
       ),
       queryClient.ensureQueryData(
         trpc.projects.tags.listTags.queryOptions({projectId}),
+      ),
+      queryClient.ensureQueryData(
+        trpc.projects.envs.listEnvs.queryOptions({projectId}),
+      ),
+      queryClient.ensureQueryData(
+        trpc.projects.files.listFiles.queryOptions({projectId}),
       ),
     ]);
     if (project) usePlaces.getState().setLastProject(projectId);
@@ -211,6 +219,18 @@ const foldersRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: 'folders',
   component: FoldersRoute,
+});
+
+const envRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: 'env',
+  component: EnvRoute,
+});
+
+const filesRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: 'files',
+  component: FilesRoute,
 });
 
 /** A task's pages, under its project: each shows where it is on the board. */
@@ -377,6 +397,8 @@ const routeTree = rootRoute.addChildren([
     factsRoute,
     tagsRoute,
     foldersRoute,
+    envRoute,
+    filesRoute,
     taskRoute.addChildren([taskIndexRoute, changesRoute, workItemRoute]),
   ]),
   workflowsRoute.addChildren([workflowsIndexRoute, workflowRoute]),

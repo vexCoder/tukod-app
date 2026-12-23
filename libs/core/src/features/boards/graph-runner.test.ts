@@ -54,7 +54,6 @@ const project: ProjectRecord = {
   folders: [],
   baseBranch: 'dev',
   workflowId: 'board',
-  envLogins: [],
   ...stamped,
 };
 
@@ -88,6 +87,9 @@ const task = (
   lastAgentId: null,
   sendCounts: {},
   heldSends: [],
+  envId: null,
+  envBy: null,
+  filePicks: [],
   ...stamped,
   ...changes,
 });

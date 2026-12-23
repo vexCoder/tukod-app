@@ -1,6 +1,8 @@
 import {defineTool, type AgentTool} from '@tukod/infra-agent';
 import {z} from 'zod';
 import type {SessionService} from '../sessions/session.service';
+import {LIST_ENVS, taskFilesShape} from '../files/files.tools';
+import type {TaskFilesService} from '../files/task-files.service';
 import type {TaskService} from '../tasks/task.service';
 import {
   ANSWER_FOR,
@@ -20,6 +22,7 @@ export interface AgentToolServices {
   boardService: BoardService;
   sessionService: SessionService;
   taskService: TaskService;
+  taskFilesService: TaskFilesService;
   textServices: TaskTextServices;
 }
 
@@ -27,6 +30,8 @@ export interface AgentToolServices {
 export interface AgentToolScope {
   sessionId: string;
   taskId: string;
+  /** The agent's name in its workflow, like Build. */
+  agentName: string;
 }
 
 const number = z.number().int().min(1);
@@ -43,9 +48,10 @@ export function agentTools(
     boardService,
     sessionService,
     taskService,
+    taskFilesService,
     textServices,
   }: AgentToolServices,
-  {sessionId, taskId}: AgentToolScope,
+  {sessionId, taskId, agentName}: AgentToolScope,
 ): AgentTool[] {
   /** The number of the work item that is on. */
   const own = async (): Promise<number | null> => {
@@ -64,6 +70,33 @@ export function agentTools(
       run: async () => {
         const found = await taskService.getTask(taskId);
         return found ? describeTask(textServices, found) : 'The task is gone.';
+      },
+    }),
+    defineTool({
+      name: 'list_envs',
+      description: `${LIST_ENVS} It says which of them your task has.`,
+      input: z.object({}),
+      run: async () => {
+        const found = await taskService.getTask(taskId);
+        return found
+          ? taskFilesService.describe(found.projectId, found)
+          : 'The task is gone.';
+      },
+    }),
+    defineTool({
+      name: 'use_env',
+      description:
+        "Gives your task's folder another env, or other versions of the project's files, in place of what it has. What runs there reads them the next time you start it. What isn't given stays.",
+      input: z.object(taskFilesShape),
+      run: async names => {
+        const found = await taskService.getTask(taskId);
+        if (found === null) return 'The task is gone.';
+        await taskFilesService.setFiles(
+          taskId,
+          await taskFilesService.idsOf(found.projectId, names),
+          {kind: 'agent', name: agentName},
+        );
+        return 'They are in your folder now.';
       },
     }),
     defineTool({

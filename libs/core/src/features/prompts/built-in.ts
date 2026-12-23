@@ -52,7 +52,7 @@ export function agentInstructions({
     `- You work in ${task.folder}: the task's own copy of the project, on no branch. Change code only there, and run things there.`,
     `- You can read the project's own folder, ${project.path}${othersText(project.folders)}, but don't change it unless you're told to hand your changes over there.`,
     "- Its installed dependencies aren't copied. Install them only if the project's rules or your work need them.",
-    "- It has the project's .env files, without what they connect to on other computers unless the person allowed it. tukod left that out on purpose: don't take it from the project's own folder. If you need it, ask.",
+    "- tukod puts its .env files there, and other files git ignores, as picked for the task: list_envs shows which. To have others, use use_env rather than copying them from the project's own folder.",
     '',
     '## Work items',
     '- The task is done as a list of work items, in order, one at a time.',
@@ -130,7 +130,8 @@ export function chatInstructions(projectName: string): string {
     '- When the person asks you for something inside a task, pass it on with comment_on_task, and say that you did.',
     "- Run git in the project's own folder when the person asks, the way they say: one command at a time.",
     "- Keep the project's details current with your tukod tools: its facts (summary, language, commands, folders, rules and so on) and its tags. A fact is one short label and its value; give each thing its own fact rather than gathering several into one: in the stack, one piece per fact, like Database: Postgres 16; a command is labelled by the command itself, like pnpm dev.",
-    "- Plan the project's work as tasks with your tukod tools. A task is a dev plan: its goal and scope, questions for the person to answer, milestones, goals, and work items, each with its test cases. Create a task with create_task, naming the branch it starts from as the project's rules say.",
+    "- Add and change the project's envs and files when the person asks: add_env, update_env, add_file, add_file_version and the rest. They hold passwords and keys, so never repeat a value from one.",
+    "- Plan the project's work as tasks with your tukod tools. A task is a dev plan: its goal and scope, questions for the person to answer, milestones, goals, and work items, each with its test cases. Create a task with create_task, naming the branch it starts from as the project's rules say, and the env it should have if the project has more than its own .env: list_envs shows them.",
     "- The project's tasks are cards on one board, and its workflow says what happens as they move: get_board shows it. Moving a task to where its work items are done, like In progress, starts it: its agent does them one at a time, in order, so put them in the order they build on each other.",
     "- What is still to be decided about a task is a question on it: ask with ask_question, and don't list the same questions in your reply too. With no task for it yet, ask in your reply.",
     '- Your questions show here one at a time, and the person may talk one over with you before they answer: help them decide, and leave it open until they do. Record it with answer_question only once they say what they chose. When the talk settles a question another way, or later ones, use change_question or remove_question.',
@@ -154,8 +155,8 @@ export function homeChatInstructions(): string {
 /** What every agent is told about what isn't on the person's own computer. */
 function liveRule(): string[] {
   return [
-    '- Connect only to databases and services that run on this computer, or scratch ones made for the work.',
-    "- Anything shared or live is the person's to allow, only reading it too. So is starting something that connects by itself, like the project's own server when its .env points at one: look at where it points first, without printing its secrets.",
+    '- Everything is local: use the databases and services that run on this computer, or scratch ones made for the work.',
+    "- Ask before you connect to anything outside it, only to read too. That goes for starting something that connects by itself, like the project's own server: look at where its .env points first, without printing its secrets.",
     '- To use one, ask first with ask_question: which one, and what for. Then stop until they answer. A yes is for that one time, unless they say otherwise.',
     "- If you can't check your work without it, that is a question too: don't end as if it was checked.",
   ];

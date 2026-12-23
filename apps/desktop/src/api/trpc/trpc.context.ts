@@ -3,16 +3,18 @@ import type {
   AppSettingsService,
   BoardService,
   CodingAgentService,
-  EnvLoginService,
+  EnvService,
   FactService,
   GoalService,
   MilestoneService,
   ProjectEvents,
+  ProjectFileService,
   ProjectService,
   QuestionService,
   RunningSessionService,
   SessionService,
   TagService,
+  TaskFilesService,
   TaskService,
   TestCaseService,
   WorkflowEvents,
@@ -21,10 +23,12 @@ import type {
   WorktreeService,
 } from '@tukod/core';
 
-/** Asks the person for a folder. Each platform brings its own, like Electron's dialog. */
+/** Asks the person for a folder or a file. Each platform brings its own, like Electron's dialog. */
 export interface FolderPicker {
   /** `null` if they cancel. */
   pickFolder(): Promise<string | null>;
+  /** Opens in the folder given, if one is. `null` if they cancel. */
+  pickFile(folder?: string): Promise<string | null>;
 }
 
 /**
@@ -66,9 +70,11 @@ export interface Logger {
 export interface ApiContext {
   projectService: ProjectService;
   projectEvents: ProjectEvents;
-  envLoginService: EnvLoginService;
   factService: FactService;
   tagService: TagService;
+  envService: EnvService;
+  projectFileService: ProjectFileService;
+  taskFilesService: TaskFilesService;
   workflowService: WorkflowService;
   workflowEvents: WorkflowEvents;
   taskService: TaskService;

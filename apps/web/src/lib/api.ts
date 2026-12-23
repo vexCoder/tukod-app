@@ -13,11 +13,16 @@ export type Api = ReturnType<typeof createApi>;
 
 type Outputs = inferRouterOutputs<AppRouter>;
 export type Project = Outputs['projects']['listProjects'][number];
-/** A name in a project's .env files that connects to another computer. */
-export type EnvLogin = Outputs['projects']['envLogins']['listLogins'][number];
 export type RepoInfo = Outputs['projects']['inspectFolder'];
 export type Fact = Outputs['projects']['facts']['listFacts'][number];
 export type Tag = Outputs['projects']['tags']['listTags'][number];
+/** A named set of .env files a task can have in place of the project's own. */
+export type Env = Outputs['projects']['envs']['listEnvs'][number];
+/** One of an env's .env files: where it is in the project, and what it says. */
+export type EnvFile = Outputs['projects']['envs']['readEnv'][number];
+/** A file git ignores that each task gets, with its versions. */
+export type ProjectFile = Outputs['projects']['files']['listFiles'][number];
+export type FileVersion = ProjectFile['versions'][number];
 /** A saved workflow, as listed. */
 export type WorkflowSummary = Outputs['workflows']['listWorkflows'][number];
 /** A workflow whole: its columns, named agents and graph. */

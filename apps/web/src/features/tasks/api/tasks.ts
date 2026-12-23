@@ -43,6 +43,13 @@ export function useCreateTask() {
   );
 }
 
+/** Gives the task another env, or other versions of its files, in its folder at once. */
+export function useSetFiles(task: TaskRef) {
+  const trpc = useTRPC();
+  const onSuccess = useRefreshTask(task);
+  return useMutation(trpc.tasks.setFiles.mutationOptions({onSuccess}));
+}
+
 /** Asks again where the task is, and what its card says. */
 export function useRefreshTask(task: TaskRef) {
   const trpc = useTRPC();

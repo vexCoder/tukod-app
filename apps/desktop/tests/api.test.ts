@@ -1,5 +1,11 @@
 import {execFileSync} from 'node:child_process';
-import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {Database} from '@tukod/infra-db';
@@ -9,6 +15,11 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
   AgentNotFoundError,
   AlreadyAGitRepoError,
+  EnvNotFoundError,
+  FileVersionNotFoundError,
+  NotIgnoredError,
+  VersionInUseError,
+  VersionNameTakenError,
   BadWireError,
   BlankAgentNameError,
   type BoardTask,
@@ -70,6 +81,8 @@ let dir: string;
 let container: AwilixContainer<Cradle>;
 let db: Database;
 let picked: string | null;
+/** The folders asked for a file in, in order. */
+let askedIn: Array<string | undefined>;
 /** What the window was asked to do, in order. */
 let windowCalls: string[];
 /** The files shown in their folders, in order. */
@@ -96,7 +109,13 @@ function app(): Promise<AwilixContainer<Cradle>> {
     worktreeRoot: join(dir, 'worktrees'),
     homeDir: join(dir, 'home'),
     fileShower,
-    folderPicker: {pickFolder: () => Promise.resolve(picked)},
+    folderPicker: {
+      pickFolder: () => Promise.resolve(picked),
+      pickFile: folder => {
+        askedIn.push(folder);
+        return Promise.resolve(picked);
+      },
+    },
     windowControls: {
       minimize: () => void windowCalls.push('minimize'),
       toggleMaximize: () => void windowCalls.push('toggleMaximize'),
@@ -288,6 +307,7 @@ beforeEach(async () => {
   vi.setSystemTime(now);
   dir = mkdtempSync(join(tmpdir(), 'tukod-api-'));
   picked = null;
+  askedIn = [];
   windowCalls = [];
   shown = [];
   logs = [];
@@ -331,46 +351,11 @@ describe('projects', () => {
       baseBranch: 'dev',
       // The first ready-made one, until it picks another.
       workflowId: (await api.workflows.listWorkflows())[0]?.id,
-      envLogins: [],
       createdAt: now,
       updatedAt: now,
     });
     expect(await api.projects.listProjects()).toEqual([project]);
     expect(await api.projects.getProject({id: project.id})).toEqual(project);
-  });
-
-  it('lists what its .env connects to on other computers by name only, and keeps what is picked', async () => {
-    const folder = repo('linkhq');
-    writeFileSync(join(folder, '.gitignore'), '.env\n');
-    writeFileSync(
-      join(folder, '.env'),
-      'PORT=3000\nDATABASE_URL=postgres://ann:pw@db.example.com/app\n',
-    );
-    const {id: projectId} = await api.projects.addProject({folder});
-    const login = {name: 'DATABASE_URL', files: ['.env']};
-
-    expect(await api.projects.envLogins.listLogins({projectId})).toEqual([
-      {...login, choice: null, local: null},
-    ]);
-    await expect(
-      api.projects.envLogins.pickLogins({
-        projectId,
-        picks: [
-          {
-            name: 'DATABASE_URL',
-            choice: 'local',
-            local: 'postgres://db2.example.com',
-          },
-        ],
-      }),
-    ).rejects.toThrow('Say what DATABASE_URL is on this computer');
-    await api.projects.envLogins.pickLogins({
-      projectId,
-      picks: [{name: 'DATABASE_URL', choice: 'allow', local: null}],
-    });
-    expect(await api.projects.envLogins.listLogins({projectId})).toEqual([
-      {...login, choice: 'allow', local: null},
-    ]);
   });
 
   it('takes the other folders its agents may work in when added or made, and changes them and the name later', async () => {
@@ -485,6 +470,154 @@ describe('dialogs', () => {
 
     picked = null;
     expect(await api.dialogs.pickFolder()).toBeNull();
+  });
+
+  it('asks for a file, in the folder given', async () => {
+    picked = 'W:\\work\\app\\key.json';
+    expect(await api.dialogs.pickFile({folder: 'W:\\work\\app'})).toBe(picked);
+    picked = null;
+    expect(await api.dialogs.pickFile({})).toBeNull();
+    expect(askedIn).toEqual(['W:\\work\\app', undefined]);
+  });
+});
+
+describe('envs and files', () => {
+  /** A project that git-ignores .env and key.json, and has both. */
+  async function project() {
+    const folder = repo('linkhq');
+    writeFileSync(join(folder, '.git', 'info', 'exclude'), '.env\nkey.json\n');
+    writeFileSync(join(folder, '.env'), 'DB=shared\n');
+    writeFileSync(join(folder, 'key.json'), 'real');
+    const {id} = await api.projects.addProject({folder, baseBranch: 'dev'});
+    return {folder, projectId: id};
+  }
+
+  it('keeps envs beside the project’s own, and gives a task the one picked', async () => {
+    const {projectId} = await project();
+    const {envs} = api.projects;
+    const local = await envs.addEnv({projectId, name: 'Local', text: 'DB=a\n'});
+    await envs.renameEnv({id: local.id, name: 'Docker'});
+    await envs.saveEnv({
+      id: local.id,
+      files: [{path: '.env', text: 'DB=b\n'}],
+    });
+
+    expect(await envs.listEnvs({projectId})).toEqual([
+      {...local, name: 'Docker'},
+    ]);
+    expect(await envs.readEnv({projectId, id: null})).toEqual([
+      {path: '.env', text: 'DB=shared\n'},
+    ]);
+    expect(await envs.readEnv({projectId, id: local.id})).toEqual([
+      {path: '.env', text: 'DB=b\n'},
+    ]);
+
+    const task = await api.tasks.createTask({
+      projectId,
+      type: 'feat',
+      title: 'Sessions',
+      envId: local.id,
+    });
+    const env = () =>
+      readFileSync(join(task.worktreePath ?? '', '.env'), 'utf8');
+    expect(env()).toBe('DB=b\n');
+    expect(await refusal(envs.removeEnv({id: local.id}))).toEqual({
+      code: 'CONFLICT',
+      cause: new VersionInUseError('Docker', [task.key]),
+    });
+
+    await api.tasks.setFiles({id: task.id, envId: null});
+    expect(env()).toBe('DB=shared\n');
+    await envs.removeEnv({id: local.id});
+    expect(await envs.listEnvs({projectId})).toEqual([]);
+  });
+
+  it('keeps versions of a file, and gives a task the one picked', async () => {
+    const {projectId, folder} = await project();
+    const {files} = api.projects;
+    const upload = join(dir, 'mine.json');
+    writeFileSync(upload, 'mine');
+
+    const file = await files.addFile({
+      projectId,
+      path: join(folder, 'key.json'),
+    });
+    const test = await files.addVersion({
+      fileId: file.id,
+      name: 'Test',
+      source: {upload},
+    });
+    const copy = await files.addVersion({
+      fileId: file.id,
+      name: 'Copy',
+      source: {copyOf: null},
+    });
+    await files.renameVersion({id: copy.id, name: 'Other'});
+    await files.saveVersion({id: copy.id, content: {text: 'changed'}});
+
+    expect(await files.listFiles({projectId})).toEqual([
+      {
+        ...file,
+        path: 'key.json',
+        inProject: true,
+        versions: [
+          {...copy, name: 'Other', size: 7},
+          {...test, size: 4},
+        ],
+      },
+    ]);
+    expect(await files.readVersion({fileId: file.id, id: copy.id})).toEqual({
+      text: 'changed',
+      size: 7,
+    });
+
+    const task = await api.tasks.createTask({
+      projectId,
+      type: 'feat',
+      title: 'Sessions',
+      files: [{fileId: file.id, versionId: test.id}],
+    });
+    const key = () =>
+      readFileSync(join(task.worktreePath ?? '', 'key.json'), 'utf8');
+    expect(key()).toBe('mine');
+    await api.tasks.setFiles({
+      id: task.id,
+      files: [{fileId: file.id, versionId: copy.id}],
+    });
+    expect(key()).toBe('changed');
+
+    await files.removeVersion({id: test.id});
+    await api.tasks.setFiles({
+      id: task.id,
+      files: [{fileId: file.id, versionId: null}],
+    });
+    await files.removeFile({id: file.id});
+    expect(await files.listFiles({projectId})).toEqual([]);
+  });
+
+  it('says what is wrong with what is asked', async () => {
+    const {projectId, folder} = await project();
+    const {envs, files} = api.projects;
+
+    expect(await refusal(envs.addEnv({projectId, name: 'default'}))).toEqual({
+      code: 'CONFLICT',
+      cause: new VersionNameTakenError('Default'),
+    });
+    expect(await refusal(envs.removeEnv({id: 'nope'}))).toEqual({
+      code: 'NOT_FOUND',
+      cause: new EnvNotFoundError('nope'),
+    });
+    expect(await refusal(files.removeVersion({id: 'nope'}))).toEqual({
+      code: 'NOT_FOUND',
+      cause: new FileVersionNotFoundError('nope'),
+    });
+    writeFileSync(join(folder, 'kept.json'), '{}');
+    expect(
+      await refusal(files.addFile({projectId, path: 'kept.json'})),
+    ).toEqual({
+      code: 'BAD_REQUEST',
+      cause: new NotIgnoredError('kept.json'),
+    });
   });
 });
 
@@ -882,6 +1015,8 @@ describe('tasks', () => {
     expect(agent.started[0]?.options.systemPrompt?.text).toContain(own);
     expect(agent.started[0]?.options.tools?.map(t => t.name)).toEqual([
       'get_task',
+      'list_envs',
+      'use_env',
       'get_work_item',
       'add_work_item',
       'start_work_item',
@@ -2512,10 +2647,20 @@ describe('sessions', () => {
       'add_tag',
       'rename_tag',
       'remove_tag',
+      'add_env',
+      'read_env',
+      'update_env',
+      'remove_env',
+      'add_file',
+      'remove_file',
+      'add_file_version',
+      'update_file_version',
+      'remove_file_version',
       'list_tasks',
       'get_task',
       'create_task',
       'update_task',
+      'list_envs',
       'ask_question',
       'answer_question',
       'change_question',

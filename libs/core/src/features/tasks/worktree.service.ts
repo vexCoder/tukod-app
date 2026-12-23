@@ -10,8 +10,8 @@ import type {
   WorkItemRepository,
 } from '@tukod/infra-db';
 import type {BinarySize, Git} from '@tukod/infra-git';
-import type {Locks} from '../boards/locks';
-import type {EnvLoginService} from '../projects/env-login.service';
+import {folderLock, type Locks} from '../boards/locks';
+import type {TaskFilesService} from '../files/task-files.service';
 import {ProjectNotFoundError} from '../projects/project.errors';
 import type {AppSettingsService} from '../settings/app-settings.service';
 import {lineOwners, type OwnedFile} from './line-owners';
@@ -25,8 +25,8 @@ export interface WorktreeServiceDeps {
   workItemRepository: WorkItemRepository;
   /** Where new tasks' folders go: one folder per project key inside it. */
   appSettingsService: Pick<AppSettingsService, 'worktreeRoot'>;
-  /** Copies the project's .env files in, as the person picked. */
-  envLoginService: Pick<EnvLoginService, 'copyFiles'>;
+  /** Puts the task's .env files and files in. */
+  taskFilesService: Pick<TaskFilesService, 'fillFolder'>;
 }
 
 /** What would be lost if the task's folder were deleted now. */
@@ -72,7 +72,7 @@ export class WorktreeService {
   private readonly taskRepository: TaskRepository;
   private readonly workItemRepository: WorkItemRepository;
   private readonly appSettingsService: Pick<AppSettingsService, 'worktreeRoot'>;
-  private readonly envLoginService: Pick<EnvLoginService, 'copyFiles'>;
+  private readonly taskFilesService: Pick<TaskFilesService, 'fillFolder'>;
 
   constructor({
     git,
@@ -81,7 +81,7 @@ export class WorktreeService {
     taskRepository,
     workItemRepository,
     appSettingsService,
-    envLoginService,
+    taskFilesService,
   }: WorktreeServiceDeps) {
     this.git = git;
     this.locks = locks;
@@ -89,13 +89,12 @@ export class WorktreeService {
     this.taskRepository = taskRepository;
     this.workItemRepository = workItemRepository;
     this.appSettingsService = appSettingsService;
-    this.envLoginService = envLoginService;
+    this.taskFilesService = taskFilesService;
   }
 
   /**
-   * Makes the task's folder from the tip of `from`, with the project
-   * folder's git-ignored .env files copied in, without what they connect to
-   * on other computers unless the person picked it to stay. It goes in
+   * Makes the task's folder from the tip of `from`, with the env and
+   * the files it is to have put in. It goes in
    * `<root>/<project key>/<task key>`, the root as it is set now, and stays
    * there. Resolves with where it is.
    */
@@ -107,7 +106,7 @@ export class WorktreeService {
     const root = await this.appSettingsService.worktreeRoot();
     const path = join(root, project.key, keyOf(project, task));
     await this.git.addWorktree(project.path, path, from);
-    await this.envLoginService.copyFiles(project, path);
+    await this.taskFilesService.fillFolder(project, task, path);
     await this.git.setRef(
       project.path,
       refOf(project, task, 'base'),
@@ -305,9 +304,6 @@ export class WorktreeService {
 
 /** Whether the folder is there, and is still a copy of the repo. */
 const isWhole = (folder: string) => existsSync(join(folder, '.git'));
-
-/** A task's folder is snapshotted, read and removed one at a time. */
-const folderLock = (taskId: string) => `folder:${taskId}`;
 
 function keyOf(project: ProjectRecord, task: TaskRecord): string {
   return `${project.key}-${task.number}`;

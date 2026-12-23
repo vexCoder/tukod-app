@@ -1,4 +1,4 @@
-import {existsSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {AgentTool, SessionOptions} from '@tukod/infra-agent';
 import {FakeAgent} from '@tukod/infra-agent/testing';
@@ -141,6 +141,40 @@ async function reviewed() {
   const found = all.find(w => w.name === 'Two agents');
   await services.boardService.useWorkflow(projectId, found?.id ?? '');
 }
+
+describe('the env of a task', () => {
+  it('is one its agent can swap while it works, in its folder at once, saying who it was', async () => {
+    writeFileSync(join(repo.repo, '.git', 'info', 'exclude'), '.env\n');
+    writeFileSync(join(repo.repo, '.env'), 'DB=shared\n');
+    const local = await services.envService.addEnv(projectId, {
+      name: 'Local',
+      text: 'DB=localhost\n',
+    });
+    const id = await taskWith('Table');
+    const said: unknown[] = [];
+    agent.work = doing(id, async (_, options) => {
+      const env = () => readFileSync(join(options.cwd, '.env'), 'utf8');
+      said.push(await use(options, 'list_envs', {}), env());
+      said.push(await use(options, 'use_env', {env: 'Local'}), env());
+      said.push(await use(options, 'list_envs', {}));
+    });
+
+    await move(id, 'In progress');
+    await until(async () => expect((await card(id)).column).toBe('Review'));
+
+    expect(said).toEqual([
+      '- env: Default (the task has this one), Local',
+      'DB=shared\n',
+      'They are in your folder now.',
+      'DB=localhost\n',
+      '- env: Default, Local (the task has this one)',
+    ]);
+    expect(await services.taskService.getTask(id)).toMatchObject({
+      envId: local.id,
+      envBy: {kind: 'agent', name: 'Build'},
+    });
+  });
+});
 
 describe('starting a task', () => {
   it('has Build do its work items when it moves to In progress, then waits in Review', async () => {

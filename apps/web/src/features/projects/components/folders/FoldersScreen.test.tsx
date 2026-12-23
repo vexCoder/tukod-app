@@ -14,12 +14,11 @@ const PLANS = 'W:\\work\\plans\\tukod';
 const RIG = 'W:\\work\\rig';
 
 /** tukod's folders, with these other folders. */
-async function openFolders(folders = [PLANS, RIG], logins: string[] = []) {
+async function openFolders(folders = [PLANS, RIG]) {
   let projectId = '';
   const mounted = await renderComponent(backend => {
     backend.addRepo(REPO);
     projectId = backend.addProject({name: 'tukod', path: REPO, folders}).id;
-    backend.addLiveLogins(projectId, ...logins);
     return <FoldersScreen projectId={projectId} />;
   });
   await expect
@@ -43,69 +42,6 @@ const saves = (backend: FakeBackend) =>
     .map(call => call.input);
 /** The project goes while the page shows it, so the backend refuses what it saves. */
 const projectGoes = (backend: FakeBackend) => backend.projects.splice(0);
-
-describe('Logins in .env', () => {
-  const group = () => page.getByRole('button', {name: /^Logins in \.env/});
-  const form = () =>
-    page.getByRole('form', {name: 'These connect to other computers'});
-  const picks = (backend: FakeBackend) =>
-    backend.calls
-      .filter(call => call.path === 'projects.envLogins.pickLogins')
-      .map(call => call.input);
-
-  it('says so when nothing connects to another computer, and that asking is only a rule', async () => {
-    await openFolders();
-
-    await expect.element(group()).toHaveAccessibleName('Logins in .env, 0');
-    await expect
-      .element(
-        page.getByText(
-          'Nothing in its .env files connects to another computer.',
-        ),
-      )
-      .toBeVisible();
-    await expect.element(page.getByText(/^Rule only\./)).toBeVisible();
-  });
-
-  it('saves what each task gets, and has nothing left to save', async () => {
-    const {backend, projectId} = await openFolders([], ['DATABASE_URL', 'API']);
-
-    await form()
-      .getByRole('radiogroup', {name: 'API'})
-      .getByRole('radio', {name: 'Allow'})
-      .click();
-    await form().getByRole('button', {name: 'Save'}).click();
-
-    await expect
-      .element(form().getByRole('button', {name: 'Save'}))
-      .not.toBeInTheDocument();
-    expect(picks(backend)).toEqual([
-      {
-        projectId,
-        picks: [
-          {name: 'DATABASE_URL', choice: 'leave_out', local: null},
-          {name: 'API', choice: 'allow', local: null},
-        ],
-      },
-    ]);
-  });
-
-  it('says why one on this computer is refused', async () => {
-    await openFolders([], ['DATABASE_URL']);
-
-    await form().getByRole('radio', {name: 'Use a local one'}).click();
-    await form()
-      .getByRole('textbox', {name: 'DATABASE_URL on this computer'})
-      .fill('postgres://db.example.com');
-    await form().getByRole('button', {name: 'Save'}).click();
-
-    await expect
-      .element(form().getByRole('alert'))
-      .toHaveTextContent(
-        'Say what DATABASE_URL is on this computer, like postgres://localhost:5432/app.',
-      );
-  });
-});
 
 describe('FoldersScreen', () => {
   it('shows nothing for a project that is gone', async () => {
