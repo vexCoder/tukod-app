@@ -2785,29 +2785,32 @@ export class FakeBackend {
     return (this.boardOf(task.projectId)?.agents ?? []).flatMap(
       ({id, name, agent}): BoardTask['agents'] => {
         const session = sessions.findLast(s => s.agentId === id);
-        if (!session) return [];
+        const held = task.heldSends.find(h => h.agentId === id);
+        if (!session && !held) return [];
         const since = (type: string) =>
           this.events.findLast(
-            e => e.sessionId === session.id && e.type === type,
+            e => e.sessionId === session?.id && e.type === type,
           )?.createdAt ?? null;
         const row = {
           id,
           name,
           agent,
-          sessionId: session.id,
+          sessionId: session?.id ?? null,
           running: false,
           message: null,
           question: null,
           canContinue: false,
         };
-        if (session.status === 'waiting') {
+        if (session?.status === 'waiting') {
           return [{...row, why: 'permission', at: since('permission_asked')}];
         }
-        if (session.status !== 'idle' || session.queued.length > 0) {
+        if (
+          session &&
+          (session.status !== 'idle' || session.queued.length > 0)
+        ) {
           return [{...row, running: true, why: null, at: since('prompt')}];
         }
-        const asked = open.find(q => q.sessionId === session.id);
-        const held = task.heldSends.find(h => h.agentId === id);
+        const asked = session && open.find(q => q.sessionId === session.id);
         if (asked || held?.why === 'waits') {
           const question = asked ?? open[0];
           return [

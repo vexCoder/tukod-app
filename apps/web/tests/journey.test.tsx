@@ -116,7 +116,7 @@ describe('a task, from the idea to approved', () => {
       .toEqual(['Being done: W1Exchange the code', 'To do: W2Google button']);
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusIn progress· Build is doing W1');
+      .toHaveTextContent('StatusIn progress· Working');
 
     // Its activity says what the workflow told Build.
     const thread = page.getByRole('log', {name: 'Thread'});
@@ -172,7 +172,7 @@ describe('a task, from the idea to approved', () => {
     toReview(backend, taskId, build);
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusReview· Nothing runs now');
+      .toHaveTextContent('StatusReview· Idle');
     await expect.element(thread.getByText('Workflow moved it')).toBeVisible();
 
     // Reviewed in Changes: everything first, then only W1's.

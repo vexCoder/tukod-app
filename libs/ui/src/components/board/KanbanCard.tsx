@@ -46,7 +46,9 @@ export interface KanbanCardProps {
   tests?: {passed: number; total: number};
   /** The one line that matters most: what failed, what needs you, or what it is doing. */
   event?: ReactNode;
-  /** Ways on under its event line, like Keep going and Stop here. */
+  /** At the end of its event line: an AgentSwitch, to stop or continue its agent. */
+  action?: ReactNode;
+  /** Ways on under its event line, like Approve anyway. */
   actions?: ReactNode;
   /** What kind of change it is, like `feat`. */
   type?: string;
@@ -78,6 +80,7 @@ export function KanbanCard({
   tests,
   type,
   event,
+  action,
   actions,
   faint = false,
   state = 'idle',
@@ -132,7 +135,15 @@ export function KanbanCard({
       {description && (
         <p className="truncate text-small text-muted">{description}</p>
       )}
-      {event}
+      {action ? (
+        <div className="flex items-start gap-8">
+          <div className="flex min-w-0 flex-1 flex-col gap-4">{event}</div>
+          {/* It takes no more height than the line. */}
+          <span className="-my-2 -mr-4 inline-flex">{action}</span>
+        </div>
+      ) : (
+        event
+      )}
       {actions && (
         // Above the title's link, which covers the whole card.
         <div className="relative flex flex-wrap items-center gap-12">

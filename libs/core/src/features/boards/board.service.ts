@@ -85,7 +85,8 @@ export interface TaskAgent {
   name: string;
   /** The coding agent it runs on, like `claude-code`. */
   agent: string;
-  sessionId: string;
+  /** Its session. `null` once the workflow ended its conversation. */
+  sessionId: string | null;
   /** It runs, or is stopped. */
   running: boolean;
   /** Why it is stopped. `null` while it runs. */
@@ -638,29 +639,32 @@ export class BoardService {
     ).filter(q => q.answeredAt === null);
     const rows = (board?.agents ?? []).map(async ({id, name, agent}) => {
       const session = sessions.findLast(s => s.agentId === id);
-      if (!session) return [];
+      const held = task.heldSends.find(h => h.agentId === id);
+      // One it was held back from before a new conversation began still shows.
+      if (!session && !held) return [];
       const row = {
         id,
         name,
         agent,
-        sessionId: session.id,
+        sessionId: session?.id ?? null,
         running: false,
         message: null,
         question: null,
         canContinue: false,
       };
       const since = async (type: string) =>
-        (await this.sessionService.latestEvent(session.id, [type]))
-          ?.createdAt ?? null;
-      if (session.status === 'waiting') {
+        session
+          ? ((await this.sessionService.latestEvent(session.id, [type]))
+              ?.createdAt ?? null)
+          : null;
+      if (session?.status === 'waiting') {
         const at = await since('permission_asked');
         return [{...row, why: 'permission' as const, at}];
       }
-      if (session.status !== 'idle' || session.queued.length > 0) {
+      if (session && (session.status !== 'idle' || session.queued.length > 0)) {
         return [{...row, running: true, why: null, at: await since('prompt')}];
       }
-      const asked = open.find(q => q.sessionId === session.id);
-      const held = task.heldSends.find(h => h.agentId === id);
+      const asked = session && open.find(q => q.sessionId === session.id);
       if (asked || held?.why === 'waits') {
         const question = asked ?? open[0];
         return [

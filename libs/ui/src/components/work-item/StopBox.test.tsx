@@ -10,49 +10,40 @@ const NEEDS_YOU = '#e5734f';
 const FG_SOFT = '#c6c7cc';
 const FAINT = '#5a5b61';
 
-const box = () => page.getByRole('region', {name: 'Stopped after 5 rounds'});
+const box = () => page.getByRole('region', {name: 'Not approved yet'});
 
 describe('StopBox', () => {
-  it('says the loop stopped, what happened, and Keep going or Stop here, with what each does', async () => {
+  it('says what stopped and what happened, with the one way on and what it does', async () => {
+    const onGo = vi.fn<() => void>();
     await render(
       <StopBox
-        title="Stopped after 5 rounds"
-        note="Keep going allows 5 more rounds."
-        onGo={() => {}}
-        onStop={() => {}}
+        title="Not approved yet"
+        goLabel="Approve anyway"
+        note="Its branches stay."
+        onGo={onGo}
       >
-        Build was sent W3 5 times without you stepping in. Keep going?
+        Its folder still has 1 changed file.
       </StopBox>,
     );
 
     await expect
-      .element(box().getByRole('heading', {name: 'Stopped after 5 rounds'}))
-      .toBeVisible();
-    await expect
-      .element(
-        box().getByText(
-          'Build was sent W3 5 times without you stepping in. Keep going?',
-        ),
-      )
-      .toBeVisible();
-    expect(
-      box()
-        .getByRole('button')
-        .elements()
-        .map(b => b.textContent),
-    ).toEqual(['Keep going', 'Stop here']);
-    await expect
-      .element(box().getByText('Keep going allows 5 more rounds.'))
-      .toBeVisible();
+      .element(box())
+      .toHaveTextContent(
+        'Not approved yetIts folder still has 1 changed file.Approve anywayIts branches stay.',
+      );
+    expect(box().getByRole('button').elements()).toHaveLength(1);
+    await box().getByRole('button', {name: 'Approve anyway'}).click();
+
+    expect(onGo).toHaveBeenCalledOnce();
   });
 
   it('is raised with an orange edge, padded 12 14, its mark orange, what happened in body text, the note faint', async () => {
     await render(
       <StopBox
-        title="Stopped after 5 rounds"
-        note="Stop here leaves it for you."
+        title="Not approved yet"
+        goLabel="Approve anyway"
+        note="Its branches stay."
         onGo={() => {}}
-        onStop={() => {}}
       >
         Held in Review.
       </StopBox>,
@@ -68,62 +59,25 @@ describe('StopBox', () => {
     expect(styleOf(page.getByText('Held in Review.').element()).color).toBe(
       rgb(FG_SOFT),
     );
-    expect(
-      styleOf(page.getByText('Stop here leaves it for you.').element()).color,
-    ).toBe(rgb(FAINT));
-  });
-
-  it('keeps going or stops on its buttons', async () => {
-    const onKeepGoing = vi.fn<() => void>();
-    const onStopHere = vi.fn<() => void>();
-    await render(
-      <StopBox
-        title="Stopped after 5 rounds"
-        onGo={onKeepGoing}
-        onStop={onStopHere}
-      >
-        Held.
-      </StopBox>,
+    expect(styleOf(page.getByText('Its branches stay.').element()).color).toBe(
+      rgb(FAINT),
     );
-
-    await page.getByRole('button', {name: 'Keep going'}).click();
-    await page.getByRole('button', {name: 'Stop here'}).click();
-
-    expect(onKeepGoing).toHaveBeenCalledOnce();
-    expect(onStopHere).toHaveBeenCalledOnce();
   });
 
   it('can’t be pressed while disabled', async () => {
     await render(
       <StopBox
-        title="Stopped after 5 rounds"
+        title="Not approved yet"
+        goLabel="Approve anyway"
         disabled
         onGo={() => {}}
-        onStop={() => {}}
       >
         Held.
       </StopBox>,
     );
 
     await expect
-      .element(page.getByRole('button', {name: 'Keep going'}))
+      .element(page.getByRole('button', {name: 'Approve anyway'}))
       .toBeDisabled();
-    await expect
-      .element(page.getByRole('button', {name: 'Stop here'}))
-      .toBeDisabled();
-  });
-
-  it('says its own words on its first button, and has no Stop here without one', async () => {
-    const onGo = vi.fn<() => void>();
-    await render(
-      <StopBox title="Not approved yet" goLabel="Approve anyway" onGo={onGo}>
-        Its folder still has 1 changed file.
-      </StopBox>,
-    );
-
-    await page.getByRole('button', {name: 'Approve anyway'}).click();
-
-    expect(onGo).toHaveBeenCalledOnce();
-    expect(page.getByRole('button').elements()).toHaveLength(1);
   });
 });

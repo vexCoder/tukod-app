@@ -5,7 +5,12 @@ import type {
   WorkflowAgent,
   WorkItem,
 } from '@/lib/api';
-import {agentSession, boardColumn, boardTask} from '../../testing/records';
+import {
+  agentSession,
+  boardColumn,
+  boardTask,
+  taskAgent,
+} from '../../testing/records';
 import {
   CARD_STATUSES,
   type CardStatus,
@@ -22,6 +27,7 @@ import {
   passes,
   refusalWords,
   shownColumns,
+  statusWord,
   workingNames,
 } from './board';
 
@@ -165,26 +171,29 @@ describe('workingNames', () => {
 });
 
 describe('cardLineOf', () => {
-  it('says nothing while nothing waits and nobody works', () => {
+  const build = taskAgent();
+  const reviewer = taskAgent({id: 'agent-review', name: 'Reviewer'});
+  const through = taskAgent({running: false, why: 'finished'});
+
+  it('says nothing while nothing waits and nobody runs', () => {
     expect(
       cardLineOf(
         boardTask(1, {
-          sessions: sessions('idle'),
+          agents: [through],
           workItems: [item(1, 'done'), item(2, 'todo')],
         }),
-        AGENTS,
       ),
     ).toBeNull();
   });
 
   it('says a move just refused before anything else', () => {
     const task = boardTask(1, {
-      sessions: sessions('working'),
+      agents: [build],
       attention: waits('question', 'Which scopes?'),
     });
 
     expect(
-      cardLineOf(task, AGENTS, {
+      cardLineOf(task, {
         text: 'Move to In progress refused: 3 at a time',
         id: 'refused-1',
       }),
@@ -196,22 +205,57 @@ describe('cardLineOf', () => {
     });
   });
 
-  it.each(['question', 'permission', 'stopped', 'would_lose'] as const)(
-    'says it needs you for a %s, before who works',
+  it.each(['question', 'permission', 'would_lose'] as const)(
+    'says it needs you for a %s, before who runs',
     kind => {
       expect(
         cardLineOf(
           boardTask(1, {
-            sessions: sessions('working'),
+            agents: [build],
             attention: waits(kind, 'Which scopes?'),
           }),
-          AGENTS,
         ),
       ).toEqual({
         tone: 'needs-you',
         about: kind,
         text: 'Needs you: Which scopes?',
         id: `${kind}-${AT.getTime()}`,
+      });
+    },
+  );
+
+  it.each([
+    ['stopped', 'quiet', 'Build stopped by you'],
+    ['told', 'quiet', 'Build paused: you told it to wait'],
+    ['failed', 'failed', 'Build failed: no internet'],
+  ] as const)(
+    'says an agent stopped (%s), in %s, with that agent to continue',
+    (why, tone, text) => {
+      const stopped = taskAgent({running: false, why, canContinue: true});
+      const held = {
+        nodeId: null,
+        agentId: stopped.id,
+        text: 'Do it.',
+        at: AT.toISOString(),
+      };
+
+      expect(
+        cardLineOf(
+          boardTask(1, {
+            agents: [{...reviewer, running: false, why: 'question'}, stopped],
+            heldSends: [
+              {...held, agentId: reviewer.id, why: 'waits'},
+              {...held, why},
+            ],
+            attention: waits('stopped', text),
+          }),
+        ),
+      ).toEqual({
+        tone,
+        about: 'stopped',
+        text,
+        id: `stopped-${AT.getTime()}`,
+        agent: stopped,
       });
     },
   );
@@ -225,7 +269,6 @@ describe('cardLineOf', () => {
             'Not moved to Review. Finish first: W2 Token refresh',
           ),
         }),
-        AGENTS,
       ),
     ).toEqual({
       tone: 'failed',
@@ -235,18 +278,17 @@ describe('cardLineOf', () => {
     });
   });
 
-  it('names the work item being done while its agent works', () => {
+  it('names the work item being done while its agent runs, with that agent to stop', () => {
     expect(
       cardLineOf(
         boardTask(1, {
-          sessions: sessions('working'),
+          agents: [through, reviewer],
           workItems: [
             item(1, 'done', 'Google client'),
             item(2, 'active', 'Token refresh'),
             item(3, 'todo', 'Settings'),
           ],
         }),
-        AGENTS,
       ),
     ).toEqual({
       tone: 'working',
@@ -254,23 +296,21 @@ describe('cardLineOf', () => {
       of: 'W2',
       text: 'Token refresh',
       id: 'item-2',
+      agent: reviewer,
     });
   });
 
-  it('names who works when no work item is being done', () => {
+  it('names who runs when no work item is being done', () => {
     expect(
       cardLineOf(
-        boardTask(1, {
-          sessions: [agentSession('s1', 'working', {agentId: 'agent-review'})],
-          workItems: [item(1, 'done')],
-        }),
-        AGENTS,
+        boardTask(1, {agents: [reviewer], workItems: [item(1, 'done')]}),
       ),
     ).toEqual({
       tone: 'working',
       about: 'working',
       text: 'Reviewer is working',
-      id: 'works-Reviewer',
+      id: 'works-agent-review',
+      agent: reviewer,
     });
   });
 });
@@ -293,7 +333,7 @@ describe('cardStatusOf', () => {
   const question = waits('question', 'Which scopes?');
 
   it('says a closed task is closed before anything else', () => {
-    const busy = {sessions: sessions('working'), attention: question};
+    const busy = {state: 'working' as const, attention: question};
 
     expect(
       cardStatusOf(boardTask(1, {...busy, cancelledAt: AT, approvedAt: AT})),
@@ -303,24 +343,30 @@ describe('cardStatusOf', () => {
     );
   });
 
-  it('says an open one waits on you before that it is worked on, else is idle', () => {
-    expect(
-      cardStatusOf(
-        boardTask(1, {sessions: sessions('working'), attention: question}),
-      ),
-    ).toBe('needs-you');
-    expect(cardStatusOf(boardTask(1, {sessions: sessions('working')}))).toBe(
-      'working',
-    );
-    expect(cardStatusOf(boardTask(1, {sessions: sessions('idle')}))).toBe(
-      'idle',
-    );
+  it('says what an open one is doing, waiting on you when its plan asks or approving it would lose something', () => {
+    for (const state of ['working', 'waiting', 'paused', 'idle'] as const) {
+      expect(cardStatusOf(boardTask(1, {state}))).toBe(state);
+    }
+    const statusWith = (kind: Attention['kind'], state: 'idle' | 'paused') =>
+      cardStatusOf(boardTask(1, {state, attention: waits(kind, 'It…')}));
+
+    expect(statusWith('question', 'idle')).toBe('waiting');
+    expect(statusWith('would_lose', 'idle')).toBe('waiting');
+    expect(statusWith('refused', 'idle')).toBe('idle');
+    expect(statusWith('stopped', 'paused')).toBe('paused');
+  });
+});
+
+describe('statusWord', () => {
+  it('is its status in a word', () => {
+    expect(statusWord(boardTask(1, {state: 'paused'}))).toBe('Paused');
+    expect(statusWord(boardTask(1, {approvedAt: AT}))).toBe('Approved');
   });
 });
 
 describe('passes', () => {
   const idle = boardTask(1, {type: 'fix'});
-  const working = boardTask(2, {type: 'fix', sessions: sessions('working')});
+  const working = boardTask(2, {type: 'fix', state: 'working'});
   const cancelled = boardTask(3, {type: 'fix', cancelledAt: AT});
 
   it('passes every card with no filters, but a cancelled one', () => {
@@ -360,7 +406,8 @@ describe('CARD_STATUSES', () => {
   it('offers each status a card can have, once', () => {
     expect(CARD_STATUSES).toEqual([
       {value: 'working', label: 'Working'},
-      {value: 'needs-you', label: 'Needs you'},
+      {value: 'waiting', label: 'Waiting'},
+      {value: 'paused', label: 'Paused'},
       {value: 'idle', label: 'Idle'},
       {value: 'approved', label: 'Approved'},
       {value: 'cancelled', label: 'Cancelled'},

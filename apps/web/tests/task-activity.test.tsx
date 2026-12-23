@@ -333,7 +333,7 @@ describe('commenting on a task', () => {
 
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusReview· Nothing runs now');
+      .toHaveTextContent('StatusReview· Idle');
     await expect.element(composer()).toHaveAttribute('placeholder', REVIEWER);
   });
 
@@ -379,28 +379,27 @@ describe('commenting on a task', () => {
     await expect.element(composer()).toHaveValue('Hello?');
   });
 
-  it('stops the turn its agent is on', async () => {
-    const {backend, build} = await openTask((b, {build: session}) => {
+  it('interrupts the agent it is for, whose turn is stopped from its row, not the comment box', async () => {
+    const {backend, taskId} = await openTask((b, {build: session}) => {
       b.agentHolds(session);
       void b.api.sessions.sendMessage({sessionId: session, text: 'Go on.'});
     });
     await expect
-      .element(activity().getByText('working', {exact: true}))
+      .element(page.getByText('Enter interrupts Build and sends it'))
       .toBeVisible();
-    await expect
-      .element(
-        page.getByText(
-          'it goes in at once; a busy agent answers after its turn',
-        ),
-      )
-      .toBeVisible();
+    expect(activity().getByRole('button', {name: /^Stop/}).elements()).toEqual(
+      [],
+    );
 
-    await page.getByRole('button', {name: 'Stop'}).click();
+    await property('Agents').getByRole('button', {name: 'Stop Build'}).click();
 
     await expect.element(thread().getByText('Stopped')).toBeVisible();
-    expect(callsTo(backend, 'sessions.stopSession')).toEqual([
-      {sessionId: build},
+    expect(callsTo(backend, 'tasks.board.stopAgent')).toEqual([
+      {taskId, agentId: expect.any(String)},
     ]);
+    await expect
+      .element(page.getByText('Enter to send · Shift+Enter for a new line'))
+      .toBeVisible();
   });
 });
 
@@ -416,7 +415,7 @@ describe('what its agent asks', () => {
     });
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusIn progress· Waits for your OK');
+      .toHaveTextContent('StatusIn progress· Waiting');
 
     await thread().getByRole('button', {name: 'Allow'}).click();
 
@@ -426,7 +425,7 @@ describe('what its agent asks', () => {
     ]);
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusIn progress· Build is doing W1');
+      .toHaveTextContent('StatusIn progress· Working');
   });
 
   it('answers the question its agent asked, and the agent hears it', async () => {
@@ -472,7 +471,7 @@ describe('what its agent asks', () => {
     });
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusIn progress· Waits for your answer');
+      .toHaveTextContent('StatusIn progress· Waiting');
     await expect
       .element(question.getByText('The answer goes to Claude Code on W1'))
       .toBeVisible();
@@ -494,7 +493,7 @@ describe('what its agent asks', () => {
 describe('a task whose agent’s conversation the workflow ended', () => {
   const build = () => property('Agents').getByRole('listitem', {name: 'Build'});
 
-  it('says so under the old conversation, shows no conversation until the next Send, then a new one', async () => {
+  it('says so under the old conversation, says beside the agent when, until the next Send', async () => {
     const {backend, taskId} = await openTask((b, seeded) => {
       says(b, seeded.build, 'Fix the redirect.');
       b.clearSession(seeded.taskId);
@@ -512,15 +511,13 @@ describe('a task whose agent’s conversation the workflow ended', () => {
     await expect.element(thread().getByText('Fix the redirect.')).toBeVisible();
     await expect
       .element(build())
-      .toHaveTextContent(`Buildno conversation · ended at ${hhmm(clearedAt)}`);
-
-    const fresh = backend.workflowSent(taskId, 'n1', 'Review it again.');
-
-    await expect
-      .element(build())
       .toHaveTextContent(
-        `Buildidle · a new conversation since ${hhmm(fresh.createdAt)}`,
+        `Buildstopped · its conversation ended at ${hhmm(clearedAt)}`,
       );
+
+    backend.workflowSent(taskId, 'n1', 'Review it again.');
+
+    await expect.element(build()).toHaveTextContent('Buildstopped');
     await expect
       .poll(sends)
       .toEqual([

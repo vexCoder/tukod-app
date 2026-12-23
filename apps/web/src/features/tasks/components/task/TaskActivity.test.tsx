@@ -325,7 +325,6 @@ describe('TaskActivity', () => {
         agent: 'Build',
         message: 'Build was stopped.',
       });
-      b.taskSays(taskId, 'stopped_here', {});
       b.taskSays(taskId, 'would_lose', {message: '2 files aren’t committed.'});
       b.taskSays(taskId, 'approved', {});
     });
@@ -337,9 +336,8 @@ describe('TaskActivity', () => {
       'Move to Done refused: 3 at a time',
       'Build failed: it ran out of tokens',
       'Stopped after 5 rounds',
-      'You told it to keep going',
+      'You told Build to continue',
       'Build was stopped.',
-      'You stopped it here',
       'Not approved yet: 2 files aren’t committed.',
       'Approved, and its folder was deleted',
     ]);
@@ -612,49 +610,41 @@ describe('TaskActivity', () => {
     await expect.element(composer()).toHaveValue('');
   });
 
-  it('says a comment goes in at once while an agent works', async () => {
-    await openActivity((b, {taskId}) => {
-      b.setStatus(b.addAgentSession(taskId).id, 'working');
-    });
-
-    await expect
-      .element(
-        activity().getByText(
-          'it goes in at once; a busy agent answers after its turn',
-        ),
-      )
-      .toBeVisible();
-  });
-
-  it('says an agent waits for you, though another works', async () => {
+  it('says whom sending a comment interrupts: who answers, or whom it names', async () => {
     await openActivity(async (b, seeded) => {
       await addReviewer(b, seeded);
-      b.setStatus(b.addAgentSession(seeded.taskId).id, 'working');
       b.setStatus(b.addAgentSession(seeded.taskId, 'Reviewer').id, 'waiting');
+      b.setStatus(b.addAgentSession(seeded.taskId).id, 'working');
+      b.changeTask(seeded.taskId, {lastAgentId: seeded.buildId});
     });
+    const hint = (name: string) =>
+      activity().getByText(`Enter interrupts ${name} and sends it`);
 
+    await expect.element(hint('Build')).toBeVisible();
+    await expect
+      .element(activity().getByText('working', {exact: true}))
+      .toBeVisible();
+    await composer().fill('@Reviewer wait');
+
+    await expect.element(hint('Reviewer')).toBeVisible();
     await expect
       .element(activity().getByText('waiting for you', {exact: true}))
       .toBeVisible();
   });
 
-  it('stops the session whose agent is on a turn', async () => {
-    const {backend} = await openActivity(async (b, seeded) => {
-      await addReviewer(b, seeded);
+  it('has no Stop in its comment box, and interrupts no one while whom it goes to is through', async () => {
+    await openActivity(async (b, seeded) => {
       b.addAgentSession(seeded.taskId);
-      const working = b.addAgentSession(seeded.taskId, 'Reviewer');
-      b.agentHolds(working.id);
-      void b.api.sessions.sendMessage({sessionId: working.id, text: 'Go on.'});
     });
-    const reviewer = backend.agents.find(a => a.name === 'Reviewer')!;
-    const working = backend.sessions.find(s => s.agentId === reviewer.id)!;
-    await expect.element(activity().getByText('working')).toBeVisible();
-
-    await activity().getByRole('button', {name: 'Stop'}).click();
 
     await expect
-      .poll(() => callsTo(backend, 'sessions.stopSession'))
-      .toEqual([{sessionId: working.id}]);
+      .element(
+        activity().getByText('Enter to send · Shift+Enter for a new line'),
+      )
+      .toBeVisible();
+    expect(activity().getByRole('button', {name: 'Stop'}).elements()).toEqual(
+      [],
+    );
   });
 
   it('answers what an agent asks to run in the session that asked', async () => {

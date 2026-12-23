@@ -11,6 +11,7 @@ export {
   Properties,
   Property,
 } from './WorkItemParts';
+export {AgentSwitch, type AgentSwitchProps} from './AgentSwitch';
 export {StopBox, type StopBoxProps} from './StopBox';
 export {
   TestCaseRow,

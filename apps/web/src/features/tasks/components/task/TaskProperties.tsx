@@ -1,4 +1,5 @@
 import {
+  AgentSwitch,
   Button,
   ColumnMark,
   Flash,
@@ -10,20 +11,22 @@ import {
 import {FolderX} from 'lucide-react';
 import {useState} from 'react';
 import {clockOf} from '@/components/chat-feed/ChatFeed';
+import {useNow} from '@/hooks/use-now';
 import {
   type BoardTask,
   type Column,
   messageOf,
   type SessionEvent,
   type Workflow,
+  type WorkflowAgent,
 } from '@/lib/api';
 import {useTaskEvents} from '../../api/activity';
 import {useMoveTask} from '../../api/board';
+import {useAgentSwitch} from '../../hooks/use-agent-switch';
 import {useLockedBy} from '../../hooks/read-only';
 import {useApproval} from '../../hooks/use-approval';
-import {refusalWords, workingNames} from '../../utils/board/board';
+import {refusalWords, statusWord} from '../../utils/board/board';
 import {agentRows} from '../../utils/task/agents';
-import {statusPhrase} from '../../utils/task/properties';
 import {TaskContext} from './TaskContext';
 
 export interface TaskPropertiesProps {
@@ -36,11 +39,10 @@ export interface TaskPropertiesProps {
 
 /**
  * Beside its page: the column it is in and what it is doing, where it can
- * go, its named agents and their conversations, its folder and its agents'
+ * go, its named agents with what stops or continues each, its folder and its agents'
  * context.
  */
 export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
-  const {data: events} = useTaskEvents(task.id);
   const move = useMoveTask(task.projectId);
   const approval = useApproval(task.projectId);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +50,6 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
   const columns = board?.columns ?? [];
   const named = board?.agents ?? [];
   const column = columns.find(c => c.id === task.columnId);
-  const agents = agentRows(named, task.sessions, events, clockOf);
 
   async function moveTo(to: Column): Promise<void> {
     setError(null);
@@ -81,7 +82,7 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
             <span className="text-body text-muted">In no column</span>
           )}
           <span className="min-w-0 text-small text-muted">
-            · {statusPhrase(task, workingNames(task, named))}
+            · {statusWord(task)}
           </span>
         </Flash>
       </Property>
@@ -111,19 +112,7 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
         )}
       </Property>
 
-      {agents.length > 0 && (
-        <Property label="Agents">
-          <ul className="flex flex-col gap-10">
-            {agents.map(agent => (
-              <ItemAgent
-                key={agent.name}
-                {...agent}
-                agent={named.find(n => n.name === agent.name)?.agent}
-              />
-            ))}
-          </ul>
-        </Property>
-      )}
+      <Agents task={task} named={named} />
 
       <Property label="Folder">
         {task.worktreePath !== null ? (
@@ -143,5 +132,51 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
       <TaskContext task={task} agents={named} feeds={feeds} />
       {approval.dialog}
     </Properties>
+  );
+}
+
+/** Its named agents: whether each runs, or why it stopped, and what stops or continues it. */
+function Agents({
+  task,
+  named,
+}: {
+  task: BoardTask;
+  named: readonly WorkflowAgent[];
+}) {
+  const {data: events} = useTaskEvents(task.id);
+  const {press, error} = useAgentSwitch(task);
+  // It counts each second only while one runs.
+  const now = useNow(task.agents.some(a => a.running) ? 1000 : 60_000);
+  const rows = agentRows(named, task.agents, events, now, clockOf);
+  if (rows.length === 0 && error === null) return null;
+  return (
+    <Property label="Agents">
+      <ul className="flex flex-col gap-10">
+        {rows.map(row => (
+          <ItemAgent
+            key={row.id}
+            name={row.name}
+            agent={row.agent}
+            running={row.running}
+            line={row.line}
+            tone={row.tone}
+            action={
+              (row.running || row.canContinue) && (
+                <AgentSwitch
+                  name={row.name}
+                  running={row.running}
+                  onClick={() => press(row)}
+                />
+              )
+            }
+          />
+        ))}
+      </ul>
+      {error && (
+        <p role="alert" className="text-small text-failed">
+          {error}
+        </p>
+      )}
+    </Property>
   );
 }

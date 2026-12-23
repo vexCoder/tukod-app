@@ -50,14 +50,34 @@ export function boardTask(
     fromBranch: 'dev',
     lastAgentId: null,
     sendCounts: {},
-    heldSend: null,
+    heldSends: [],
     workItems: [],
     tests: {passed: 0, total: 0},
     sessions: [],
     attention: null,
-    stopped: false,
+    state: 'idle',
+    agents: [],
     createdAt: at,
     updatedAt: at,
+    ...fields,
+  };
+}
+
+/** Build on the task, running. */
+export function taskAgent(
+  fields: Partial<BoardTask['agents'][number]> = {},
+): BoardTask['agents'][number] {
+  return {
+    id: 'agent-build',
+    name: 'Build',
+    agent: 'claude-code',
+    sessionId: 's-build',
+    running: true,
+    why: null,
+    message: null,
+    question: null,
+    at,
+    canContinue: false,
     ...fields,
   };
 }

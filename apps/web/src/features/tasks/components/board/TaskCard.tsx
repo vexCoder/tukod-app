@@ -1,5 +1,5 @@
 import {Link} from '@tanstack/react-router';
-import {EventLine, KanbanCard, TextAction} from '@tukod/ui';
+import {AgentSwitch, EventLine, KanbanCard, TextAction} from '@tukod/ui';
 import {
   Ban,
   CircleHelp,
@@ -9,8 +9,9 @@ import {
   Play,
   TriangleAlert,
 } from 'lucide-react';
-import type {BoardTask, Workflow} from '@/lib/api';
-import {useStoppedTask} from '../../hooks/use-stopped';
+import type {BoardTask} from '@/lib/api';
+import {useAgentSwitch} from '../../hooks/use-agent-switch';
+import {useWouldLose} from '../../hooks/use-would-lose';
 import {
   cardLineOf,
   isWorking,
@@ -30,8 +31,6 @@ const ICONS: Record<LineAbout, LucideIcon> = {
 
 export interface TaskCardProps {
   task: BoardTask;
-  /** The board's named agents, to say who works on it. */
-  agents: Workflow['agents'];
   /** A move of it the workflow just refused: a red edge, and its words lead the line. */
   refused?: Refused | null;
   /** What couldn't be done with it, under its line. */
@@ -41,18 +40,15 @@ export interface TaskCardProps {
 /**
  * A task on its project's board, opening its page from its title: how many
  * of its work items are done, what waits on the person or is being done,
- * and what to do with it when it stopped. A cancelled or approved one is
+ * and what stops or continues its agent. A cancelled or approved one is
  * faint.
  */
-export function TaskCard({
-  task,
-  agents,
-  refused = null,
-  error = null,
-}: TaskCardProps) {
-  const {stopped, error: failed, dialog} = useStoppedTask(task);
-  const line = cardLineOf(task, agents, refused);
-  const wrong = error ?? failed;
+export function TaskCard({task, refused = null, error = null}: TaskCardProps) {
+  const {press, error: unswitched} = useAgentSwitch(task);
+  const {loses, approve, error: unapproved, dialog} = useWouldLose(task);
+  const line = cardLineOf(task, refused);
+  const agent = line?.agent;
+  const wrong = error ?? unswitched ?? unapproved;
   return (
     <>
       <KanbanCard
@@ -86,22 +82,20 @@ export function TaskCard({
             </>
           )
         }
+        action={
+          agent && (
+            <AgentSwitch
+              name={agent.name}
+              running={agent.running}
+              onClick={() => press(agent)}
+            />
+          )
+        }
         actions={
-          stopped && (
-            <>
-              <TextAction kind="go" icon={Play} onClick={stopped.go}>
-                {stopped.goLabel}
-              </TextAction>
-              {stopped.stop && (
-                <TextAction
-                  kind="link"
-                  icon={CircleStop}
-                  onClick={stopped.stop}
-                >
-                  Stop here
-                </TextAction>
-              )}
-            </>
+          loses !== null && (
+            <TextAction kind="go" icon={Play} onClick={approve}>
+              Approve anyway
+            </TextAction>
           )
         }
         state={isWorking(task) ? 'working' : 'idle'}

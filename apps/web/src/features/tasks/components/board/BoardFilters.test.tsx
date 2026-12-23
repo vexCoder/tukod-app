@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
-import {agentSession, boardColumn, boardTask} from '../../testing/records';
+import {boardColumn, boardTask} from '../../testing/records';
 import {
   type BoardFilters as Filters,
   NO_FILTERS,
@@ -22,7 +22,7 @@ const tasks = [
   boardTask(2, {columnId: 'todo', type: 'fix', cancelledAt: at}),
   boardTask(3, {
     columnId: 'doing',
-    sessions: [agentSession('s3', 'working')],
+    state: 'working',
   }),
   boardTask(4, {
     columnId: 'doing',
@@ -31,7 +31,7 @@ const tasks = [
   }),
   boardTask(5, {
     columnId: 'doing',
-    sessions: [agentSession('s5', 'working')],
+    state: 'paused',
   }),
   boardTask(6, {columnId: 'done', approvedAt: at}),
 ];
@@ -95,8 +95,9 @@ describe('BoardFilters', () => {
     await mountFilters();
 
     expect(await optionsOf('Status')).toEqual([
-      'Working2',
-      'Needs you1',
+      'Working1',
+      'Waiting1',
+      'Paused1',
       'Idle1',
       'Approved1',
       'Cancelled1',

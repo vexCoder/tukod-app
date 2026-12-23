@@ -42,46 +42,71 @@ describe('Properties', () => {
 });
 
 describe('ItemAgent', () => {
-  it('shows an idle agent’s logo, its name, and its conversation faint under it, inset', async () => {
+  it('shows a stopped agent’s logo, its name, and why it stopped faint under it, inset', async () => {
     await render(
       <ul>
         <ItemAgent
           name="Build"
           agent="claude-code"
-          working={false}
-          line="idle · its conversation since 13:40"
+          running={false}
+          line="stopped by you"
         />
       </ul>,
     );
     const build = page.getByRole('listitem', {name: 'Build'});
 
-    await expect
-      .element(build)
-      .toHaveTextContent('Buildidle · its conversation since 13:40');
+    await expect.element(build).toHaveTextContent('Buildstopped by you');
     expect(build.element().querySelector('img')?.dataset['agent']).toBe(
       'claude-code',
     );
-    const line = build.getByText('idle · its conversation since 13:40');
+    const line = build.getByText('stopped by you');
     expect(styleOf(line.element()).color).toBe(rgb(FAINT));
     expect(styleOf(line.element()).paddingLeft).toBe('22px');
   });
 
-  it('turns an amber loader for an agent that is working', async () => {
+  it('turns an amber loader for an agent that runs', async () => {
     await render(
       <ul>
-        <ItemAgent
-          name="Reviewer"
-          working
-          line="working · a new conversation since 14:09"
-        />
+        <ItemAgent name="Reviewer" running line="running · 2:14" />
       </ul>,
     );
     const reviewer = page.getByRole('listitem', {name: 'Reviewer'});
 
-    const loader = reviewer.getByRole('img', {name: 'working'});
+    const loader = reviewer.getByRole('img', {name: 'running'});
     await expect.element(loader).toBeVisible();
     expect(styleOf(loader.element()).color).toBe(rgb(AMBER));
     expect(loader.element().classList).toContain('animate-spin');
+  });
+
+  it('says a failure in red and what waits on you in orange, with its button at the end', async () => {
+    await render(
+      <ul>
+        <ItemAgent
+          name="Build"
+          running={false}
+          line="stopped · failed: no internet"
+          tone="failed"
+          action={<button type="button">Go</button>}
+        />
+        <ItemAgent
+          name="Reviewer"
+          running={false}
+          line="stopped · asked you Q2"
+          tone="needs-you"
+        />
+      </ul>,
+    );
+
+    const tones = page
+      .getByText(/^stopped/)
+      .elements()
+      .map(line => line.className.match(/text-(failed|needs-you)/)?.[1]);
+    expect(tones).toEqual(['failed', 'needs-you']);
+    const row = page.getByRole('listitem', {name: 'Build'}).element();
+    const go = page.getByRole('button', {name: 'Go'}).element();
+    expect(go.getBoundingClientRect().right).toBe(
+      row.getBoundingClientRect().right,
+    );
   });
 });
 

@@ -76,6 +76,17 @@ describe('activityOf', () => {
     ]);
   });
 
+  it('nor when it interrupted the agent’s work, which goes on with it', () => {
+    const passed = event('Build', 'prompt', {
+      text: 'The person commented on TUK-12: Use port 80.',
+      note: 'Go on with what you were doing.',
+      source: {from: 'Workflow'},
+      cause: {event: 'task_moved', byPerson: true},
+    });
+
+    expect(activityOf([passed])).toEqual([]);
+  });
+
   it('says what a Send of the workflow made of your comment, as any other Send', () => {
     const sent = event('Reviewer', 'prompt', {
       text: 'Look at what the person said.',
@@ -344,8 +355,8 @@ describe('activityOf', () => {
   it.each([
     [
       'work_stopped',
-      {agent: 'Build', message: 'Build was stopped.'},
-      'needs-you',
+      {agent: 'Build', why: 'stopped', message: 'Build was stopped.'},
+      'quiet',
       'Build was stopped.',
     ],
     [
@@ -354,8 +365,7 @@ describe('activityOf', () => {
       'needs-you',
       'Not approved yet: 2 commits are on no branch.',
     ],
-    ['kept_going', {agent: 'Build'}, 'quiet', 'You told it to keep going'],
-    ['stopped_here', {}, 'quiet', 'You stopped it here'],
+    ['kept_going', {agent: 'Build'}, 'quiet', 'You told Build to continue'],
     ['approved', {}, 'quiet', 'Approved, and its folder was deleted'],
   ])('says %s on the rail in words', (type, data, tone, text) => {
     expect(

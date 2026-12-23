@@ -65,6 +65,8 @@ export type TestCase = Outputs['tasks']['testCases']['listTestCases'][number];
 /** A task on its project's board, with everything its card says. */
 export type BoardTask = Outputs['tasks']['board']['listTasks'][number];
 /** What about a task waits on the person. */
+/** One of a task's named agents, and what it is doing. */
+export type TaskAgent = BoardTask['agents'][number];
 export type Attention = NonNullable<BoardTask['attention']>;
 /** How a drag or a workflow's Move went. */
 export type MoveOutcome = Outputs['tasks']['board']['moveTask'];

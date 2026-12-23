@@ -44,33 +44,60 @@ export interface ItemAgentProps {
   name: string;
   /** The coding agent it runs on, like `claude-code`. */
   agent?: string;
-  /** It is on a turn now: a turning amber loader instead of its logo. */
-  working: boolean;
-  /** Its conversation, faint under it, like `idle · its conversation since 13:40`. */
+  /** It runs now: a turning amber loader instead of its logo. */
+  running: boolean;
+  /** What it does, or why it stopped, under it, like `stopped by you`. */
   line: string;
+  /** failed: in red. needs-you: it waits on you, in orange. Faint without one. */
+  tone?: 'failed' | 'needs-you' | 'quiet';
+  /** At the end of its row: an AgentSwitch, to stop or continue it. */
+  action?: ReactNode;
 }
 
+const AGENT_LINE = {
+  failed: 'text-failed/80',
+  'needs-you': 'text-needs-you/80',
+  quiet: 'text-faint',
+} as const;
+
 /**
- * One named agent that has talked about a work item, in its Agents
- * property: its coding agent's logo, or an amber loader while it works, its name, and its
- * current conversation under it.
+ * One named agent that works on a task, in its Agents property: its coding
+ * agent's logo, or an amber loader while it runs, its name, what it does
+ * under it, and what stops or continues it at the end.
  */
-export function ItemAgent({name, agent, working, line}: ItemAgentProps) {
+export function ItemAgent({
+  name,
+  agent,
+  running,
+  line,
+  tone = 'quiet',
+  action,
+}: ItemAgentProps) {
   return (
-    <li aria-label={name} className="flex flex-col gap-2">
-      <span className="flex items-center gap-8 text-body text-fg">
-        {working ? (
-          <Icon
-            icon={LoaderCircle}
-            label="working"
-            className="animate-spin text-working"
-          />
-        ) : (
-          <AgentLogo agent={agent} />
-        )}
-        {name}
+    <li aria-label={name} className="flex items-start gap-8">
+      <span className="flex min-w-0 flex-1 flex-col gap-2">
+        <span className="flex items-center gap-8 text-body text-fg">
+          {running ? (
+            <Icon
+              icon={LoaderCircle}
+              label="running"
+              className="animate-spin text-working"
+            />
+          ) : (
+            <AgentLogo agent={agent} />
+          )}
+          {name}
+        </span>
+        <span
+          className={cn(
+            'pl-22 text-small wrap-anywhere tabular-nums',
+            AGENT_LINE[tone],
+          )}
+        >
+          {line}
+        </span>
       </span>
-      <span className="pl-22 text-small text-faint">{line}</span>
+      {action}
     </li>
   );
 }

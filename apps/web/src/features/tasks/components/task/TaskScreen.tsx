@@ -13,7 +13,7 @@ import {useBoard, useBoardTasks, useWatchBoard} from '../../api/board';
 import {useTask} from '../../api/tasks';
 import {lockedBy, ReadOnly} from '../../hooks/read-only';
 import {useSessionFeeds} from '../../hooks/use-session-feeds';
-import {useStoppedTask} from '../../hooks/use-stopped';
+import {useWouldLose} from '../../hooks/use-would-lose';
 import {TaskBanner} from '../TaskBanner';
 import {Goals} from './Goals';
 import {Milestones} from './Milestones';
@@ -82,7 +82,7 @@ function TaskPage({
         side={<TaskProperties task={onBoard} board={board} feeds={feeds} />}
       >
         <TaskHead task={task} />
-        {locked === null && <Stopped task={onBoard} />}
+        {locked === null && <HeldBack task={onBoard} />}
         <Questions task={task} sessions={onBoard.sessions} />
         <Goals taskId={task.id} />
         <Milestones task={task} waits={onBoard.attention !== null} />
@@ -96,26 +96,22 @@ function TaskPage({
   );
 }
 
-/** What stopped, with the ways on; or why it didn't move or start. */
-function Stopped({task}: {task: BoardTask}) {
-  const {stopped, error, dialog} = useStoppedTask(task);
+/** Why it isn't approved yet, with the way on; or why it didn't move. */
+function HeldBack({task}: {task: BoardTask}) {
+  const {loses, approve, error, dialog} = useWouldLose(task);
   const {attention} = task;
   return (
     <>
-      {stopped ? (
+      {loses !== null && (
         <StopBox
-          title={stopped.title}
-          goLabel={stopped.goLabel}
-          onGo={stopped.go}
-          {...(stopped.stop && {onStop: stopped.stop})}
+          title="Not approved yet"
+          goLabel="Approve anyway"
+          onGo={approve}
         >
-          {stopped.message}
+          {loses}
         </StopBox>
-      ) : (
-        (attention?.kind === 'refused' || attention?.kind === 'stopped') && (
-          <Refusal>{attention.message}</Refusal>
-        )
       )}
+      {attention?.kind === 'refused' && <Refusal>{attention.message}</Refusal>}
       {error && <Refusal>{error}</Refusal>}
       {dialog}
     </>

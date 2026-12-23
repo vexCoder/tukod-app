@@ -22,20 +22,11 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import {Fragment, type ReactNode, useRef, useState} from 'react';
-import {
-  type SessionFeed,
-  useAnswerPermission,
-  useStopSession,
-} from '@/api/sessions';
+import {type SessionFeed, useAnswerPermission} from '@/api/sessions';
 import {ChatFeed, clockOf} from '@/components/chat-feed/ChatFeed';
 import {usePictureDraft} from '@/hooks/use-picture-draft';
 import {sourceOf} from '@/utils/pictures/pictures';
-import {
-  type BoardTask,
-  messageOf,
-  type SessionStatus,
-  type WorkflowAgent,
-} from '@/lib/api';
+import {type BoardTask, messageOf, type WorkflowAgent} from '@/lib/api';
 import {agentName} from '@/utils/context/who';
 import {feedOf, type ColumnRef} from '@/utils/session-feed/feed';
 import {useAnswerer, useCommentOnTask, useTaskEvents} from '../../api/activity';
@@ -48,6 +39,7 @@ import {
   type StoryEvent,
 } from '../../utils/task/activity';
 import {withoutAsks} from '../../utils/task/asks';
+import {interruptedBy} from '../../utils/task/comment';
 import {agentOf} from '../../utils/task/properties';
 
 export interface TaskActivityProps {
@@ -64,12 +56,6 @@ function placeholderFor(answerer: string | null | undefined): string {
   return answerer === null
     ? 'Leave a comment… The workflow has no agent to answer it'
     : `Leave a comment: ${answerer} will answer. @name another agent to ask them…`;
-}
-
-/** What the task's agents most need the person for: waiting on them, else working. */
-function statusOf(task: BoardTask): SessionStatus {
-  if (task.sessions.some(s => s.status === 'waiting')) return 'waiting';
-  return task.sessions.some(s => s.status === 'working') ? 'working' : 'idle';
 }
 
 /** A column a move names: its colour's mark beside its name, when the event says it. */
@@ -311,7 +297,6 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
   const {data: listed} = useTaskEvents(task.id);
   const comment = useCommentOnTask(task.id);
   const answerer = useAnswerer(task.id);
-  const stop = useStopSession();
   const answerPermission = useAnswerPermission();
   const locked = useLockedBy();
   const [text, setText] = useState('');
@@ -353,8 +338,7 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
         }
       : null,
   });
-  const current =
-    task.sessions.find(s => s.status !== 'idle') ?? task.sessions.at(-1);
+  const cuts = interruptedBy(text, task.agents, answerer);
   const fail = (e: unknown) => setError(messageOf(e));
 
   /** The session that asked to run the tool call, to answer it. */
@@ -407,15 +391,15 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
           The task is approved: its folder is gone.
         </p>
       ) : (
-        // A comment goes in at once, and an agent answers it.
+        // A comment goes in at once: an agent on a turn is interrupted for it.
         <Composer
           boxed
           interrupts
-          status={statusOf(task)}
+          status={cuts.status}
           value={text}
           onValueChange={setText}
           placeholder={placeholderFor(answerer)}
-          workingHint="it goes in at once; a busy agent answers after its turn"
+          workingHint={cuts.hint}
           files={draft.files}
           onRemoveFile={draft.remove}
           onAddFiles={files => {
@@ -438,9 +422,6 @@ export function TaskActivity({task, agents, feeds}: TaskActivityProps) {
               throw e;
             }
           }}
-          onStop={() =>
-            current && stop.mutateAsync({sessionId: current.id}).catch(fail)
-          }
         />
       )}
     </section>

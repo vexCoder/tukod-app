@@ -143,30 +143,62 @@ describe('KanbanCard', () => {
 
   it('shows its ways on under its event line, pressed without opening it', async () => {
     const onOpen = vi.fn<() => void>();
-    const onKeepGoing = vi.fn<() => void>();
+    const onApprove = vi.fn<() => void>();
     await render(
       <KanbanCard
         id="TUK-3"
         title="Review loop"
         onOpen={onOpen}
-        event={<span>Stopped after 5 rounds</span>}
+        event={<span>2 files are in no commit</span>}
         actions={
-          <button type="button" onClick={onKeepGoing}>
-            Keep going
+          <button type="button" onClick={onApprove}>
+            Approve anyway
           </button>
         }
       />,
     );
 
-    const event = page.getByText('Stopped after 5 rounds').element();
-    const keep = page.getByRole('button', {name: 'Keep going'});
+    const event = page.getByText('2 files are in no commit').element();
+    const way = page.getByRole('button', {name: 'Approve anyway'});
     expect(
-      keep.element().getBoundingClientRect().top >=
+      way.element().getBoundingClientRect().top >=
         event.getBoundingClientRect().bottom,
     ).toBe(true);
-    await keep.click();
+    await way.click();
 
-    expect(onKeepGoing).toHaveBeenCalledOnce();
+    expect(onApprove).toHaveBeenCalledOnce();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('has what stops or continues its agent at the end of its event line, pressed without opening it', async () => {
+    const onOpen = vi.fn<() => void>();
+    const onStop = vi.fn<() => void>();
+    await render(
+      <div style={{width: 260}}>
+        <KanbanCard
+          id="TUK-3"
+          title="Review loop"
+          onOpen={onOpen}
+          event={<span>Build stopped by you</span>}
+          action={
+            <button type="button" className="relative" onClick={onStop}>
+              Go
+            </button>
+          }
+        />
+      </div>,
+    );
+
+    const line = page.getByText('Build stopped by you').element();
+    const go = page.getByRole('button', {name: 'Go'});
+    const [at, near] = [line, go.element()].map(e => e.getBoundingClientRect());
+    expect(near!.left).toBeGreaterThan(at!.right);
+    expect(near!.top).toBeLessThan(at!.bottom);
+    const card = page.getByRole('article').element().getBoundingClientRect();
+    expect(card.right - near!.right).toBeLessThan(16);
+    await go.click();
+
+    expect(onStop).toHaveBeenCalledOnce();
     expect(onOpen).not.toHaveBeenCalled();
   });
 

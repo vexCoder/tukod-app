@@ -495,38 +495,46 @@ describe('approving a task', () => {
   });
 });
 
-describe('a task that stopped after its rounds', () => {
-  const LINE =
-    'Needs you: The workflow went to Build 5 times on its own. Keep going?';
+describe('stopping and continuing an agent from its card', () => {
+  const LOOPED = 'Build stopped: it went round 5 times on its own';
 
-  const stopped = (b: FakeBackend, {task}: Seeded) =>
-    b.stopLoop(task['TUK-4'], b.nodes.find(n => n.type === 'send')!.id);
+  it('says what stopped it on its card, and continues it there', async () => {
+    const {backend, task} = await openBoard((b, seeded) =>
+      b.stopLoop(
+        seeded.task['TUK-4'],
+        b.nodes.find(n => n.type === 'send')!.id,
+      ),
+    );
+    await expect.element(card(DIFF).getByText(LOOPED)).toBeVisible();
 
-  it('says so on its card, and goes on with Keep going', async () => {
-    const {backend, task} = await openBoard(stopped);
-    await expect.element(card(DIFF).getByText(LINE)).toBeVisible();
+    await card(DIFF).getByRole('button', {name: 'Continue Build'}).click();
 
-    await card(DIFF).getByRole('button', {name: 'Keep going'}).click();
-
-    await expect.element(card(DIFF).getByText(LINE)).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.board.keepGoing')).toEqual([
-      {taskId: task['TUK-4']},
-    ]);
-  });
-
-  it('is let be with Stop here, staying where it is', async () => {
-    const {backend, task} = await openBoard(stopped);
-
-    await card(DIFF).getByRole('button', {name: 'Stop here'}).click();
-
-    await expect.element(card(DIFF).getByText(LINE)).not.toBeInTheDocument();
-    await expect
-      .element(card(DIFF).getByRole('button', {name: 'Keep going'}))
-      .not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.board.stopHere')).toEqual([
-      {taskId: task['TUK-4']},
+    await expect.element(card(DIFF).getByText(LOOPED)).not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.board.continueAgent')).toEqual([
+      {taskId: task['TUK-4'], agentId: expect.any(String)},
     ]);
     expect(cardsIn('Review')).toEqual([DIFF]);
+  });
+
+  it('stops one that runs without opening its page or moving it, and finds it under Paused', async () => {
+    const {backend, history, task} = await openBoard();
+    const at = history.location.pathname;
+    backend.setStatus(
+      backend.sessions.find(
+        s => s.taskId === task['TUK-1'] && s.agentId !== null,
+      )!.id,
+      'working',
+    );
+
+    await card(AUTH).getByRole('button', {name: 'Stop Build'}).click();
+
+    await expect
+      .element(card(AUTH).getByText('Build stopped by you'))
+      .toBeVisible();
+    expect(history.location.pathname).toBe(at);
+    await pick('Status', 'Paused');
+    await expect.poll(() => cardsIn('In progress')).toEqual([AUTH]);
+    expect(cardsIn('To do')).toEqual([]);
   });
 });
 
@@ -569,7 +577,7 @@ describe('filtering the board', () => {
     ).toEqual(['Review', 'Done']);
   });
 
-  it('shows only the tasks that need you, and all again once cleared', async () => {
+  it('shows only the tasks waiting on you, and all again once cleared', async () => {
     await openBoard((b, {task}) =>
       b.api.tasks.questions.askQuestion({
         taskId: task['TUK-3'],
@@ -577,7 +585,7 @@ describe('filtering the board', () => {
       }),
     );
 
-    await pick('Status', 'Needs you');
+    await pick('Status', 'Waiting');
 
     expect(cardsIn('To do')).toEqual([DOCS]);
     expect(cardsIn('In progress')).toEqual([]);

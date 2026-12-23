@@ -47,8 +47,8 @@ export interface ComposerProps {
    * item's comments do: Enter sends now, and nothing is queued.
    */
   interrupts?: boolean;
-  /** Stops the turn. */
-  onStop: () => unknown;
+  /** Stops the turn. Left out, the turn is stopped elsewhere: the button only sends. */
+  onStop?: () => unknown;
   placeholder?: string;
   /** What waits to be sent after this turn. */
   queued?: readonly string[];
@@ -64,7 +64,7 @@ export interface ComposerProps {
   onAddFiles?: (files: File[]) => void;
   /** In a box with your avatar, as under a work item's comments. */
   boxed?: boolean;
-  /** The hint while the agent works and nothing is typed. */
+  /** The hint while the agent works: until something is typed, or always when it interrupts. */
   workingHint?: string;
   className?: string;
 }
@@ -87,9 +87,10 @@ function actionOf(
   status: ChatStatus,
   typed: boolean,
   interrupts: boolean,
+  stops: boolean,
 ): Action {
   if (status === 'idle') return 'send';
-  if (!typed) return 'stop';
+  if (!typed) return stops ? 'stop' : 'send';
   return interrupts ? 'now' : 'queue';
 }
 
@@ -140,16 +141,18 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   // Pictures alone can be sent, with nothing typed.
   const typed = value.trim() !== '' || files.length > 0;
-  const action = actionOf(status, typed, interrupts);
+  const action = actionOf(status, typed, interrupts, onStop !== undefined);
   const mode = interrupts ? 'interrupts' : 'queues';
   const hint =
     status === 'idle'
       ? 'Enter to send · Shift+Enter for a new line'
-      : status === 'waiting' && !typed
-        ? 'answer above, or stop the turn'
-        : typed
-          ? WHILE_WORKING.typed[mode]
-          : (workingHint ?? WHILE_WORKING.empty[mode]);
+      : interrupts && workingHint !== undefined
+        ? workingHint
+        : status === 'waiting' && !typed
+          ? 'answer above, or stop the turn'
+          : typed
+            ? WHILE_WORKING.typed[mode]
+            : (workingHint ?? WHILE_WORKING.empty[mode]);
 
   async function send(now: boolean): Promise<void> {
     if (!typed || sending) return;
@@ -163,7 +166,7 @@ export function Composer({
   }
 
   function press(): Promise<void> | void {
-    if (action === 'stop') return void onStop();
+    if (action === 'stop') return void onStop?.();
     return send(action === 'now');
   }
 
@@ -318,7 +321,10 @@ export function Composer({
               key={action}
               icon={icon}
               size={size}
-              className="transition-[opacity,scale] duration-120 starting:opacity-0 motion-safe:starting:scale-50"
+              className={cn(
+                action === 'stop' && 'fill-current',
+                'transition-[opacity,scale] duration-120 starting:opacity-0 motion-safe:starting:scale-50',
+              )}
             />
           </Button>
         </div>

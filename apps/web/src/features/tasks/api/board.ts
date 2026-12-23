@@ -124,21 +124,28 @@ export function useMoveChecks() {
     });
 }
 
-/**
- * What to do with a task that stopped: go on, let it be, or approve it
- * though its folder still holds what would be lost.
- */
-export function useStopped(task: TaskRef) {
+/** Stops one of the task's agents, or has one that stopped go on. */
+export function useStopAndContinue(task: TaskRef) {
   const trpc = useTRPC();
   const refresh = useRefreshTask(task);
   const after = {onSuccess: () => refresh()};
   return {
-    keepGoing: useMutation(trpc.tasks.board.keepGoing.mutationOptions(after)),
-    stopHere: useMutation(trpc.tasks.board.stopHere.mutationOptions(after)),
-    approveAnyway: useMutation(
-      trpc.tasks.board.approveAnyway.mutationOptions(after),
+    stopAgent: useMutation(trpc.tasks.board.stopAgent.mutationOptions(after)),
+    continueAgent: useMutation(
+      trpc.tasks.board.continueAgent.mutationOptions(after),
     ),
   };
+}
+
+/** Approves a task though its folder still holds what would be lost. */
+export function useApproveAnyway(task: TaskRef) {
+  const trpc = useTRPC();
+  const refresh = useRefreshTask(task);
+  return useMutation(
+    trpc.tasks.board.approveAnyway.mutationOptions({
+      onSuccess: () => refresh(),
+    }),
+  );
 }
 
 /** The saved workflows a project can use. */

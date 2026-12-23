@@ -66,10 +66,10 @@ const approval = () => page.getByRole('alertdialog', {name: 'Approve TUK-1?'});
 
 describe('TaskProperties', () => {
   describe('Status', () => {
-    it('says its column, and that nothing runs', async () => {
+    it('says its column, and that it is idle', async () => {
       await openProperties();
 
-      expect(says('Status')()).toBe('To do· Nothing runs now');
+      expect(says('Status')()).toBe('To do· Idle');
       expect(
         property('Status')
           .element()
@@ -78,7 +78,7 @@ describe('TaskProperties', () => {
       ).toBe('gray');
     });
 
-    it('says who does which work item', async () => {
+    it('says it is working while an agent runs', async () => {
       await openProperties(async (b, seeded) => {
         await addItem(b, seeded, 'Users table');
         b.changeTask(seeded.taskId, {columnId: seeded.column.doing});
@@ -86,17 +86,17 @@ describe('TaskProperties', () => {
       });
 
       await expect
-        .element(property('Status').getByText('· Build is doing W1'))
+        .element(property('Status').getByText('· Working'))
         .toBeVisible();
     });
 
-    it('says it waits for your answer', async () => {
+    it('says it is waiting while a question waits for your answer', async () => {
       await openProperties((b, {taskId}) =>
         b.api.tasks.questions.askQuestion({taskId, text: 'Which port?'}),
       );
 
       await expect
-        .element(property('Status').getByText('· Waits for your answer'))
+        .element(property('Status').getByText('· Waiting'))
         .toBeVisible();
     });
 
@@ -105,7 +105,7 @@ describe('TaskProperties', () => {
         b.changeTask(taskId, {columnId: null}),
       );
 
-      expect(says('Status')()).toBe('In no column· Nothing runs now');
+      expect(says('Status')()).toBe('In no column· Idle');
       expect(ways()).toEqual(['To do', 'In progress', 'Review', 'Done']);
     });
   });
@@ -315,23 +315,18 @@ describe('TaskProperties', () => {
             name,
           });
         }
-        const at = new Date(2026, 11, 22, 13, 40);
-        const reviewer = b.addAgentSession(taskId, 'Reviewer');
-        const build = b.addAgentSession(taskId);
-        for (const {id} of [reviewer, build]) {
-          b.sessions.find(s => s.id === id)!.createdAt = at;
-        }
-        b.setStatus(build.id, 'working');
+        b.addAgentSession(taskId, 'Reviewer');
+        b.setStatus(b.addAgentSession(taskId).id, 'working');
       });
 
       const list = property('Agents').getByRole('listitem');
       await expect.element(list.first()).toBeVisible();
       expect(list.elements().map(row => row.textContent)).toEqual([
-        'Buildworking · its conversation since 13:40',
-        'Revieweridle · its conversation since 13:40',
+        'Buildrunning',
+        'Reviewerstopped',
       ]);
       await expect
-        .element(list.first().getByRole('img', {name: 'working'}))
+        .element(list.first().getByRole('img', {name: 'running'}))
         .toBeVisible();
       expect(
         property('Context')
@@ -367,6 +362,99 @@ describe('TaskProperties', () => {
         ['Build', 'claude-code'],
         ['Reviewer', 'antigravity'],
       ]);
+    });
+  });
+
+  describe('stopping and continuing an agent', () => {
+    const build = () =>
+      property('Agents').getByRole('listitem', {name: 'Build'});
+    const button = (name: string) => build().getByRole('button', {name});
+    /** Build at work since a while ago, on what the workflow told it. */
+    const works = (b: FakeBackend, {taskId}: Seeded) => {
+      const {id} = b.workflowSent(taskId, null, 'Do the work items of TUK-1.');
+      b.events.findLast(
+        e => e.sessionId === id && e.type === 'prompt',
+      )!.createdAt = new Date(Date.now() - 134_000);
+      b.setStatus(id, 'working');
+    };
+
+    it('counts how long it runs, stops it, then says so and continues it', async () => {
+      const {backend, taskId, buildId} = await openProperties(works);
+      await expect
+        .element(build())
+        .toMatchTextContent(/^Buildrunning · 2:1\d$/);
+      const before = build().element().textContent;
+      await expect
+        .poll(() => build().element().textContent, {timeout: 3000})
+        .not.toBe(before);
+
+      await button('Stop Build').click();
+
+      await expect.element(build()).toHaveTextContent('Buildstopped by you');
+      await expect
+        .element(property('Status').getByText('· Paused'))
+        .toBeVisible();
+      expect(callsTo(backend, 'tasks.board.stopAgent')).toEqual([
+        {taskId, agentId: buildId},
+      ]);
+      expect(button('Stop Build').elements()).toEqual([]);
+      await button('Continue Build').click();
+
+      await expect.element(button('Continue Build')).not.toBeInTheDocument();
+      expect(told(backend)).toEqual([
+        'Do the work items of TUK-1.',
+        'Do the work items of TUK-1.',
+      ]);
+    });
+
+    it('says why it can’t go on', async () => {
+      const {backend} = await openProperties((b, seeded) => {
+        works(b, seeded);
+        return b.api.tasks.board.stopAgent({
+          taskId: seeded.taskId,
+          agentId: seeded.buildId,
+        });
+      });
+      backend.agents.splice(0);
+
+      await button('Continue Build').click();
+
+      await expect
+        .element(property('Agents').getByRole('alert'))
+        .toHaveTextContent(
+          'The workflow no longer has the agent it was for. Move the task instead.',
+        );
+    });
+
+    it('has nothing to press for one that is through, or waits for your answer', async () => {
+      const {backend, taskId} = await openProperties((b, seeded) => {
+        b.addAgentSession(seeded.taskId);
+      });
+      await expect.element(build()).toHaveTextContent('Buildstopped');
+      expect(build().getByRole('button').elements()).toEqual([]);
+
+      const {id} = await backend.api.tasks.questions.askQuestion({
+        taskId,
+        text: 'Which port?',
+      });
+      backend.questions.find(q => q.id === id)!.sessionId =
+        backend.sessions.find(s => s.agentId !== null)!.id;
+      backend.changeTask(taskId, {});
+
+      await expect
+        .element(build())
+        .toHaveTextContent('Buildstopped · asked you Q1');
+      expect(build().getByRole('button').elements()).toEqual([]);
+    });
+
+    it('has nothing to press once the task is cancelled', async () => {
+      await openProperties(async (b, seeded) => {
+        works(b, seeded);
+        await b.api.tasks.cancelTask({id: seeded.taskId});
+      });
+
+      await expect.element(build()).toBeVisible();
+      expect(build().getByRole('button').elements()).toEqual([]);
     });
   });
 

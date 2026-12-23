@@ -1108,12 +1108,12 @@ async function oneItem(
 }
 
 describe('where it is, and moving it', () => {
-  it('says its column, that nothing runs, and each other column', async () => {
+  it('says its column, that it is idle, and each other column', async () => {
     await openTask(oneItem);
 
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusTo do· Nothing runs now');
+      .toHaveTextContent('StatusTo do· Idle');
     await expect
       .element(property('Move to'))
       .toHaveTextContent('Move toIn progressReviewDone');
@@ -1148,7 +1148,7 @@ describe('where it is, and moving it', () => {
       .toBe('Being done: W1Google OAuth client');
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusIn progress· Build is doing W1');
+      .toHaveTextContent('StatusIn progress· Working');
   });
 
   it('stops it as it moves back to To do', async () => {
@@ -1168,7 +1168,7 @@ describe('where it is, and moving it', () => {
       .toBe('To do: W1Google OAuth client');
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusTo do· Nothing runs now');
+      .toHaveTextContent('StatusTo do· Idle');
     expect(
       (
         await backend.api.tasks.board.listTasks({
@@ -1194,7 +1194,7 @@ describe('where it is, and moving it', () => {
 
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusIn progress· Waits for your answer');
+      .toHaveTextContent('StatusIn progress· Waiting');
     expect(backend.tasks.find(t => t.id === taskId)?.columnId).toBe(
       column.doing,
     );
@@ -1219,7 +1219,7 @@ describe('where it is, and moving it', () => {
       );
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusTo do· Waits for you');
+      .toHaveTextContent('StatusTo do· Idle');
   });
 });
 
@@ -1242,7 +1242,7 @@ describe('approving it', () => {
     expect(callsTo(backend, 'tasks.board.moveTask')).toEqual([]);
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusReview· Nothing runs now');
+      .toHaveTextContent('StatusReview· Idle');
   });
 
   it('says in the dialog why the workflow refused it', async () => {
@@ -1358,7 +1358,7 @@ describe('approving it', () => {
       .toBeVisible();
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusDone· Not approved yet');
+      .toHaveTextContent('StatusDone· Waiting');
 
     await box.getByRole('button', {name: 'Approve anyway'}).click();
     const anyway = page.getByRole('alertdialog', {
@@ -1378,50 +1378,32 @@ describe('approving it', () => {
   });
 });
 
-describe('a task that stopped after its rounds', () => {
-  const box = () => section('It stopped');
-
-  const stopped = async (b: FakeBackend) => {
-    const at = await oneItem(b, 'Review');
-    b.stopLoop(at.taskId, b.nodes.find(n => n.type === 'send')!.id);
-    return at;
-  };
-
-  it('says why at its top, and goes on with Keep going', async () => {
-    const {backend, taskId} = await openTask(stopped);
+describe('a task whose agent stopped', () => {
+  it('says why beside the agent, and that it is Paused, until it is told to continue', async () => {
+    const {backend, taskId} = await openTask(async b => {
+      const at = await oneItem(b, 'Review');
+      b.stopLoop(at.taskId, b.nodes.find(n => n.type === 'send')!.id);
+      return at;
+    });
+    const build = property('Agents').getByRole('listitem', {name: 'Build'});
     await expect
-      .element(
-        box().getByText(
-          'The workflow went to Build 5 times on its own. Keep going?',
-        ),
-      )
-      .toBeVisible();
+      .element(build)
+      .toHaveTextContent('Buildstopped · went round 5 times on its own');
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusReview· Stopped');
+      .toHaveTextContent('StatusReview· Paused');
 
-    await box().getByRole('button', {name: 'Keep going'}).click();
+    await build.getByRole('button', {name: 'Continue Build'}).click();
 
-    await expect.element(box()).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.board.keepGoing')).toEqual([{taskId}]);
-    await expect
-      .element(page.getByText('You told it to keep going', {exact: true}))
-      .toBeVisible();
-  });
-
-  it('is let be with Stop here, staying in its column', async () => {
-    const {backend, taskId} = await openTask(stopped);
-
-    await box().getByRole('button', {name: 'Stop here'}).click();
-
-    await expect.element(box()).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.board.stopHere')).toEqual([{taskId}]);
-    await expect
-      .element(page.getByText('You stopped it here', {exact: true}))
-      .toBeVisible();
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusReview· Nothing runs now');
+      .toHaveTextContent('StatusReview· Idle');
+    expect(callsTo(backend, 'tasks.board.continueAgent')).toEqual([
+      {taskId, agentId: expect.any(String)},
+    ]);
+    await expect
+      .element(page.getByText('You told Build to continue', {exact: true}))
+      .toBeVisible();
   });
 });
 

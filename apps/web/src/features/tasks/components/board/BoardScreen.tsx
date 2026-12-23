@@ -228,7 +228,6 @@ function ProjectBoard({
             return (
               <TaskCard
                 task={task}
-                agents={board.agents}
                 // Until it moves on from where it snapped back to.
                 refused={
                   refusal && refusal.columnId === task.columnId ? refusal : null

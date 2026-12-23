@@ -269,4 +269,28 @@ describe('Composer that interrupts', () => {
     expect(onSend.mock.calls).toEqual([['Add a sign-out item', {now: false}]]);
     expect(onStop).toHaveBeenCalledOnce();
   });
+
+  it('only sends when the turn is stopped elsewhere, and says who it interrupts, typed or not', async () => {
+    const onSend = vi.fn<(text: string, options: {now: boolean}) => void>();
+    await render(
+      <Typed
+        interrupts
+        status="working"
+        workingHint="Enter interrupts Build and sends it"
+        onSend={onSend}
+      />,
+    );
+    const hint = page.getByText('Enter interrupts Build and sends it');
+
+    await expect.element(hint).toBeVisible();
+    expect(page.getByRole('button', {name: 'Stop'}).elements()).toEqual([]);
+    await expect
+      .element(page.getByRole('button', {name: 'Send'}))
+      .toBeDisabled();
+    await box().fill('Use the other key');
+    await expect.element(hint).toBeVisible();
+    await userEvent.keyboard('{Enter}');
+
+    expect(onSend.mock.calls).toEqual([['Use the other key', {now: true}]]);
+  });
 });

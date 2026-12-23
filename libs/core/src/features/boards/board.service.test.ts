@@ -938,6 +938,21 @@ describe('a card', () => {
       expect((await stoppedOn({approvedAt: at(1)}))[0]).toEqual(failed);
     });
 
+    it('why it stopped too when its conversation was ended before', async () => {
+      expect(
+        await rowsOf({tasks: [task(1, {heldSends: [{...held, why: 'loop'}]})]}),
+      ).toEqual([
+        {
+          ...build,
+          sessionId: null,
+          why: 'loop',
+          message: 'it refused',
+          at: new Date(held.at),
+          canContinue: true,
+        },
+      ]);
+    });
+
     it('that it is through, since its last turn ended', async () => {
       expect(
         await rowsOf({

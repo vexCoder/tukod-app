@@ -187,7 +187,7 @@ describe('cancelling a task', () => {
       .toBeInTheDocument();
     await expect
       .element(property('Status'))
-      .toHaveTextContent('StatusTo do· Waits for your answer');
+      .toHaveTextContent('StatusTo do· Waiting');
     await expect
       .element(page.getByRole('textbox', {name: 'Message'}))
       .toBeVisible();

@@ -24,9 +24,7 @@ async function mountCard(
     await more(b, seeded);
     return (
       <WithTask taskId={seeded.taskId}>
-        {({card: task, board}) => (
-          <TaskCard task={task} agents={board.agents} {...props} />
-        )}
+        {({card: task}) => <TaskCard task={task} {...props} />}
       </WithTask>
     );
   });
@@ -43,22 +41,18 @@ const button = (name: string) => card().getByRole('button', {name});
 const nodeOf = (b: FakeBackend, type: string) =>
   b.nodes.find(n => n.type === type)!.id;
 
-/** W1 part-way when Build's turn failed: what it was told is kept, to tell it again. */
+/** Build's work on W1 failed: what it was told is kept, to tell it again. */
 const stuck = async (b: FakeBackend, seeded: Seeded) => {
   await addItem(b, seeded, 'Google OAuth client');
-  b.changeTask(seeded.taskId, {
-    columnId: seeded.column.doing,
-    heldSend: {
-      nodeId: nodeOf(b, 'send'),
-      agentId: seeded.buildId,
-      text: 'Do the work items of TUK-1.',
-      event: 'task_moved',
-      at: new Date().toISOString(),
-    },
-  });
-  b.taskSays(seeded.taskId, 'turn_stuck', {
-    agent: 'Build',
-    message: 'Build got stuck: it hit its limit.',
+  b.changeTask(seeded.taskId, {columnId: seeded.column.doing});
+  b.addAgentSession(seeded.taskId);
+  b.holdBack(seeded.taskId, {
+    nodeId: nodeOf(b, 'send'),
+    agentId: seeded.buildId,
+    text: 'Do the work items of TUK-1.',
+    event: 'task_moved',
+    why: 'failed',
+    message: 'it hit its limit',
   });
 };
 /** A loop to Build, held back after 5 rounds. */
@@ -219,19 +213,40 @@ describe('TaskCard', () => {
       .toHaveTextContent('The board is busy.');
   });
 
-  it('says what stopped, and tells its agent again on Keep going', async () => {
-    const {backend, taskId} = await mountCard(stuck);
-    expect(line()).toEqual([
-      'needs-you',
-      'Needs you: Build got stuck: it hit its limit.',
-    ]);
+  it('stops its agent from the end of its line, which then says so and continues it', async () => {
+    const {backend, taskId, buildId} = await mountCard(async (b, seeded) => {
+      b.changeTask(seeded.taskId, {columnId: seeded.column.doing});
+      b.workflowSent(seeded.taskId, nodeOf(b, 'send'), 'Do the work items.');
+      b.setStatus(b.sessions.at(-1)!.id, 'working');
+    });
+    expect(line()).toEqual(['working', 'Build is working']);
 
-    await button('Keep going').click();
+    await button('Stop Build').click();
+
+    await expect.poll(line).toEqual(['quiet', 'Build stopped by you']);
+    expect(callsTo(backend, 'tasks.board.stopAgent')).toEqual([
+      {taskId, agentId: buildId},
+    ]);
+    await expect.element(card()).toHaveAttribute('data-state', 'idle');
+    expect(button('Stop Build').elements()).toEqual([]);
+    await button('Continue Build').click();
+
+    await expect.element(button('Continue Build')).not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.board.continueAgent')).toEqual([
+      {taskId, agentId: buildId},
+    ]);
+  });
+
+  it('says in red that its agent failed, and tells it again on Continue', async () => {
+    const {backend, taskId, buildId} = await mountCard(stuck);
+    expect(line()).toEqual(['failed', 'Build failed: it hit its limit']);
+
+    await button('Continue Build').click();
 
     await expect
-      .poll(() => callsTo(backend, 'tasks.board.keepGoing'))
-      .toEqual([{taskId}]);
-    await expect.element(button('Keep going')).not.toBeInTheDocument();
+      .poll(() => callsTo(backend, 'tasks.board.continueAgent'))
+      .toEqual([{taskId, agentId: buildId}]);
+    await expect.element(button('Continue Build')).not.toBeInTheDocument();
     expect(
       backend.events
         .filter(e => e.type === 'prompt')
@@ -239,45 +254,33 @@ describe('TaskCard', () => {
     ).toEqual(['Do the work items of TUK-1.']);
   });
 
-  it('keeps a stopped loop going', async () => {
-    const {backend, taskId} = await mountCard(looped);
+  it('continues a loop that was stopped', async () => {
+    await mountCard(looped);
     expect(line()).toEqual([
-      'needs-you',
-      'Needs you: The workflow went to Build 5 times on its own. Keep going?',
+      'quiet',
+      'Build stopped: it went round 5 times on its own',
     ]);
 
-    await button('Keep going').click();
+    await button('Continue Build').click();
 
-    await expect.element(button('Keep going')).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.board.keepGoing')).toEqual([{taskId}]);
-    expect(line()).toBeNull();
-  });
-
-  it('lets a stopped loop be on Stop here', async () => {
-    const {backend, taskId} = await mountCard(looped);
-
-    await button('Stop here').click();
-
-    await expect.element(button('Stop here')).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.board.stopHere')).toEqual([{taskId}]);
-    expect(callsTo(backend, 'tasks.board.keepGoing')).toEqual([]);
+    await expect.element(button('Continue Build')).not.toBeInTheDocument();
     expect(line()).toBeNull();
   });
 
   it('says why it can’t go on', async () => {
-    await mountCard((b, seeded) => {
-      looped(b, seeded);
-      b.agents.splice(0);
-    });
+    const {backend} = await mountCard(looped);
+    // The workflow lost the agent meanwhile, before this card hears.
+    backend.agents.splice(0);
 
-    await button('Keep going').click();
+    await button('Continue Build').click();
 
     await expect
       .element(card().getByRole('alert'))
       .toHaveTextContent(
         'The workflow no longer has the agent it was for. Move the task instead.',
       );
-    await expect.element(button('Keep going')).toBeVisible();
+    // There is no such agent to continue any more.
+    await expect.element(button('Continue Build')).not.toBeInTheDocument();
   });
 
   it('asks before approving it when its folder still holds something, saying what', async () => {
@@ -289,7 +292,6 @@ describe('TaskCard', () => {
       'needs-you',
       'Needs you: 1 commit is on no branch.',
     ]);
-    expect(button('Stop here').elements()).toEqual([]);
 
     await button('Approve anyway').click();
     await expect

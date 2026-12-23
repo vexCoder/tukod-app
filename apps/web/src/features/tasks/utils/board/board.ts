@@ -1,7 +1,7 @@
 // The project's board as the person sees it: each column's cards,
 // what a card says and does, what a
 // refused move says, and which cards the window bar's filters leave.
-import type {BoardTask, Column, Task, Workflow} from '@/lib/api';
+import type {BoardTask, Column, Task, TaskAgent, Workflow} from '@/lib/api';
 
 /** Each column's cards, by task id, in the tasks' order. */
 export function cardsByColumn(
@@ -68,13 +68,15 @@ export type LineAbout =
 
 /** A card's one line: what failed, what waits on the person, or what is being done. */
 export interface CardLine {
-  tone: 'failed' | 'needs-you' | 'working';
+  tone: 'failed' | 'needs-you' | 'working' | 'quiet';
   about: LineAbout;
   /** Whose it is, like `W2`, in mono before it. */
   of?: string;
   text: string;
   /** Which line it is: a new one rolls in over the old. */
   id: string;
+  /** The agent it is about, to stop or continue at its end. */
+  agent?: TaskAgent;
 }
 
 /** A move of the task just refused, in its line's words. */
@@ -84,7 +86,10 @@ export interface Refused {
   id: string;
 }
 
-type Working = Pick<BoardTask, 'sessions' | 'workItems' | 'attention'>;
+type Working = Pick<
+  BoardTask,
+  'agents' | 'heldSends' | 'workItems' | 'attention'
+>;
 
 /** One of the task's agents is on a turn now. */
 export function isWorking(task: Pick<BoardTask, 'sessions'>): boolean {
@@ -104,12 +109,11 @@ export function workingNames(
 
 /**
  * What a task's card says: a move just refused first, then what waits on
- * the person, then the work item being done or who works. `null` for
- * nothing.
+ * the person or stopped, then the work item being done or who works. `null`
+ * for nothing.
  */
 export function cardLineOf(
   task: Working,
-  agents: Workflow['agents'],
   refused: Refused | null = null,
 ): CardLine | null {
   if (refused) {
@@ -118,6 +122,19 @@ export function cardLineOf(
   const {attention} = task;
   if (attention) {
     const id = `${attention.kind}-${attention.at.getTime()}`;
+    if (attention.kind === 'stopped') {
+      const held = task.heldSends.find(h => h.why !== 'waits');
+      const agent = task.agents.find(
+        a => a.id === held?.agentId && a.canContinue,
+      );
+      return {
+        tone: held?.why === 'failed' ? 'failed' : 'quiet',
+        about: 'stopped',
+        text: attention.message,
+        id,
+        ...(agent && {agent}),
+      };
+    }
     return attention.kind === 'refused'
       ? {tone: 'failed', about: 'refused', text: attention.message, id}
       : {
@@ -127,8 +144,8 @@ export function cardLineOf(
           id,
         };
   }
-  const [name] = workingNames(task, agents);
-  if (name === undefined) return null;
+  const agent = task.agents.find(a => a.running);
+  if (agent === undefined) return null;
   const item = task.workItems.find(i => i.status === 'active');
   return item
     ? {
@@ -137,12 +154,14 @@ export function cardLineOf(
         of: `W${item.number}`,
         text: item.title,
         id: `item-${item.number}`,
+        agent,
       }
     : {
         tone: 'working',
         about: 'working',
-        text: `${name} is working`,
-        id: `works-${name}`,
+        text: `${agent.name} is working`,
+        id: `works-${agent.id}`,
+        agent,
       };
 }
 
@@ -161,7 +180,8 @@ export function itemsDone(
 /** What a card is, as the Status filter picks it. */
 export type CardStatus =
   | 'working'
-  | 'needs-you'
+  | 'waiting'
+  | 'paused'
   | 'idle'
   | 'approved'
   | 'cancelled';
@@ -169,23 +189,29 @@ export type CardStatus =
 export const CARD_STATUSES: ReadonlyArray<{value: CardStatus; label: string}> =
   [
     {value: 'working', label: 'Working'},
-    {value: 'needs-you', label: 'Needs you'},
+    {value: 'waiting', label: 'Waiting'},
+    {value: 'paused', label: 'Paused'},
     {value: 'idle', label: 'Idle'},
     {value: 'approved', label: 'Approved'},
     {value: 'cancelled', label: 'Cancelled'},
   ];
 
-/** Whether the task is closed, else waits on the person, is worked on, or neither. */
+/** What needs the person of an open task though no agent of its waits: a question in its plan, or what approving it would lose. */
+const NEEDS: ReadonlySet<string> = new Set(['question', 'would_lose']);
+
+/** Whether the task is closed, else what it is doing: waiting on the person first. */
 export function cardStatusOf(
-  task: Pick<
-    BoardTask,
-    'sessions' | 'attention' | 'cancelledAt' | 'approvedAt'
-  >,
+  task: Pick<BoardTask, 'state' | 'attention' | 'cancelledAt' | 'approvedAt'>,
 ): CardStatus {
   if (task.cancelledAt !== null) return 'cancelled';
   if (task.approvedAt !== null) return 'approved';
-  if (task.attention !== null) return 'needs-you';
-  return isWorking(task) ? 'working' : 'idle';
+  return NEEDS.has(task.attention?.kind ?? '') ? 'waiting' : task.state;
+}
+
+/** The task's status in a word, like `Paused`. */
+export function statusWord(task: Parameters<typeof cardStatusOf>[0]): string {
+  const status = cardStatusOf(task);
+  return CARD_STATUSES.find(s => s.value === status)!.label;
 }
 
 /** What the window bar's filters pick. Each empty one leaves every card. */

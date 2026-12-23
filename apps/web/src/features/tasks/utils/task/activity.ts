@@ -207,7 +207,7 @@ function storyEventOf(event: SessionEvent): StoryEvent | null {
     case 'work_stopped':
       return {
         type: 'note',
-        tone: 'needs-you',
+        tone: 'quiet',
         text: textOf(data, 'message'),
       };
     case 'would_lose':
@@ -217,9 +217,11 @@ function storyEventOf(event: SessionEvent): StoryEvent | null {
         text: `Not approved yet: ${textOf(data, 'message')}`,
       };
     case 'kept_going':
-      return {type: 'note', tone: 'quiet', text: 'You told it to keep going'};
-    case 'stopped_here':
-      return {type: 'note', tone: 'quiet', text: 'You stopped it here'};
+      return {
+        type: 'note',
+        tone: 'quiet',
+        text: `You told ${textOf(data, 'agent') || 'it'} to continue`,
+      };
     case 'approved':
       return {
         type: 'note',
@@ -255,7 +257,8 @@ function passedOn(data: Data): boolean {
   return (
     source['from'] === WORKFLOW &&
     source['nodeId'] === undefined &&
-    cause['event'] === 'comment_added'
+    // One that interrupts an agent's work goes on as that work.
+    (cause['byPerson'] === true || cause['event'] === 'comment_added')
   );
 }
 

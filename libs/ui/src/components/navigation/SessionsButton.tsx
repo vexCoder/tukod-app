@@ -198,7 +198,7 @@ function Row({session, stopping, onOpen, onStop}: RowProps) {
         aria-label={`Stop ${session.name}`}
         className="flex size-control-sm shrink-0 cursor-default items-center justify-center text-muted outline-none transition-colors duration-120 hover:bg-control hover:text-fg focus-visible:outline-1 focus-visible:outline-accent-ink"
       >
-        <Icon icon={Square} size={12} />
+        <Icon icon={Square} size={12} className="fill-current" />
       </Button>
     </li>
   );

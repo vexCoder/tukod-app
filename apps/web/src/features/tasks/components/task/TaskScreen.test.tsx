@@ -32,7 +32,6 @@ async function openTask(
 
 const task = () => page.getByRole('article', {name: 'TUK-1 Google auth'});
 const section = (name: string) => page.getByRole('region', {name, exact: true});
-const stopped = () => section('It stopped');
 const notApproved = () => section('Not approved yet');
 const moveTo = (column: string) =>
   section('Move to').getByRole('button', {name: column, exact: true});
@@ -54,31 +53,10 @@ const sends = () =>
 /** W1 was being done in In progress when its agent was stopped: it is to do again, and what Build was told is kept. */
 async function partWay(backend: FakeBackend, seeded: Seeded) {
   await addItem(backend, seeded, 'Users table');
-  const {taskId, buildId} = seeded;
+  const {taskId, buildId: agentId} = seeded;
   await backend.api.tasks.board.moveTask({taskId, to: 'In progress'});
-  backend.startItem(taskId, 1);
-  backend.changeWorkItem(taskId, 1, {status: 'todo'});
-  backend.changeTask(taskId, {
-    heldSend: {
-      nodeId: backend.nodes.find(n => n.type === 'send')!.id,
-      agentId: buildId,
-      text: 'Do the work items of TUK-1.',
-      event: 'task_moved',
-      at: new Date().toISOString(),
-    },
-  });
-  backend.taskSays(taskId, 'work_stopped', {
-    agent: 'Build',
-    message: 'Build was stopped.',
-  });
-}
-
-/** The workflow stopped at its Send to Build after 5 rounds, in Review. */
-async function looped(backend: FakeBackend, {taskId, column}: Seeded) {
-  backend.changeTask(taskId, {columnId: column.review});
-  const send = backend.nodes.find(n => n.type === 'send')!;
-  send.config.text = 'Look again.';
-  backend.stopLoop(taskId, send.id);
+  backend.setStatus(backend.startItem(taskId, 1).id, 'working');
+  await backend.api.tasks.board.stopAgent({taskId, agentId});
 }
 
 /** In Done, its folder still holding what no branch has. */
@@ -197,9 +175,8 @@ describe('TaskScreen', () => {
       .element(section('Work items').getByText('Needs you'))
       .toBeVisible();
     await expect
-      .element(section('Status').getByText('· Waits for your OK'))
+      .element(section('Status').getByText('· Waiting'))
       .toBeVisible();
-    expect(stopped().elements()).toEqual([]);
   });
 
   it('says what is left to finish, once a move of it to Review was refused', async () => {
@@ -213,106 +190,34 @@ describe('TaskScreen', () => {
       .element(task().getByRole('alert'))
       .toHaveTextContent('Not moved to Review. Finish first: W1 Users table');
     await expect.element(section('Status').getByText('To do')).toBeVisible();
-    expect(stopped().elements()).toEqual([]);
   });
 
-  it('only says what stopped when there is nothing to go on with', async () => {
-    await openTask((b, {taskId}) =>
-      b.taskSays(taskId, 'turn_stuck', {
-        agent: 'Build',
-        message: 'It ran out of tokens.',
-      }),
-    );
+  it('says an agent stopped only beside that agent, and tells it again on Continue', async () => {
+    const {backend, taskId, buildId} = await openTask(partWay);
+    const build = section('Agents').getByRole('listitem', {name: 'Build'});
+    await expect.element(build).toHaveTextContent('Buildstopped by you');
+    await expect.poll(w1).toBe('To do');
+    expect(task().getByRole('alert').elements()).toEqual([]);
+    expect(
+      [...task().element().querySelectorAll(':scope > section')].map(s =>
+        s.getAttribute('aria-label'),
+      ),
+    ).toEqual(['Questions', 'Goals', 'Work items', 'Activity']);
+
+    await build.getByRole('button', {name: 'Continue Build'}).click();
 
     await expect
-      .element(task().getByRole('alert'))
-      .toHaveTextContent('It ran out of tokens.');
-    expect(stopped().elements()).toEqual([]);
-  });
-
-  describe('when it stopped', () => {
-    it('says what stopped, with Keep going and Stop here', async () => {
-      await openTask(looped);
-
-      await expect
-        .element(
-          stopped().getByText(
-            'The workflow went to Build 5 times on its own. Keep going?',
-          ),
-        )
-        .toBeVisible();
-      expect(
-        stopped()
-          .getByRole('button')
-          .elements()
-          .map(b => b.textContent),
-      ).toEqual(['Keep going', 'Stop here']);
-    });
-
-    it('goes on with what the workflow held back on Keep going', async () => {
-      const {backend, taskId} = await openTask(looped);
-
-      await stopped().getByRole('button', {name: 'Keep going'}).click();
-
-      await expect.element(stopped()).not.toBeInTheDocument();
-      expect(callsTo(backend, 'tasks.board.keepGoing')).toEqual([{taskId}]);
-      await expect
-        .element(section('Activity').getByText('You told it to keep going'))
-        .toBeVisible();
-      await expect
-        .element(section('Activity').getByText('Look again.'))
-        .toBeVisible();
-    });
-
-    it('tells Build again what it was told on Keep going', async () => {
-      const {backend, taskId} = await openTask(partWay);
-      await expect
-        .element(stopped().getByText('Build was stopped.'))
-        .toBeVisible();
-
-      await stopped().getByRole('button', {name: 'Keep going'}).click();
-
-      await expect
-        .poll(() => callsTo(backend, 'tasks.board.keepGoing'))
-        .toEqual([{taskId}]);
-      await expect
-        .poll(sends)
-        .toEqual([
-          'Workflow → BuildDo the work items of TUK-1.',
-          'Workflow → BuildDo the work items of TUK-1.',
-        ]);
-      await expect.element(stopped()).not.toBeInTheDocument();
-    });
-
-    it('leaves it where it is on Stop here', async () => {
-      const {backend, taskId, column} = await openTask(partWay);
-
-      await stopped().getByRole('button', {name: 'Stop here'}).click();
-
-      await expect.element(stopped()).not.toBeInTheDocument();
-      expect(callsTo(backend, 'tasks.board.stopHere')).toEqual([{taskId}]);
-      await expect
-        .element(section('Activity').getByText('You stopped it here'))
-        .toBeVisible();
-      expect(w1()).toBe('To do');
-      expect(backend.tasks[0]!.columnId).toBe(column.doing);
-    });
-
-    it('says why it can’t go on, and stays stopped', async () => {
-      await openTask(async (b, seeded) => {
-        await looped(b, seeded);
-        b.tasks[0]!.heldSend!.agentId = 'agent-gone';
-      });
-
-      await stopped().getByRole('button', {name: 'Keep going'}).click();
-
-      await expect
-        .element(task().getByRole('alert'))
-        .toHaveTextContent(
-          'The workflow no longer has the agent it was for. Move the task instead.',
-        );
-      await expect.element(stopped()).toBeVisible();
-    });
+      .poll(sends)
+      .toEqual([
+        'Workflow → BuildDo the work items of TUK-1.',
+        'Workflow → BuildDo the work items of TUK-1.',
+      ]);
+    expect(callsTo(backend, 'tasks.board.continueAgent')).toEqual([
+      {taskId, agentId: buildId},
+    ]);
+    await expect
+      .element(section('Activity').getByText('You told Build to continue'))
+      .toBeVisible();
   });
 
   describe('when approving it would lose something', () => {
@@ -377,7 +282,6 @@ describe('TaskScreen', () => {
       await expect
         .element(section(closed === 'approved' ? 'Approved' : 'Cancelled'))
         .toBeVisible();
-      expect(stopped().elements()).toEqual([]);
       expect(section('Move to').getByRole('button').elements()).toEqual([]);
       expect(section('Work items').getByRole('button').elements()).toEqual([]);
       expect(section('Activity').getByRole('textbox').elements()).toEqual([]);
