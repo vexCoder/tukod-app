@@ -5,7 +5,7 @@ import {DURATION, EASE_OUT} from '../utils/motion';
 export interface CenteredLayoutProps {
   /** The id of the heading that names it. */
   labelledBy: string;
-  /** Behind it, filling the page, like an ambient effect, dimmed for the words. */
+  /** Behind it, filling the page, like an ambient effect, let through faintly for the words. */
   backdrop?: ReactNode;
   /** Its parts, each centred, top to bottom. */
   children: ReactNode;
@@ -19,7 +19,7 @@ const TO_WINDOW = -24;
 
 /**
  * A page of one welcome, like first launch: its parts centred, 440 wide and
- * 12 apart, on the window's centre, over a dimmed backdrop, rising
+ * 12 apart, on the window's centre, over a faint backdrop, rising
  * in a beat after the page shows (design/tukod.figcraft, Screens › First
  * launch).
  */

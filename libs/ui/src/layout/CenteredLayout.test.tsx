@@ -55,7 +55,7 @@ describe('CenteredLayout', () => {
       behind.compareDocumentPosition(welcome.element()) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    // Dim, as much everywhere: nothing over it darkens only a part.
+    // Faint, as much everywhere: nothing over it darkens only a part.
     expect(styleOf(behind).opacity).toBe('0.4');
     expect(behind.childElementCount).toBe(1);
   });

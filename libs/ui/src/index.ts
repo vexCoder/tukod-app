@@ -34,7 +34,7 @@ export {
 } from './bits/DecryptedText';
 export {default as DotGrid, type DotGridProps} from './bits/DotGrid';
 export {
-  default as ParticleRays,
-  type ParticleRaysProps,
-} from './bits/ParticleRays';
+  default as GradientASCII,
+  type GradientASCIIProps,
+} from './bits/GradientASCII';
 export {default as SplitText, type SplitTextProps} from './bits/SplitText';

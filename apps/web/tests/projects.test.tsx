@@ -25,12 +25,12 @@ describe('the first launch', () => {
     await renderApp('/');
 
     await expect.element(welcome()).toBeVisible();
-    // React Bits' Particle Rays run behind the welcome, unseen by assistive tech.
+    // React Bits' Gradient ASCII runs behind the welcome, unseen by assistive tech.
     await expect
       .poll(() =>
         document
-          .querySelector('canvas[data-particle-rays]')
-          ?.getAttribute('data-particle-rays'),
+          .querySelector('canvas[data-gradient-ascii]')
+          ?.getAttribute('data-gradient-ascii'),
       )
       .toBe('running');
     expect(page.getByRole('navigation').elements()).toEqual([]);
@@ -106,7 +106,7 @@ describe('adding a project', () => {
     await expect
       .poll(() => history.location.pathname)
       .toBe(`/projects/${project!.id}/tasks`);
-    expect(document.querySelector('canvas[data-particle-rays]')).toBeNull();
+    expect(document.querySelector('canvas[data-gradient-ascii]')).toBeNull();
     // The rail is back with the first project, and Settings on it.
     expect(page.getByRole('button', {name: 'Settings'}).elements()).toEqual([]);
     await expect.poll(() => badgeOf('linkhq')).toBe(ACCENT);
