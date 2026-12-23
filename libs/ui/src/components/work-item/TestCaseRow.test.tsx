@@ -2,7 +2,7 @@ import {describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
-import {TestCaseRow} from './TestCaseRow';
+import {TestCaseRow, WorkItemTag} from './TestCaseRow';
 
 const DONE = '#4cb782';
 const FAILED = '#e5534b';
@@ -114,5 +114,75 @@ describe('TestCaseRow', () => {
 
     expect(styleOf(mark()).transitionProperty).toContain('scale');
     expect(styleOf(mark()).transitionDuration).toBe('0.08s');
+  });
+
+  it('opens to all of what should happen and what the agent said, where it is asked to', async () => {
+    await render(
+      <TestCaseRow
+        number={1}
+        text="Builds the consent URL"
+        expected="Has the client id"
+        note="Checked in Chromium"
+        status="passed"
+        opens
+        tag={<WorkItemTag number={2} render={<a href="#w2" />} />}
+      />,
+    );
+    const row = page.getByRole('button', {name: /Builds the consent URL/});
+    // Closed, only a failure says why.
+    await expect
+      .element(page.getByText('Checked in Chromium'))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('link', {name: 'W2'}))
+      .toHaveAttribute('href', '#w2');
+
+    await row.click();
+
+    await expect
+      .element(page.getByText('Expected: Has the client id'))
+      .toBeVisible();
+    await expect.element(page.getByText('Checked in Chromium')).toBeVisible();
+    await expect
+      .element(page.getByText('· Has the client id'))
+      .not.toBeVisible();
+  });
+
+  it('says why one failed without being opened, once', async () => {
+    await render(
+      <TestCaseRow
+        number={3}
+        text="Refuses another state"
+        expected="It stops"
+        note="It signed in"
+        status="failed"
+        opens
+      />,
+    );
+
+    await expect.element(page.getByText('It signed in')).toBeVisible();
+    await page.getByRole('button').click();
+    await expect.element(page.getByText('Expected: It stops')).toBeVisible();
+    expect(page.getByText('It signed in').elements()).toHaveLength(1);
+  });
+
+  it('stays inside its row however long it is, what should happen going first', async () => {
+    await render(
+      <div style={{width: 400}}>
+        <TestCaseRow
+          number={1}
+          text={'long words '.repeat(20)}
+          expected="It stops"
+          status="untested"
+          opens
+          tag={<WorkItemTag number={2} render={<a href="#w2" />} />}
+        />
+      </div>,
+    );
+
+    const tag = page.getByRole('link', {name: 'W2'}).element();
+    expect(tag.getBoundingClientRect().right).toBeLessThanOrEqual(
+      tag.closest('div[style]')!.getBoundingClientRect().right,
+    );
   });
 });

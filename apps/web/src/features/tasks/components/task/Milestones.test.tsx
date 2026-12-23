@@ -168,7 +168,7 @@ describe('Milestones', () => {
 
     await expect
       .element(row('Store tokens').getByLabelText('1 of 2 tests passed'))
-      .toHaveTextContent('1/2');
+      .toHaveTextContent('1 of 2 tests');
     const colour = (title: string) =>
       getComputedStyle(page.getByRole('link', {name: title}).element()).color;
     expect(colour('Users table')).toBe('rgb(138, 139, 145)');

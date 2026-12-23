@@ -3,11 +3,12 @@
 // into the cache; one to its work items also asks again what its card says.
 import {
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query';
-import type {Task, WorkItem} from '@/lib/api';
+import type {Task, TestCase, WorkItem} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
 import {withAdded} from '../utils/task/lists';
 
@@ -342,6 +343,28 @@ export function useTestCases(taskId: string, number: number) {
   return useSuspenseQuery(
     trpc.tasks.testCases.listTestCases.queryOptions({taskId, number}),
   );
+}
+
+/**
+ * The test cases of all the task's work items, each with the number of the
+ * one it is for, in the work items' order. Those still on their way are
+ * left out.
+ */
+export function useTaskTestCases(
+  taskId: string,
+): Array<{item: number; test: TestCase}> {
+  const trpc = useTRPC();
+  const {data: items} = useWorkItems(taskId);
+  const numbers = items.map(item => item.number).sort((a, b) => a - b);
+  return useQueries({
+    queries: numbers.map(number =>
+      trpc.tasks.testCases.listTestCases.queryOptions({taskId, number}),
+    ),
+    combine: results =>
+      results.flatMap(({data = []}, at) =>
+        data.map(test => ({item: numbers[at]!, test})),
+      ),
+  });
 }
 
 /** How many of a work item's test cases passed, once they are in. `undefined` with none. */

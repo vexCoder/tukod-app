@@ -19,13 +19,14 @@ import {Goals} from './Goals';
 import {Milestones} from './Milestones';
 import {Refusal} from './parts';
 import {Questions} from './Questions';
+import {TaskTestCases} from './TaskTestCases';
 import {TaskActivity} from './TaskActivity';
 import {TaskHead} from './TaskHead';
 import {TaskProperties} from './TaskProperties';
 
 /**
- * A task's page: what it is, what waits on the person, its goals, its
- * milestones with their work items, and everything said and done in it, with
+ * A task's page: what it is, what waits on the person, its goals, its test
+ * cases, its milestones with their work items, and everything said and done in it, with
  * a box to comment; beside it, where it is and who works on it. A cancelled
  * or approved task can only be read, under its banner.
  */
@@ -85,6 +86,7 @@ function TaskPage({
         {locked === null && <HeldBack task={onBoard} />}
         <Questions task={task} sessions={onBoard.sessions} />
         <Goals taskId={task.id} />
+        <TaskTestCases task={task} />
         <Milestones task={task} waits={onBoard.attention !== null} />
         <TaskActivity
           task={onBoard}

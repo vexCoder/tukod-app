@@ -17,4 +17,6 @@ export {
   TestCaseRow,
   type TestCaseRowProps,
   type TestCaseStatus,
+  WorkItemTag,
+  type WorkItemTagProps,
 } from './TestCaseRow';

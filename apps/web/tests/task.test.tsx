@@ -364,7 +364,7 @@ describe('reading a task’s page', () => {
 
     await expect
       .poll(rowText('Callback route and state check'))
-      .toBe('To do: W4Callback route and state check1/2');
+      .toBe('To do: W4Callback route and state check1 of 2 tests');
     await expect
       .element(
         section('M1 Sign-in works').getByLabelText('1 of 2 tests passed'),
@@ -374,6 +374,34 @@ describe('reading a task’s page', () => {
     expect(rowText('Auth settings screen')()).toBe(
       'To do: W1Auth settings screenChanges asked for',
     );
+  });
+
+  it('lists the test cases of all its work items between its goals and its work items, each opening its work item', async () => {
+    const {history} = await openTask(async b => {
+      const at = await designedTask(b);
+      await b.api.tasks.testCases.addTestCase({
+        taskId: at.taskId,
+        number: 4,
+        text: 'Refuses another state',
+        expected: 'The sign-in stops with an error',
+      });
+      return at;
+    });
+
+    await expect
+      .element(section('Test cases').getByText('0 of 1 passed'))
+      .toBeVisible();
+    expect(
+      page
+        .getByRole('heading', {level: 2})
+        .elements()
+        .map(title => title.textContent)
+        .filter(title => /^(Goals|Test cases|Work items)$/.test(title)),
+    ).toEqual(['Goals', 'Test cases', 'Work items']);
+
+    await section('Test cases').getByRole('link', {name: 'W4'}).click();
+
+    await expect.poll(() => history.location.pathname).toMatch(/\/items\/4$/);
   });
 
   it('shows a question as an agent asks it', async () => {

@@ -149,7 +149,7 @@ describe('PlanWorkItem', () => {
     expect(needs.elements()).toHaveLength(1);
   });
 
-  it('shows how many of its tests passed, as 1/2', async () => {
+  it('shows how many of its tests passed, as 1 of 2 tests', async () => {
     await render(
       <PlanWorkItem
         number={2}
@@ -159,7 +159,7 @@ describe('PlanWorkItem', () => {
       />,
     );
 
-    const tests = page.getByText('1/2', {exact: true});
+    const tests = page.getByText('1 of 2 tests', {exact: true});
     await expect.element(tests).toBeVisible();
     await expect.element(tests).toHaveAccessibleName('1 of 2 tests passed');
     expect(styleOf(tests.element()).fontFamily).toContain('Iosevka');

@@ -200,7 +200,7 @@ export interface PlanWorkItemProps {
   waiting?: boolean;
   /** You asked for changes to it, which aren't done yet. */
   changes?: boolean;
-  /** How many of its test cases passed, of how many, shown as `1/2`. */
+  /** How many of its test cases passed, of how many, shown as `1 of 2 tests`. */
   tests?: {passed: number; total: number};
   onEdit?: () => unknown;
   onRemove?: () => unknown;
@@ -258,7 +258,7 @@ export function PlanWorkItem({
           aria-label={`${tests.passed} of ${tests.total} tests passed`}
           className="shrink-0 font-mono text-caption text-faint"
         >
-          {tests.passed}/{tests.total}
+          {`${tests.passed} of ${tests.total} ${tests.total === 1 ? 'test' : 'tests'}`}
         </span>
       )}
       <RowActions name={name} onEdit={onEdit} onRemove={onRemove} />
