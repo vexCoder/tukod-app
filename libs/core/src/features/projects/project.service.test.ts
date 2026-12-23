@@ -60,6 +60,7 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
           ...project,
           folders: project.folders ?? [],
           workflowId: project.workflowId ?? null,
+          envLogins: [],
           createdAt: new Date(),
           updatedAt: new Date(),
         }),
@@ -164,6 +165,7 @@ const linkhq: ProjectRecord = {
   folders: [],
   baseBranch: 'dev',
   workflowId: null,
+  envLogins: [],
   createdAt: now,
   updatedAt: now,
 };
@@ -239,6 +241,7 @@ describe('add', () => {
     expect(project).toEqual({
       id: 'p1',
       ...saved,
+      envLogins: [],
       createdAt: now,
       updatedAt: now,
     });
@@ -415,6 +418,7 @@ describe('create', () => {
       folders: [],
       baseBranch: 'dev',
       workflowId: 'wf1',
+      envLogins: [],
       createdAt: now,
       updatedAt: now,
     });
@@ -634,6 +638,7 @@ const tukod: ProjectRecord = {
   folders: [],
   baseBranch: 'dev',
   workflowId: null,
+  envLogins: [],
   createdAt: new Date(0),
   updatedAt: new Date(0),
 };

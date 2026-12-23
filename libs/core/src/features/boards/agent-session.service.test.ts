@@ -45,6 +45,7 @@ const project: ProjectRecord = {
   folders: ['/work/docs'],
   baseBranch: 'dev',
   workflowId: 'flow',
+  envLogins: [],
   ...stamped,
 };
 
@@ -275,6 +276,7 @@ function setup({
   taskChanges = {},
   rules = {'rule.xero': 'The rule Xero: never call it'},
   hasBoard = true,
+  heldBack = [],
 }: {
   items?: WorkItemRecord[];
   sessions?: SessionState[];
@@ -283,6 +285,8 @@ function setup({
   taskChanges?: Partial<TaskState>;
   rules?: Record<string, string>;
   hasBoard?: boolean;
+  /** The project's files with what its tasks go without. */
+  heldBack?: string[];
 } = {}) {
   let sessions = [...initialSessions];
   const projectService = {
@@ -447,6 +451,9 @@ function setup({
     workItemRepository: workItemRepository as unknown as WorkItemRepository,
     sessionService: sessionService as unknown as SessionService,
     boardService: {} as BoardService,
+    envLoginService: {
+      heldBack: id => Promise.resolve(id === 'p1' ? heldBack : []),
+    },
     questionService: textServices.questionService as unknown as QuestionService,
     milestoneService:
       textServices.milestoneService as unknown as MilestoneService,
@@ -855,6 +862,14 @@ describe('instructionsFor', () => {
 });
 
 describe('sessionOptions', () => {
+  it("keeps it from the project's files that have what its folder goes without", async () => {
+    const {service} = setup({heldBack: ['/work/tukod/.env']});
+
+    const {offLimits} = await service.sessionOptions(record('s1', 'build'));
+
+    expect(offLimits).toEqual(['/work/tukod/.env']);
+  });
+
   it("starts in the task's folder, reaching the project's, told its instructions and nothing else", async () => {
     const {service} = setup();
 
@@ -868,6 +883,7 @@ describe('sessionOptions', () => {
     // Its mode, model and effort are the session scope's to set, and what it
     // asks is the person's to answer.
     expect('mode' in options).toBe(false);
+    expect('offLimits' in options).toBe(false);
     expect(options.canUseTool).toBeUndefined();
     expect(options.systemPrompt).toEqual({
       mode: 'append',

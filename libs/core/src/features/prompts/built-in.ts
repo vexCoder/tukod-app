@@ -52,6 +52,7 @@ export function agentInstructions({
     `- You work in ${task.folder}: the task's own copy of the project, on no branch. Change code only there, and run things there.`,
     `- You can read the project's own folder, ${project.path}${othersText(project.folders)}, but don't change it unless you're told to hand your changes over there.`,
     "- Its installed dependencies aren't copied. Install them only if the project's rules or your work need them.",
+    "- It has the project's .env files, without what they connect to on other computers unless the person allowed it. tukod left that out on purpose: don't take it from the project's own folder. If you need it, ask.",
     '',
     '## Work items',
     '- The task is done as a list of work items, in order, one at a time.',

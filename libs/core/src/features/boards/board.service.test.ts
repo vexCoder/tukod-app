@@ -64,6 +64,7 @@ const project: ProjectRecord = {
   folders: [],
   baseBranch: 'dev',
   workflowId: 'flow',
+  envLogins: [],
   ...stamped,
 };
 

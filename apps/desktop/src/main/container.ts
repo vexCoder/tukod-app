@@ -5,6 +5,7 @@ import {
   BoardEvents,
   BoardService,
   CodingAgentService,
+  EnvLoginService,
   FactService,
   GoalService,
   GraphRunner,
@@ -234,6 +235,7 @@ export async function createAppContainer({
     testCaseRepository: asFunction(
       ({database}: Cradle) => database.testCases,
     ).singleton(),
+    envLoginService: asClass(EnvLoginService).singleton(),
     worktreeService: asClass(WorktreeService).singleton(),
     taskService: asClass(TaskService)
       .singleton()

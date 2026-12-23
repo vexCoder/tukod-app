@@ -28,6 +28,21 @@ export interface ProjectRecord extends Timestamps {
   baseBranch: string;
   /** The workflow its board runs on. `null` while it has none. */
   workflowId: string | null;
+  /** What its tasks get of what its .env files connect to on other computers. */
+  envLogins: EnvLoginPick[];
+}
+
+/**
+ * What the person picked for a name in the project's .env files that
+ * connects to another computer: a task goes without it, gets one on this
+ * computer in its place, or gets it as it is.
+ */
+export interface EnvLoginPick {
+  /** Like DATABASE_URL. What it is set to is never kept. */
+  name: string;
+  choice: 'leave_out' | 'local' | 'allow';
+  /** What goes in its place, for `local`. */
+  local: string | null;
 }
 
 /** A new project. With no folders given, it has none. */
@@ -38,7 +53,7 @@ export type NewProject = Pick<
   Partial<Pick<ProjectRecord, 'folders' | 'workflowId'>>;
 
 export type ProjectChanges = Partial<
-  Pick<ProjectRecord, 'name' | 'folders' | 'workflowId'>
+  Pick<ProjectRecord, 'name' | 'folders' | 'workflowId' | 'envLogins'>
 >;
 
 /** A count per project that only goes up: 1, 2, 3, … */

@@ -90,6 +90,7 @@ CREATE TABLE `projects` (
 	`folders` text NOT NULL,
 	`base_branch` text NOT NULL,
 	`workflow_id` text,
+	`env_logins` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_projects_workflow_id_workflows_id_fk` FOREIGN KEY (`workflow_id`) REFERENCES `workflows`(`id`)

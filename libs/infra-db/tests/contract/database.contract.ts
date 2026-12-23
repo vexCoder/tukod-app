@@ -125,6 +125,7 @@ export function describeDatabaseContract(
           baseBranch: 'dev',
           createdAt: t(0),
           workflowId: null,
+          envLogins: [],
           updatedAt: t(0),
         };
         expect(project).toEqual(expected);
@@ -226,6 +227,18 @@ export function describeDatabaseContract(
         });
         await db.projects.updateProject(id, {folders: []});
         expect((await db.projects.getProject(id))?.folders).toEqual([]);
+      });
+
+      it('keeps what was picked for its live logins, none at first', async () => {
+        const {id, envLogins} = await newProject('app');
+        const picks = [
+          {name: 'A_URL', choice: 'allow' as const, local: null},
+          {name: 'B_URL', choice: 'local' as const, local: 'redis://localhost'},
+        ];
+
+        expect(envLogins).toEqual([]);
+        await db.projects.updateProject(id, {envLogins: picks});
+        expect((await db.projects.getProject(id))?.envLogins).toEqual(picks);
       });
 
       it('removes a project', async () => {

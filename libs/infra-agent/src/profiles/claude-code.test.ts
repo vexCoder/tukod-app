@@ -227,6 +227,41 @@ describe('ClaudeCode’s context', () => {
     });
   });
 
+  it('keeps Claude Code from reading what is off limits, beside its auto-compact', () => {
+    const claude = new ClaudeCode();
+    const deny = (offLimits: string[]) =>
+      claude.sessionParams(
+        {cwd: '/work', offLimits, autoCompact: 'off'},
+        'new',
+      );
+
+    expect(
+      deny(['C:\\Work\\app\\.env', 'W:/app/api/.env', '/home/ann/app/.env']),
+    ).toMatchObject({
+      _meta: {
+        claudeCode: {
+          options: {
+            settings: {
+              autoCompactEnabled: false,
+              permissions: {
+                deny: [
+                  'Read(//c/Work/app/.env)',
+                  'Read(//w/app/api/.env)',
+                  'Read(//home/ann/app/.env)',
+                ],
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(deny([])).toMatchObject({
+      _meta: {
+        claudeCode: {options: {settings: {autoCompactEnabled: false}}},
+      },
+    });
+  });
+
   it('runs /context quietly and maps its own session’s report, then stops listening', async () => {
     const {channel, quiet, listening} = channelSending(
       {sessionId: 'acp-1', message: {type: 'assistant', message: {}}},

@@ -331,11 +331,46 @@ describe('projects', () => {
       baseBranch: 'dev',
       // The first ready-made one, until it picks another.
       workflowId: (await api.workflows.listWorkflows())[0]?.id,
+      envLogins: [],
       createdAt: now,
       updatedAt: now,
     });
     expect(await api.projects.listProjects()).toEqual([project]);
     expect(await api.projects.getProject({id: project.id})).toEqual(project);
+  });
+
+  it('lists what its .env connects to on other computers by name only, and keeps what is picked', async () => {
+    const folder = repo('linkhq');
+    writeFileSync(join(folder, '.gitignore'), '.env\n');
+    writeFileSync(
+      join(folder, '.env'),
+      'PORT=3000\nDATABASE_URL=postgres://ann:pw@db.example.com/app\n',
+    );
+    const {id: projectId} = await api.projects.addProject({folder});
+    const login = {name: 'DATABASE_URL', files: ['.env']};
+
+    expect(await api.projects.envLogins.listLogins({projectId})).toEqual([
+      {...login, choice: null, local: null},
+    ]);
+    await expect(
+      api.projects.envLogins.pickLogins({
+        projectId,
+        picks: [
+          {
+            name: 'DATABASE_URL',
+            choice: 'local',
+            local: 'postgres://db2.example.com',
+          },
+        ],
+      }),
+    ).rejects.toThrow('Say what DATABASE_URL is on this computer');
+    await api.projects.envLogins.pickLogins({
+      projectId,
+      picks: [{name: 'DATABASE_URL', choice: 'allow', local: null}],
+    });
+    expect(await api.projects.envLogins.listLogins({projectId})).toEqual([
+      {...login, choice: 'allow', local: null},
+    ]);
   });
 
   it('takes the other folders its agents may work in when added or made, and changes them and the name later', async () => {

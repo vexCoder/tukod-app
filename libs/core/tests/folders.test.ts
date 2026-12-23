@@ -123,6 +123,70 @@ describe("a task's folder", () => {
     expect(task.fromBranch).toBe('dev');
   });
 
+  it('goes without what connects to other computers, until the person picks it to stay', async () => {
+    const {envLoginService, agentSessionService, graphRunner} = services;
+    const env = join(repo.repo, '.env');
+    write(
+      repo.repo,
+      '.env',
+      'KEY=1',
+      'DATABASE_URL=postgres://ann:pw@db.example.com/app',
+      'CACHE_URL=redis://cache.example.com',
+    );
+    /** What Build isn't to read, on a new task. */
+    const offLimits = async (task: TaskState) => {
+      const board = await services.workflowService.boardOf(projectId);
+      const session = await agentSessionService.sessionFor(
+        task,
+        board!.agents[0]!,
+      );
+      return (await agentSessionService.sessionOptions(session)).offLimits;
+    };
+
+    const first = await taskWith();
+    expect(read(first.folder, '.env')).toBe(
+      [
+        'KEY=1',
+        '# DATABASE_URL is left out by tukod: it connects to another computer',
+        '# CACHE_URL is left out by tukod: it connects to another computer',
+        '',
+      ].join('\n'),
+    );
+    expect(await offLimits(first.task)).toEqual([env]);
+    expect(await envLoginService.listLogins(projectId)).toEqual(
+      ['DATABASE_URL', 'CACHE_URL'].map(name => ({
+        name,
+        files: ['.env'],
+        choice: null,
+        local: null,
+      })),
+    );
+
+    await envLoginService.pickLogins(projectId, [
+      {
+        name: 'DATABASE_URL',
+        choice: 'local',
+        local: 'postgres://localhost/app',
+      },
+      {name: 'CACHE_URL', choice: 'allow', local: null},
+    ]);
+    const second = await taskWith();
+    expect(read(second.folder, '.env')).toBe(
+      [
+        'KEY=1',
+        'DATABASE_URL=postgres://localhost/app',
+        'CACHE_URL=redis://cache.example.com',
+        '',
+      ].join('\n'),
+    );
+
+    await envLoginService.pickLogins(projectId, [
+      {name: 'DATABASE_URL', choice: 'allow', local: null},
+    ]);
+    expect(await offLimits(second.task)).toBeUndefined();
+    await graphRunner.settle();
+  });
+
   it('refuses a place for folders inside a project', async () => {
     await expect(
       services.appSettingsService.setWorktreeRoot(join(repo.repo, 'trees')),

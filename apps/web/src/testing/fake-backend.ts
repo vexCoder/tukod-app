@@ -3,6 +3,7 @@
 // order, and the same refusals with the same words. Agents are replaced by
 // saved answers: a test says what the agent does on its next turn.
 import type {
+  EnvLogin,
   Attention,
   BoardTask,
   ContextReport,
@@ -718,6 +719,11 @@ export class FakeBackend {
   /** Folders in git repos: their root and branches. */
   readonly repos: Array<{root: string; branches: string[]}> = [];
   readonly projects: Project[] = [];
+  /** What each project's .env files connect to elsewhere, by its id. */
+  private readonly liveEnv = new Map<
+    string,
+    Array<Pick<EnvLogin, 'name' | 'files'>>
+  >();
   readonly facts: Fact[] = [];
   readonly tags: Tag[] = [];
   readonly workflows: Array<Workflow['workflow']> = [];
@@ -899,11 +905,20 @@ export class FakeBackend {
       folders: [],
       baseBranch: 'dev',
       workflowId: this.workflows[0]?.id ?? null,
+      envLogins: [],
       ...this.stamps(),
       ...fields,
     };
     this.projects.push(project);
     return project;
+  }
+
+  /** Puts names that connect to other computers in the project's .env files. */
+  addLiveLogins(projectId: string, ...names: string[]): void {
+    this.liveEnv.set(
+      projectId,
+      names.map(name => ({name, files: ['.env']})),
+    );
   }
 
   /** A workflow with the default columns, agent and graph. */
@@ -1349,6 +1364,41 @@ export class FakeBackend {
           }
           this.remove(this.projects, this.project(id));
         }),
+        envLogins: {
+          listLogins: call(
+            'projects.envLogins.listLogins',
+            ({projectId}): EnvLogin[] => {
+              const {envLogins} = this.project(projectId);
+              return (this.liveEnv.get(projectId) ?? []).map(login => {
+                const pick = envLogins.find(p => p.name === login.name);
+                return {
+                  ...login,
+                  choice: pick?.choice ?? null,
+                  local: pick?.local ?? null,
+                };
+              });
+            },
+          ),
+          pickLogins: call(
+            'projects.envLogins.pickLogins',
+            ({projectId, picks}) => {
+              const project = this.project(projectId);
+              for (const {name, choice, local} of picks) {
+                // The real one looks at every host in it.
+                if (choice === 'local' && !local?.includes('localhost')) {
+                  throw new Error(
+                    `Say what ${name} is on this computer, like postgres://localhost:5432/app.`,
+                  );
+                }
+              }
+              const names = new Set(picks.map(p => p.name));
+              project.envLogins = [
+                ...project.envLogins.filter(p => !names.has(p.name)),
+                ...picks,
+              ];
+            },
+          ),
+        },
         facts: {
           listFacts: call('projects.facts.listFacts', ({projectId}) => {
             this.project(projectId);

@@ -12,6 +12,7 @@ const project: ProjectRecord = {
   folders: [],
   baseBranch: 'dev',
   workflowId: 'board',
+  envLogins: [],
   ...stamped,
 };
 

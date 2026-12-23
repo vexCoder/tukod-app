@@ -13,6 +13,8 @@ export type Api = ReturnType<typeof createApi>;
 
 type Outputs = inferRouterOutputs<AppRouter>;
 export type Project = Outputs['projects']['listProjects'][number];
+/** A name in a project's .env files that connects to another computer. */
+export type EnvLogin = Outputs['projects']['envLogins']['listLogins'][number];
 export type RepoInfo = Outputs['projects']['inspectFolder'];
 export type Fact = Outputs['projects']['facts']['listFacts'][number];
 export type Tag = Outputs['projects']['tags']['listTags'][number];

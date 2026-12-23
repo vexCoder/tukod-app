@@ -60,6 +60,30 @@ export const projectRouter = router({
     );
   }),
 
+  /** What its .env files connect to on other computers: names, never what they are set to. */
+  envLogins: router({
+    listLogins: procedure
+      .input(z.object({projectId: z.string()}))
+      .query(({ctx, input}) => ctx.envLoginService.listLogins(input.projectId)),
+    pickLogins: procedure
+      .input(
+        z.object({
+          projectId: z.string(),
+          picks: z.array(
+            z.object({
+              name: z.string(),
+              choice: z.enum(['leave_out', 'local', 'allow']),
+              /** What goes in its place, for `local`. */
+              local: z.string().nullable(),
+            }),
+          ),
+        }),
+      )
+      .mutation(({ctx, input: {projectId, picks}}) =>
+        ctx.envLoginService.pickLogins(projectId, picks),
+      ),
+  }),
+
   facts: router({
     listFacts: procedure
       .input(z.object({projectId: z.string()}))

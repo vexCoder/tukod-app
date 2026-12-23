@@ -165,28 +165,33 @@ export class ClaudeCode extends AgentProfile {
   /**
    * Asks the adapter for Claude Code's assistant messages as they are, among
    * them `/context`'s report, which it sends nothing else that way; and gives
-   * Claude Code its auto-compact, as its own setting.
+   * Claude Code its auto-compact and the files it isn't to read, as its own
+   * settings. Those hold in every mode.
    */
   override sessionParams(
     options: SessionOptions,
     how: 'new' | 'resume',
   ): Record<string, unknown> {
-    const {autoCompact} = options;
+    const {autoCompact, offLimits = []} = options;
+    // Claude Code's own settings for the session, as its --settings: its
+    // window is "auto" or a number of tokens.
+    const settings = {
+      ...(autoCompact === 'off' && {autoCompactEnabled: false}),
+      ...(autoCompact !== undefined &&
+        autoCompact !== 'off' && {
+          autoCompactEnabled: true,
+          autoCompactWindow: autoCompact,
+        }),
+      ...(offLimits.length > 0 && {
+        permissions: {deny: offLimits.map(path => `Read(${ruleOf(path)})`)},
+      }),
+    };
     return {
       ...super.sessionParams(options, how),
       _meta: {
         claudeCode: {
           emitRawSDKMessages: [{type: 'assistant'}],
-          // Claude Code's own settings for the session, as its --settings:
-          // its window is "auto" or a number of tokens.
-          ...(autoCompact !== undefined && {
-            options: {
-              settings:
-                autoCompact === 'off'
-                  ? {autoCompactEnabled: false}
-                  : {autoCompactEnabled: true, autoCompactWindow: autoCompact},
-            },
-          }),
+          ...(Object.keys(settings).length > 0 && {options: {settings}}),
         },
       },
     };
@@ -268,4 +273,14 @@ export class ClaudeCode extends AgentProfile {
     if (fenced) return fenced[2] ?? '';
     return ended ? text : '';
   }
+}
+
+/**
+ * A full path as Claude Code's rules take one: after two slashes, with
+ * forward ones, and a Windows drive as its letter, like `//c/work/.env`.
+ */
+function ruleOf(path: string): string {
+  const slashed = path.replaceAll('\\', '/');
+  const drive = /^([A-Za-z]):(.*)$/.exec(slashed);
+  return drive ? `//${drive[1]!.toLowerCase()}${drive[2]}` : `/${slashed}`;
 }

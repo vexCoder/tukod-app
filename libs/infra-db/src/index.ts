@@ -59,6 +59,7 @@ export type {
   NodePort,
   NewWorkItem,
   ProjectChanges,
+  EnvLoginPick,
   ProjectRecord,
   ProjectRepository,
   QuestionChanges,

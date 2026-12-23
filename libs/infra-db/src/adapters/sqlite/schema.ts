@@ -14,6 +14,7 @@ import type {
   ColumnCategory,
   ColumnColor,
   CodeFont,
+  EnvLoginPick,
   HeldSend,
   NodeKind,
   NodePort,
@@ -75,6 +76,10 @@ export const projects = sqliteTable(
     workflowId: text('workflow_id').references(() => workflows.id, {
       onDelete: 'no action',
     }),
+    /** What its tasks get of what its .env files connect to elsewhere. */
+    envLogins: text('env_logins', {mode: 'json'})
+      .$type<EnvLoginPick[]>()
+      .notNull(),
     ...stamps(),
   },
   t => [

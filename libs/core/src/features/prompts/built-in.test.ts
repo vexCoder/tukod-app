@@ -148,6 +148,12 @@ describe('what every agent is told alike', () => {
   });
 });
 
+it("tells a task's agent not to get back what its .env files go without", () => {
+  expect(section(told(), 'Your folder')?.join('\n')).toContain(
+    "tukod left that out on purpose: don't take it from the project's own folder.",
+  );
+});
+
 describe('where the chat ends and a task begins', () => {
   it('is said on both sides: the chat plans and passes on, the agent does the task', () => {
     const chat = chatInstructions('tukod');

@@ -3,6 +3,7 @@ import type {
   AppSettingsService,
   BoardService,
   CodingAgentService,
+  EnvLoginService,
   FactService,
   GoalService,
   MilestoneService,
@@ -65,6 +66,7 @@ export interface Logger {
 export interface ApiContext {
   projectService: ProjectService;
   projectEvents: ProjectEvents;
+  envLoginService: EnvLoginService;
   factService: FactService;
   tagService: TagService;
   workflowService: WorkflowService;

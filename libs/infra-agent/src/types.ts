@@ -273,6 +273,11 @@ export interface SessionOptions {
    */
   additionalDirectories?: string[];
   /**
+   * Files the agent isn't to read or copy, each a full path, where it can be
+   * told so when a session opens. Code it runs can still open them.
+   */
+  offLimits?: string[];
+  /**
    * The agent's mode to run in, like `auto` or `plan`, set right after the
    * session opens. Left out, the agent runs in its own default.
    */

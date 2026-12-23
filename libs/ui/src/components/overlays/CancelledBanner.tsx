@@ -7,11 +7,12 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
+import type {ReactNode} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 
 /** 36 high with its line, which the design draws inside: 10, 16 of words, 9 and the line. */
-const BANNER =
+export const BANNER =
   'flex shrink-0 items-center gap-10 border-b border-line bg-band px-20 pt-10 pb-9';
 
 export interface CancelledBannerProps {
@@ -124,15 +125,15 @@ export function CleaningBanner({doing, className}: CleaningBannerProps) {
   );
 }
 
-/** One way on from the banner: its mark, then its word. */
-function Way({
+/** One way on from a banner: its mark, if any, then its word. */
+export function Way({
   icon,
   children,
   onClick,
   className,
 }: {
-  icon: LucideIcon;
-  children: string;
+  icon?: LucideIcon;
+  children: ReactNode;
   onClick: () => unknown;
   className: string;
 }) {
@@ -144,7 +145,7 @@ function Way({
         className,
       )}
     >
-      <Icon icon={icon} size={12} />
+      {icon && <Icon icon={icon} size={12} />}
       {children}
     </Button>
   );

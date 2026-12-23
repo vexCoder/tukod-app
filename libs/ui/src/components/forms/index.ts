@@ -14,6 +14,12 @@ export {
   type TitleInputProps,
 } from './EditPanel';
 export {
+  type EnvLoginChoice,
+  type EnvLoginPicked,
+  EnvLogins,
+  type EnvLoginsProps,
+} from './EnvLogins';
+export {
   Segmented,
   type SegmentedOption,
   type SegmentedProps,

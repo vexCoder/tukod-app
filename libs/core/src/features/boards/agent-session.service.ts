@@ -8,6 +8,7 @@ import type {
   WorkItemRepository,
 } from '@tukod/infra-db';
 import {agentInstructions} from '../prompts/built-in';
+import type {EnvLoginService} from '../projects/env-login.service';
 import {ProjectNotFoundError} from '../projects/project.errors';
 import type {ProjectService} from '../projects/project.service';
 import type {
@@ -41,6 +42,8 @@ export interface AgentSessionServiceDeps extends TaskTextServices {
   workItemRepository: WorkItemRepository;
   sessionService: SessionService;
   boardService: BoardService;
+  /** Says which of the project's files have what its tasks go without. */
+  envLoginService: Pick<EnvLoginService, 'heldBack'>;
 }
 
 /** Part of a work item's story, by event number: both ends included. */
@@ -71,6 +74,7 @@ export class AgentSessionService {
   private readonly workItemRepository: WorkItemRepository;
   private readonly sessionService: SessionService;
   private readonly boardService: BoardService;
+  private readonly envLoginService: Pick<EnvLoginService, 'heldBack'>;
   private readonly textServices: TaskTextServices;
 
   constructor({
@@ -79,6 +83,7 @@ export class AgentSessionService {
     workItemRepository,
     sessionService,
     boardService,
+    envLoginService,
     questionService,
     milestoneService,
     goalService,
@@ -92,6 +97,7 @@ export class AgentSessionService {
     this.workItemRepository = workItemRepository;
     this.sessionService = sessionService;
     this.boardService = boardService;
+    this.envLoginService = envLoginService;
     this.textServices = {
       questionService,
       milestoneService,
@@ -194,10 +200,12 @@ export class AgentSessionService {
     if (project === null) throw new ProjectNotFoundError(task.projectId);
     if (task.worktreePath === null) throw new NoWorktreeError(task.key);
     const instructions = await this.instructionsFor(agent, task);
+    const offLimits = await this.envLoginService.heldBack(project.id);
     // Its mode, model, effort and auto-compact are the session scope's.
     return {
       cwd: task.worktreePath,
       additionalDirectories: [project.path, ...project.folders],
+      ...(offLimits.length > 0 && {offLimits}),
       ...(instructions !== '' && {
         systemPrompt: {mode: 'append', text: instructions},
       }),

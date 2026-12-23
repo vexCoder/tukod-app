@@ -98,7 +98,7 @@ describe('Composer', () => {
     const onStop = vi.fn<() => void>();
     await render(<Typed status="waiting" onSend={() => {}} onStop={onStop} />);
 
-    await expect.element(page.getByText('waiting for you')).toBeVisible();
+    await expect.element(page.getByText('waiting on you')).toBeVisible();
     await expect
       .element(page.getByText('answer above, or stop the turn'))
       .toBeVisible();

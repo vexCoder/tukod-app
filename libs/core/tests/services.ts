@@ -14,6 +14,7 @@ import {
   BoardService,
   WorkflowEvents,
   CodingAgentService,
+  EnvLoginService,
   FactService,
   GoalService,
   GraphRunner,
@@ -124,11 +125,13 @@ export function servicesFor(
     folderAccess: new NodeFolderAccess(),
     worktreeRoot,
   });
+  const envLoginService = new EnvLoginService({...repositories, git});
   const worktreeService = new WorktreeService({
     ...repositories,
     git,
     locks,
     appSettingsService,
+    envLoginService,
   });
   const agentHost = new AgentHost<LiveSession>({
     agentStarter: {agentId: 'fake', start: () => Promise.resolve(agent)},
@@ -231,6 +234,7 @@ export function servicesFor(
     taskService,
     sessionService,
     boardService,
+    envLoginService,
   });
   const runningSessionService = new RunningSessionService({
     ...repositories,
@@ -261,6 +265,7 @@ export function servicesFor(
     graphRunner,
     workItemTurns,
     worktreeService,
+    envLoginService,
     agentHost,
     codingAgentService,
     appSettingsService,

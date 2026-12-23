@@ -16,6 +16,7 @@ import type {
 import {beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import type {Locks} from '../boards/locks';
 import {ProjectNotFoundError} from '../projects/project.errors';
+import type {EnvLoginService} from '../projects/env-login.service';
 import {lineOwners, type OwnedFile} from './line-owners';
 import {TaskNotFoundError} from './task.errors';
 import {WorktreeService} from './worktree.service';
@@ -82,6 +83,7 @@ const project: ProjectRecord = {
   folders: [],
   baseBranch: 'dev',
   workflowId: null,
+  envLogins: [],
   ...stamped,
 };
 
@@ -136,7 +138,7 @@ interface Snapshot {
  * A Git that keeps its refs, and answers as its contract says from what the
  * test gives it: the diff, changed files and binary files between two commits
  * (`diffs`, `changes` and `binaries`, keyed `from..to`), the folder's HEAD,
- * changed files and commits on no branch, and the repo's ignored .env files.
+ * changed files and commits on no branch.
  * Its snapshots are the commits s1, s2, … in the order they were taken. A
  * worktree it adds is a folder on the disk, and one it removes is gone.
  */
@@ -148,7 +150,6 @@ function fakeGit() {
   const binaries = new Map<string, BinarySize[]>();
   const heads = new Map<string, string>();
   const changedPaths: ChangedPath[] = [];
-  const envFiles: string[] = [];
   const onNoBranch = new Map<string, string[]>();
   const git = {
     addWorktree: vi.fn<Git['addWorktree']>().mockImplementation((_, path) => {
@@ -163,9 +164,6 @@ function fakeGit() {
         disk.files.delete(join(path, '.git'));
         return Promise.resolve();
       }),
-    ignoredEnvFiles: vi
-      .fn<Git['ignoredEnvFiles']>()
-      .mockImplementation(() => Promise.resolve(envFiles)),
     snapshot: vi
       .fn<Git['snapshot']>()
       .mockImplementation((from, name, options) => {
@@ -230,7 +228,6 @@ function fakeGit() {
     binaries,
     heads,
     changedPaths,
-    envFiles,
     onNoBranch,
   };
 }
@@ -289,6 +286,11 @@ function setup({
       .fn<() => Promise<string>>()
       .mockImplementation(() => Promise.resolve(settings.root)),
   };
+  const envLoginService = {
+    copyFiles: vi
+      .fn<EnvLoginService['copyFiles']>()
+      .mockImplementation(() => Promise.resolve()),
+  };
   const fake = fakeGit();
   fake.refs.set(ref('base'), 'c-base');
   // WorktreeService only uses these methods, so only those are mocked.
@@ -299,9 +301,11 @@ function setup({
     taskRepository: taskRepository as unknown as TaskRepository,
     workItemRepository: workItemRepository as unknown as WorkItemRepository,
     appSettingsService,
+    envLoginService,
   });
   return {
     service,
+    envLoginService,
     settings,
     ...fake,
     taskRepository,
@@ -347,18 +351,14 @@ describe('makeFolder', () => {
     expect(git.addWorktree.mock.calls).toEqual([[repo, made, 'dev']]);
   });
 
-  it("copies the project folder's git-ignored .env files in, where they are in it", async () => {
-    const {service, git, envFiles} = setup({stored: fresh});
-    envFiles.push('.env', 'apps/web/.env.local');
-    disk.files.set(join(repo, '.env'), 'DB=one');
-    disk.files.set(join(repo, 'apps', 'web', '.env.local'), 'PORT=3000');
+  it("has the project's .env files copied into it, once it is there", async () => {
+    const {service, git, envLoginService} = setup({stored: fresh});
 
     await service.makeFolder(project, fresh, 'dev');
 
-    expect(git.ignoredEnvFiles).toHaveBeenCalledWith(repo);
-    expect(disk.files.get(join(path, '.env'))).toBe('DB=one');
-    expect(disk.files.get(join(path, 'apps', 'web', '.env.local'))).toBe(
-      'PORT=3000',
+    expect(envLoginService.copyFiles.mock.calls).toEqual([[project, path]]);
+    expect(firstCall(git.addWorktree)).toBeLessThan(
+      firstCall(envLoginService.copyFiles),
     );
   });
 
@@ -377,16 +377,14 @@ describe('makeFolder', () => {
   });
 
   it("fails as git does when the folder can't be made, copying nothing and keeping no start", async () => {
-    const {service, git, envFiles} = setup({stored: fresh});
-    envFiles.push('.env');
-    disk.files.set(join(repo, '.env'), 'DB=one');
+    const {service, git, envLoginService} = setup({stored: fresh});
     const refused = new Error(`fatal: '${path}' already exists`);
     git.addWorktree.mockRejectedValue(refused);
 
     await expect(service.makeFolder(project, fresh, 'dev')).rejects.toBe(
       refused,
     );
-    expect(disk.files.has(join(path, '.env'))).toBe(false);
+    expect(envLoginService.copyFiles).not.toHaveBeenCalled();
     expect(git.setRef).not.toHaveBeenCalled();
   });
 });
