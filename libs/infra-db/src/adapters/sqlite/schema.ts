@@ -17,6 +17,7 @@ import type {
   NodeKind,
   NodePort,
   QuestionOption,
+  TaskCleaning,
   TaskType,
   TestStatus,
   TextSize,
@@ -240,7 +241,8 @@ export const tasks = sqliteTable(
     type: text('type').$type<TaskType>().notNull(),
     cancelledAt: time('cancelled_at'),
     worktreePath: text('worktree_path'),
-    approvedAt: time('approved_at'),
+    archivedAt: time('archived_at'),
+    cleaning: text('cleaning', {mode: 'json'}).$type<TaskCleaning>(),
     fromBranch: text('from_branch'),
     // A column can't go while tickets are in it. Checked at the end of the
     // statement, not at once like 'restrict'.

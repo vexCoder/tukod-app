@@ -1,18 +1,22 @@
-import {execFileSync} from 'node:child_process';
+import {type ChildProcess, execFileSync, spawn} from 'node:child_process';
+import {once} from 'node:events';
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
-import {Git} from '../src/index';
+import {FolderInUseError, Git} from '../src/index';
 
 let dir: string;
+/** What a test started and may have left running. */
+const programs: ChildProcess[] = [];
 const git = new Git();
 
 /** Runs git in `folder` to set a repo up, the way a person would. */
@@ -45,7 +49,12 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'tukod-git-'));
 });
 
-afterEach(() => {
+afterEach(async () => {
+  for (const program of programs.splice(0)) {
+    if (program.exitCode !== null || program.signalCode !== null) continue;
+    program.kill();
+    await once(program, 'exit');
+  }
   rmSync(dir, {recursive: true, force: true});
 });
 
@@ -181,6 +190,112 @@ describe('worktrees', () => {
     expect(out(folder, 'worktree', 'list')).not.toContain('APP-1');
     expect(await git.listBranches(folder)).toContain('feat/x');
     expect(out(folder, 'show', 'feat/x:b.txt')).toBe('two');
+  });
+
+  it('lists the commits made in it that are on no branch, newest first', async () => {
+    const folder = repoWithUser('app');
+    const path = join(dir, 'worktrees', 'APP', 'APP-1');
+    await git.addWorktree(folder, path, 'dev');
+    expect(await git.commitsOnNoBranch(folder, await git.head(path))).toEqual(
+      [],
+    );
+    writeFileSync(join(path, 'b.txt'), 'two');
+    commit(path, 'Add b');
+    const first = out(path, 'rev-parse', 'HEAD');
+    writeFileSync(join(path, 'b.txt'), 'three');
+    commit(path, 'Change b');
+    const second = out(path, 'rev-parse', 'HEAD');
+
+    expect(await git.commitsOnNoBranch(folder, second)).toEqual([
+      second,
+      first,
+    ]);
+    run(path, 'branch', 'feat/x');
+    expect(await git.commitsOnNoBranch(folder, second)).toEqual([]);
+  });
+
+  it('takes the links in it out first, leaving what they lead to', async () => {
+    const folder = repoWithUser('app');
+    mkdirSync(join(folder, 'node_modules', 'x'), {recursive: true});
+    writeFileSync(join(folder, 'node_modules', 'x', 'index.js'), 'kept');
+    const path = join(dir, 'worktrees', 'APP', 'APP-1');
+    await git.addWorktree(folder, path, 'dev');
+    mkdirSync(join(path, 'apps', 'web'), {recursive: true});
+    for (const at of ['node_modules', 'apps/web/node_modules']) {
+      symlinkSync(join(folder, 'node_modules'), join(path, at), 'junction');
+    }
+
+    await git.removeWorktree(folder, path);
+
+    expect(existsSync(path)).toBe(false);
+    expect(out(folder, 'worktree', 'list')).not.toContain('APP-1');
+    expect(
+      readFileSync(join(folder, 'node_modules', 'x', 'index.js'), 'utf8'),
+    ).toBe('kept');
+  });
+
+  it('can be removed again from wherever it was left', async () => {
+    const folder = repoWithUser('app');
+    const path = join(dir, 'worktrees', 'APP', 'APP-1');
+
+    // Emptied, and git no longer knows it.
+    await git.addWorktree(folder, path, 'dev');
+    run(folder, 'worktree', 'remove', '--force', path);
+    mkdirSync(path);
+    await git.removeWorktree(folder, path);
+    expect(existsSync(path)).toBe(false);
+
+    // Gone, and git still knows it.
+    await git.addWorktree(folder, path, 'dev');
+    rmSync(path, {recursive: true});
+    await git.removeWorktree(folder, path);
+    expect(out(folder, 'worktree', 'list')).not.toContain('APP-1');
+
+    // Gone altogether.
+    await git.removeWorktree(folder, path);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("waits for a program that is still in it, and says so if it won't leave", async () => {
+    const folder = repoWithUser('app');
+    const path = join(dir, 'worktrees', 'APP', 'APP-1');
+    await git.addWorktree(folder, path, 'dev');
+    const program = spawn(
+      process.execPath,
+      ['-e', "process.stdout.write('in'); setInterval(() => {}, 1000)"],
+      {cwd: path, stdio: ['ignore', 'pipe', 'ignore']},
+    );
+    programs.push(program);
+    const left = once(program, 'exit');
+    await once(program.stdout, 'data');
+
+    // Only Windows keeps a folder a program is in.
+    if (process.platform === 'win32') {
+      await expect(
+        git.removeWorktree(folder, path, {waitMs: 300}),
+      ).rejects.toStrictEqual(new FolderInUseError(path));
+      expect(existsSync(path)).toBe(true);
+    }
+    const removing = git.removeWorktree(folder, path);
+    setTimeout(() => program.kill(), 500);
+    await removing;
+
+    expect(existsSync(path)).toBe(false);
+    expect(out(folder, 'worktree', 'list')).not.toContain('APP-1');
+    await left;
+  });
+
+  it("never removes a repo's own folder", async () => {
+    const folder = repoWithUser('app');
+    const other = repoWithUser('other');
+
+    for (const path of [folder, other]) {
+      writeFileSync(join(path, 'a.txt'), 'one');
+      await expect(git.removeWorktree(folder, path)).rejects.toThrow(
+        `${path} is a repo of its own, not a worktree.`,
+      );
+      expect(readFileSync(join(path, 'a.txt'), 'utf8')).toBe('one');
+    }
   });
 
   it('refuses a start that does not exist, making no worktree', async () => {

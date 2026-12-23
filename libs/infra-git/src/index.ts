@@ -8,3 +8,4 @@ export {
   type LineRange,
   type SnapshotOptions,
 } from './git';
+export {FolderInUseError} from './remove-folder';

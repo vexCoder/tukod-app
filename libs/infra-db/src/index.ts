@@ -72,6 +72,7 @@ export type {
   TagRecord,
   TagRepository,
   TaskChanges,
+  TaskCleaning,
   TaskRecord,
   TaskRepository,
   TaskType,

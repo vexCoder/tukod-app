@@ -346,6 +346,16 @@ export interface WorkflowRepository {
 /** What kind of change a task is. */
 export type TaskType = 'feat' | 'fix' | 'chore' | 'docs' | 'refactor' | 'test';
 
+/**
+ * A task on its way off the board. It is kept until its folder is gone, so
+ * one cut short goes on when tukod starts again.
+ */
+export interface TaskCleaning {
+  kind: 'archive' | 'delete';
+  /** Why it couldn't be finished. `null` while it runs. */
+  error: string | null;
+}
+
 export interface TaskRecord extends Timestamps {
   id: string;
   projectId: string;
@@ -365,8 +375,10 @@ export interface TaskRecord extends Timestamps {
    * where its agents work on it. `null` once it is gone.
    */
   worktreePath: string | null;
-  /** When the person approved it. `null` until they do. */
-  approvedAt: Date | null;
+  /** When it was archived: off the board, its folder gone. `null` until it is. */
+  archivedAt: Date | null;
+  /** It is being archived or deleted. `null` while it isn't. */
+  cleaning: TaskCleaning | null;
   /** The branch its folder was made from. `null` if not known. */
   fromBranch: string | null;
   /** The board column it is in. `null` while its project has no board. */
@@ -400,7 +412,8 @@ export type TaskChanges = Partial<
     | 'type'
     | 'cancelledAt'
     | 'worktreePath'
-    | 'approvedAt'
+    | 'archivedAt'
+    | 'cleaning'
     | 'columnId'
     | 'lastAgentId'
     | 'sendCounts'

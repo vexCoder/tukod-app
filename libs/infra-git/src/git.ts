@@ -1,10 +1,11 @@
 import {execFile} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {copyFile, mkdir, rm} from 'node:fs/promises';
+import {copyFile, mkdir, rm, stat} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, dirname, join, resolve} from 'node:path';
 import {promisify} from 'node:util';
+import {removeFolder} from './remove-folder';
 
 const execFileAsync = promisify(execFile);
 
@@ -153,10 +154,35 @@ export class Git {
 
   /**
    * Removes the worktree at `path`, changes and all. Branches made in it
-   * stay, with their commits: they are the repo's.
+   * stay, with their commits: they are the repo's. One removed already, or
+   * only in part, ends the same.
+   *
+   * It is through only once the folder is gone. Git alone isn't enough: it
+   * leaves a folder with links in it, and one that a program is in, which
+   * gets `waitMs` to leave, or ten seconds.
    */
-  async removeWorktree(repo: string, path: string): Promise<void> {
-    await gitIn(repo, 'worktree', 'remove', '--force', resolve(path));
+  async removeWorktree(
+    repo: string,
+    path: string,
+    {waitMs}: {waitMs?: number} = {},
+  ): Promise<void> {
+    const folder = resolve(path);
+    // A worktree's `.git` is a file: a folder is a whole repo.
+    if (await isFolder(join(folder, '.git'))) {
+      throw new Error(`${folder} is a repo of its own, not a worktree.`);
+    }
+    await removeFolder(folder, waitMs);
+    // Twice, for one that was locked.
+    const args = ['worktree', 'remove', '--force', '--force', folder];
+    await gitIn(repo, ...args).catch(async (error: unknown) => {
+      // It is only an error if git still knows the worktree.
+      const known = await gitIn(repo, 'worktree', 'list', '--porcelain', '-z');
+      const paths = known
+        .split('\0')
+        .filter(line => line.startsWith('worktree '))
+        .map(line => resolve(line.slice('worktree '.length)));
+      if (paths.includes(folder)) throw error;
+    });
   }
 
   /**
@@ -267,17 +293,10 @@ export class Git {
     return (await gitIn(folder, 'rev-parse', 'HEAD')).trim();
   }
 
-  /** How many commits in `commit`'s history no local branch has. */
-  async commitsOnNoBranch(repo: string, commit: string): Promise<number> {
-    const out = await gitIn(
-      repo,
-      'rev-list',
-      '--count',
-      commit,
-      '--not',
-      '--branches',
-    );
-    return Number(out.trim()) || 0;
+  /** The commits in `commit`'s history that no local branch has, newest first. */
+  async commitsOnNoBranch(repo: string, commit: string): Promise<string[]> {
+    const out = await gitIn(repo, 'rev-list', commit, '--not', '--branches');
+    return out.split('\n').filter(id => id !== '');
   }
 
   /** The local branches that have `commit` in their history. */
@@ -588,4 +607,11 @@ function exitCode(error: unknown): number | null {
     typeof error.code === 'number'
     ? error.code
     : null;
+}
+
+async function isFolder(path: string): Promise<boolean> {
+  return stat(path).then(
+    found => found.isDirectory(),
+    () => false,
+  );
 }

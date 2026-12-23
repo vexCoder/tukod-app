@@ -1200,7 +1200,8 @@ export function describeDatabaseContract(
           fromBranch: 'dev',
           cancelledAt: null,
           worktreePath: null,
-          approvedAt: null,
+          archivedAt: null,
+          cleaning: null,
           columnId: null,
           lastAgentId: null,
           sendCounts: {},
@@ -1280,8 +1281,17 @@ export function describeDatabaseContract(
           cancelledAt: t(4),
           updatedAt: t(4),
         });
-        await db.tasks.updateTask(task.id, {approvedAt: t(5)});
-        expect((await db.tasks.getTask(task.id))?.approvedAt).toEqual(t(5));
+        const cleaning = {kind: 'archive' as const, error: 'In use.'};
+        await db.tasks.updateTask(task.id, {cleaning});
+        expect(await db.tasks.getTask(task.id)).toMatchObject({
+          cleaning,
+          archivedAt: null,
+        });
+        await db.tasks.updateTask(task.id, {cleaning: null, archivedAt: t(6)});
+        expect(await db.tasks.getTask(task.id)).toMatchObject({
+          cleaning: null,
+          archivedAt: t(6),
+        });
 
         await db.tasks.updateTask(task.id, {cancelledAt: null});
         expect((await db.tasks.getTask(task.id))?.cancelledAt).toBeNull();
