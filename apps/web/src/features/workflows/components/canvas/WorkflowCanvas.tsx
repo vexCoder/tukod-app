@@ -7,6 +7,7 @@ import {
   type OnMove,
   type OnNodesChange,
   ReactFlow,
+  useConnection,
   useReactFlow,
   useViewport,
 } from '@xyflow/react';
@@ -23,6 +24,7 @@ import {
 import type {
   NodePort,
   NodeTypeInfo,
+  RefusedWire,
   Workflow,
   WorkflowProblem,
 } from '@/lib/api';
@@ -40,7 +42,9 @@ import {
   type GraphNode,
   nodesFrom,
   type WireEdge as WireEdgeType,
+  whyNot,
   wiresFrom,
+  withPull,
 } from '../../utils/graph';
 import {FiresEdge} from './FiresEdge';
 import {NodeView} from './NodeView';
@@ -70,6 +74,8 @@ export interface WorkflowCanvasProps {
   whole: Workflow;
   types: readonly NodeTypeInfo[];
   problems: readonly WorkflowProblem[];
+  /** The wires that can't be, so a pulled one shows where it can't go. */
+  refused?: readonly RefusedWire[];
   picked: Picked;
   onPick: (picked: Picked) => void;
   /** Wires just made, which draw themselves in. */
@@ -90,6 +96,8 @@ export interface WorkflowCanvasProps {
   focus?: {id: string; seq: number} | null;
 }
 
+const NO_REFUSALS: readonly RefusedWire[] = [];
+
 /** A dragged-in node sits under the pointer by its head. */
 const GRAB = {x: NODE.width / 2, y: 14} as const;
 
@@ -102,6 +110,7 @@ export function WorkflowCanvas({
   whole,
   types,
   problems,
+  refused = NO_REFUSALS,
   picked,
   onPick,
   fresh,
@@ -174,25 +183,31 @@ export function WorkflowCanvas({
     );
   }, [focus, getInternalNode, setCenter]);
 
+  const from = useConnection(c => c.fromNode?.id ?? null);
+  const over = useConnection(c => c.toNode?.id ?? null);
+  const pull = useMemo(
+    () => (from === null ? null : {from, over}),
+    [from, over],
+  );
   const shown = useMemo(
     () =>
-      nodes.map(node => ({
+      withPull(nodes, refused, pull).map(node => ({
         ...node,
         selected: picked?.kind === 'node' && picked.id === node.id,
         className: NODE_CLASS,
       })),
-    [nodes, picked],
+    [nodes, refused, pull, picked],
   );
   const edges = useMemo<Array<WireEdgeType | FiresEdgeType>>(
     () => [
       ...firesFrom(whole, picked?.kind === 'node' ? picked.id : null),
-      ...wiresFrom(whole).map(edge => ({
+      ...wiresFrom(whole, refused).map(edge => ({
         ...edge,
         selected: picked?.kind === 'wire' && picked.id === edge.id,
-        data: {fresh: fresh?.has(edge.id) ?? false},
+        data: {...edge.data, fresh: fresh?.has(edge.id) ?? false},
       })),
     ],
-    [whole, picked, fresh],
+    [whole, refused, picked, fresh],
   );
 
   const onNodesChange: OnNodesChange<GraphNode> = changes => {
@@ -320,7 +335,13 @@ export function WorkflowCanvas({
         }}
         connectionMode={ConnectionMode.Strict}
         connectionRadius={24}
-        connectionLineStyle={{stroke: 'var(--color-accent)', strokeWidth: 1.5}}
+        connectionLineStyle={{
+          stroke:
+            pull && whyNot(refused, pull.from, pull.over)
+              ? 'var(--color-failed)'
+              : 'var(--color-accent)',
+          strokeWidth: 1.5,
+        }}
         selectNodesOnDrag={false}
         elevateNodesOnSelect={false}
         selectionKeyCode={null}

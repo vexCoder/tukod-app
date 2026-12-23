@@ -29,18 +29,22 @@ export interface NodeFieldsProps {
   node: WorkflowNode;
   whole: Workflow;
   types: readonly NodeTypeInfo[];
+  /** A Which column? whose event isn't a move: it can't be on moved to or from. */
+  onlyIsIn?: boolean;
   /** Lays these settings over the node's. A refusal shows where it was made. */
   onConfig: (config: Record<string, unknown>) => Promise<unknown>;
 }
 
 /** A node's own settings, by its type (handover §6, The inspector). */
 export function NodeFields(props: NodeFieldsProps) {
-  const {node, whole, types, onConfig} = props;
+  const {node, whole, types, onlyIsIn, onConfig} = props;
   const config = node.config;
   const set = (key: string) => (value: unknown) =>
     void onConfig({[key]: value});
   const columns = columnOptions(whole);
   const agents = agentOptions(whole);
+  /** For what only a task's move gives. */
+  const ofMove = onlyIsIn && {disabled: true, title: 'Needs a task move'};
   switch (node.type) {
     case 'send':
       // Another node starts with its own message.
@@ -68,8 +72,8 @@ export function NodeFields(props: NodeFieldsProps) {
           <Segmented
             label="Where"
             options={[
-              {value: 'to', label: 'Moved to'},
-              {value: 'from', label: 'Moved from'},
+              {value: 'to', label: 'Moved to', ...ofMove},
+              {value: 'from', label: 'Moved from', ...ofMove},
               {value: 'in', label: 'Is in'},
             ]}
             value={(textIn(config, 'which') ?? 'in') as 'in' | 'from' | 'to'}

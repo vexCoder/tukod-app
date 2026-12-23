@@ -50,6 +50,8 @@ export type About = Outputs['about']['about'];
 export type NodeTypeInfo = Outputs['workflows']['nodeTypes'][number];
 /** Something wrong with a workflow, and where. */
 export type WorkflowProblem = Outputs['workflows']['problems'][number];
+/** Two nodes that can't be wired, and why. */
+export type RefusedWire = Outputs['workflows']['wiring']['refused'][number];
 /** A column's colour, by name from the palette. */
 export type ColumnColor = Column['color'];
 /** A task, named by its key, and where it is. */

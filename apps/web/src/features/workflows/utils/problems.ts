@@ -14,7 +14,8 @@ export interface ProblemWords {
 
 /**
  * A problem in the design's words where it has its own: a Reset with no
- * agent says what to pick, and its node's tag says to pick one.
+ * agent says what to pick, and its node's tag says to pick one; the tag of a
+ * node whose event can't have it leaves its name out.
  * Others read as the API says them.
  */
 export function wordsOf(
@@ -28,7 +29,13 @@ export function wordsOf(
       tag: 'Pick an agent',
     };
   }
-  return {title: problem.message, why: problem.fix, tag: problem.message};
+  // One in a chain whose event it can't follow says only what it needs.
+  const [, need] = / needs (an? .+)\.$/.exec(problem.message) ?? [];
+  return {
+    title: problem.message,
+    why: problem.fix,
+    tag: need === undefined ? problem.message : `Needs ${need}`,
+  };
 }
 
 /** How many problems stop the workflow working: its errors. */

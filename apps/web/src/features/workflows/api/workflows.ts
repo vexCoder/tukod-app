@@ -2,6 +2,7 @@
 // what is wrong with it, the node catalog, and every change to one, which
 // shows at once.
 import {
+  type QueryClient,
   useMutation,
   useQueries,
   useQuery,
@@ -54,6 +55,12 @@ export function useNodeTypes() {
 export function useProblems(id: string) {
   const trpc = useTRPC();
   return useQuery(trpc.workflows.problems.queryOptions({id}));
+}
+
+/** Which of the workflow's wires can't be and why, and which settings; none while it loads. */
+export function useWiring(id: string) {
+  const trpc = useTRPC();
+  return useQuery(trpc.workflows.wiring.queryOptions({id}));
 }
 
 /** How many nodes each of these workflows has, once known. */
@@ -161,6 +168,22 @@ export function useForgetWorkflow() {
     });
 }
 
+/** Asks again what is wrong with the workflow, and which wires it can't have. */
+function readFaults(
+  queryClient: QueryClient,
+  trpc: ReturnType<typeof useTRPC>,
+  id: string,
+) {
+  return Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: trpc.workflows.problems.queryKey({id}),
+    }),
+    queryClient.invalidateQueries({
+      queryKey: trpc.workflows.wiring.queryKey({id}),
+    }),
+  ]);
+}
+
 /**
  * Changes the workflow in the cache. What is wrong with it is asked again,
  * and so are the boards that run on it.
@@ -176,9 +199,7 @@ function usePatchWorkflow(workflow: WorkflowRecord) {
     void queryClient.invalidateQueries({
       queryKey: trpc.tasks.board.getBoard.pathKey(),
     });
-    void queryClient.invalidateQueries({
-      queryKey: trpc.workflows.problems.queryKey({id: workflow.id}),
-    });
+    void readFaults(queryClient, trpc, workflow.id);
   };
 }
 
@@ -311,10 +332,7 @@ export function useUpdateNode(workflow: WorkflowRecord) {
       },
       onError: (_error, _edit, kept) => kept?.putBack(),
       // What is wrong with it is asked again once the backend has the edit too.
-      onSettled: () =>
-        queryClient.invalidateQueries({
-          queryKey: trpc.workflows.problems.queryKey({id: workflow.id}),
-        }),
+      onSettled: () => readFaults(queryClient, trpc, workflow.id),
     }),
   );
 }

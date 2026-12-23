@@ -11,6 +11,10 @@ export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
   icon?: LucideIcon;
+  /** It can't be picked now: faint. */
+  disabled?: boolean;
+  /** Said while it is hovered, like why it can't be picked. */
+  title?: string;
 }
 
 export interface SegmentedProps<T extends string> {
@@ -50,10 +54,12 @@ export function Segmented<T extends string>({
         <SegmentedControlItem
           key={option.value}
           value={option.value}
+          disabled={option.disabled}
+          title={option.title}
           className={cn(
             'inline-flex cursor-default items-center gap-6 px-12 py-6 text-small text-muted outline-none',
             'hover:text-fg-soft focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent-ink',
-            'transition-colors duration-120 data-checked:text-fg',
+            'transition-colors duration-120 data-checked:text-fg data-disabled:opacity-40',
             mono && 'font-mono',
           )}
         >

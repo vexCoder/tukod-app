@@ -18,6 +18,18 @@ describe('wordsOf', () => {
     });
   });
 
+  it('tags a node in the wrong chain with what it needs, without its name', () => {
+    const message = 'Moved by? needs a task move.';
+    const fix = 'Wire it after On task moved or On before move.';
+
+    expect(
+      wordsOf(
+        {level: 'error', message, fix, nodeId: 'n'},
+        node('n', 'moved_by'),
+      ),
+    ).toEqual({title: message, why: fix, tag: 'Needs a task move'});
+  });
+
   it('reads any other problem as the API says it', () => {
     expect(wordsOf(noAgent('Send'), node('n', 'send'))).toEqual({
       title: 'Send has no agent.',

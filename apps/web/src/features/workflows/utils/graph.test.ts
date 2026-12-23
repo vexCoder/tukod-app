@@ -8,6 +8,7 @@ import {
   nodesFrom,
   problemsByNode,
   wiresFrom,
+  withPull,
 } from './graph';
 
 // Build is told of a task moved into In progress, and its finishing moves it
@@ -158,6 +159,37 @@ describe('nodesFrom', () => {
   });
 });
 
+describe('withPull', () => {
+  const refused = [
+    {fromNodeId: 'finished', toNodeId: 'into', message: 'It needs a move.'},
+    {fromNodeId: 'finished', toNodeId: 'no', message: 'Only after a move.'},
+    {fromNodeId: 'moved', toNodeId: 'do', message: 'Not from here.'},
+  ];
+  const nodes = nodesFrom(whole, TYPES, []);
+
+  it('fades each node the wire can’t go to, and reddens the one it is over, saying why', () => {
+    const pulled = withPull(nodes, refused, {from: 'finished', over: 'no'});
+
+    expect(pulled.filter(n => n.data.faded).map(n => n.id)).toEqual(['into']);
+    expect(byId(pulled, 'no').data.mark).toBe('problem');
+    expect(byId(pulled, 'no').data.tag).toEqual({
+      icon: CircleX,
+      text: 'Only after a move.',
+      tone: 'failed',
+    });
+    expect(byId(pulled, 'do')).toBe(byId(nodes, 'do'));
+  });
+
+  it('leaves a node it can go to as it is, pointed at or not, and every one when none is pulled', () => {
+    expect(
+      withPull(nodes, refused, {from: 'moved', over: 'into'})
+        .filter(n => n.data.mark || n.data.faded)
+        .map(n => n.id),
+    ).toEqual(['do']);
+    expect(withPull(nodes, refused, null)).toEqual(nodes);
+  });
+});
+
 describe('problemsByNode', () => {
   it('keeps each node’s worst problem, and none for the workflow as a whole', () => {
     const problems: WorkflowProblem[] = [
@@ -207,6 +239,19 @@ describe('wiresFrom', () => {
         data: {},
       },
     ]);
+  });
+
+  it('marks one that can’t work, made before that was refused', () => {
+    const refused = [
+      {fromNodeId: 'finished', toNodeId: 'to-done', message: 'No.'},
+      {fromNodeId: 'finished', toNodeId: 'into', message: 'No.'},
+    ];
+
+    expect(
+      wiresFrom(whole, refused)
+        .filter(w => w.data?.wrong)
+        .map(w => w.id),
+    ).toEqual(['w3']);
   });
 });
 

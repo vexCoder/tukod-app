@@ -7,6 +7,7 @@ import type {Edge, Node} from '@xyflow/react';
 import {CircleX, TriangleAlert} from 'lucide-react';
 import type {
   NodeTypeInfo,
+  RefusedWire,
   Workflow,
   WorkflowNode,
   WorkflowProblem,
@@ -27,6 +28,8 @@ export interface NodeData extends Record<string, unknown> {
   ways: Way[];
   mark?: NodeMark;
   tag?: NodeTagProps;
+  /** The wire being pulled can't go to it. */
+  faded?: boolean;
 }
 
 export type GraphNode = Node<NodeData, 'graph'>;
@@ -34,6 +37,14 @@ export type GraphNode = Node<NodeData, 'graph'>;
 export interface WireData extends Record<string, unknown> {
   /** Just made: it draws itself in. */
   fresh?: boolean;
+  /** It can't work, made before the API refused such: red. */
+  wrong?: boolean;
+}
+
+/** A wire being pulled: from this node, over that one if any. */
+export interface Pull {
+  from: string;
+  over: string | null;
 }
 
 export type WireEdge = Edge<WireData, 'wire'>;
@@ -118,8 +129,40 @@ export function nodesFrom(
   });
 }
 
+/** Why the API would refuse a wire between the two; undefined when it wouldn't. */
+export function whyNot(
+  refused: readonly RefusedWire[],
+  from: string,
+  to: string | null,
+): string | undefined {
+  return refused.find(r => r.fromNodeId === from && r.toNodeId === to)?.message;
+}
+
+/**
+ * The nodes while a wire is pulled: the ones it can't go to faded, and the
+ * one of them it is over red, saying why.
+ */
+export function withPull(
+  nodes: readonly GraphNode[],
+  refused: readonly RefusedWire[],
+  pull: Pull | null,
+): GraphNode[] {
+  return nodes.map(node => {
+    const why = pull && whyNot(refused, pull.from, node.id);
+    if (!why) return node;
+    const look: Partial<NodeData> =
+      node.id === pull.over
+        ? {mark: 'problem', tag: {icon: CircleX, text: why, tone: 'failed'}}
+        : {faded: true};
+    return {...node, data: {...node.data, ...look}};
+  });
+}
+
 /** The wires, each from its way out into its node's way in. */
-export function wiresFrom(whole: Workflow): WireEdge[] {
+export function wiresFrom(
+  whole: Workflow,
+  refused: readonly RefusedWire[] = [],
+): WireEdge[] {
   return whole.wires.map(wire => ({
     id: wire.id,
     type: 'wire',
@@ -128,7 +171,7 @@ export function wiresFrom(whole: Workflow): WireEdge[] {
     target: wire.toNodeId,
     targetHandle: 'in',
     ariaLabel: 'Wire',
-    data: {},
+    data: whyNot(refused, wire.fromNodeId, wire.toNodeId) ? {wrong: true} : {},
   }));
 }
 

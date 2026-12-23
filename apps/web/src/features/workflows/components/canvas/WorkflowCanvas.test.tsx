@@ -4,7 +4,7 @@ import {useState} from 'react';
 import {beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent, type Locator} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
-import type {Workflow} from '@/lib/api';
+import type {RefusedWire, Workflow} from '@/lib/api';
 import {
   agent,
   column,
@@ -64,6 +64,7 @@ const picked = () => page.getByRole('status', {name: 'Picked'});
 /** The canvas with what it picks kept, as the editor keeps it. */
 function Canvas(props: {
   whole: Workflow;
+  refused: readonly RefusedWire[];
   on: {
     move: (id: string, at: Point) => void;
     connect: (c: Connection) => void;
@@ -88,6 +89,7 @@ function Canvas(props: {
           whole={props.whole}
           types={TYPES}
           problems={[]}
+          refused={props.refused}
           picked={chosen}
           onPick={setChosen}
           onMove={props.on.move}
@@ -100,16 +102,46 @@ function Canvas(props: {
   );
 }
 
-async function renderCanvas(given: Workflow = whole) {
+async function renderCanvas(
+  given: Workflow = whole,
+  refused: readonly RefusedWire[] = [],
+) {
   const on = {
     move: vi.fn<(id: string, at: Point) => void>(),
     connect: vi.fn<(c: Connection) => void>(),
     drop: vi.fn<(type: string, at: Point) => void>(),
     remove: vi.fn<(p: NonNullable<Picked>) => void>(),
   };
-  const screen = await render(<Canvas whole={given} on={on} />);
+  const screen = await render(
+    <Canvas whole={given} refused={refused} on={on} />,
+  );
   await expect.element(card(CREATED)).toBeVisible();
   return {on, screen};
+}
+
+/** The middle of an element, for a mouse event there. */
+function middleOf(element: Element) {
+  const {left, top, width, height} = element.getBoundingClientRect();
+  return {
+    bubbles: true,
+    clientX: left + width / 2,
+    clientY: top + height / 2,
+  };
+}
+
+/** Starts a wire at a way out and holds it over a node; let go with what it gives back. */
+function hold(way: Locator, over: Locator) {
+  way
+    .element()
+    .dispatchEvent(
+      new MouseEvent('mousedown', {...middleOf(way.element()), button: 0}),
+    );
+  const at = middleOf(over.element());
+  const move = () => document.dispatchEvent(new MouseEvent('mousemove', at));
+  // The first starts it, past the pixel a click may slip.
+  move();
+  move();
+  return () => document.dispatchEvent(new MouseEvent('mouseup', at));
 }
 
 async function drag(
@@ -243,6 +275,43 @@ describe('WorkflowCanvas', () => {
     await expect
       .poll(() => on.connect.mock.calls)
       .toEqual([[{from: 'into', port: 'done', to: 'finished'}]]);
+  });
+
+  it('fades the nodes a pulled wire can’t go to, and says why on the one it is over', async () => {
+    const why = 'Which column? needs a task move.';
+    await renderCanvas(whole, [
+      {fromNodeId: 'finished', toNodeId: 'into', message: why},
+      {fromNodeId: 'finished', toNodeId: 'moved', message: 'An event.'},
+    ]);
+    const faded = () =>
+      [...document.querySelectorAll('[data-faded]')].map(
+        n => n.closest('.react-flow__node')?.getAttribute('data-id') ?? '',
+      );
+    const way = card(FINISHED).getByTitle(WAY_OUT_TITLE);
+    expect(faded()).toEqual([]);
+
+    const letGo = hold(way, card(INTO));
+
+    await expect.poll(faded).toEqual(['moved']);
+    await expect.element(card(INTO).getByText(why)).toBeVisible();
+    await expect
+      .element(card(INTO).element().querySelector<HTMLElement>('[data-kind]')!)
+      .toHaveAttribute('data-mark', 'problem');
+    letGo();
+    await expect.poll(faded).toEqual([]);
+    await expect.element(card(INTO).getByText(why)).not.toBeInTheDocument();
+  });
+
+  it('draws a wire that can’t work red', async () => {
+    await renderCanvas(whole, [
+      {fromNodeId: 'moved', toNodeId: 'into', message: 'No.'},
+    ]);
+    const red = (id: string) =>
+      document
+        .querySelector(`[data-id="${id}"] path`)!
+        .classList.contains('stroke-failed');
+
+    expect([red('w1'), red('w2')]).toEqual([true, false]);
   });
 
   it('adds a node dragged in from the palette where it is let go, on the grid', async () => {

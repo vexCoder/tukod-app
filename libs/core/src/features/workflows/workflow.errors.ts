@@ -126,7 +126,7 @@ export class WireNotFoundError extends Error {
   }
 }
 
-/** The wire can't go there: why is in the message. */
+/** The wire can't go there, or a wired node can't be set so: why is in the message. */
 export class BadWireError extends Error {
   override readonly name = 'BadWireError';
 }

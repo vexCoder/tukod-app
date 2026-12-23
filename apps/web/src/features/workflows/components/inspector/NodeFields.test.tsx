@@ -30,11 +30,13 @@ function Fields({
   picked,
   nodes,
   wires,
+  onlyIsIn,
   onConfig,
 }: {
   picked: WorkflowNode;
   nodes: WorkflowNode[];
   wires: typeof base.wires;
+  onlyIsIn: boolean;
   onConfig: (config: Record<string, unknown>) => Promise<unknown>;
 }) {
   const [config, setConfig] = useState(picked.config);
@@ -50,6 +52,7 @@ function Fields({
         node={shown}
         whole={whole}
         types={TYPES}
+        onlyIsIn={onlyIsIn}
         onConfig={async edit => {
           setConfig(was => ({...was, ...edit}));
           return onConfig(edit);
@@ -64,12 +67,19 @@ async function fieldsOf(
   picked: WorkflowNode,
   nodes: WorkflowNode[] = [picked],
   wires = base.wires,
+  onlyIsIn = false,
 ) {
   const onConfig = vi.fn<(config: Record<string, unknown>) => Promise<unknown>>(
     async () => undefined,
   );
   await render(
-    <Fields picked={picked} nodes={nodes} wires={wires} onConfig={onConfig} />,
+    <Fields
+      picked={picked}
+      nodes={nodes}
+      wires={wires}
+      onlyIsIn={onlyIsIn}
+      onConfig={onConfig}
+    />,
   );
   return onConfig;
 }
@@ -100,6 +110,22 @@ describe('NodeFields', () => {
         .elements()
         .map(e => e.textContent),
     ).toEqual(['{reply}', '{agent}']);
+  });
+
+  it('keeps Which column? off moved to and from when no move starts its chain', async () => {
+    const which = node('n', 'column_is', {columnIds: ['done'], which: 'in'});
+    await fieldsOf(which, [which], [], true);
+
+    for (const name of ['Moved to', 'Moved from']) {
+      const option = page.getByRole('radio', {name});
+      await expect.element(option).toBeDisabled();
+      await expect
+        .element(option)
+        .toHaveAttribute('title', 'Needs a task move');
+    }
+    await expect
+      .element(page.getByRole('radio', {name: 'Is in'}))
+      .toBeEnabled();
   });
 
   it('ticks each column Which column? goes out by, kept in the board’s order, and says what each is wired to', async () => {

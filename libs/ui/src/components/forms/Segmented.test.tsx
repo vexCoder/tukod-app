@@ -59,6 +59,28 @@ describe('Segmented', () => {
     await expect.poll(() => under(fresh.element())).toBe(true);
   });
 
+  it('has an option that can’t be picked now, fainter and saying why', async () => {
+    const onChange = vi.fn<(value: string) => void>();
+    await render(
+      <Segmented
+        label="Where"
+        options={[
+          {value: 'to', label: 'Moved to', disabled: true, title: 'Not now'},
+          {value: 'in', label: 'Is in'},
+        ]}
+        value="in"
+        onValueChange={onChange}
+      />,
+    );
+    const to = page.getByRole('radio', {name: 'Moved to'});
+
+    await expect.element(to).toBeDisabled();
+    await expect.element(to).toHaveAttribute('title', 'Not now');
+    expect(styleOf(to.element()).opacity).toBe('0.4');
+    await to.click({force: true});
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('is named by its label, shown above unless hidden', async () => {
     await render(
       <Segmented

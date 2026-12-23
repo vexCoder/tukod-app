@@ -52,4 +52,5 @@ export {
   type WorkflowServiceDeps,
 } from './workflow.service';
 export {WorkflowEvents} from './workflow-events';
+export type {RefusedWire, Wiring} from './wiring';
 export {workflowTools, type WorkflowToolServices} from './workflow.tools';

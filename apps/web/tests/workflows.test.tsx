@@ -182,6 +182,38 @@ describe('the workflow editor', () => {
     ).toHaveLength(before);
   });
 
+  it('makes no wire to a check its event can’t have, saying why, and keeps one wired from being set so', async () => {
+    const why = 'Which column? needs a task move.';
+    const {backend} = await openEditor(b => {
+      const {nodeOf} = defaultOf(b);
+      const [built, into, where] = [
+        nodeOf('session_finished').id,
+        nodeOf('column_is').id,
+        nodeOf('column_is', 1).id,
+      ];
+      b.refusedWires.push({fromNodeId: built, toNodeId: into, message: why});
+      b.onlyIsIn.push(where);
+    });
+    const before = backend.wires.length;
+
+    await drag(node(BUILT).getByTitle(WAY_OUT), node(INTO));
+
+    await expect.element(canvas().getByText(why)).toBeVisible();
+    expect(backend.wires).toHaveLength(before);
+    await node(WHERE).click();
+    await expect
+      .element(
+        inspector('Which column?').getByRole('radio', {name: 'Moved to'}),
+      )
+      .toBeDisabled();
+    await node(INTO).click();
+    await expect
+      .element(
+        inspector('Which column?').getByRole('radio', {name: 'Moved to'}),
+      )
+      .toBeEnabled();
+  });
+
   it('removes a picked node with Delete, an event as any other', async () => {
     const {backend} = await openEditor();
     const {nodeOf} = defaultOf(backend);

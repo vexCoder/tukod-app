@@ -345,6 +345,24 @@ describe("a chat's workflow tools", () => {
     ).rejects.toStrictEqual(new ColumnNotFoundError('Nowhere'));
   });
 
+  it('are told why a wire can’t work, as the editor is', async () => {
+    const whole = await defaultWorkflow();
+    const finished = whole.nodes.find(n => n.type === 'session_finished')!;
+    const added = String(
+      await call('add_node', {workflow: 'Default', type: 'moved_by'}),
+    );
+
+    await expect(
+      call('add_wire', {
+        workflow: 'Default',
+        from: finished.id,
+        way: 'out',
+        to: added.split(' ')[3],
+      }),
+    ).rejects.toStrictEqual(new BadWireError('Moved by? needs a task move.'));
+    expect((await defaultWorkflow()).wires).toEqual(whole.wires);
+  });
+
   it('name several columns or agents in a check, each by name or id, and refuse one the workflow lacks', async () => {
     await call('add_named_agent', {workflow: 'Default', name: 'Reviewer'});
     const {agents, nodes} = await defaultWorkflow();

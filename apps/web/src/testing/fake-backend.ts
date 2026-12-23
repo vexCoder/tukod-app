@@ -15,6 +15,7 @@ import type {
   Project,
   Question,
   QueuedMessage,
+  RefusedWire,
   RunningSession,
   SessionEvent,
   SessionStatus,
@@ -724,6 +725,10 @@ export class FakeBackend {
    * column id: a reason refuses it. Set by a test.
    */
   readonly refusals = new Map<string, string>();
+  /** Wires a workflow can't have, besides the ones into an event. Set by a test. */
+  readonly refusedWires: RefusedWire[] = [];
+  /** The Which column? nodes no move starts the chain of. Set by a test. */
+  readonly onlyIsIn: string[] = [];
   /** What each task changed, by its id. Set by a test. */
   readonly diffs = new Map<string, TaskDiff>();
   readonly tasks: TaskRecord[] = [];
@@ -2206,6 +2211,10 @@ export class FakeBackend {
         problems: call('workflows.problems', ({id}) =>
           this.problemsOf(this.workflowOf(id)),
         ),
+        wiring: call('workflows.wiring', ({id}) => ({
+          refused: this.refusedIn(this.workflowOf(id)),
+          onlyIsIn: this.onlyIsIn,
+        })),
         nodeTypes: call('workflows.nodeTypes', () => NODE_TYPES),
         watchChanges: (_input, emit) => {
           this.calls.push({path: 'workflows.watchChanges', input: undefined});
@@ -2457,17 +2466,16 @@ export class FakeBackend {
             if (from.id === to.id) {
               throw new Error("A node can't be wired to itself.");
             }
-            if (to.kind === 'event') {
-              throw new Error(
-                'Nothing is wired into an event: it starts a chain.',
-              );
-            }
             const info = NODE_TYPES.find(t => t.type === from.type);
             if (!portsOf(from).includes(input.fromPort)) {
               throw new Error(
                 `${info?.label ?? from.type} has no way out called "${input.fromPort}".`,
               );
             }
+            const refused = this.refusedIn(this.workflowOf(workflowId)).find(
+              r => r.fromNodeId === from.id && r.toNodeId === to.id,
+            );
+            if (refused) throw new Error(refused.message);
             const same = wires.find(
               w =>
                 w.fromNodeId === from.id &&
@@ -2732,6 +2740,24 @@ export class FakeBackend {
       });
     }
     return this.workflowOf(workflow.id);
+  }
+
+  /** The wires a workflow can't have: into an event, or one a test said. */
+  private refusedIn({nodes}: Workflow): RefusedWire[] {
+    return [
+      ...nodes
+        .filter(n => n.kind === 'event')
+        .flatMap(event =>
+          nodes
+            .filter(n => n.id !== event.id)
+            .map(from => ({
+              fromNodeId: from.id,
+              toNodeId: event.id,
+              message: 'Nothing is wired into an event: it starts a chain.',
+            })),
+        ),
+      ...this.refusedWires,
+    ];
   }
 
   /** What is wrong with a workflow, as the real check finds it, errors first. */

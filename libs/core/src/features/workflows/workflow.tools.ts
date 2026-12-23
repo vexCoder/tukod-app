@@ -438,7 +438,7 @@ export function workflowTools({
     defineTool({
       name: 'add_wire',
       description:
-        "Wires a node's way out to another node. Nothing goes into an event.",
+        "Wires a node's way out to another node. Nothing goes into an event, and a wire that can't work is refused, saying why: Moved by?, and Which column? on to or from, only follow On task moved or On before move; From agent? only On agent finished, On agent failed or On agent question; Block only On before move, which no other action may follow. A chain not wired to an event yet is wired freely.",
       input: z.object({workflow: workflowName, from: nodeId, way, to: nodeId}),
       run: async ({workflow, from, way: port, to}) => {
         const whole = await target(workflow);

@@ -20,6 +20,14 @@ import type {
 } from '@tukod/infra-db';
 import {READY_MADE_WORKFLOWS} from './default-workflow';
 import {
+  eventsBefore,
+  labelOf,
+  misfitOf,
+  refusalOf,
+  type Wiring,
+  wiringOf,
+} from './wiring';
+import {
   isNodeType,
   NEW_AGENT_INSTRUCTIONS,
   NODE_TYPES,
@@ -419,11 +427,23 @@ export class WorkflowService {
 
   /**
    * Moves a node, or changes its settings. A choice no longer ticked in a
-   * switch takes the wires out of it along.
+   * switch takes the wires out of it along. A setting the event that starts
+   * its chain can't have, like Moved to after On agent finished, is refused.
    */
   async updateNode(nodeId: string, edit: NodeEdit): Promise<void> {
     const node = await this.nodeRepository.getNode(nodeId);
     if (node === null) throw new NodeNotFoundError(nodeId);
+    if (edit.config !== undefined) {
+      const set = {...node, config: {...node.config, ...edit.config}};
+      const graph = await this.getWorkflow(node.workflowId);
+      for (const {type} of eventsBefore(graph, nodeId)) {
+        const misfit = misfitOf(set, type);
+        // One wrong already can still be changed.
+        if (misfit && !misfitOf(node, type)) {
+          throw new BadWireError(misfit.message);
+        }
+      }
+    }
     await this.nodeRepository.updateNode(nodeId, {
       ...(edit.x !== undefined && {x: edit.x}),
       ...(edit.y !== undefined && {y: edit.y}),
@@ -456,28 +476,24 @@ export class WorkflowService {
   }
 
   /**
-   * Wires a node's way out to another node of the same workflow. Nothing
-   * goes into an event, and a node's ways out are the ones it has as it is set.
+   * Wires a node's way out to another node of the same workflow. One that
+   * can't work is refused, and a node's ways out are the ones it has as it
+   * is set.
    */
   async addWire(workflowId: string, input: WireInput): Promise<WireRecord> {
-    const {nodes, wires, columns} = await this.getWorkflow(workflowId);
+    const whole = await this.getWorkflow(workflowId);
+    const {nodes, wires, columns} = whole;
     const from = nodes.find(n => n.id === input.fromNodeId);
     if (!from) throw new NodeNotFoundError(input.fromNodeId);
     const to = nodes.find(n => n.id === input.toNodeId);
     if (!to) throw new NodeNotFoundError(input.toNodeId);
-    if (from.id === to.id) {
-      throw new BadWireError("A node can't be wired to itself.");
-    }
-    if (to.kind === 'event') {
-      throw new BadWireError(
-        'Nothing is wired into an event: it starts a chain.',
-      );
-    }
     if (!portsOf(from, columns).includes(input.fromPort)) {
       throw new BadWireError(
         `${labelOf(from)} has no way out called "${input.fromPort}".`,
       );
     }
+    const refused = refusalOf(whole, input);
+    if (refused !== null) throw new BadWireError(refused);
     const same = wires.find(
       w =>
         w.fromNodeId === from.id &&
@@ -497,6 +513,11 @@ export class WorkflowService {
   /** What is wrong with the workflow, worst first. None when it works. */
   async problems(workflowId: string): Promise<WorkflowProblem[]> {
     return problemsOf(await this.getWorkflow(workflowId));
+  }
+
+  /** Which of its nodes can't be wired and why, for the editor to say first. */
+  async wiring(workflowId: string): Promise<Wiring> {
+    return wiringOf(await this.getWorkflow(workflowId));
   }
 
   private async workflowIdOf(projectId: string): Promise<string | null> {
@@ -537,12 +558,8 @@ export class WorkflowService {
 }
 
 /** What is wrong with a workflow, errors before warnings. */
-export function problemsOf({
-  columns,
-  agents,
-  nodes,
-  wires,
-}: Workflow): WorkflowProblem[] {
+export function problemsOf(whole: Workflow): WorkflowProblem[] {
+  const {columns, agents, nodes, wires} = whole;
   const problems: WorkflowProblem[] = [];
   const add = (problem: WorkflowProblem) => problems.push(problem);
   const columnIds = new Set(columns.map(c => c.id));
@@ -567,8 +584,6 @@ export function problemsOf({
   };
   const byId = new Map(nodes.map(n => [n.id, n]));
 
-  const before = nodes.filter(n => n.type === 'before_task_moved');
-  const inBefore = new Set(before.flatMap(n => [...reachedFrom(n)]));
   const reachable = new Set(
     nodes
       .filter(n => n.kind === 'event' && n.type !== 'before_task_moved')
@@ -718,21 +733,14 @@ export function problemsOf({
         nodeId: node.id,
       });
     }
-    if (inBefore.has(node.id) && node.kind === 'action' && type !== 'refuse') {
-      add({
-        level: 'error',
-        message: `${label} comes after On before move, which can only check and block.`,
-        fix: 'Move it after On task moved instead.',
-        nodeId: node.id,
-      });
-    }
-    if (type === 'refuse' && !inBefore.has(node.id)) {
-      add({
-        level: 'error',
-        message: `${label} only works after On before move.`,
-        fix: 'Wire it after On before move.',
-        nodeId: node.id,
-      });
+    const events = eventsBefore(whole, node.id).map(n => n.type);
+    // A Block has one place it works, so it is wrong with no event before it too.
+    if (type === 'refuse' && events.length === 0) events.push('');
+    for (const event of events) {
+      const misfit = misfitOf(node, event);
+      if (!misfit) continue;
+      add({level: 'error', ...misfit, nodeId: node.id});
+      break;
     }
     const wiredInto = wires.some(w => w.toNodeId === node.id);
     if (node.kind !== 'event' && !wiredInto) {
@@ -747,10 +755,6 @@ export function problemsOf({
   return problems.sort((a, b) =>
     a.level === b.level ? 0 : a.level === 'error' ? -1 : 1,
   );
-}
-
-function labelOf(node: WorkflowNodeRecord): string {
-  return isNodeType(node.type) ? NODE_TYPES[node.type].label : node.type;
 }
 
 function workflowName(name: string): string {

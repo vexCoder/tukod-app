@@ -23,6 +23,7 @@ import {
   useRemoveNode,
   useRemoveWire,
   useUpdateNode,
+  useWiring,
   useWorkflow,
   useWorkflowChanges,
   useWorkflows,
@@ -92,6 +93,7 @@ function Editor({whole, types}: EditorProps) {
   const [focus, setFocus] = useState<{id: string; seq: number} | null>(null);
   const centre = useRef<(() => Point) | null>(null);
   const {data: problems = []} = useProblems(workflow.id);
+  const {data: wiring} = useWiring(workflow.id);
   const addNode = useAddNode(workflow);
   const updateNode = useUpdateNode(workflow);
   const removeNode = useRemoveNode(workflow);
@@ -189,6 +191,7 @@ function Editor({whole, types}: EditorProps) {
             node={node}
             whole={whole}
             types={types}
+            onlyIsIn={wiring?.onlyIsIn.includes(node.id) ?? false}
             onConfig={config =>
               attempt(() => updateNode.mutateAsync({id: node.id, config}))
             }
@@ -238,6 +241,7 @@ function Editor({whole, types}: EditorProps) {
             whole={whole}
             types={types}
             problems={problems}
+            {...(wiring && {refused: wiring.refused})}
             picked={picked}
             onPick={pick}
             fresh={fresh}

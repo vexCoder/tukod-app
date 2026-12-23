@@ -7,7 +7,8 @@ import type {WireEdge as WireEdgeType} from '../../utils/graph';
 
 /**
  * A wire on the canvas (handover §6, Wires): a curve from a way out to a
- * way in, ending in an arrowhead. Dashed-line grey; the accent when picked.
+ * way in, ending in an arrowhead. Dashed-line grey; the accent when picked;
+ * red when it can't work.
  * One just made draws itself in from its way out.
  */
 export function WireEdge({
@@ -21,6 +22,8 @@ export function WireEdge({
   // Only one made while the canvas is open draws itself in, once.
   const [fresh] = useState(data?.fresh === true);
   const curve = wireCurve({x: sourceX, y: sourceY}, {x: targetX, y: targetY});
+  const rest = data?.wrong ? 'stroke-failed' : 'stroke-dash';
+  const restFill = data?.wrong ? 'fill-failed' : 'fill-dash';
   return (
     <>
       <motion.path
@@ -28,7 +31,7 @@ export function WireEdge({
         fill="none"
         strokeWidth={1.5}
         className={cn(
-          selected ? 'stroke-accent-ink' : 'stroke-dash',
+          selected ? 'stroke-accent-ink' : rest,
           'transition-[stroke] duration-120',
         )}
         initial={fresh ? {pathLength: 0} : false}
@@ -38,7 +41,7 @@ export function WireEdge({
       <path
         d={curve.arrow}
         className={cn(
-          selected ? 'fill-accent' : 'fill-dash',
+          selected ? 'fill-accent' : restFill,
           'transition-[fill] duration-120',
         )}
       />

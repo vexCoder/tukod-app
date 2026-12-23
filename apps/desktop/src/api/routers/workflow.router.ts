@@ -49,6 +49,10 @@ export const workflowRouter = router({
   problems: procedure
     .input(byId)
     .query(({ctx, input}) => ctx.workflowService.problems(input.id)),
+  /** Which of its nodes can't be wired and why, for the canvas to say first. */
+  wiring: procedure
+    .input(byId)
+    .query(({ctx, input}) => ctx.workflowService.wiring(input.id)),
   /** Every kind of node a workflow can have, for the palette and the inspector. */
   nodeTypes: procedure.query(() => Object.values(NODE_TYPES)),
   /** The id of each workflow changed other than from its editor, as by a chat. */

@@ -61,6 +61,7 @@ export function NodeView({data, selected}: NodeProps<GraphNode>) {
       selected={selected}
       {...(data.mark && {mark: data.mark})}
       {...(data.tag && {tag: data.tag})}
+      faded={data.faded === true}
       port={port}
       overlay={
         <Handle

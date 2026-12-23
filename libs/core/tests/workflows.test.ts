@@ -251,8 +251,8 @@ describe('a new workflow', () => {
     });
     expect(await workflowService.problems(mine.id)).toEqual([]);
 
-    // An On before move chain only checks and blocks; a Block only works there, and says why; an action wired after nothing never
-    // runs.
+    // An On before move chain only checks and blocks; a Block only works
+    // there, and says why; an action wired after nothing never runs.
     const before = await workflowService.addNode(mine.id, {
       type: 'before_task_moved',
       x: 0,
@@ -264,22 +264,32 @@ describe('a new workflow', () => {
       y: 1,
       config: {text: 'Moving'},
     });
-    await workflowService.addWire(mine.id, {
-      fromNodeId: before.id,
-      fromPort: 'out',
-      toNodeId: sendAfter.id,
-    });
+    await expect(
+      workflowService.addWire(mine.id, {
+        fromNodeId: before.id,
+        fromPort: 'out',
+        toNodeId: sendAfter.id,
+      }),
+    ).rejects.toStrictEqual(
+      new BadWireError(
+        'Send comes after On before move, which can only check and block.',
+      ),
+    );
     const refuse = await workflowService.addNode(mine.id, {
       type: 'refuse',
       x: 2,
       y: 0,
       config: {reason: ''},
     });
-    await workflowService.addWire(mine.id, {
-      fromNodeId: work.id,
-      fromPort: 'out',
-      toNodeId: refuse.id,
-    });
+    await expect(
+      workflowService.addWire(mine.id, {
+        fromNodeId: work.id,
+        fromPort: 'out',
+        toNodeId: refuse.id,
+      }),
+    ).rejects.toStrictEqual(
+      new BadWireError('Block only works after On before move.'),
+    );
     const loose = await workflowService.addNode(mine.id, {
       type: 'move',
       x: 3,
@@ -294,13 +304,18 @@ describe('a new workflow', () => {
         p.nodeId,
       ]),
     ).toEqual([
+      ['error', 'Block only works after On before move.', refuse.id],
       [
-        'error',
-        'Send comes after On before move, which can only check and block.',
+        'warning',
+        "Send isn't wired to anything before it, so it never runs.",
         sendAfter.id,
       ],
-      ['error', 'Block only works after On before move.', refuse.id],
       ['warning', 'Block gives no reason.', refuse.id],
+      [
+        'warning',
+        "Block isn't wired to anything before it, so it never runs.",
+        refuse.id,
+      ],
       [
         'warning',
         "Move isn't wired to anything before it, so it never runs.",
@@ -668,6 +683,43 @@ describe('editing a workflow', () => {
     await expect(workflowService.removeWire(wire.id)).rejects.toStrictEqual(
       new WireNotFoundError(wire.id),
     );
+  });
+
+  it('refuses a wire, or a setting, the event that starts the chain can’t have, and says which wires can’t be', async () => {
+    const {workflowService} = services;
+    const mine = await workflowService.createWorkflow('Mine');
+    const node = (type: string) =>
+      workflowService.addNode(mine.id, {type, x: 0, y: 0});
+    const finished = await node('session_finished');
+    const where = await node('column_is');
+    const by = await node('moved_by');
+    const wire = (fromNodeId: string, fromPort: string, toNodeId: string) =>
+      workflowService.addWire(mine.id, {fromNodeId, fromPort, toNodeId});
+    const move = new BadWireError('Moved by? needs a task move.');
+
+    // Free until an event starts it, and then no event but a move's may.
+    const loose = await wire(where.id, 'other', by.id);
+    await expect(wire(finished.id, 'out', where.id)).rejects.toStrictEqual(
+      move,
+    );
+    await workflowService.removeWire(loose.id);
+    await wire(finished.id, 'out', where.id);
+    await expect(wire(where.id, 'other', by.id)).rejects.toStrictEqual(move);
+
+    await expect(
+      workflowService.updateNode(where.id, {config: {which: 'to'}}),
+    ).rejects.toStrictEqual(
+      new BadWireError('Which column? needs a task move.'),
+    );
+    const {refused, onlyIsIn} = await workflowService.wiring(mine.id);
+    const event = 'Nothing is wired into an event: it starts a chain.';
+    expect(refused).toEqual([
+      {fromNodeId: finished.id, toNodeId: by.id, message: move.message},
+      {fromNodeId: where.id, toNodeId: finished.id, message: event},
+      {fromNodeId: where.id, toNodeId: by.id, message: move.message},
+      {fromNodeId: by.id, toNodeId: finished.id, message: event},
+    ]);
+    expect(onlyIsIn).toEqual([where.id]);
   });
 
   it('has a switch by column with every column ticked, its ways out coming and going with the ticks and the columns', async () => {
