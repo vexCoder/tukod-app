@@ -67,7 +67,11 @@ export function TaskCard({
               <>
                 {line && <TaskLine line={line} />}
                 {wrong && (
-                  <p role="alert" className="text-small text-failed">
+                  <p
+                    role="alert"
+                    // The card is dragged by it too.
+                    className="text-small text-failed select-none"
+                  >
                     {wrong}
                   </p>
                 )}

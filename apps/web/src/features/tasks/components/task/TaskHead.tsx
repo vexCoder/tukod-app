@@ -41,7 +41,7 @@ export function TaskHead({task}: {task: Task}) {
   return (
     <header className="flex flex-col gap-10">
       <div className="flex items-center gap-8 font-mono text-small">
-        <span className="text-faint">{task.key}</span>
+        <span className="text-faint select-text">{task.key}</span>
         <span className="text-accent-ink">{task.type}</span>
         {(task.archivedAt !== null || task.cancelledAt !== null) && (
           <span className="flex items-center gap-4 font-sans text-caption text-faint">
@@ -59,7 +59,7 @@ export function TaskHead({task}: {task: Task}) {
         ) : (
           <>
             <div className="flex items-center gap-10">
-              <h1 className="min-w-0 flex-1 text-display font-semibold text-fg">
+              <h1 className="min-w-0 flex-1 text-display font-semibold text-fg select-text">
                 {task.title}
               </h1>
               {actions.items.length > 0 && (
@@ -72,13 +72,13 @@ export function TaskHead({task}: {task: Task}) {
             {task.goal && (
               <dl className="flex flex-col gap-4">
                 <dt className="text-caption text-faint">Goal</dt>
-                <dd className="text-body text-fg">{task.goal}</dd>
+                <dd className="text-body text-fg select-text">{task.goal}</dd>
               </dl>
             )}
             {task.scope && (
               <dl className="flex flex-col gap-4">
                 <dt className="text-caption text-faint">Scope</dt>
-                <dd className="text-body whitespace-pre-wrap text-muted">
+                <dd className="text-body whitespace-pre-wrap text-muted select-text">
                   {task.scope}
                 </dd>
               </dl>

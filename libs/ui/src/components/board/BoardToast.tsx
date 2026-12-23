@@ -67,7 +67,9 @@ export function BoardToast({
           )}
         >
           <Icon icon={Ban} size={14} className="text-failed" />
-          <span className="min-w-0 text-body text-fg">{toast.text}</span>
+          <span className="min-w-0 text-body text-fg select-text">
+            {toast.text}
+          </span>
           {toast.note && (
             <span className="shrink-0 text-small text-faint">{toast.note}</span>
           )}

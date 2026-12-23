@@ -120,7 +120,7 @@ export function ChatEvent({
       <div className={cn('group/event relative', row, className)}>
         <RailDown />
         {mark}
-        <span className="flex min-w-0 flex-1 items-center gap-6 text-small">
+        <span className="flex min-w-0 flex-1 items-center gap-6 text-small select-text">
           {children}
         </span>
         {when}
@@ -147,7 +147,9 @@ export function ChatEvent({
         {when}
       </div>
       <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
-        <div className={inFold ? 'py-4' : 'pt-4 pb-6 pl-40'}>{detail}</div>
+        <div className={cn('select-text', inFold ? 'py-4' : 'pt-4 pb-6 pl-40')}>
+          {detail}
+        </div>
       </CollapsiblePanel>
     </Collapsible>
   );
@@ -272,7 +274,7 @@ export function Thinking({took, thought}: ThinkingProps) {
         <ThoughtLine working took={took} />
       </div>
       {thought && (
-        <p className="pt-4 pb-6 pl-40 text-small text-faint italic">
+        <p className="pt-4 pb-6 pl-40 text-small text-faint italic select-text">
           {thought}
         </p>
       )}
@@ -316,7 +318,7 @@ export function PermissionPrompt({
 }: PermissionPromptProps) {
   return (
     <div className="flex flex-col gap-10 bg-raised px-12 py-10">
-      <code className="bg-sheet px-8 py-6 font-mono text-small text-fg">
+      <code className="bg-sheet px-8 py-6 font-mono text-small text-fg select-text">
         {command}
       </code>
       <div className="flex items-center justify-end gap-14">

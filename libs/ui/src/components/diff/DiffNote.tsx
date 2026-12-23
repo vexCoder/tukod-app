@@ -147,7 +147,7 @@ export function SavedNote({
         {onEdit && <Quiet onClick={onEdit}>Edit</Quiet>}
         {onRemove && <Quiet onClick={onRemove}>Delete</Quiet>}
       </div>
-      <p className="text-body leading-[1.5] break-words whitespace-pre-wrap text-fg">
+      <p className="text-body leading-[1.5] break-words whitespace-pre-wrap text-fg select-text">
         {text}
       </p>
     </article>

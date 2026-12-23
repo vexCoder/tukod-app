@@ -17,7 +17,7 @@ export function MiddlePath({
     <span
       title={path}
       className={cn(
-        'flex min-w-0 font-mono text-small whitespace-nowrap text-fg-soft',
+        'flex min-w-0 font-mono text-small whitespace-nowrap text-fg-soft select-text',
         className,
       )}
     >

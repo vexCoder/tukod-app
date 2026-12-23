@@ -148,7 +148,7 @@ export function OpenQuestion({
         <span className="font-mono text-small leading-20 text-needs-you">
           Q{number}
         </span>
-        <span className="min-w-0 flex-1 text-body break-words text-fg">
+        <span className="min-w-0 flex-1 text-body break-words text-fg select-text">
           {text}
         </span>
         <span className="shrink-0 text-caption leading-20 text-faint">
@@ -307,7 +307,9 @@ export function WaitingQuestion({
     >
       <Icon icon={CircleHelp} className="shrink-0 text-needs-you" />
       <span className="font-mono text-small text-needs-you">Q{number}</span>
-      <span className="min-w-0 flex-1 truncate text-body text-fg">{text}</span>
+      <span className="min-w-0 flex-1 truncate text-body text-fg select-text">
+        {text}
+      </span>
       {note && <span className="shrink-0 text-small text-faint">{note}</span>}
       <TextAction
         kind="quiet"
@@ -345,7 +347,10 @@ export function AnsweredQuestion({
   return (
     <article
       aria-label={`Q${number} ${text}`}
-      className={cn('flex flex-col gap-4 bg-raised px-14 py-10', className)}
+      className={cn(
+        'flex flex-col gap-4 bg-raised px-14 py-10 select-text',
+        className,
+      )}
     >
       <div className="flex items-center gap-8">
         <Icon icon={CircleCheck} className="shrink-0 text-done" />

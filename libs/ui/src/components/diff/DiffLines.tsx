@@ -219,7 +219,9 @@ export function DiffLines({
             onClick={() => onShowMore(at)}
           />
         )}
-        <span className="min-w-0 truncate whitespace-pre">{hunk.header}</span>
+        <span className="min-w-0 truncate whitespace-pre select-text">
+          {hunk.header}
+        </span>
       </p>
       <Scroller>
         {width =>
@@ -433,7 +435,7 @@ function LineRow({
       title={look?.label}
       style={look?.fill ? {backgroundImage: look.fill} : undefined}
       className={cn(
-        'diff-text group/line relative flex gap-10 px-16 whitespace-pre text-fg transition-[background-color,opacity] duration-120 hover:bg-hover',
+        'diff-text group/line relative flex gap-10 px-16 whitespace-pre text-fg select-text transition-[background-color,opacity] duration-120 hover:bg-hover',
         look === null && LINE_LOOK[line.kind],
         look?.faded && 'opacity-40',
       )}

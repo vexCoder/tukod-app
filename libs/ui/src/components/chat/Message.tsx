@@ -76,7 +76,9 @@ export function Message({
         )}
       >
         {head}
-        <div className="text-message break-words text-fg">{children}</div>
+        <div className="text-message break-words text-fg select-text">
+          {children}
+        </div>
       </div>
     </article>
   );

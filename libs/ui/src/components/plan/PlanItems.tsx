@@ -72,7 +72,7 @@ export function GoalItem({
   return (
     <div
       className={cn(
-        'group flex flex-col gap-1 py-4 transition duration-180',
+        'group flex flex-col gap-1 py-4 transition duration-180 select-text',
         entering && 'starting:opacity-0 motion-safe:starting:translate-y-2',
         className,
       )}
@@ -141,7 +141,7 @@ export function MilestoneItem(props: MilestoneItemProps) {
       <div className="group relative flex items-center gap-8 py-4 hover:bg-hover">
         <Icon icon={MilestoneIcon} className="text-muted" />
         <span className="font-mono text-small text-faint">M{number}</span>
-        <h3 className="text-body font-semibold text-fg">{title}</h3>
+        <h3 className="text-body font-semibold text-fg select-text">{title}</h3>
         <span className="text-small text-faint">
           <Count value={done.count} /> of {done.of} done
         </span>
@@ -162,7 +162,9 @@ export function MilestoneItem(props: MilestoneItemProps) {
         </span>
       </div>
       {description && (
-        <p className="pb-2 pl-20 text-small text-faint">{description}</p>
+        <p className="pb-2 pl-20 text-small text-faint select-text">
+          {description}
+        </p>
       )}
       {children}
     </section>
@@ -284,7 +286,7 @@ export function PlanWorkItem({
         onClick={onOpen}
         render={render}
         className={cn(
-          'min-w-0 flex-1 cursor-default truncate text-left text-body outline-none after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:outline-accent-ink',
+          'min-w-0 flex-1 cursor-default truncate text-left text-body outline-none select-text after:absolute after:inset-0 focus-visible:after:outline-1 focus-visible:after:outline-accent-ink',
           status === 'done' ? 'text-muted' : 'text-fg',
         )}
       >

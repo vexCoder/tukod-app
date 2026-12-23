@@ -50,7 +50,9 @@ export function QueuedMessage({
             className="-mr-4 size-20 shrink-0"
           />
         </div>
-        <div className="text-message break-words text-muted">{children}</div>
+        <div className="text-message break-words text-muted select-text">
+          {children}
+        </div>
       </div>
     </article>
   );

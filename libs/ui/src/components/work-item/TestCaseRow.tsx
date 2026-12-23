@@ -126,7 +126,7 @@ export function TestCaseRow({
   );
   if (!opens) {
     return (
-      <div className={cn('flex flex-col gap-4 py-4', className)}>
+      <div className={cn('flex flex-col gap-4 py-4 select-text', className)}>
         <div className="flex min-w-0 items-center gap-8">
           {line}
           {tag && <span className="flex-1" />}
@@ -145,7 +145,7 @@ export function TestCaseRow({
         {tag}
       </div>
       <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
-        <div className="flex flex-col gap-4 pt-4">
+        <div className="flex flex-col gap-4 pt-4 select-text">
           {expected && (
             <p className="pl-20 text-small text-muted">Expected: {expected}</p>
           )}

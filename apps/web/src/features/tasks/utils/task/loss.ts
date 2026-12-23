@@ -7,11 +7,9 @@ export type LossPart = string | {commit: string};
 /** Beyond this many, commits are only counted. */
 const NAMED = 3;
 
-const listed = (parts: LossPart[][]): LossPart[] =>
-  parts.flatMap((part, at) => [
-    ...(at === 0 ? [] : [at === parts.length - 1 ? ' and ' : ', ']),
-    ...part,
-  ]);
+/** What goes before the one at `at`, in a list like `a, b and c`. */
+const joint = (at: number, count: number): string =>
+  at === 0 ? '' : at === count - 1 ? ' and ' : ', ';
 
 /** What in its folder no branch has, like `2 files aren’t committed. They’d be lost.` `null` for nothing. */
 export function lossOf({
@@ -35,7 +33,10 @@ export function lossOf({
     said.push([
       // It starts the sentence when no file does.
       `${files > 0 ? 'commit' : 'Commit'}${commits.length === 1 ? ' ' : 's '}`,
-      ...listed(commits.map(hash => [{commit: hash.slice(0, 7)}])),
+      ...commits.flatMap((hash, at): LossPart[] => [
+        joint(at, commits.length),
+        {commit: hash.slice(0, 7)},
+      ]),
       commits.length === 1 ? ' is on no branch' : ' are on no branch',
     ]);
   }
@@ -49,7 +50,7 @@ export function lossOf({
 /** Which agents are cut short, like `Build is still working. It stops first.` `null` for none. */
 export function workingWords(names: readonly string[]): string | null {
   if (names.length === 0) return null;
-  const who = listed(names.map(name => [name])).join('');
+  const who = names.map((name, at) => joint(at, names.length) + name).join('');
   return names.length === 1
     ? `${who} is still working. It stops first.`
     : `${who} are still working. They stop first.`;

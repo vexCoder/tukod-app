@@ -26,7 +26,7 @@ export function CodeBlock({
 }: CodeBlockProps) {
   const [copied, setCopied] = useState(false);
   return (
-    <figure className={cn('my-6 bg-code', className)}>
+    <figure className={cn('my-6 bg-code select-text', className)}>
       <figcaption className="flex items-center gap-8 px-10 pt-6 font-mono text-caption">
         {language && <span className="text-faint">{language}</span>}
         {path && <span className="truncate text-muted">{path}</span>}

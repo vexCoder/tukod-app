@@ -45,7 +45,9 @@ export function StopBox({
         <Icon icon={TriangleAlert} className="text-needs-you" />
         {title}
       </h2>
-      <p className="text-body leading-[1.5] text-fg-soft">{children}</p>
+      <p className="text-body leading-[1.5] text-fg-soft select-text">
+        {children}
+      </p>
       <div className="flex items-center gap-8">
         <Button kind="primary" disabled={disabled} onClick={onGo}>
           {goLabel}

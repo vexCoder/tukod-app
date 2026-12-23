@@ -40,7 +40,6 @@ import type {
   AppSettings,
   About,
 } from '@/lib/api';
-import {doersOf} from '@/features/tasks/utils/task/activity';
 import type {ApiImplementation, Emit} from './fake-link';
 
 export type TaskRecord = Omit<Task, 'key' | 'status'>;
@@ -3252,7 +3251,6 @@ export class FakeBackend {
       this.agents.find(a => a.id === id)?.name ?? null;
     const last =
       column?.category === 'unstarted' ? null : nameOf(task.lastAgentId);
-    const doers = doersOf(this.eventsOf(task.id));
     const tell = (name: string | null, text: string) => {
       if (name === null || column?.category === 'unstarted') return;
       const before = told.get(name);
@@ -3260,12 +3258,20 @@ export class FakeBackend {
     };
     for (const {item, text} of asked) {
       tell(
-        doers.get(item.number) ?? last,
+        this.doerOf(item) ?? last,
         `W${item.number}, ${item.title}:\n${text}`,
       );
     }
     if (whole !== '') tell(last, whole);
     return {told, last};
+  }
+
+  /** The agent that last turned the work item on. */
+  private doerOf(item: WorkItem): string | null {
+    const started = this.eventsOf(item.taskId).findLast(
+      e => e.type === 'item_started' && e.workItemId === item.id,
+    );
+    return (started?.data as {agent?: string} | undefined)?.agent ?? null;
   }
 
   /** Stops the task's agents, and puts the work item being done back to do. */

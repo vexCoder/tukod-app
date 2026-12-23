@@ -112,7 +112,7 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
 
       <Property label="Folder">
         {task.worktreePath !== null ? (
-          <p className="font-mono text-small break-all text-muted">
+          <p className="font-mono text-small break-all text-muted select-text">
             {task.worktreePath}
           </p>
         ) : (

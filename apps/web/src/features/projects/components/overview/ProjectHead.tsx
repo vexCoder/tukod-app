@@ -67,7 +67,7 @@ export function ProjectHead({project, about, factCount}: ProjectHeadProps) {
             <Caption label={ABOUT_LABEL}>
               {/* When the chat rewrites it while you look, its new
                   words decrypt in (React Bits' Decrypted Text). */}
-              <p className="text-body text-fg">
+              <p className="text-body text-fg select-text">
                 <DecryptedText text={about.value} />
               </p>
             </Caption>
@@ -75,7 +75,9 @@ export function ProjectHead({project, about, factCount}: ProjectHeadProps) {
         </>
       )}
       <Caption label="Folder">
-        <span className="font-mono text-small text-muted">{project.path}</span>
+        <span className="font-mono text-small text-muted select-text">
+          {project.path}
+        </span>
       </Caption>
       {actions.dialogs}
       <TextAction

@@ -142,7 +142,7 @@ export function OverviewItem({
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-8 gap-y-4">
           <span
             className={cn(
-              'min-w-0 text-fg',
+              'min-w-0 text-fg select-text',
               mono ? 'font-mono text-small' : 'text-body',
             )}
           >
@@ -185,7 +185,7 @@ export function OverviewItem({
         </span>
       </div>
       {value && (
-        <p className="pl-21 text-body leading-[1.55] wrap-anywhere text-muted">
+        <p className="pl-21 text-body leading-[1.55] wrap-anywhere text-muted select-text">
           <WithCode text={value} />
         </p>
       )}
@@ -212,7 +212,7 @@ export function OverviewRow({icon, label, children}: OverviewRowProps) {
       <div className="flex flex-col gap-x-8 gap-y-2 py-6 @min-[400px]:flex-row">
         <span className="flex min-h-22 w-142 shrink-0 items-start gap-8 pt-1 text-body text-muted">
           <Icon icon={icon} size={14} className="mt-3 shrink-0" />
-          <span className="min-w-0 wrap-anywhere">{label}</span>
+          <span className="min-w-0 wrap-anywhere select-text">{label}</span>
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-6 pl-22 @min-[400px]:pl-0">
           {children}
@@ -252,7 +252,7 @@ export function OverviewValue({
   ];
   return (
     <div className="group flex min-h-22 flex-wrap items-center gap-x-8 gap-y-4">
-      <span className="min-w-0 text-body wrap-anywhere text-fg">
+      <span className="min-w-0 text-body wrap-anywhere text-fg select-text">
         <WithCode text={value} />
       </span>
       {tags.map(tag => (

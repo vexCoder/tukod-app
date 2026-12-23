@@ -54,7 +54,7 @@ export function WorkItemHead({task, item, onRemoved}: WorkItemHeadProps) {
 
   return (
     <header className="flex flex-col gap-10">
-      <p className="font-mono text-small text-faint">{key}</p>
+      <p className="font-mono text-small text-faint select-text">{key}</p>
       {editing ? (
         <EditPanel
           label={`Edit W${item.number}`}
@@ -81,7 +81,7 @@ export function WorkItemHead({task, item, onRemoved}: WorkItemHeadProps) {
       ) : (
         <>
           <div className="flex items-center gap-10">
-            <h1 className="text-display font-semibold text-fg transition-opacity duration-180 starting:opacity-0">
+            <h1 className="text-display font-semibold text-fg select-text transition-opacity duration-180 starting:opacity-0">
               {item.title}
             </h1>
             {!readOnly && (
@@ -98,7 +98,7 @@ export function WorkItemHead({task, item, onRemoved}: WorkItemHeadProps) {
             )}
           </div>
           {item.description && (
-            <p className="whitespace-pre-wrap text-body text-fg-soft transition-opacity duration-180 starting:opacity-0">
+            <p className="whitespace-pre-wrap text-body text-fg-soft select-text transition-opacity duration-180 starting:opacity-0">
               {item.description}
             </p>
           )}

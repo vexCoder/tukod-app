@@ -47,7 +47,9 @@ export function AgentProblem({
         {said.icon}
         {said.title}
       </p>
-      <p className="text-body leading-[1.5] text-muted">{said.text}</p>
+      <p className="text-body leading-[1.5] text-muted select-text">
+        {said.text}
+      </p>
       {agent.status === 'login' && agent.logins.length > 0 ? (
         <LogIn agent={agent} onCheck={onCheck} />
       ) : (

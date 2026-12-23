@@ -50,7 +50,7 @@ export function ProblemsPanel({problems, fine}: ProblemsPanelProps) {
             <li
               key={problem.title}
               aria-label={problem.title}
-              className="flex flex-col gap-6 border border-edge bg-raised px-14 py-12"
+              className="flex flex-col gap-6 border border-edge bg-raised px-14 py-12 select-text"
             >
               <span className="flex items-center gap-8 text-body text-fg">
                 <Icon

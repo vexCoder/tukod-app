@@ -133,12 +133,12 @@ export function DiffFile({
               >
                 {status.letter}
               </span>
-              <span className="font-mono text-small break-all text-fg">
+              <span className="font-mono text-small break-all text-fg select-text">
                 {file.path}
               </span>
             </CollapsibleTrigger>
             {file.oldPath && (
-              <span className="font-mono text-small break-all text-faint">
+              <span className="font-mono text-small break-all text-faint select-text">
                 from {file.oldPath}
               </span>
             )}

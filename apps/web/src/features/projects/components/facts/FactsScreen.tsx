@@ -188,6 +188,8 @@ function FactRow({
       title={overviewItem(fact).label}
       mono={overviewItem(fact).mono}
       onOpen={onEdit}
+      // Its label is in the button that opens it.
+      className="**:select-text"
       // Saved here, the new value cross-fades in as the row comes back; changed
       // by the chat while you look, it plays its new words in (React Bits'
       // Decrypted Text). A new fact slides in with the list.

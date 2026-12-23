@@ -125,7 +125,7 @@ export function Outcome({by, children}: OutcomeProps) {
         <Icon icon={Flag} size={12} />
         Outcome, from {by}
       </p>
-      <div className="text-body text-fg">{children}</div>
+      <div className="text-body text-fg select-text">{children}</div>
     </section>
   );
 }
@@ -260,7 +260,7 @@ export function Changes({files, live, open = []}: ChangesProps) {
               className="text-faint transition-transform group-data-open:rotate-90"
             />
             <Icon icon={FilePen} className="text-muted" />
-            <span className="flex-1 truncate font-mono text-small text-fg-soft">
+            <span className="flex-1 truncate font-mono text-small text-fg-soft select-text">
               {file.path}
             </span>
             <span className="font-mono text-caption text-done">
@@ -271,7 +271,7 @@ export function Changes({files, live, open = []}: ChangesProps) {
             </span>
           </CollapsibleTrigger>
           <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
-            <div className="overflow-x-auto bg-sheet py-8 font-mono text-small">
+            <div className="overflow-x-auto bg-sheet py-8 font-mono text-small select-text">
               {(file.hunks ?? []).map((hunk, place) => {
                 const id = hunkId(file, place);
                 const numbers = lineNumbers(hunk);
@@ -307,12 +307,15 @@ export function Changes({files, live, open = []}: ChangesProps) {
                           <span
                             aria-hidden
                             data-line-number
-                            className="w-28 shrink-0 text-right text-caption text-faint tabular-nums"
+                            className="w-28 shrink-0 text-right text-caption text-faint tabular-nums select-none"
                           >
                             {numbers[at]}
                           </span>
                         )}
-                        <span aria-hidden className={SIGN_LOOK[line.kind]}>
+                        <span
+                          aria-hidden
+                          className={cn('select-none', SIGN_LOOK[line.kind])}
+                        >
                           {SIGN[line.kind]}
                         </span>
                         {line.text}

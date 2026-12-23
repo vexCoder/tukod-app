@@ -98,6 +98,7 @@ function Folders({project}: {project: Project}) {
             icon={<Icon icon={Folder} className="text-muted" />}
             title={project.path}
             mono
+            className="select-text"
             line={
               <span className="truncate text-small text-faint">
                 Claude Code starts here; each task gets a worktree of it
@@ -218,6 +219,7 @@ function FolderRow({folder, onDrop, onMove, onRemove}: FolderRowProps) {
         }
         title={folder}
         mono
+        className="select-text"
         actions={
           <IconButton
             icon={X}

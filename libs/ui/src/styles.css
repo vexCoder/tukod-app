@@ -422,6 +422,21 @@
   initial-value: 0deg;
 }
 
+/* The interface's text can't be selected, only content: what is said, code, a
+   ticket's words, facts. Its component takes `select-text`. An error always
+   can be, and so can what is typed; a button never, even in content. */
+@layer base {
+  :root,
+  button {
+    user-select: none;
+  }
+  input,
+  textarea,
+  [role='alert'] {
+    user-select: text;
+  }
+}
+
 /* Scrollbars (design/tukod.figcraft, DS — Scrollbars): a 10px gutter with no
    track or arrows, a 6px square thumb 2px in from each side, shown only while
    the pointer is over the area. */
