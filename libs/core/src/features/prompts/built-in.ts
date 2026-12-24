@@ -7,7 +7,13 @@ export interface AgentScopeText {
   /** The agent's name in its workflow, like Build. */
   agentName: string;
   project: {name: string; path: string; folders: string[]};
-  task: {key: string; title: string; folder: string};
+  task: {
+    key: string;
+    title: string;
+    folder: string;
+    /** Where what its agents make only to try or test something goes. */
+    scratch: string;
+  };
   /** The board, left to right. */
   columns: Array<{
     name: string;
@@ -51,6 +57,7 @@ export function agentInstructions({
     '## Your folder',
     `- You work in ${task.folder}: the task's own copy of the project, on no branch. Change code only there, and run things there.`,
     `- You can read the project's own folder, ${project.path}${othersText(project.folders)}, but don't change it unless you're told to hand your changes over there.`,
+    `- What you make only to try or test something, like a script, a log or a screenshot, goes in ${task.scratch}, not in your folder. All of the task's agents share it, nothing in it counts as a change, and it is deleted with the task. If something only works from inside your folder, delete it there once you are through with it.`,
     "- Its installed dependencies aren't copied. Install them only if the project's rules or your work need them.",
     "- tukod puts its .env files there, and other files git ignores, as picked for the task: list_envs shows which. To have others, use use_env rather than copying them from the project's own folder.",
     '',

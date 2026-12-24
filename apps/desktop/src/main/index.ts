@@ -58,6 +58,7 @@ async function start(): Promise<void> {
     worktreeRoot: join(userData, 'worktrees'),
     homeDir: userData,
     sentFileRoot: join(userData, 'sent-files'),
+    scratchRoot: join(userData, 'scratch'),
     folderPicker: new ElectronFolderPicker(),
     fileShower: {showInFolder: path => shell.showItemInFolder(path)},
     windowControls: new ElectronWindowControls(() => mainWindow),

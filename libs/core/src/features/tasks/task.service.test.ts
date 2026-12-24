@@ -207,6 +207,11 @@ function setup(
       .fn<(ownerId: string) => Promise<void>>()
       .mockResolvedValue(undefined),
   };
+  const scratchService = {
+    removeFolder: vi
+      .fn<(taskKey: string) => Promise<void>>()
+      .mockResolvedValue(undefined),
+  };
   // TaskService only uses these methods, so only those are mocked.
   const service = new TaskService({
     projectRepository: projectRepository as unknown as ProjectRepository,
@@ -221,10 +226,12 @@ function setup(
     git: git as unknown as Git,
     locks: locks as unknown as Locks,
     sentFileService,
+    scratchService,
   });
   return {
     service,
     sentFileService,
+    scratchService,
     taskLinkService,
     taskRepository,
     workflowService,
@@ -893,7 +900,7 @@ describe('archiving and deleting', () => {
     expect(locks.run).toHaveBeenCalledWith('clean:t1', expect.any(Function));
   });
 
-  it('deletes a task: its agents end, then its folder and snapshots go, then the files sent to it, then the task', async () => {
+  it('deletes a task: its agents end, then its folder and snapshots go, then its scratch folder and the files sent to it, then the task', async () => {
     const {
       service,
       tasks,
@@ -903,6 +910,7 @@ describe('archiving and deleting', () => {
       boardEvents,
       locks,
       sentFileService,
+      scratchService,
     } = setup([task('t1'), task('t2')]);
 
     await service.deleteTask('t1');
@@ -914,10 +922,12 @@ describe('archiving and deleting', () => {
     expect(worktreeService.removeFolder.mock.calls).toEqual([
       ['t1', {forget: true}],
     ]);
+    expect(scratchService.removeFolder.mock.calls).toEqual([['TUK-1']]);
     expect(sentFileService.forgetFiles.mock.calls).toEqual([['t1']]);
     const order = [
       firstCall(graphRunner.endAgents),
       firstCall(worktreeService.removeFolder),
+      firstCall(scratchService.removeFolder),
       firstCall(sentFileService.forgetFiles),
       firstCall(taskRepository.deleteTask),
       boardEvents.changed.mock.invocationCallOrder[1],

@@ -16,6 +16,7 @@ export {
   projectFilesTools,
   type ProjectFilesToolServices,
 } from './project-files.tools';
+export {ScratchService, type ScratchServiceDeps} from './scratch.service';
 export {
   LARGEST_SENT,
   SentFileService,

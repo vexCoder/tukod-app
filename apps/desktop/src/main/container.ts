@@ -17,6 +17,7 @@ import {
   QuestionService,
   RunningSessionService,
   SearchService,
+  ScratchService,
   SentFileService,
   SessionService,
   sessionScopes,
@@ -97,6 +98,8 @@ export interface Cradle extends ApiContext {
   worktreeRoot: string;
   homeDir: string;
   sentFileRoot: string;
+  scratchRoot: string;
+  scratchService: ScratchService;
   projectRepository: ProjectRepository;
   counterRepository: CounterRepository;
   factRepository: FactRepository;
@@ -137,6 +140,8 @@ export interface AppContainerOptions {
   homeDir: string;
   /** Where the files sent with messages are kept. */
   sentFileRoot: string;
+  /** Where tasks' scratch folders go, outside every repo. */
+  scratchRoot: string;
   /** The platform's own, like Electron's dialog. */
   folderPicker: FolderPicker;
   /** The platform's own, like Electron's shell. */
@@ -161,6 +166,7 @@ export async function createAppContainer({
   worktreeRoot,
   homeDir,
   sentFileRoot,
+  scratchRoot,
   folderPicker,
   fileShower,
   windowControls,
@@ -197,6 +203,7 @@ export async function createAppContainer({
     worktreeRoot: asValue(worktreeRoot),
     homeDir: asValue(homeDir),
     sentFileRoot: asValue(sentFileRoot),
+    scratchRoot: asValue(scratchRoot),
     logger: asValue(logger),
 
     // Projects
@@ -230,6 +237,7 @@ export async function createAppContainer({
     envService: asClass(EnvService).singleton(),
     projectFileService: asClass(ProjectFileService).singleton(),
     sentFileService: asClass(SentFileService).singleton(),
+    scratchService: asClass(ScratchService).singleton(),
 
     // Workflows
     workflowRepository: asFunction(

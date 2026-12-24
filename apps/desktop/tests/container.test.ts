@@ -55,6 +55,7 @@ describe('the app container', () => {
       worktreeRoot: join(dir, 'worktrees'),
       homeDir: dir,
       sentFileRoot: join(dir, 'sent-files'),
+      scratchRoot: join(dir, 'scratch'),
       fileShower,
       folderPicker: {
         pickFolder: () => Promise.resolve('W:\\work\\app'),
@@ -107,6 +108,7 @@ describe('the app container', () => {
       worktreeRoot: join(dir, 'worktrees'),
       homeDir: dir,
       sentFileRoot: join(dir, 'sent-files'),
+      scratchRoot: join(dir, 'scratch'),
       fileShower,
       folderPicker: {
         pickFolder: () => Promise.resolve(null),
@@ -162,6 +164,7 @@ describe('the app container', () => {
       worktreeRoot: join(dir, 'worktrees'),
       homeDir: dir,
       sentFileRoot: join(dir, 'sent-files'),
+      scratchRoot: join(dir, 'scratch'),
       fileShower,
       folderPicker: {
         pickFolder: () => Promise.resolve(null),
@@ -188,6 +191,7 @@ describe('the app container', () => {
       worktreeRoot: join(dir, 'worktrees'),
       homeDir: dir,
       sentFileRoot: join(dir, 'sent-files'),
+      scratchRoot: join(dir, 'scratch'),
       fileShower,
       folderPicker: {
         pickFolder: () => Promise.resolve(null),
@@ -214,6 +218,7 @@ describe('the app container', () => {
       worktreeRoot: join(dir, 'worktrees'),
       homeDir: dir,
       sentFileRoot: join(dir, 'sent-files'),
+      scratchRoot: join(dir, 'scratch'),
       fileShower,
       folderPicker: {
         pickFolder: () => Promise.resolve(null),
@@ -272,6 +277,7 @@ describe('the app container', () => {
       worktreeRoot: join(dir, 'worktrees'),
       homeDir: dir,
       sentFileRoot: join(dir, 'sent-files'),
+      scratchRoot: join(dir, 'scratch'),
       fileShower,
       folderPicker: {
         pickFolder: () => Promise.resolve(null),

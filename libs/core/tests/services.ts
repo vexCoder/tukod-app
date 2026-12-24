@@ -27,6 +27,7 @@ import {
   QuestionService,
   RunningSessionService,
   SearchService,
+  ScratchService,
   SentFileService,
   SessionService,
   sessionScopes,
@@ -51,6 +52,8 @@ export interface ServicesOptions {
   worktreeRoot?: string;
   /** Where files sent with messages are kept. */
   sentFileRoot?: string;
+  /** Where tasks' scratch folders go. Defaults to one beside `worktreeRoot`. */
+  scratchRoot?: string;
   /** tukod's own folder, where a chat with no project runs. */
   homeDir?: string;
 }
@@ -78,6 +81,7 @@ export function servicesFor(
     worktreeRoot = join(tmpdir(), 'tukod-test-worktrees'),
     homeDir = join(tmpdir(), 'tukod-test-home'),
     sentFileRoot = join(tmpdir(), 'tukod-test-sent-files'),
+    scratchRoot = `${worktreeRoot}-scratch`,
   }: ServicesOptions = {},
 ) {
   const repositories = {
@@ -156,6 +160,7 @@ export function servicesFor(
     taskFilesService,
   });
   const sentFileService = new SentFileService({sentFileRoot});
+  const scratchService = new ScratchService({scratchRoot});
   const agentHost = new AgentHost<LiveSession>({
     agentStarter: {agentId: 'fake', start: () => Promise.resolve(agent)},
   });
@@ -207,6 +212,7 @@ export function servicesFor(
     git,
     locks,
     sentFileService,
+    scratchService,
   });
   const textServices = {
     questionService,
@@ -270,6 +276,7 @@ export function servicesFor(
     projectService,
     taskService,
     taskFilesService,
+    scratchService,
     sessionService,
     boardService,
   });

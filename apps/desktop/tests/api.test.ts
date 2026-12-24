@@ -110,6 +110,7 @@ function app(): Promise<AwilixContainer<Cradle>> {
     worktreeRoot: join(dir, 'worktrees'),
     homeDir: join(dir, 'home'),
     sentFileRoot: join(dir, 'sent-files'),
+    scratchRoot: join(dir, 'scratch'),
     fileShower,
     folderPicker: {
       pickFolder: () => Promise.resolve(picked),
@@ -983,6 +984,7 @@ describe('tasks', () => {
     const {projectId, task} = await taskIn(folder);
     const taskId = task.id;
     const own = join(dir, 'worktrees', 'LIN', 'LIN-1');
+    const scratch = join(dir, 'scratch', 'LIN', 'LIN-1');
     expect(task.worktreePath).toBe(own);
     expect(existsSync(own)).toBe(true);
 
@@ -1020,9 +1022,11 @@ describe('tasks', () => {
         s.options.mode,
       ]),
     ).toEqual([
-      ['new', own, [folder, join(dir, 'sent-files', taskId)], 'auto'],
+      ['new', own, [folder, scratch, join(dir, 'sent-files', taskId)], 'auto'],
     ]);
     expect(agent.started[0]?.options.systemPrompt?.text).toContain(own);
+    expect(agent.started[0]?.options.systemPrompt?.text).toContain(scratch);
+    expect(existsSync(scratch)).toBe(true);
     expect(agent.started[0]?.options.tools?.map(t => t.name)).toEqual([
       'get_task',
       'update_task',

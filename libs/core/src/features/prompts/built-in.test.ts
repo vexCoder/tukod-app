@@ -20,7 +20,12 @@ const told = (changes: Partial<AgentScopeText> = {}) =>
   agentInstructions({
     agentName: 'Build',
     project: {name: 'tukod', path: '/work/tukod', folders: []},
-    task: {key: 'TUK-12', title: 'Sessions', folder: '/wt/TUK-12'},
+    task: {
+      key: 'TUK-12',
+      title: 'Sessions',
+      folder: '/wt/TUK-12',
+      scratch: '/scratch/TUK-12',
+    },
     columns: [column('In progress')],
     column: 'In progress',
     ...changes,
@@ -51,6 +56,14 @@ describe('agentInstructions', () => {
     expect(own).toContain('You work in /wt/TUK-12:');
     expect(projects).toContain('/work/tukod, and /work/docs, /work/api, but');
     expect(section(told(), 'Your folder')?.[1]).toContain('/work/tukod, but');
+  });
+
+  it("say where what is only made to try something goes: the task's scratch folder, not its own", () => {
+    expect(
+      section(told(), 'Your folder')?.find(line => line.includes('/scratch')),
+    ).toMatch(
+      /^- What you make only to try or test something, .* goes in \/scratch\/TUK-12, not in your folder\. .*deleted with the task\./,
+    );
   });
 
   it("say what wins: the person, the project's rules, the task, the agent's instructions, then the message", () => {

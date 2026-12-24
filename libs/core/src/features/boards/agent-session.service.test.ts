@@ -452,6 +452,8 @@ function setup({
       listLabels: vi.fn<LabelService['listLabels']>().mockResolvedValue([]),
     },
   };
+  /** The tasks whose scratch folder was made. */
+  const scratchMade: string[] = [];
   // AgentSessionService only uses these methods, so only those are mocked.
   // The board service is only handed to its tools.
   const service = new AgentSessionService({
@@ -462,6 +464,13 @@ function setup({
     boardService: {} as BoardService,
     // Only its tools use it, and nothing here runs them.
     taskFilesService: {} as TaskFilesService,
+    scratchService: {
+      pathOf: key => `/scratch/${key}`,
+      folderOf: key => {
+        scratchMade.push(key);
+        return Promise.resolve(`/scratch/${key}`);
+      },
+    },
     questionService: textServices.questionService as unknown as QuestionService,
     milestoneService:
       textServices.milestoneService as unknown as MilestoneService,
@@ -474,6 +483,7 @@ function setup({
   });
   return {
     service,
+    scratchMade,
     projectService,
     sessionService,
     textServices: textServices as unknown as TaskTextServices,
@@ -788,7 +798,12 @@ const tukodBlock = (changes: Partial<AgentScopeText> = {}) =>
   agentInstructions({
     agentName: 'Build',
     project,
-    task: {key: 'TUK-12', title: 'Sessions', folder: '/wt/TUK-12'},
+    task: {
+      key: 'TUK-12',
+      title: 'Sessions',
+      folder: '/wt/TUK-12',
+      scratch: '/scratch/TUK-12',
+    },
     columns: [
       {name: 'To do', category: 'unstarted', sends: [], needsAllDone: false},
       {
@@ -853,7 +868,12 @@ describe('instructionsFor', () => {
       }),
     ).toBe(
       tukodBlock({
-        task: {key: 'TUK-12', title: 'Sessions', folder: ''},
+        task: {
+          key: 'TUK-12',
+          title: 'Sessions',
+          folder: '',
+          scratch: '/scratch/TUK-12',
+        },
         column: null,
       }),
     );
@@ -872,8 +892,8 @@ describe('instructionsFor', () => {
 });
 
 describe('sessionOptions', () => {
-  it("starts in the task's folder, reaching the project's, told its instructions and nothing else", async () => {
-    const {service} = setup();
+  it("starts in the task's folder, reaching the project's and its scratch folder, told its instructions and nothing else", async () => {
+    const {service, scratchMade} = setup();
 
     const options = await service.sessionOptions(record('s1', 'build'));
 
@@ -881,7 +901,9 @@ describe('sessionOptions', () => {
     expect(options.additionalDirectories).toEqual([
       '/work/tukod',
       '/work/docs',
+      '/scratch/TUK-12',
     ]);
+    expect(scratchMade).toEqual(['TUK-12']);
     // Its mode, model and effort are the session scope's to set, and what it
     // asks is the person's to answer.
     expect('mode' in options).toBe(false);
@@ -1234,7 +1256,12 @@ describe('sessionScopes', () => {
     expect(projectService.sessionOptions).toHaveBeenCalledWith('p1', 'chat');
     expect(await scopes.sessionOptions(record('s1', 'build'))).toMatchObject({
       cwd: '/wt/TUK-12',
-      additionalDirectories: ['/work/tukod', '/work/docs', '/sent/t1'],
+      additionalDirectories: [
+        '/work/tukod',
+        '/work/docs',
+        '/scratch/TUK-12',
+        '/sent/t1',
+      ],
       mode: 'auto',
       model: 'opus',
       effort: 'high',

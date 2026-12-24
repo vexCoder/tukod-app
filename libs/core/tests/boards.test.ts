@@ -1,4 +1,10 @@
-import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import {join} from 'node:path';
 import type {AgentTool, SessionOptions} from '@tukod/infra-agent';
 import {FakeAgent} from '@tukod/infra-agent/testing';
@@ -1032,6 +1038,56 @@ describe('two agents in turns', () => {
     expect(await story(id, 'loop_stopped')).toEqual([
       {agent: 'Build', rounds: 5},
     ]);
+  });
+});
+
+describe("a task's scratch folder", () => {
+  /** Where the task's agents are let in and told to put what they try. */
+  const scratchOf = (key: string) =>
+    join(`${repo.worktreeRoot}-scratch`, 'TUK', key);
+
+  it('is shared by its agents, is never part of its changes, and goes when it is deleted, with nothing it links to', async () => {
+    await reviewed();
+    const id = await taskWith('Table');
+    const other = await taskWith('Login');
+    const scratch = scratchOf('TUK-1');
+    const seen: Array<[string, string]> = [];
+    const outside = join(repo.dir, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'mine.txt'), 'mine');
+    agent.work = async (text, options) => {
+      expect(options.additionalDirectories).toContain(scratch);
+      expect(options.systemPrompt?.text).toContain(`goes in ${scratch},`);
+      const note = join(scratch, 'try.txt');
+      seen.push([
+        /^You are (\w+)/.exec(options.systemPrompt?.text ?? '')?.[1] ?? '',
+        existsSync(note) ? readFileSync(note, 'utf8') : 'none',
+      ]);
+      if (!existsSync(note)) {
+        writeFileSync(note, 'tried');
+        symlinkSync(outside, join(scratch, 'link'), 'junction');
+      }
+      await doing(id)(text, options);
+    };
+
+    await move(id, 'In progress');
+    await until(() => expect(seen).toHaveLength(2));
+    await until(async () =>
+      expect((await card(id)).agents.every(a => !a.running)).toBe(true),
+    );
+
+    expect(seen).toEqual([
+      ['Build', 'none'],
+      ['Reviewer', 'tried'],
+    ]);
+    expect(await services.worktreeService.changedFiles(id)).toEqual([]);
+
+    mkdirSync(scratchOf('TUK-2'), {recursive: true});
+    await services.taskService.deleteTask(id);
+    expect(existsSync(scratch)).toBe(false);
+    expect(existsSync(scratchOf('TUK-2'))).toBe(true);
+    expect(readFileSync(join(outside, 'mine.txt'), 'utf8')).toBe('mine');
+    await services.taskService.deleteTask(other);
   });
 });
 

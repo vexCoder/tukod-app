@@ -33,6 +33,7 @@ import type {BoardService} from './board.service';
 import {NotAnAgentSessionError} from './board.errors';
 import type {CodingAgentService} from '../agents/coding-agent.service';
 import {columnSteps} from '../workflows/column-steps';
+import type {ScratchService} from '../files/scratch.service';
 import type {SentFileService} from '../files/sent-file.service';
 import {agentTools} from './agent.tools';
 import {fillTemplate, taskValues} from './fill-ins';
@@ -45,6 +46,7 @@ export interface AgentSessionServiceDeps extends TaskTextServices {
   sessionService: SessionService;
   boardService: BoardService;
   taskFilesService: TaskFilesService;
+  scratchService: Pick<ScratchService, 'pathOf' | 'folderOf'>;
 }
 
 /** Part of a work item's story, by event number: both ends included. */
@@ -76,6 +78,7 @@ export class AgentSessionService {
   private readonly sessionService: SessionService;
   private readonly boardService: BoardService;
   private readonly taskFilesService: TaskFilesService;
+  private readonly scratchService: Pick<ScratchService, 'pathOf' | 'folderOf'>;
   private readonly textServices: TaskTextServices;
 
   constructor({
@@ -85,6 +88,7 @@ export class AgentSessionService {
     sessionService,
     boardService,
     taskFilesService,
+    scratchService,
     questionService,
     milestoneService,
     goalService,
@@ -100,6 +104,7 @@ export class AgentSessionService {
     this.sessionService = sessionService;
     this.boardService = boardService;
     this.taskFilesService = taskFilesService;
+    this.scratchService = scratchService;
     this.textServices = {
       questionService,
       milestoneService,
@@ -206,7 +211,12 @@ export class AgentSessionService {
     // Its mode, model, effort and auto-compact are the session scope's.
     return {
       cwd: task.worktreePath,
-      additionalDirectories: [project.path, ...project.folders],
+      // Its scratch folder is its to use too, without asking.
+      additionalDirectories: [
+        project.path,
+        ...project.folders,
+        await this.scratchService.folderOf(task.key),
+      ],
       ...(instructions !== '' && {
         systemPrompt: {mode: 'append', text: instructions},
       }),
@@ -253,6 +263,7 @@ export class AgentSessionService {
             key: task.key,
             title: task.title,
             folder: task.worktreePath ?? '',
+            scratch: this.scratchService.pathOf(task.key),
           },
           columns: (board ? columnSteps(board) : []).map(
             ({column: {name, category}, sends, needsAllDone}) => ({

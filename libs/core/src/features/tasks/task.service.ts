@@ -12,6 +12,7 @@ import type {
 import {FolderInUseError, type Git} from '@tukod/infra-git';
 import type {BoardEvents} from '../boards/board-events';
 import type {GraphRunner} from '../boards/graph-runner';
+import type {ScratchService} from '../files/scratch.service';
 import type {SentFileService} from '../files/sent-file.service';
 import type {Locks} from '../boards/locks';
 import type {
@@ -44,6 +45,7 @@ export interface TaskServiceDeps {
   git: Git;
   locks: Locks;
   sentFileService: Pick<SentFileService, 'forgetFiles'>;
+  scratchService: Pick<ScratchService, 'removeFolder'>;
 }
 
 /** A task's key: the project's key, a dash, and the task's number. */
@@ -104,6 +106,7 @@ export class TaskService {
   private readonly git: Git;
   private readonly locks: Locks;
   private readonly sentFileService: Pick<SentFileService, 'forgetFiles'>;
+  private readonly scratchService: Pick<ScratchService, 'removeFolder'>;
 
   constructor({
     projectRepository,
@@ -118,6 +121,7 @@ export class TaskService {
     git,
     locks,
     sentFileService,
+    scratchService,
   }: TaskServiceDeps) {
     this.projectRepository = projectRepository;
     this.taskRepository = taskRepository;
@@ -131,6 +135,7 @@ export class TaskService {
     this.git = git;
     this.locks = locks;
     this.sentFileService = sentFileService;
+    this.scratchService = scratchService;
   }
 
   /**
@@ -289,7 +294,7 @@ export class TaskService {
 
   /**
    * Deletes the task with everything in it: ends its agents, and removes its
-   * folder, changes and all, and its snapshots. Its branches stay. See
+   * folder, changes and all, its snapshots, and its agents' scratch folder. Its branches stay. See
    * `clean`.
    */
   async deleteTask(id: string): Promise<void> {
@@ -318,6 +323,8 @@ export class TaskService {
           forget: kind === 'delete',
         });
         if (kind === 'delete') {
+          const {key} = await this.project(task.projectId);
+          await this.scratchService.removeFolder(keyOf(key, task));
           await this.sentFileService.forgetFiles(id);
           await this.taskRepository.deleteTask(id);
         } else {
