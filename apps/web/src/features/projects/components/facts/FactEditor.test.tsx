@@ -263,12 +263,10 @@ describe('FactEditor', () => {
 
     await expect.element(key()).toBeInvalid();
     await expect
-      .element(
-        page.getByText(
-          '"Command Build" is not a fact key. Use lower-case words, digits and hyphens, joined by dots, like glance.language.',
-        ),
-      )
-      .toBeVisible();
+      .element(page.getByRole('alert'))
+      .toHaveTextContent(
+        '"Command Build" is not a fact key. Use lower-case words, digits and hyphens, joined by dots, like glance.language.',
+      );
     await expect.element(label()).not.toBeInvalid();
     expect(onDone).not.toHaveBeenCalled();
   });
