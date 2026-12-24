@@ -25,6 +25,7 @@ import {DrizzleWorkflowNodeRepository} from '../../repositories/workflow-nodes';
 import {DrizzleWorkflowRepository} from '../../repositories/workflows';
 import type {Database} from '../../types';
 import {openConnection, tables} from './connection';
+import {SqliteSearchRepository} from './search';
 import {sqliteTransactions} from './transaction';
 
 /** SQLite through Node's built-in `node:sqlite`, with Drizzle. */
@@ -64,6 +65,7 @@ export class SqliteAdapter extends DatabaseAdapter<'sqlite'> {
       codingAgents: new DrizzleCodingAgentRepository(ctx),
       appSettings: new DrizzleAppSettingsRepository(ctx),
       sessionEvents: new DrizzleSessionEventRepository(ctx),
+      search: new SqliteSearchRepository(client),
       close: async () => close(),
     };
   }

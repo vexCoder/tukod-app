@@ -12,6 +12,7 @@ import type {
   ProjectService,
   QuestionService,
   RunningSessionService,
+  SearchService,
   SessionService,
   LabelService,
   TaskFilesService,
@@ -91,6 +92,7 @@ export interface ApiContext {
   agentSessionService: AgentSessionService;
   codingAgentService: CodingAgentService;
   appSettingsService: AppSettingsService;
+  searchService: SearchService;
   runningSessionService: RunningSessionService;
   appInfo: AppInfo;
   folderPicker: FolderPicker;

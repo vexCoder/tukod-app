@@ -2410,6 +2410,38 @@ describe('about', () => {
   });
 });
 
+describe('search', () => {
+  it('finds what is in every project, and the questions that wait', async () => {
+    const {projectId, task} = await taskIn(repo('app'));
+    const {id: taskId} = task;
+    await api.tasks.updateTask({id: taskId, title: 'Zebra crossing'});
+    await db.questions.createQuestion({
+      taskId,
+      text: 'How wide?',
+      options: [],
+      multiple: false,
+    });
+
+    expect(await api.search.search({words: 'zeb', projectId: null})).toEqual([
+      expect.objectContaining({
+        kind: 'task',
+        id: taskId,
+        title: 'Zebra crossing',
+      }),
+    ]);
+    expect(await api.search.listWaiting({projectId})).toEqual([
+      expect.objectContaining({
+        kind: 'question',
+        title: 'How wide?',
+        status: 'open',
+      }),
+    ]);
+    expect(await api.search.listFound({ids: ['gone', taskId]})).toEqual([
+      expect.objectContaining({kind: 'task', id: taskId}),
+    ]);
+  });
+});
+
 describe('sessions', () => {
   /** The project's session, through the API. */
   const sessionOf = async (folder: string) => {

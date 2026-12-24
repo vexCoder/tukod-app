@@ -16,6 +16,7 @@ import {
   ProjectService,
   QuestionService,
   RunningSessionService,
+  SearchService,
   SessionService,
   sessionScopes,
   LabelService,
@@ -50,6 +51,7 @@ import {
   type ProjectFileRepository,
   type ProjectRepository,
   type QuestionRepository,
+  type SearchRepository,
   type SessionEventRepository,
   type SessionRepository,
   type LabelRepository,
@@ -120,6 +122,7 @@ export interface Cradle extends ApiContext {
   agentCatalog: CodingAgentCatalog;
   appSettingsRepository: AppSettingsRepository;
   folderAccess: FolderAccess;
+  searchRepository: SearchRepository;
 }
 
 export interface AppContainerOptions {
@@ -311,6 +314,12 @@ export async function createAppContainer({
     ).singleton(),
     folderAccess: asClass(NodeFolderAccess).singleton(),
     appSettingsService: asClass(AppSettingsService).singleton(),
+
+    // Search
+    searchRepository: asFunction(
+      ({database}: Cradle) => database.search,
+    ).singleton(),
+    searchService: asClass(SearchService).singleton(),
     appInfo: asValue({version: appVersion, databasePath, homeDir}),
 
     // The platform's own

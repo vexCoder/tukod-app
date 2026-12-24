@@ -1071,6 +1071,85 @@ export interface SessionEventRepository {
   ): Promise<SessionEventRecord | null>;
 }
 
+/** What can be found. What was said on a task is its activity; the rest is a chat's. */
+export type SearchKind =
+  | 'task'
+  | 'question'
+  | 'goal'
+  | 'milestone'
+  | 'work_item'
+  | 'test_case'
+  | 'activity'
+  | 'project'
+  | 'chat'
+  | 'fact'
+  | 'label'
+  | 'env'
+  | 'file'
+  | 'workflow'
+  | 'agent';
+
+/** Something a search found, with where it is. What it isn't in is `null`. */
+export interface SearchHit {
+  kind: SearchKind;
+  /** Its own id: a task's, or a session event's for something said. */
+  id: string;
+  /** What it is called, or asks. Empty for something said. */
+  title: string;
+  /** The words around what was found, when that isn't in its title. */
+  passage: string | null;
+  /** The project it is in, or is. */
+  project: {id: string; key: string; name: string} | null;
+  /** The task it is in, or is. */
+  task: {
+    id: string;
+    number: number;
+    title: string;
+    column: {name: string; color: ColumnColor} | null;
+  } | null;
+  /** Its own number in its task, or a test case's in its work item. */
+  number: number | null;
+  /** The work item a test case is of. */
+  workItemNumber: number | null;
+  /** How a question, a work item or a test case stands. */
+  status: 'open' | 'answered' | 'skipped' | WorkItemStatus | TestStatus | null;
+  /** The workflow it is in, or is. */
+  workflow: {id: string; name: string} | null;
+  /** The session something was said in. */
+  sessionId: string | null;
+  /** The coding agent that said it, or that a named agent runs. */
+  agent: string | null;
+  /** When it was said. */
+  at: Date | null;
+}
+
+/**
+ * Finds what is saved by its words. Never what may be secret, like an env's or
+ * a file's text, nor what agents thought or ran.
+ */
+export interface SearchRepository {
+  /**
+   * What has every one of the words, each the start of a word, whatever its
+   * case and accents; and the tasks they name by number, like `TUK-14`. At
+   * most `each` of a kind, by kind: a task named first, then those with it in
+   * their title, those of the project given before others, the best first.
+   */
+  search(
+    words: string,
+    options: {projectId: string | null; each: number},
+  ): Promise<SearchHit[]>;
+  /**
+   * The questions that wait for an answer, on tasks neither cancelled nor
+   * archived: those of the project given first, then the newest.
+   */
+  listWaiting(options: {
+    projectId: string | null;
+    limit: number;
+  }): Promise<SearchHit[]>;
+  /** What has these ids, in their order, without those that are gone. */
+  listHits(ids: readonly string[]): Promise<SearchHit[]>;
+}
+
 export interface Database {
   readonly projects: ProjectRepository;
   readonly counters: CounterRepository;
@@ -1094,6 +1173,7 @@ export interface Database {
   readonly sessionEvents: SessionEventRepository;
   readonly codingAgents: CodingAgentRepository;
   readonly appSettings: AppSettingsRepository;
+  readonly search: SearchRepository;
   close(): Promise<void>;
 }
 

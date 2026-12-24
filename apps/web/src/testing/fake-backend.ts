@@ -45,6 +45,7 @@ import type {
   About,
 } from '@/lib/api';
 import type {ApiImplementation, Emit} from './fake-link';
+import {foundIn, searchIn, waitingIn} from './fake-search';
 
 export type TaskRecord = Omit<Task, 'key' | 'status'>;
 
@@ -1735,6 +1736,15 @@ export class FakeBackend {
             }
           },
         ),
+      },
+      search: {
+        search: call('search.search', ({words, projectId}) =>
+          searchIn(this, words, projectId),
+        ),
+        listWaiting: call('search.listWaiting', ({projectId}) =>
+          waitingIn(this, projectId),
+        ),
+        listFound: call('search.listFound', ({ids}) => foundIn(this, ids)),
       },
       sessions: {
         getProjectSession: call('sessions.getProjectSession', ({projectId}) => {

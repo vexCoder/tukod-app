@@ -86,7 +86,7 @@ export function describeDatabaseContract(
     });
 
     /** A project on a workflow of Todo and Done, with a task in Todo. */
-    const newTask = async (title = 'Sessions') => {
+    const newTask = async (title = 'Sessions', repo = `app-${title}`) => {
       const board = await db.workflows.createWorkflow({name: 'Board'});
       const columns = [
         await db.columns.createColumn(column(board.id, 'Todo')),
@@ -94,7 +94,7 @@ export function describeDatabaseContract(
           column(board.id, 'Done', {category: 'done'}),
         ),
       ];
-      const project = await newProject(`app-${title}`);
+      const project = await newProject(repo);
       await db.projects.updateProject(project.id, {workflowId: board.id});
       const task = await db.tasks.createTask({
         projectId: project.id,
@@ -2818,6 +2818,440 @@ export function describeDatabaseContract(
 
         expect(await db.sessions.getSession(id)).toBeNull();
         expect(await db.sessionEvents.listEventsBySession(id)).toEqual([]);
+      });
+    });
+
+    describe('search', () => {
+      let repos = 0;
+      beforeEach(() => {
+        repos = 0;
+      });
+      /** A task of that title, in a project called nothing like it. */
+      const taskOf = (title: string) => {
+        repos += 1;
+        return newTask(title, `repo${repos}`);
+      };
+
+      const search = (words: string, projectId: string | null = null) =>
+        db.search.search(words, {projectId, each: 20});
+
+      /** What was found, as what it is and what it is called or says. */
+      const found = async (words: string, projectId?: string) =>
+        (await search(words, projectId)).map(
+          ({kind, title, passage}) => `${kind}: ${title || passage}`,
+        );
+
+      const newItem = (taskId: string, title: string, description = '') =>
+        db.workItems.createWorkItem({
+          taskId,
+          title,
+          description,
+          milestoneId: null,
+          goalIds: [],
+          labelIds: [],
+        });
+
+      const newSession = (projectId: string | null, taskId?: string) =>
+        db.sessions.createSession({
+          projectId,
+          agent: 'claude-code',
+          ...(taskId !== undefined && {taskId}),
+        });
+
+      const say = (
+        sessionId: string,
+        type: string,
+        data: Record<string, unknown>,
+      ) =>
+        db.sessionEvents.createEvent({sessionId, createdAt: t(5), type, data});
+
+      it('finds a task by the start of the words of its title, and where it stands', async () => {
+        const {project, task} = await taskOf('Sign in with Google');
+
+        expect(await search('goo SIGN')).toEqual([
+          {
+            kind: 'task',
+            id: task.id,
+            title: 'Sign in with Google',
+            passage: null,
+            project: {id: project.id, key: project.key, name: project.name},
+            task: {
+              id: task.id,
+              number: 1,
+              title: 'Sign in with Google',
+              column: {name: 'Todo', color: 'gray'},
+            },
+            number: null,
+            workItemNumber: null,
+            status: null,
+            workflow: null,
+            sessionId: null,
+            agent: null,
+            at: null,
+          },
+        ]);
+        // Not from inside a word, and every word must be there.
+        expect(await found('oogle')).toEqual([]);
+        expect(await found('google outlook')).toEqual([]);
+        expect(await found('')).toEqual([]);
+        expect(await found('"-*')).toEqual([]);
+      });
+
+      it('finds words whatever their accents, and code by its parts', async () => {
+        const {task} = await taskOf('Café menu');
+        await newItem(task.id, 'Move auth/session.ts');
+
+        expect(await found('cafe')).toEqual(['task: Café menu']);
+        expect(await found('session.ts')).toEqual([
+          'work_item: Move auth/session.ts',
+        ]);
+      });
+
+      it('gives the words around what is found past the title', async () => {
+        const {task} = await taskOf('Sessions');
+        await db.tasks.updateTask(task.id, {
+          overview: 'People stay in.\nTheir cookie is renewed every day.',
+        });
+
+        expect(
+          (await search('cookie')).map(({title, passage}) => [title, passage]),
+        ).toEqual([
+          [
+            'Sessions',
+            expect.stringContaining('Their cookie is renewed every day.'),
+          ],
+        ]);
+        // Its scope and what it leaves out are its too.
+        expect(await found('auth adds')).toEqual(['task: Sessions']);
+        expect(await found('no ui')).toEqual(['task: Sessions']);
+      });
+
+      it('finds what is in a task, by its number there and how it stands', async () => {
+        const {project, task} = await taskOf('Billing');
+        await db.questions.createQuestion({
+          taskId: task.id,
+          text: 'Which zebra?',
+          options: [{label: 'Plains', description: 'The common one'}],
+          multiple: false,
+        });
+        const answered = await db.questions.createQuestion({
+          taskId: task.id,
+          text: 'Zebra or horse?',
+          options: [],
+          multiple: false,
+        });
+        await db.questions.updateQuestion(answered.id, {
+          customAnswer: 'A donkey',
+          answeredAt: t(3),
+        });
+        await db.goals.createGoal({
+          taskId: task.id,
+          text: 'A zebra pays',
+          description: '',
+        });
+        await db.milestones.createMilestone({
+          taskId: task.id,
+          title: 'Zebra first',
+          description: '',
+        });
+        await newItem(task.id, 'Schema');
+        const item = await newItem(task.id, 'Zebra table');
+        await db.workItems.updateWorkItem(item.id, {status: 'done'});
+        const test = await db.testCases.createTestCase({
+          workItemId: item.id,
+          text: 'A zebra is saved',
+          expected: 'It has stripes',
+        });
+        await db.testCases.updateTestCase(test.id, {status: 'passed'});
+
+        const hits = await search('zebra');
+
+        expect(
+          hits.map(h => [h.kind, h.number, h.workItemNumber, h.status]),
+        ).toEqual([
+          ['goal', 1, null, null],
+          ['milestone', 1, null, null],
+          ['question', 2, null, 'answered'],
+          ['question', 1, null, 'open'],
+          ['test_case', 1, 2, 'passed'],
+          ['work_item', 2, null, 'done'],
+        ]);
+        expect(new Set(hits.map(h => h.task?.id))).toEqual(new Set([task.id]));
+        expect(new Set(hits.map(h => h.project?.id))).toEqual(
+          new Set([project.id]),
+        );
+        expect(await found('plains common')).toEqual([
+          'question: Which zebra?',
+        ]);
+        expect(await found('donkey')).toEqual(['question: Zebra or horse?']);
+        expect(await found('stripes')).toEqual(['test_case: A zebra is saved']);
+      });
+
+      it('finds what a project has, but never what its envs and files say', async () => {
+        const app = await newProject('zebra-app');
+        await db.facts.upsertFact({
+          projectId: app.id,
+          key: 'zebra.port',
+          label: 'Zebra port',
+          value: '4200',
+          labelIds: [],
+        });
+        await db.labels.createLabel({projectId: app.id, name: 'zebra'});
+        await db.envs.createEnv({
+          projectId: app.id,
+          name: 'Zebra live',
+          files: [{path: '.env', text: 'SECRET=giraffe'}],
+        });
+        const file = await db.projectFiles.createFile({
+          projectId: app.id,
+          path: 'certs/zebra.pem',
+        });
+        await db.fileVersions.createVersion({
+          fileId: file.id,
+          name: 'Default',
+          content: Buffer.from('giraffe'),
+        });
+
+        expect((await found('zebra')).sort()).toEqual([
+          'env: Zebra live',
+          'fact: Zebra port',
+          'file: certs/zebra.pem',
+          'label: zebra',
+          'project: zebra-app',
+        ]);
+        expect(await found('4200')).toEqual(['fact: Zebra port']);
+        expect(await found('giraffe')).toEqual([]);
+      });
+
+      it('finds a workflow and its agents', async () => {
+        const flow = await db.workflows.createWorkflow({name: 'Zebra flow'});
+        const zoe = await db.workflowAgents.createAgent(
+          agent(flow.id, 'Zebra keeper', {instructions: 'Feed them'}),
+        );
+
+        const hits = await search('zebra');
+
+        expect(hits.map(h => [h.kind, h.id, h.workflow, h.agent])).toEqual([
+          ['agent', zoe.id, {id: flow.id, name: 'Zebra flow'}, 'claude-code'],
+          ['workflow', flow.id, {id: flow.id, name: 'Zebra flow'}, null],
+        ]);
+        expect(await found('feed')).toEqual(['agent: Zebra keeper']);
+      });
+
+      it('finds what was said on a task and in a chat, by whom and when', async () => {
+        const {project, task} = await taskOf('Billing');
+        const work = await newSession(project.id, task.id);
+        const chat = await newSession(project.id);
+        const loose = await newSession(null);
+        const comment = await say(work.id, 'comment', {text: 'Zebra, please'});
+        const reply = await say(work.id, 'message', {text: 'A zebra it is'});
+        const asked = await say(chat.id, 'prompt', {text: 'Why a zebra?'});
+        const alone = await say(loose.id, 'prompt', {text: 'Any zebra'});
+
+        const hits = await search('zebra');
+
+        expect(
+          new Map(
+            hits.map(h => [
+              h.id,
+              [h.kind, h.passage, h.task?.id, h.sessionId, h.agent, h.at],
+            ]),
+          ),
+        ).toEqual(
+          new Map([
+            [
+              comment.id,
+              ['activity', 'Zebra, please', task.id, work.id, null, t(5)],
+            ],
+            [
+              reply.id,
+              [
+                'activity',
+                'A zebra it is',
+                task.id,
+                work.id,
+                'claude-code',
+                t(5),
+              ],
+            ],
+            [
+              asked.id,
+              ['chat', 'Why a zebra?', undefined, chat.id, null, t(5)],
+            ],
+            [alone.id, ['chat', 'Any zebra', undefined, loose.id, null, t(5)]],
+          ]),
+        );
+      });
+
+      it('leaves out what an agent thought and ran, what the workflow sent it, answers told, and tukod’s notes', async () => {
+        const {project, task} = await taskOf('Billing');
+        const {id} = await newSession(project.id, task.id);
+        await say(id, 'thought', {text: 'zebra'});
+        await say(id, 'tool_update', {rawOutput: 'zebra'});
+        await say(id, 'prompt', {text: 'zebra', source: {from: 'Workflow'}});
+        await say(id, 'prompt', {text: 'zebra', answers: [{number: 1}]});
+        await say(id, 'prompt', {
+          text: 'Paint it\n\nThe zebra waits',
+          note: 'The zebra waits',
+        });
+
+        expect(await found('zebra')).toEqual([]);
+        expect(await found('paint')).toEqual(['activity: Paint it']);
+      });
+
+      it('puts those with it in their title first, then those of the project given', async () => {
+        const one = await taskOf('Zebra one');
+        const two = await taskOf('Zebra two');
+        const said = await taskOf('Horses');
+        await db.tasks.updateTask(said.task.id, {overview: 'Not a zebra'});
+
+        expect(await found('zebra', two.project.id)).toEqual([
+          'task: Zebra two',
+          'task: Zebra one',
+          'task: Horses',
+        ]);
+        expect((await found('zebra', one.project.id))[0]).toBe(
+          'task: Zebra one',
+        );
+        expect(await found('zebra', said.project.id)).toEqual([
+          expect.stringContaining('Zebra'),
+          expect.stringContaining('Zebra'),
+          'task: Horses',
+        ]);
+      });
+
+      it('finds a task by its key or number first, as far as it is typed', async () => {
+        const {project, task} = await taskOf('One');
+        for (let n = 2; n <= 12; n += 1) {
+          await db.tasks.createTask({
+            projectId: project.id,
+            title: `Task ${n}`,
+            overview: '',
+            scope: [],
+            leftOut: '',
+            type: 'feat',
+            columnId: task.columnId,
+          });
+        }
+        await db.tasks.updateTask(task.id, {overview: 'Like number 12'});
+
+        const numbers = async (words: string) =>
+          (await search(words)).map(h => h.task?.number);
+        expect(await numbers('12')).toEqual([12, 1]);
+        expect(await numbers(`${project.key}-1`)).toEqual([1, 10, 11, 12]);
+        expect(await numbers('#2')).toEqual([2]);
+        expect(await numbers('OTHER-2')).toEqual([]);
+      });
+
+      it('lists the questions that wait, those of the project given first, then the newest', async () => {
+        const ask = async (taskId: string, text: string, minute: number) => {
+          clockAt(minute);
+          return db.questions.createQuestion({
+            taskId,
+            text,
+            options: [],
+            multiple: false,
+          });
+        };
+        const one = await taskOf('One');
+        const two = await taskOf('Two');
+        const gone = await taskOf('Gone');
+        await ask(one.task.id, 'First?', 1);
+        await ask(two.task.id, 'Second?', 2);
+        await ask(one.task.id, 'Third?', 3);
+        const skipped = await ask(one.task.id, 'Skipped?', 4);
+        const answered = await ask(one.task.id, 'Answered?', 5);
+        await ask(gone.task.id, 'Cancelled?', 6);
+        await db.questions.updateQuestion(skipped.id, {skippedAt: t(7)});
+        await db.questions.updateQuestion(answered.id, {answeredAt: t(7)});
+        await db.tasks.updateTask(gone.task.id, {cancelledAt: t(7)});
+
+        const waiting = async (projectId: string | null, limit = 9) =>
+          (await db.search.listWaiting({projectId, limit})).map(h => [
+            h.title,
+            h.task?.id,
+            h.status,
+          ]);
+
+        expect(await waiting(null)).toEqual([
+          ['Third?', one.task.id, 'open'],
+          ['Second?', two.task.id, 'open'],
+          ['First?', one.task.id, 'open'],
+        ]);
+        expect(await waiting(two.project.id, 2)).toEqual([
+          ['Second?', two.task.id, 'open'],
+          ['Third?', one.task.id, 'open'],
+        ]);
+      });
+
+      it('lists what has the ids given, in their order, without what is gone', async () => {
+        const {task, board} = await taskOf('Zebra');
+        const item = await newItem(task.id, 'Paint');
+
+        const listed = await db.search.listHits([
+          item.id,
+          'gone',
+          board.id,
+          task.id,
+        ]);
+
+        expect(listed.map(h => [h.kind, h.title, h.passage])).toEqual([
+          ['work_item', 'Paint', null],
+          ['workflow', 'Board', null],
+          ['task', 'Zebra', null],
+        ]);
+        expect(await db.search.listHits([])).toEqual([]);
+      });
+
+      it('gives at most so many of a kind', async () => {
+        const {task} = await taskOf('Zebra');
+        for (const n of [1, 2, 3]) await newItem(task.id, `Zebra ${n}`);
+
+        const hits = await db.search.search('zebra', {
+          projectId: null,
+          each: 2,
+        });
+
+        expect(hits.map(h => h.kind)).toEqual([
+          'task',
+          'work_item',
+          'work_item',
+        ]);
+      });
+
+      it('knows of a change at once, and of what is gone with its project', async () => {
+        const {project, task} = await taskOf('Zebra');
+        const item = await newItem(task.id, 'Paint');
+        const test = await db.testCases.createTestCase({
+          workItemId: item.id,
+          text: 'Zebra dries',
+          expected: '',
+        });
+        const {id} = await newSession(project.id, task.id);
+        await say(id, 'message', {text: 'zebra'});
+        const fact = {
+          projectId: project.id,
+          key: 'animal',
+          label: 'Animal',
+          value: 'zebra',
+          labelIds: [],
+        };
+        await db.facts.upsertFact(fact);
+
+        await db.tasks.updateTask(task.id, {title: 'Horse'});
+        await db.testCases.deleteTestCase(test.id);
+        await db.facts.upsertFact({...fact, value: 'horse'});
+
+        expect(await found('zebra')).toEqual(['activity: zebra']);
+        expect((await found('horse')).sort()).toEqual([
+          'fact: Animal',
+          'task: Horse',
+        ]);
+
+        await db.projects.deleteProject(project.id);
+
+        expect(await found('zebra')).toEqual([]);
+        expect(await found('horse')).toEqual([]);
       });
     });
   });

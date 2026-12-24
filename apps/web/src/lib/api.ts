@@ -112,6 +112,9 @@ export type TextChunk = Extract<SessionUpdate, {type: 'text'}>['chunk'];
 /** What fills a session's context window, as tukod reports it for any agent. */
 export type ContextReport = NonNullable<Outputs['sessions']['readContext']>;
 
+/** Something found by its words, and where it is. */
+export type Found = Outputs['search']['search'][number];
+
 /** What to show when a call fails: a refusal's message says why. */
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

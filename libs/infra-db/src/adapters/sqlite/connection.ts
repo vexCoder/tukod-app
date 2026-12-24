@@ -3,6 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {drizzle, type NodeSQLiteDatabase} from 'drizzle-orm/node-sqlite';
 import {migrate} from 'drizzle-orm/node-sqlite/migrator';
 import * as schema from './schema';
+import {keepSearch, letGoOfSearch} from './search-index';
 
 /** The Drizzle database and tables the repositories are handed. */
 export type Db = NodeSQLiteDatabase;
@@ -19,7 +20,7 @@ export interface Connection {
 
 /**
  * Opens (or creates) the database and brings its schema up to date by applying
- * any migrations it hasn't had yet. Pass `:memory:` for a throwaway database.
+ * any migrations it hasn't had yet, and the search index with it. Pass `:memory:` for a throwaway database.
  */
 export function openConnection(options: {
   path: string;
@@ -33,9 +34,12 @@ export function openConnection(options: {
   if (options.path !== ':memory:') client.exec('PRAGMA journal_mode = WAL');
 
   const db = drizzle({client});
+  letGoOfSearch(client);
   if (existsSync(options.migrationsFolder)) {
     migrate(db, {migrationsFolder: options.migrationsFolder});
   }
+
+  keepSearch(client);
 
   return {db, client, close: () => client.close()};
 }

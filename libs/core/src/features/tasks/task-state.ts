@@ -47,7 +47,10 @@ export async function taskStates(
   }));
 }
 
-export function keyOf(projectKey: string, task: TaskRecord): string {
+export function keyOf(
+  projectKey: string,
+  task: Pick<TaskRecord, 'number'>,
+): string {
   return `${projectKey}-${task.number}`;
 }
 
