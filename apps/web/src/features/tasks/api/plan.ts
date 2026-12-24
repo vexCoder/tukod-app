@@ -8,9 +8,12 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query';
+import {useMemo} from 'react';
 import type {Task, TestCase, WorkItem} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
 import {withAdded} from '../utils/task/lists';
+
+const NONE: never[] = [];
 
 type TaskRef = Pick<Task, 'id' | 'projectId'>;
 
@@ -45,6 +48,33 @@ export function useQuestions(taskId: string) {
   const trpc = useTRPC();
   return useSuspenseQuery(
     trpc.tasks.questions.listQuestions.queryOptions({taskId}),
+  );
+}
+
+/** The parts of the task's plan, those of them read so far: they are asked for, and nothing waits on them. */
+export function usePlanIfRead(taskId: string | undefined) {
+  const trpc = useTRPC();
+  const input = {taskId: taskId ?? ''};
+  const enabled = taskId !== undefined;
+  const {data: questions = NONE} = useQuery({
+    ...trpc.tasks.questions.listQuestions.queryOptions(input),
+    enabled,
+  });
+  const {data: goals = NONE} = useQuery({
+    ...trpc.tasks.goals.listGoals.queryOptions(input),
+    enabled,
+  });
+  const {data: items = NONE} = useQuery({
+    ...trpc.tasks.workItems.listWorkItems.queryOptions(input),
+    enabled,
+  });
+  const {data: milestones = NONE} = useQuery({
+    ...trpc.tasks.milestones.listMilestones.queryOptions(input),
+    enabled,
+  });
+  return useMemo(
+    () => ({questions, goals, items, milestones}),
+    [questions, goals, items, milestones],
   );
 }
 

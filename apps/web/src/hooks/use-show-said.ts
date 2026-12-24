@@ -1,5 +1,5 @@
 import {type RefObject, useEffect, useState} from 'react';
-import {useAsked} from '@/stores/asks';
+import {type AskedFor, useAsked} from '@/stores/asks';
 import {mark, partIn, rangesIn, show} from '@/utils/search/drawn';
 
 /** How long what was said has to be drawn, in ms: its log is read first. */
@@ -9,15 +9,16 @@ const WAIT = 5000;
  * Goes to something said, when it is asked for from elsewhere: once it is
  * drawn it is brought into view with the words that found it marked, until
  * the next press or key. `of` is whose it is, a task's or a chat's id;
- * `before` runs first, to have it drawn.
+ * `before` runs first, to have it drawn. `what` is what it is asked for as.
  */
 export function useShowSaid(
   of: string,
   drawn: RefObject<HTMLElement | null>,
   before?: (id: string) => void,
+  what: Extract<AskedFor, 'show-said' | 'show-part'> = 'show-said',
 ): void {
   const [said, setSaid] = useState<{id: string; words: string} | null>(null);
-  useAsked('show-said', of, ({id, text}) => {
+  useAsked(what, of, ({id, text}) => {
     if (id === undefined) return;
     before?.(id);
     setSaid({id, words: text ?? ''});

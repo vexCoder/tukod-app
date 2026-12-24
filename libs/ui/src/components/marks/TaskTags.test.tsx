@@ -6,7 +6,12 @@ import {Composer} from '../chat/Composer';
 import {Markdown} from '../chat/Markdown';
 import {TextField} from '../forms/TextField';
 import {ScopeItem} from '../plan/ScopeItem';
-import {TaggedText, TaskChip, TaskTagsProvider} from './TaskTags';
+import {
+  TaggedText,
+  TaskChip,
+  TaskTagsProvider,
+  type TaskTagsValue,
+} from './TaskTags';
 
 const TASKS = [
   {key: 'TUK-14', title: 'Sign out everywhere', color: 'gray'},
@@ -14,12 +19,20 @@ const TASKS = [
 ] as const;
 
 /** Around `children`, TUK-14 and TUK-9, whose pages are at #/<key>. */
-function Around({children}: {children: ReactNode}) {
+function Around({
+  children,
+  own,
+}: {
+  children: ReactNode;
+  own?: TaskTagsValue['own'];
+}) {
   return (
     <TaskTagsProvider
       tasks={TASKS}
-      linkTo={({key}) =>
-        props => <a {...props} href={`#/${key}`} />}
+      own={own}
+      linkTo={(key, part) => props => (
+        <a {...props} href={part ? `#/${key}/${part}` : `#/${key}`} />
+      )}
     >
       {children}
     </TaskTagsProvider>
@@ -27,7 +40,7 @@ function Around({children}: {children: ReactNode}) {
 }
 
 const nine = () => page.getByRole('link', {name: 'TUK-9'});
-const list = () => page.getByRole('listbox', {name: 'Tasks to tag'});
+const list = () => page.getByRole('listbox', {name: 'What to tag'});
 const options = () =>
   list()
     .getByRole('option')
@@ -101,6 +114,118 @@ describe('a tag in a text', () => {
     const {left, top, width, height} = nine().element().getBoundingClientRect();
     const at = document.elementFromPoint(left + width / 2, top + height / 2);
     expect(nine().element().contains(at)).toBe(true);
+  });
+});
+
+describe('a part of the page’s task', () => {
+  const PARTS = [
+    {
+      key: 'S1',
+      name: 'users.ts',
+      title: 'src/api/users.ts',
+      about: 'Finds them by email',
+      mark: <i>▂▄▆</i>,
+    },
+    {
+      key: 'Q2',
+      name: 'Which one?',
+      title: 'Which one?',
+      note: 'Open',
+      mark: '',
+    },
+  ];
+  const Own = ({children}: {children: ReactNode}) => (
+    <Around own={{key: 'TUK-1', parts: PARTS}}>{children}</Around>
+  );
+  const link = (name: string | RegExp) => page.getByRole('link', {name});
+
+  it('is a link to it with its mark and number, and says what it is while hovered', async () => {
+    await render(
+      <Own>
+        <p>
+          <TaggedText text="See #s1, #TUK-1-Q2 and #S7" />
+        </p>
+      </Own>,
+    );
+
+    await expect.element(link('Q2')).toHaveAttribute('href', '#/TUK-1/Q2');
+    await expect.element(link(/S1$/)).toHaveAttribute('href', '#/TUK-1/S1');
+    // There is no S7: it stays as written.
+    expect(page.getByRole('paragraph').element().textContent).toBe(
+      'See ▂▄▆S1, Q2 and #S7',
+    );
+
+    await link(/S1$/).hover();
+    await expect.element(page.getByText('src/api/users.ts')).toBeVisible();
+    await expect.element(page.getByText('Finds them by email')).toBeVisible();
+  });
+
+  it('is one in Markdown too', async () => {
+    await render(
+      <Own>
+        <Markdown text="**#S1** is done, not `#Q2`" />
+      </Own>,
+    );
+    await expect.element(link(/S1$/)).toBeVisible();
+    await expect.element(link('Q2')).not.toBeInTheDocument();
+  });
+
+  it('of another task is that task’s chip, opening the part', async () => {
+    await render(
+      <Own>
+        <TaggedText text="As #TUK-9-W3 does, not #TUK-99-W3" />
+      </Own>,
+    );
+    await expect
+      .element(link('TUK-9-W3'))
+      .toHaveAttribute('href', '#/TUK-9/W3');
+    await expect.element(link('TUK-99-W3')).not.toBeInTheDocument();
+  });
+
+  it('is only its words where no task’s page is around', async () => {
+    await render(
+      <Around>
+        <p>
+          <TaggedText text="See #S1" />
+        </p>
+      </Around>,
+    );
+    await expect.element(page.getByText('See #S1')).toBeVisible();
+    await expect.element(link(/S1/)).not.toBeInTheDocument();
+  });
+
+  it('is listed before the tasks, and only its kind once its letter is typed', async () => {
+    function Typed() {
+      const [value, setValue] = useState('');
+      return (
+        <Composer
+          status="idle"
+          value={value}
+          onValueChange={setValue}
+          onSend={() => {}}
+        />
+      );
+    }
+    await render(
+      <Own>
+        <Typed />
+      </Own>,
+    );
+    await page.getByRole('textbox').click();
+    await userEvent.keyboard('Check #');
+    await expect
+      .poll(options)
+      .toEqual([
+        '▂▄▆S1users.ts',
+        'Q2Which one?Open',
+        'TUK-14Sign out everywhere',
+        'TUK-9Find accounts by email',
+      ]);
+
+    await userEvent.keyboard('q');
+    await expect.poll(options).toEqual(['Q2Which one?Open']);
+    await userEvent.keyboard('{Enter}');
+    await expect.element(page.getByRole('textbox')).toHaveValue('Check #Q2 ');
   });
 });
 

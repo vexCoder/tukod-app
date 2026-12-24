@@ -17,7 +17,8 @@ export type AskedFor =
   | 'new-workflow'
   | 'new-chat'
   | 'delete-chat'
-  | 'show-said';
+  | 'show-said'
+  | 'show-part';
 
 export interface Ask {
   what: AskedFor;

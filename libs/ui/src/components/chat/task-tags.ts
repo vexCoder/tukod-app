@@ -1,4 +1,4 @@
-// Tasks tagged in Markdown, like #TUK-9.
+// Tasks and their parts tagged in Markdown, like #TUK-9 and #S1.
 import {splitTags} from '../../utils/task-tag';
 import type {MarkNode} from './callouts';
 

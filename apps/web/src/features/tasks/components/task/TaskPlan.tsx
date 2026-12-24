@@ -1,6 +1,7 @@
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {PageTabs} from '@tukod/ui';
-import {useState} from 'react';
+import {useRef, useState} from 'react';
+import {useShowSaid} from '@/hooks/use-show-said';
 import type {BoardTask, Question, Task, WorkflowAgent} from '@/lib/api';
 import {
   useGoals,
@@ -43,6 +44,9 @@ export function TaskPlan({
   // Which one it opened on stays, as the last question is answered.
   const [first] = useState(() => firstTab(questions));
   const tab = tabOf(search.tab) ?? first;
+  // A tag of one of them, like #Q2, opens its tab and goes to it.
+  const drawn = useRef<HTMLDivElement>(null);
+  useShowSaid(task.id, drawn, undefined, 'show-part');
   return (
     <PageTabs
       label="The plan"
@@ -58,20 +62,22 @@ export function TaskPlan({
         })
       }
     >
-      {tab === 'scope' && <Scope task={task} />}
-      {tab === 'questions' && (
-        <Questions
-          task={task}
-          sessions={onBoard.sessions}
-          agents={agents}
-          onGoTo={onGoTo}
-        />
-      )}
-      {tab === 'goals' && <Goals taskId={task.id} />}
-      {tab === 'tests' && <TaskTestCases task={task} />}
-      {tab === 'items' && (
-        <Milestones task={task} waits={onBoard.attention !== null} />
-      )}
+      <div ref={drawn}>
+        {tab === 'scope' && <Scope task={task} />}
+        {tab === 'questions' && (
+          <Questions
+            task={task}
+            sessions={onBoard.sessions}
+            agents={agents}
+            onGoTo={onGoTo}
+          />
+        )}
+        {tab === 'goals' && <Goals taskId={task.id} />}
+        {tab === 'tests' && <TaskTestCases task={task} />}
+        {tab === 'items' && (
+          <Milestones task={task} waits={onBoard.attention !== null} />
+        )}
+      </div>
     </PageTabs>
   );
 }

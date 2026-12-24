@@ -30,7 +30,9 @@ export function Goals({taskId}: {taskId: string}) {
       <SlideList>
         {byNumber.map(goal => (
           <SlideIn key={goal.id}>
-            <GoalRow taskId={taskId} goal={goal} />
+            <div data-part={`G${goal.number}`}>
+              <GoalRow taskId={taskId} goal={goal} />
+            </div>
           </SlideIn>
         ))}
         {adding ? (

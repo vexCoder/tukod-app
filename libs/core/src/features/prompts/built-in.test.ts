@@ -168,6 +168,12 @@ it("tells a task's agent to fill in the scope before it changes code, and to sta
   );
 });
 
+it("tells a task's agent how a part of the task is named", () => {
+  expect(section(told(), 'The person')).toContain(
+    '- They may name a part of the task by its number after a #, like #S1, #Q2, #G1, #W3 or #M1, or a part of another task, like #TUK-9-S1: get_task shows what each one is. Name them so too in your replies, the overview and the scope: they show as links.',
+  );
+});
+
 it("tells a task's agent to pick an env with use_env, and the chat which to give a task", () => {
   expect(section(told(), 'Your folder')?.join('\n')).toContain(
     "use use_env rather than copying them from the project's own folder.",

@@ -59,7 +59,9 @@ export function Milestones({
       <SlideList>
         {groups.map(group => (
           <SlideIn key={group.milestone?.id ?? 'none'}>
-            <MilestoneGroupItem task={task} group={group} waits={waits} />
+            <div data-part={group.milestone && `M${group.milestone.number}`}>
+              <MilestoneGroupItem task={task} group={group} waits={waits} />
+            </div>
           </SlideIn>
         ))}
         {adding === 'item' && (

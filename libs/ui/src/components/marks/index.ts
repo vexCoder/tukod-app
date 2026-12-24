@@ -24,6 +24,7 @@ export {
 export {ChipPicker, type ChipChoice, type ChipPickerProps} from './ChipPicker';
 export {
   TaggedText,
+  type TaggedPart,
   type TaggedTask,
   TaskChip,
   type TaskChipProps,

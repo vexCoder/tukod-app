@@ -1,10 +1,18 @@
-// A task tagged in a text, by its key after a `#`, like #TUK-9.
+// What is tagged in a text after a `#`: a task by its key, like #TUK-9, a part
+// of the task the text is in, like #S1, or one of another's, like #TUK-9-S1.
 
-/** The same as the backend reads them. */
+/** A task's key as the backend reads it; a place, question, goal, work item or milestone by its number; or both. */
 const TAG =
-  /(?<![\p{L}\p{N}#/])#([a-z][a-z0-9]*-[1-9][0-9]*)(?![\p{L}\p{N}])/giu;
+  /(?<![\p{L}\p{N}#/])#([a-z][a-z0-9]*-[1-9][0-9]*(?:-[sqgwm][1-9][0-9]*)?|[sqgwm][1-9][0-9]*)(?![\p{L}\p{N}])/giu;
 
-/** A part of a text: plain words, or the key of a task tagged there. */
+/** What a tag names: a task, a part of one, or a part of the task it is in. */
+export function namedBy(tag: string): {task?: string; part?: string} {
+  const [, task, part] = /^(?:(.+-\d+)-)?([SQGWM]\d+)$/.exec(tag) ?? [];
+  if (part === undefined) return {task: tag};
+  return {...(task !== undefined && {task}), part};
+}
+
+/** A part of a text: plain words, or what a tag there names. */
 export type TextPart = {text: string} | {tag: string; text: string};
 
 /** The text cut at each tag in it, in order. */

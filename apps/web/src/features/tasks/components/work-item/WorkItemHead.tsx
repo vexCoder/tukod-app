@@ -2,6 +2,7 @@ import {
   ConfirmDialog,
   EditPanel,
   IconButton,
+  TaggedText,
   TextField,
   TitleInput,
 } from '@tukod/ui';
@@ -80,6 +81,7 @@ export function WorkItemHead({task, item, onRemoved}: WorkItemHeadProps) {
             onValueChange={setDescription}
             placeholder="What it does, and how it’s done"
             multiline
+            tags
             autoFocus
           />
         </EditPanel>
@@ -104,7 +106,7 @@ export function WorkItemHead({task, item, onRemoved}: WorkItemHeadProps) {
           </div>
           {item.description && (
             <p className="whitespace-pre-wrap text-body text-fg-soft select-text transition-opacity duration-180 starting:opacity-0">
-              {item.description}
+              <TaggedText text={item.description} />
             </p>
           )}
         </>

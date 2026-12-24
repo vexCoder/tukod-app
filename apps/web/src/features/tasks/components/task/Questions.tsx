@@ -70,14 +70,16 @@ export function Questions({
       )}
       <SlideList>
         {inOrder(questions).map(question => (
-          <SlideIn key={question.id} className="flex flex-col gap-6">
-            <QuestionItem
-              task={task}
-              question={question}
-              asker={askerOf(question, [...sessions, ...chats])}
-              agents={agents}
-              onGoTo={onGoTo}
-            />
+          <SlideIn key={question.id}>
+            <div data-part={`Q${question.number}`}>
+              <QuestionItem
+                task={task}
+                question={question}
+                asker={askerOf(question, [...sessions, ...chats])}
+                agents={agents}
+                onGoTo={onGoTo}
+              />
+            </div>
           </SlideIn>
         ))}
         {!asking && (

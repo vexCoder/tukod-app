@@ -5,6 +5,7 @@ import {
   EmptyState,
   Outcome,
   SplitLayout,
+  TaggedText,
 } from '@tukod/ui';
 import {FileQuestion, SquareKanban} from 'lucide-react';
 import {ScreenBar} from '@/components/layout/bar-slots';
@@ -14,6 +15,7 @@ import {useWorkItems} from '../../api/plan';
 import {useTask} from '../../api/tasks';
 import {lockedBy, ReadOnly} from '../../hooks/read-only';
 import {TaskBanner} from '../TaskBanner';
+import {TaskTags} from '../TaskTags';
 import {TestCases} from './TestCases';
 import {WorkItemHead} from './WorkItemHead';
 import {WorkItemProperties} from './WorkItemProperties';
@@ -55,7 +57,9 @@ export function WorkItemScreen({
           </EmptyState>
         </EmptyLayout>
       ) : (
-        <WorkItemPage task={task} number={number} />
+        <TaskTags projectId={projectId} taskId={taskId}>
+          <WorkItemPage task={task} number={number} />
+        </TaskTags>
       )}
     </>
   );
@@ -105,7 +109,7 @@ function ItemPage({task, item}: {task: Task; item: WorkItem}) {
               Changes asked for
             </h2>
             <p className="text-body whitespace-pre-wrap text-fg-soft">
-              {item.request}
+              <TaggedText text={item.request} />
             </p>
           </section>
         )}

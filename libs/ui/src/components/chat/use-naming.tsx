@@ -14,7 +14,7 @@ import {matching, mentionAt, saidOf, type Sign, withMention} from './mention';
 /** What a sign lists once it is typed. */
 export interface Nameables {
   sign: Sign;
-  /** What is listed, like `Tasks to tag`. */
+  /** What is listed, like `What to tag`. */
   label: string;
   of: readonly Mention[];
 }

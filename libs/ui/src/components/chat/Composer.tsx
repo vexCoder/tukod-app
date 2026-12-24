@@ -18,7 +18,7 @@ import type {Mention} from '../../bits/MentionDeck';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import type {ChatStatus} from '../marks/Status';
-import {useTaskMentions} from '../marks/TaskTags';
+import {useTagMentions} from '../marks/TaskTags';
 import {type ShownFile, WaitingFiles} from './Files';
 import {useNaming} from './use-naming';
 
@@ -128,14 +128,14 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const tasks = useTaskMentions();
+  const tags = useTagMentions();
   const naming = useNaming({
     field,
     value,
     onValueChange,
     lists: [
       {sign: '@', label: 'Agents to ask', of: mentions},
-      {sign: '#', label: 'Tasks to tag', of: tasks},
+      {sign: '#', label: 'What to tag', of: tags},
     ],
     deckClassName: 'absolute bottom-[calc(100%+4px)] left-0',
   });

@@ -617,6 +617,85 @@ describe('editing the task', () => {
       .toBeVisible();
   });
 
+  it('tags its parts in a comment, each a link to where it is', async () => {
+    const {backend, taskId, history, projectId} = await openTask(designedTask);
+    const other = await backend.api.tasks.createTask({
+      projectId,
+      title: 'Find accounts',
+      type: 'feat',
+    });
+    await backend.api.tasks.goals.addGoal({
+      taskId: other.id,
+      text: 'Any email finds one',
+    });
+    const at = `/projects/${projectId}/tasks/${taskId}`;
+    const activity = section('Activity');
+    const chip = (name: string) =>
+      activity.getByRole('link', {name, exact: true});
+    const list = page.getByRole('listbox', {name: 'What to tag'});
+    const listed = () =>
+      list
+        .getByRole('option')
+        .elements()
+        .map(e => e.textContent);
+    // The number of the line it goes to is marked, until the next press.
+    const marked = () =>
+      [...(CSS.highlights.get('search') ?? [])].map(range =>
+        (range as Range).toString(),
+      );
+    const back = async () => {
+      history.push(at);
+      await expect.element(chip('S1')).toBeVisible();
+    };
+
+    await activity.getByRole('textbox', {name: 'Message'}).click();
+    await userEvent.keyboard('See #q');
+    await expect
+      .poll(listed)
+      .toEqual([
+        'Q1Where do tokens live?',
+        'Q2Which scopes do we ask for?Open',
+        'Q3Which OAuth library?',
+      ]);
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    await userEvent.keyboard('#s{Enter}#users{Enter}#TUK-2-G1{Enter}');
+
+    await expect.element(chip('Q3')).toBeVisible();
+    expect(callsTo(backend, 'tasks.board.commentOnTask')).toMatchObject([
+      {taskId, text: 'See #Q3 #S1 #W2 #TUK-2-G1'},
+    ]);
+
+    await chip('Q3').hover();
+    await expect
+      .element(page.getByText('openid-client, It already handles PKCE.').last())
+      .toBeVisible();
+
+    await chip('Q3').click();
+    await expect
+      .element(tab('Questions'))
+      .toHaveAttribute('aria-selected', 'true');
+    await expect
+      .element(section('Questions').getByRole('article', {name: /^Q3 /}))
+      .toBeInViewport();
+    await expect.poll(marked).toEqual(['Q3']);
+
+    await chip('S1').click();
+    await expect.poll(() => history.location.pathname).toBe(`${at}/scope/1`);
+    await back();
+    await chip('Done W2').click();
+    await expect.poll(() => history.location.pathname).toBe(`${at}/items/2`);
+    await back();
+
+    await chip('TUK-2-G1').click();
+    await expect
+      .element(page.getByRole('heading', {name: 'Find accounts', level: 1}))
+      .toBeVisible();
+    await expect
+      .element(section('Goals').getByText('Any email finds one'))
+      .toBeInViewport();
+    await expect.poll(marked).toEqual(['G1']);
+  });
+
   it('leaves what was being typed behind when another task’s page opens from it', async () => {
     const {backend} = await openTask(async b => {
       const {projectId} = withProject(b, 'tukod');

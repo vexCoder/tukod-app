@@ -1,7 +1,7 @@
 // The name being typed after an `@` in a message, or the task after a `#`, and
 // what takes its place.
 
-/** What a name begins with: an agent's an `@`, a task's a `#`. */
+/** What a name begins with: an agent's an `@`, a task's or a part's a `#`. */
 export type Sign = '@' | '#';
 
 /** A name begun with its sign: where the sign is, and what is typed after it. */
@@ -27,12 +27,15 @@ export function mentionAt(
   return /^\s|\n/.test(term) ? null : {from, term};
 }
 
-/** What can be named: an agent by its name, or a task by its key, like TUK-9. */
+/** What can be named: an agent by its name, or a task or a part of one by its key, like TUK-9 or S1. */
 export interface Nameable {
   name: string;
   /** What names it in the text in place of its name, which only says what it is. */
   key?: string;
 }
+
+/** Whether it is a part of a task, like S1, rather than a task, like TUK-9. */
+const isPart = ({key = ''}: Nameable) => /^[A-Z]\d+$/.test(key);
 
 /** What names it in the text. */
 export const saidOf = ({name, key}: Nameable) => key ?? name;
@@ -40,8 +43,8 @@ export const saidOf = ({name, key}: Nameable) => key ?? name;
 /**
  * The ones whose name goes with what is typed: any of its words starts so,
  * those whose first does first. One with a key goes with its key and its
- * number too, before any by its name. None once the only one left is typed
- * whole.
+ * number too, before any by its name; a part's letter gives only its kind,
+ * so `s` is a task's S1 and S2. None once the only one left is typed whole.
  */
 export function matching<M extends Nameable>(
   mentions: readonly M[],
@@ -60,11 +63,11 @@ export function matching<M extends Nameable>(
   const later = mentions.filter(
     m => !first.includes(m) && m.name.toLowerCase().includes(` ${typed}`),
   );
-  const found = [
-    ...first.filter(byKey),
-    ...first.filter(m => !byKey(m)),
-    ...later,
-  ];
+  const parts = typed === '' ? [] : first.filter(m => isPart(m) && byKey(m));
+  const found =
+    parts.length > 0
+      ? parts
+      : [...first.filter(byKey), ...first.filter(m => !byKey(m)), ...later];
   return found.length === 1 && saidOf(found[0]!).toLowerCase() === typed
     ? []
     : found;

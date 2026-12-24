@@ -32,6 +32,10 @@ describe('taggedIn', () => {
     ).toEqual(['TUK-9', 'TUK-14', 'A1-100']);
   });
 
+  it('is the task’s key when a part of it is tagged, and none for a part of its own', () => {
+    expect(taggedIn('As #TUK-9-S1 does, see #S1 and #Q2')).toEqual(['TUK-9']);
+  });
+
   it('is no heading, colour, issue number, link or part of a word', () => {
     expect(
       taggedIn('# TUK-9 #fff #12 a#TUK-9 ##TUK-9 x/#TUK-9 #TUK-0 #TUK-9b #TUK'),

@@ -94,3 +94,30 @@ describe('a task, after a #', () => {
     });
   });
 });
+
+describe('a part of a task, after a #', () => {
+  const ALL = [
+    {key: 'S1', name: 'schema.ts'},
+    {key: 'S2', name: 'users.ts'},
+    {key: 'S10', name: 'menu.tsx'},
+    {key: 'Q1', name: 'Should people sign up?'},
+    {key: 'TUK-9', name: 'Sign out everywhere'},
+  ];
+  const keys = (term: string) => matching(ALL, term).map(m => m.key);
+
+  it('is all of its kind once its letter is typed, and no other', () => {
+    expect(keys('')).toEqual(['S1', 'S2', 'S10', 'Q1', 'TUK-9']);
+    expect(keys('s')).toEqual(['S1', 'S2', 'S10']);
+    expect(keys('Q')).toEqual(['Q1']);
+    expect(keys('s1')).toEqual(['S1', 'S10']);
+  });
+
+  it('is found by its name with the tasks, and is done once typed whole', () => {
+    expect(keys('sig')).toEqual(['TUK-9', 'Q1']);
+    expect(keys('sch')).toEqual(['S1']);
+    expect(keys('s2')).toEqual([]);
+    expect(withMention('see #s', {from: 4, term: 's'}, 'S2', '#').text).toBe(
+      'see #S2 ',
+    );
+  });
+});
