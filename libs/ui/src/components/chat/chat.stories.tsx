@@ -33,7 +33,7 @@ import {CodeBlock} from './CodeBlock';
 import {Composer} from './Composer';
 import {Message} from './Message';
 import {QueuedMessage} from './QueuedMessage';
-import {CallDetail, CallFold, CallLine} from './ToolCalls';
+import {CallFold, CallLine, CommandDetail} from './ToolCalls';
 
 function Conversation({status}: {status: ChatStatus}) {
   const [text, setText] = useState('');
@@ -125,7 +125,7 @@ function Conversation({status}: {status: ChatStatus}) {
             status="done"
             says="Check the types"
             target="npx tsc --noEmit"
-            detail={<CallDetail command="npx tsc --noEmit" output="" />}
+            detail={<CommandDetail command="npx tsc --noEmit" output="" />}
           />
         </CallFold>
         <Message kind="agent" author="Claude Code" time="14:03">

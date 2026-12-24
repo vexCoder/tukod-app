@@ -7,6 +7,8 @@ import {TOOL_SERVER} from './tools';
 import type {
   FileChange,
   ToolCall,
+  ToolDeed,
+  ToolFile,
   ToolKind,
   ToolReading,
   ToolStatus,
@@ -40,7 +42,14 @@ export interface ToolWays {
   /** The tool's own name, where the update says it. */
   toolOf(update: ToolCallUpdate): string | null;
   descriptionOf(call: {tool: string | null; input: unknown}): string | null;
-  outputOf(call: {tool: string | null; text: string; ended: boolean}): string;
+  deedOf(call: {tool: string | null; update: ToolCallUpdate}): ToolDeed | null;
+  fileOf(call: {tool: string | null; update: ToolCallUpdate}): ToolFile | null;
+  outputOf(call: {
+    tool: string | null;
+    text: string;
+    ended: boolean;
+    failed: boolean;
+  }): string;
 }
 
 /** What one update of a tool call says, read the agent's own way. */
@@ -63,15 +72,22 @@ export function readToolCall(
     tool,
     input: update.rawInput ?? null,
   });
+  const isOwn = tool?.startsWith(own) ?? false;
+  // tukod's own say what they do by their name.
+  const deed = isOwn ? null : ways.deedOf({tool, update});
+  const file = ways.fileOf({tool, update});
   return {
-    ...(tool?.startsWith(own) && {ownTool: tool.slice(own.length)}),
+    ...(isOwn && {ownTool: tool!.slice(own.length)}),
     ...(command !== null && {command}),
     ...(description !== null && {description}),
+    ...(deed !== null && {deed}),
+    ...(file !== null && {file}),
     ...(update.content && {
       output: ways.outputOf({
         tool,
         text: textOf(update.content),
         ended: update.status === 'completed' || update.status === 'failed',
+        failed: update.status === 'failed',
       }),
     }),
   };

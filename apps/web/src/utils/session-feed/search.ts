@@ -3,7 +3,8 @@
 // with, and what that opens to is a part of its own.
 import {detailOf} from '@tukod/ui';
 import type {SearchPart} from '@/utils/search/matches';
-import type {ActivityItem, FeedItem, NoteShows, ToldAnswer} from './feed';
+import {type CallWords, wordsText} from './call-words';
+import type {CallOpens, FeedItem, NoteShows, ToldAnswer} from './feed';
 import {type ActivityLine, linesOf, shownFeed} from './runs';
 
 /** Reads Markdown as it is drawn, without its marks. */
@@ -70,7 +71,7 @@ function partsOfLine(
       ];
     case 'run':
       return [
-        ...part(headOf(line, line.calls[0]?.command)),
+        ...part(headOf(line, line.calls[0]?.opens)),
         ...line.calls.flatMap(l => partsOfLine(l, words, [...inside, id])),
       ];
     case 'asked':
@@ -80,10 +81,8 @@ function partsOfLine(
       ];
     case 'tool':
       return part(
-        headOf(line, line.command),
-        line.command === undefined
-          ? words(line.output)
-          : lines(line.command, line.output),
+        headOf(line, line.opens),
+        line.opens && openedText(line.opens, words),
       );
     case 'thought':
       return part('', line.text);
@@ -105,15 +104,32 @@ function partsOfLine(
 }
 
 /** What a call's line says; a command it shows a piece of is all in what it opens to. */
-function headOf(
-  {
-    says,
-    verb,
-    target,
-  }: Pick<ActivityItem & {kind: 'tool'}, 'says' | 'verb' | 'target'>,
-  command: string | undefined,
-): string {
-  return lines(says ?? verb, command === undefined ? target : undefined);
+const headOf = (
+  {says, words}: {says?: string; words: CallWords},
+  opens: CallOpens | undefined,
+): string =>
+  says ?? (opens?.kind === 'command' ? words.verb : wordsText(words));
+
+/** What a call opens to, as it is drawn. */
+function openedText(opens: CallOpens, words: Words): string {
+  switch (opens.kind) {
+    case 'command':
+      return lines(opens.command, opens.output);
+    case 'changes':
+      return lines(
+        ...opens.files.flatMap(({path, lines: changed}) => [
+          path,
+          ...changed.map(line => line?.text),
+        ]),
+      );
+    case 'file':
+      return lines(opens.path, opens.text);
+    case 'markdown':
+      return words(opens.text);
+    case 'json':
+    case 'plain':
+      return opens.text;
+  }
 }
 
 /** Everything there is to find in a feed, in the order it is drawn in. */

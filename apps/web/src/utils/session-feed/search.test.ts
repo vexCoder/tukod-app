@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vite-plus/test';
-import type {ActivityItem, FeedItem} from './feed';
+import type {ActivityItem, CallOpens, FeedItem} from './feed';
 import {partsOfFeed} from './search';
 
 const at = new Date('2026-11-30T14:04:00');
@@ -10,12 +10,16 @@ const command = (n: number): ActivityItem => ({
   kind: 'tool',
   id: `t${n}`,
   tool: 'execute',
-  verb: 'Ran',
-  target: `pnpm step${n}`,
+  icon: 'command',
+  words: {verb: 'Ran', target: `pnpm step${n} --all`, code: true},
   says: `Do step ${n}`,
-  command: `pnpm step${n} --all`,
   status: 'done',
-  output: `step ${n} is **done**`,
+  opens: {
+    kind: 'command',
+    command: `pnpm step${n} --all`,
+    output: `step ${n} is **done**`,
+    json: false,
+  },
   at,
   endedAt: at,
 });
@@ -48,6 +52,38 @@ describe('partsOfFeed', () => {
         inside: ['t1'],
       },
     ]);
+  });
+
+  it('has what a call was about, and the file, the change or the words it opens to', () => {
+    const opening = (opens: CallOpens): ActivityItem => ({
+      ...(command(1) as Extract<ActivityItem, {kind: 'tool'}>),
+      says: undefined,
+      words: {verb: 'Read', target: 'a.ts', code: true, about: 'lines 4–5'},
+      opens,
+    });
+    const textsOf = (opens: CallOpens) =>
+      parts(activity(opening(opens))).map(part => part.text);
+
+    expect(
+      textsOf({kind: 'file', path: 'src/a.ts', text: 'let a;', from: 4}),
+    ).toEqual(['Read a.ts lines 4–5', 'src/a.ts\nlet a;']);
+    expect(
+      textsOf({
+        kind: 'changes',
+        files: [
+          {
+            path: 'src/a.ts',
+            lines: [
+              {kind: 'remove', text: 'let a;'},
+              null,
+              {kind: 'add', text: 'let b;'},
+            ],
+          },
+        ],
+      })[1],
+    ).toBe('src/a.ts\nlet a;\nlet b;');
+    expect(textsOf({kind: 'markdown', text: '**So**'})[1]).toBe('So');
+    expect(textsOf({kind: 'plain', text: '**a**'})[1]).toBe('**a**');
   });
 
   it('has what a fold holds, each inside all that must open', () => {

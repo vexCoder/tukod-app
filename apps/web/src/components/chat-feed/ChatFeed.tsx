@@ -1,15 +1,18 @@
 import {
   Activity,
-  CallDetail,
   CallFold,
   CallLine,
+  ChangeDetail,
   ChatEvent,
   ColumnMark,
   Command,
+  CommandDetail,
   FactTag,
+  FileDetail,
   Folded,
   GivenAnswers,
   Markdown,
+  MarkdownDetail,
   Message,
   Output,
   Part,
@@ -17,6 +20,7 @@ import {
   Pictures,
   PlanSteps,
   Thinking,
+  TextDetail,
   Thought,
   Took,
   Verb,
@@ -24,33 +28,45 @@ import {
 import {useNow} from '@/hooks/use-now';
 import {sourceOf} from '@/utils/pictures/pictures';
 import {
+  Archive,
+  ArrowRight,
+  ArrowRightLeft,
+  Ban,
+  BookOpen,
+  Bot,
   Brain,
+  Check,
   CircleCheck,
   CircleHelp,
   CirclePause,
   CircleStop,
   CircleX,
+  Eye,
+  FilePlus,
   FileText,
   FlaskConical,
   Globe,
   ListTodo,
   type LucideIcon,
+  MessageSquare,
   Pencil,
+  Play,
+  Plug,
+  Plus,
   Search,
   ShieldCheck,
   ShieldX,
   SquareTerminal,
   Trash2,
   Wrench,
-  ArrowRight,
 } from 'lucide-react';
-import type {ReactNode} from 'react';
+import type {CallIcon} from '@/utils/session-feed/call-words';
 import type {
   ActivityItem,
+  CallOpens,
   ColumnRef,
   FeedItem,
   NoteShows,
-  ToolKind,
 } from '@/utils/session-feed/feed';
 import {
   type ActivityLine,
@@ -62,17 +78,32 @@ import {
 } from '@/utils/session-feed/runs';
 import {factOf} from '@/utils/session-feed/where';
 
-const TOOL_ICONS: Record<ToolKind, LucideIcon> = {
-  read: FileText,
-  edit: Pencil,
+const CALL_ICONS: Record<CallIcon, LucideIcon> = {
+  command: SquareTerminal,
+  file: FileText,
+  new_file: FilePlus,
+  change: Pencil,
   delete: Trash2,
-  move: ArrowRight,
+  move: ArrowRightLeft,
   search: Search,
-  execute: SquareTerminal,
+  web: Globe,
+  helper: Bot,
+  skill: BookOpen,
+  stop: CircleStop,
+  app: Plug,
+  see: Eye,
+  add: Plus,
+  test: FlaskConical,
+  ask: CircleHelp,
+  check: Check,
+  comment: MessageSquare,
+  archive: Archive,
+  pause: CirclePause,
+  start: Play,
+  plan: ListTodo,
   think: Brain,
-  fetch: Globe,
-  switch_mode: Wrench,
-  other: Wrench,
+  no: Ban,
+  tool: Wrench,
 };
 
 /** `14:07`, as the chat shows when something was said. */
@@ -109,15 +140,15 @@ function Columns({from, to}: {from: ColumnRef; to: ColumnRef}) {
   );
 }
 
-/** The lines an edit added and removed, like `+12 −3`. */
+/** The lines an edit added and removed, like `+12 −3`, or only the one it did. */
 function DiffCount({added, removed}: {added: number; removed: number}) {
   return (
     <span
       aria-label={`${added} lines added, ${removed} removed`}
       className="flex shrink-0 items-center gap-4 font-mono text-caption"
     >
-      <span className="text-done">+{added}</span>
-      <span className="text-failed">−{removed}</span>
+      {added > 0 && <span className="text-done">+{added}</span>}
+      {removed > 0 && <span className="text-failed">−{removed}</span>}
     </span>
   );
 }
@@ -217,14 +248,47 @@ function ShownNote({
   }
 }
 
-/** What a call opens to: what it ran and gave. Nothing for one that says all it did. */
-function detailOf({
-  command,
-  output,
-}: Extract<ActivityItem, {kind: 'tool'}>): ReactNode {
-  if (command === undefined && output === '') return undefined;
-  return <CallDetail command={command} output={output} />;
+/** What a call opens to: what it ran, read, wrote or gave. */
+function Opened({opens}: {opens: CallOpens}) {
+  switch (opens.kind) {
+    case 'command':
+      return (
+        <CommandDetail
+          command={opens.command}
+          output={opens.output}
+          language={opens.json ? 'json' : undefined}
+        />
+      );
+    case 'file':
+      return (
+        <FileDetail path={opens.path} text={opens.text} from={opens.from} />
+      );
+    case 'changes':
+      return (
+        <div className="flex flex-col gap-6">
+          {opens.files.map(({path, lines}) => (
+            <ChangeDetail key={path} path={path} lines={lines} />
+          ))}
+        </div>
+      );
+    case 'json':
+      return <TextDetail text={opens.text} language="json" />;
+    case 'plain':
+      return <TextDetail text={opens.text} />;
+    case 'markdown':
+      return <MarkdownDetail text={opens.text} />;
+  }
 }
+
+/** A call's words as its line takes them. */
+const lineWords = ({
+  words: {ref, ...words},
+  says,
+}: Pick<Extract<ActivityItem, {kind: 'tool'}>, 'words' | 'says'>) => ({
+  ...words,
+  reference: ref,
+  says,
+});
 
 /**
  * Calls to the same tool, one after another, as one line: what they said and
@@ -233,11 +297,9 @@ function detailOf({
 function RunLine({run}: {run: ToolRun}) {
   return (
     <CallLine
-      icon={TOOL_ICONS[run.tool]}
+      icon={CALL_ICONS[run.icon]}
       status={run.running ? 'running' : 'done'}
-      says={run.says}
-      verb={run.verb}
-      target={run.target}
+      {...lineWords(run)}
       time={
         run.running
           ? undefined
@@ -342,17 +404,15 @@ function Line({item, onAnswer}: {item: ActivityItem; onAnswer?: Answer}) {
     case 'tool':
       return (
         <CallLine
-          icon={TOOL_ICONS[item.tool]}
-          status={item.status}
-          says={item.says}
-          verb={item.verb}
-          target={item.target}
+          icon={CALL_ICONS[item.icon]}
+          status={item.refused ? 'refused' : item.status}
+          {...lineWords(item)}
           time={
             item.status === 'running'
               ? undefined
               : clockOf(item.endedAt ?? item.at)
           }
-          detail={detailOf(item)}
+          detail={item.opens && <Opened opens={item.opens} />}
         >
           {item.diff && <DiffCount {...item.diff} />}
         </CallLine>
@@ -369,7 +429,13 @@ function Line({item, onAnswer}: {item: ActivityItem; onAnswer?: Answer}) {
       }
       return (
         <ChatEvent
-          icon={item.answer === 'allow' ? ShieldCheck : ShieldX}
+          icon={
+            item.answer === 'allow'
+              ? ShieldCheck
+              : item.answer === 'reject'
+                ? Ban
+                : ShieldX
+          }
           tone={item.answer === 'allow' ? 'text-done' : 'text-faint'}
           time={time}
         >
@@ -377,7 +443,7 @@ function Line({item, onAnswer}: {item: ActivityItem; onAnswer?: Answer}) {
             {item.answer === 'allow'
               ? 'Allowed'
               : item.answer === 'reject'
-                ? 'Rejected'
+                ? 'You said no'
                 : 'Not answered'}
           </Verb>
           <Command>{item.title}</Command>

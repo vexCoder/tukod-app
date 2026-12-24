@@ -4,7 +4,14 @@ import {dirname, join} from 'node:path';
 import {z} from 'zod';
 import {InvalidContextReportError} from '../context-report';
 import {AgentProfile} from '../profile';
-import type {AgentChannel, AgentCommand, SessionOptions} from '../types';
+import type {
+  AgentChannel,
+  AgentCommand,
+  SessionOptions,
+  ToolAct,
+  ToolDeed,
+  ToolFile,
+} from '../types';
 
 const tokens = z.number();
 
@@ -118,7 +125,66 @@ const ToolMeta = z.object({claudeCode: z.object({toolName: z.string()})});
 /** A command's input, with what it does in Claude's own words. */
 const Described = z.object({command: z.string(), description: z.string()});
 
-/** What a command's output comes in: one fence around all of it. */
+/**
+ * What Claude Code's tools do, where their kind doesn't say, and the parts of
+ * their input that say to what and where.
+ */
+const DEEDS: Readonly<
+  Record<string, {act: ToolAct; to?: string; in?: string} | undefined>
+> = {
+  WebSearch: {act: 'search_web', to: 'query'},
+  WebFetch: {act: 'open_page', to: 'url'},
+  Glob: {act: 'find_files', to: 'pattern', in: 'path'},
+  Grep: {act: 'search_text', to: 'pattern', in: 'path'},
+  Agent: {act: 'ask_helper', to: 'description'},
+  Task: {act: 'ask_helper', to: 'description'},
+  Skill: {act: 'load_skill', to: 'skill'},
+  TaskStop: {act: 'stop_command'},
+  KillShell: {act: 'stop_command'},
+  Monitor: {act: 'watch_command'},
+  TaskOutput: {act: 'watch_command'},
+  BashOutput: {act: 'watch_command'},
+  TodoWrite: {act: 'update_plan'},
+  TaskCreate: {act: 'update_plan'},
+  TaskUpdate: {act: 'update_plan'},
+  compact: {act: 'compact'},
+};
+
+/** What a tool answered with, which the adapter gives in its `_meta`. */
+const Answered = z.object({
+  claudeCode: z.object({toolResponse: z.unknown()}),
+});
+
+/** What Read answers with for a text file: the lines as they are, unnumbered. */
+const ReadFile = z.object({
+  type: z.literal('text'),
+  file: z.object({
+    filePath: z.string(),
+    content: z.string(),
+    numLines: z.number(),
+    startLine: z.number(),
+    totalLines: z.number(),
+  }),
+});
+
+/** What Write answers with when there was no such file. */
+const Created = z.object({type: z.literal('create')});
+
+const given = (input: unknown, key: string | undefined): string | null => {
+  if (key === undefined || typeof input !== 'object' || input === null) {
+    return null;
+  }
+  const value = (input as Record<string, unknown>)[key];
+  return typeof value === 'string' && value !== '' ? value : null;
+};
+
+/** What the tool answered with, if this update says. */
+const answerOf = (update: ToolCallUpdate): unknown => {
+  const meta = Answered.safeParse(update._meta);
+  return meta.success ? meta.data.claudeCode.toolResponse : undefined;
+};
+
+/** What a command's output comes in, and why any call failed: one fence around all of it. */
 const FENCED = /^(`{3,})(?:console)?\r?\n([\s\S]*?)\r?\n?\1\s*$/;
 
 /** Claude Code, through its ACP adapter. It uses the login of the `claude` CLI. */
@@ -250,20 +316,65 @@ export class ClaudeCode extends AgentProfile {
     return said.success ? said.data.description : null;
   }
 
+  /** Its tools say what they do by their names, and to what in their input. */
+  override deedOf({
+    tool,
+    update,
+  }: {
+    tool: string | null;
+    update: ToolCallUpdate;
+  }): ToolDeed | null {
+    if (tool === 'Write') {
+      const created = Created.safeParse(answerOf(update)).success;
+      return created ? {act: 'create_file'} : null;
+    }
+    const deed = tool === null ? undefined : DEEDS[tool];
+    if (deed === undefined) return super.deedOf({tool, update});
+    const to = given(update.rawInput, deed.to);
+    const where = given(update.rawInput, deed.in);
+    return {
+      act: deed.act,
+      ...(to !== null && {to}),
+      ...(where !== null && {in: where}),
+    };
+  }
+
+  /** Read answers with the file's own text beside the numbered one its model reads. */
+  override fileOf({
+    tool,
+    update,
+  }: {
+    tool: string | null;
+    update: ToolCallUpdate;
+  }): ToolFile | null {
+    if (tool !== 'Read') return null;
+    const read = ReadFile.safeParse(answerOf(update));
+    if (!read.success) return null;
+    const {filePath, content, numLines, startLine, totalLines} = read.data.file;
+    return {
+      path: filePath,
+      text: content,
+      from: startLine,
+      part: numLines < totalLines,
+    };
+  }
+
   /**
-   * A command's output comes in a fence. Until it has any, the adapter shows
+   * A command's output comes in a fence, and so does why any call failed. Until it has any, the adapter shows
    * the command's description in its place, with no fence.
    */
   override outputOf({
     tool,
     text,
     ended,
+    failed,
   }: {
     tool: string | null;
     text: string;
     ended: boolean;
+    failed: boolean;
   }): string {
-    if (tool === null || !TERMINALS.has(tool)) return text;
+    if (!failed && (tool === null || !TERMINALS.has(tool))) return text;
     const fenced = FENCED.exec(text);
     if (fenced) return fenced[2] ?? '';
     return ended ? text : '';

@@ -55,6 +55,43 @@ export interface ToolCall {
   rawOutput: unknown;
 }
 
+/** What a call can do that its ACP kind doesn't tell apart. */
+export type ToolAct =
+  | 'search_web'
+  | 'open_page'
+  | 'find_files'
+  | 'search_text'
+  | 'create_file'
+  | 'ask_helper'
+  | 'load_skill'
+  | 'stop_command'
+  | 'watch_command'
+  | 'update_plan'
+  | 'compact'
+  /** A tool of another app's, over MCP. */
+  | 'use_app';
+
+/** What a call does, and to what, as far as one of its updates says. */
+export interface ToolDeed {
+  act: ToolAct;
+  /** What it does it to: what is searched for, a skill, an app's tool. */
+  to?: string;
+  /** The folder or file it looks in. */
+  in?: string;
+  /** The app whose tool it is, as its server is called. */
+  app?: string;
+}
+
+/** Lines of a file, as a call read them. */
+export interface ToolFile {
+  path: string;
+  text: string;
+  /** The number of its first line. */
+  from: number;
+  /** There is more of the file than this. */
+  part: boolean;
+}
+
 /**
  * What one update of a tool call says, in fields every agent shares: only
  * what this update says itself. Its agent's profile reads it.
@@ -66,6 +103,10 @@ export interface ToolReading {
   command?: string;
   /** What the agent says the call does, in its own words. */
   description?: string;
+  /** What it does, where its kind doesn't say. */
+  deed?: ToolDeed;
+  /** What it read of a file, without the agent's own line numbers. */
+  file?: ToolFile;
   /** The text it produced, without the agent's own wrapping. */
   output?: string;
 }

@@ -1,6 +1,13 @@
 import type {ToolCallUpdate} from '@agentclientprotocol/sdk/unstable';
 import {startProcess} from './connect';
-import type {Agent, AgentChannel, AgentCommand, SessionOptions} from './types';
+import type {
+  Agent,
+  AgentChannel,
+  AgentCommand,
+  SessionOptions,
+  ToolDeed,
+  ToolFile,
+} from './types';
 
 /**
  * Everything that differs between coding agents. Each agent gets one subclass
@@ -54,8 +61,34 @@ export abstract class AgentProfile {
   }
 
   /**
+   * What a call does, where its ACP kind doesn't say. By default only that
+   * it is another app's tool, by the name `toolNameOf` gives those.
+   */
+  deedOf({
+    tool,
+    update,
+  }: {
+    tool: string | null;
+    update: ToolCallUpdate;
+  }): ToolDeed | null {
+    void update;
+    const app = /^mcp__(.+?)__(.+)$/.exec(tool ?? '');
+    return app && {act: 'use_app', app: app[1]!, to: app[2]!};
+  }
+
+  /**
+   * What a call read of a file, where an update says it apart from the text
+   * its model reads. ACP has no field for it, so by default none does.
+   */
+  fileOf(call: {tool: string | null; update: ToolCallUpdate}): ToolFile | null {
+    void call;
+    return null;
+  }
+
+  /**
    * The text a call produced, out of whatever the agent wraps it in.
-   * `ended` when this is the call's result. By default, it is as it came.
+   * `ended` when this is the call's result, and `failed` when that is why it
+   * failed. By default, it is as it came.
    */
   outputOf({
     text,
@@ -63,6 +96,7 @@ export abstract class AgentProfile {
     tool: string | null;
     text: string;
     ended: boolean;
+    failed: boolean;
   }): string {
     return text;
   }

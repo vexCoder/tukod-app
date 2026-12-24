@@ -7,6 +7,8 @@ const ways = (own: Partial<ToolWays> = {}): ToolWays => ({
   toolNameOf: (server, tool) => `${server}/${tool}`,
   toolOf: update => update.name ?? null,
   descriptionOf: () => null,
+  deedOf: () => null,
+  fileOf: () => null,
   outputOf: ({text}) => text,
   ...own,
 });
@@ -247,7 +249,23 @@ describe('readToolCall', () => {
     ).toEqual({description: 'List the files', output: 'a.ts'});
     expect(asked).toEqual([
       {tool: 'Shell', input: {cmd: 'ls'}},
-      {tool: 'Shell', text: '|a.ts|', ended: true},
+      {tool: 'Shell', text: '|a.ts|', ended: true, failed: true},
     ]);
+  });
+
+  it('asks the agent what the call does and what it read, but never of a tool of tukod’s', () => {
+    const file = {path: 'a.ts', text: 'let a;', from: 3, part: true};
+    const told = ways({
+      deedOf: ({tool}) => ({act: 'use_app', to: tool ?? ''}),
+      fileOf: ({tool}) => (tool === 'Read' ? file : null),
+    });
+
+    expect(readToolCall({toolCallId: 'c1', name: 'Read'}, told)).toEqual({
+      deed: {act: 'use_app', to: 'Read'},
+      file,
+    });
+    expect(
+      readToolCall({toolCallId: 'c1', name: 'tukod/get_board'}, told),
+    ).toEqual({ownTool: 'get_board'});
   });
 });

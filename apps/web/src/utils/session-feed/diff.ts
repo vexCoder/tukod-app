@@ -12,6 +12,26 @@ function linesOf(text: string): string[] {
   return text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
 }
 
+/** How many kept lines show on each side of a changed one. */
+const AROUND = 3;
+
+/** The changed lines and a few around them; `null` where kept ones are left out. */
+export function nearChanges(
+  lines: readonly DiffLine[],
+): Array<DiffLine | null> {
+  const near = lines.map((_, at) =>
+    lines
+      .slice(Math.max(0, at - AROUND), at + AROUND + 1)
+      .some(line => line.kind !== 'context'),
+  );
+  return lines.flatMap((line, at) => {
+    if (near[at]) return [line];
+    // One gap for a whole run of them, and none before the first change.
+    const opens = near[at - 1] === true && near.slice(at).includes(true);
+    return opens ? [null] : [];
+  });
+}
+
 /** The lines removed, added and kept from one text to the other, in order. */
 export function diffLines(before: string, after: string): DiffLine[] {
   const a = linesOf(before);

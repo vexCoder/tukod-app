@@ -467,7 +467,7 @@ describe('ChatDock', () => {
 
     await page.getByRole('button', {name: 'Reject'}).click();
 
-    await expect.element(page.getByText('Rejected')).toBeVisible();
+    await expect.element(page.getByText('You said no')).toBeVisible();
     expect(
       backend.calls.filter(c => c.path === 'sessions.answerPermission'),
     ).toEqual([

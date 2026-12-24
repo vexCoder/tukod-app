@@ -2,6 +2,7 @@
 // same tool one after another read as one line, and three or more calls in a
 // row fold into one line that says what they did together.
 import type {ActivityItem, FeedItem} from './feed';
+import {type CallIcon, type CallWords, wordsText} from './call-words';
 import {ownWordsFor} from './own-tools';
 
 type ToolCall = Extract<ActivityItem, {kind: 'tool'}>;
@@ -10,10 +11,9 @@ type ToolCall = Extract<ActivityItem, {kind: 'tool'}>;
 export interface ToolRun {
   kind: 'run';
   id: string;
-  tool: ToolCall['tool'];
-  verb: string;
-  target: string;
-  /** What they do, in words, if one of them says. */
+  icon: CallIcon;
+  words: CallWords;
+  /** What they do, in the agent's own words, if one of them says. */
   says?: string;
   /** How many, when the words don't say it. */
   count: number | null;
@@ -78,27 +78,25 @@ export function shownFeed(items: readonly FeedItem[]): FeedItem[] {
 const same = (a: ToolCall, b: ToolCall) =>
   a.own === undefined && b.own === undefined
     ? a.tool === b.tool &&
-      a.verb === b.verb &&
-      a.target === b.target &&
-      a.says === b.says
+      a.says === b.says &&
+      wordsText(a.words) === wordsText(b.words)
     : a.own === b.own;
 
 function runOf(calls: [ToolCall, ...ToolCall[]]): ToolRun {
   const [first] = calls;
-  const says =
+  const words =
     first.own === undefined
-      ? first.says
+      ? first.words
       : ownWordsFor(
           first.own,
-          calls.map(call => call.says ?? ''),
+          calls.map(call => call.words),
         );
   return {
     kind: 'run',
     id: `run-${first.id}`,
-    tool: first.tool,
-    verb: first.verb,
-    target: first.target,
-    ...(says !== undefined && {says}),
+    icon: first.icon,
+    words,
+    ...(first.says !== undefined && {says: first.says}),
     count: first.own === undefined ? calls.length : null,
     calls,
     running: calls.some(call => call.status === 'running'),
@@ -242,7 +240,7 @@ function foldOf(
     id: `fold-${first.id}`,
     summary: summaryOf(calls, running),
     running,
-    doing: newest.says ?? `${newest.verb} ${newest.target}`.trim(),
+    doing: newest.says ?? wordsText(newest.words),
     ms: ended && ended.getTime() - first.at.getTime(),
     at: ended,
     lines,
@@ -252,32 +250,76 @@ function foldOf(
 const counted = (n: number, thing: string) =>
   `${n} ${thing}${n === 1 ? '' : 's'}`;
 
-/** What the calls did together: `Ran 6 commands, edited 2 files, used 1 tool`. */
+type Kind = 'command' | 'read' | 'edit' | 'search' | 'web' | 'helper' | 'tool';
+
+/** What a call counts as beside others. */
+function kindOf({tool, icon}: ToolCall): Kind {
+  if (tool === 'execute') return 'command';
+  if (tool === 'read' || tool === 'edit') return tool;
+  return icon === 'search' || icon === 'web' || icon === 'helper'
+    ? icon
+    : 'tool';
+}
+
+/** The files the calls were about, each once. */
+const filesOf = (calls: readonly ToolCall[]) =>
+  new Set(calls.flatMap(call => call.files ?? [wordsText(call.words)])).size;
+
+/** What calls of a kind do, as they go on and once done, in the order it is said. */
+const DID: ReadonlyArray<{
+  kind: Kind;
+  doing: string;
+  did: string;
+  to: (calls: readonly ToolCall[]) => string;
+}> = [
+  {
+    kind: 'command',
+    doing: 'running',
+    did: 'ran',
+    to: calls => counted(calls.length, 'command'),
+  },
+  {
+    kind: 'read',
+    doing: 'reading',
+    did: 'read',
+    to: calls => counted(filesOf(calls), 'file'),
+  },
+  {
+    kind: 'edit',
+    doing: 'editing',
+    did: 'edited',
+    to: calls => counted(filesOf(calls), 'file'),
+  },
+  {
+    kind: 'search',
+    doing: 'searching',
+    did: 'searched',
+    to: () => 'the files',
+  },
+  {kind: 'web', doing: 'searching', did: 'searched', to: () => 'the web'},
+  {
+    kind: 'helper',
+    doing: 'asking',
+    did: 'asked',
+    to: ({length}) => (length === 1 ? 'a helper' : counted(length, 'helper')),
+  },
+  {
+    kind: 'tool',
+    doing: 'using',
+    did: 'used',
+    to: calls => counted(calls.length, 'tool'),
+  },
+];
+
+/** What the calls did together: `Ran 6 commands, edited 2 files, searched the web`. */
 export function summaryOf(
   calls: readonly ToolCall[],
   running: boolean,
 ): string {
-  const commands = calls.filter(call => call.tool === 'execute').length;
-  const edits = calls.filter(call => call.tool === 'edit');
-  const files = new Set(edits.flatMap(call => call.files ?? [call.target]));
-  const tools = calls.length - commands - edits.length;
-  const parts = [
-    {doing: 'Running', did: 'ran', n: commands, thing: 'command'},
-    {
-      doing: 'Editing',
-      did: 'edited',
-      n: files.size,
-      // `Running 3 commands, 2 edits`: files aren't run.
-      thing: running && commands > 0 ? 'edit' : 'file',
-    },
-    {doing: 'Using', did: 'used', n: tools, thing: 'tool'},
-  ].filter(part => part.n > 0);
-  if (running) {
-    const said = parts.map(part => counted(part.n, part.thing)).join(', ');
-    return `${parts[0]?.doing ?? 'Using'} ${said}`;
-  }
-  const said = parts
-    .map(part => `${part.did} ${counted(part.n, part.thing)}`)
-    .join(', ');
+  const said = DID.flatMap(({kind, doing, did, to}) => {
+    const these = calls.filter(call => kindOf(call) === kind);
+    if (these.length === 0) return [];
+    return [`${running ? doing : did} ${to(these)}`];
+  }).join(', ');
   return said.charAt(0).toUpperCase() + said.slice(1);
 }

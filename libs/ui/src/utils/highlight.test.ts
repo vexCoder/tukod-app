@@ -72,6 +72,12 @@ describe('highlight', () => {
     expect(line).toContain('key:const');
   });
 
+  it('tells a key of JSON from its value', async () => {
+    expect(await rolesOf('{"id": "J1", "done": false}', 'json')).toEqual([
+      ['fn:"id"', 'string:"J1"', 'fn:"done"', 'key:false'],
+    ]);
+  });
+
   it('marks a diff’s added and removed lines', async () => {
     expect(await rolesOf('-one\n+two\n three', 'diff')).toEqual([
       ['removed:-one'],

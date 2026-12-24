@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vite-plus/test';
+import type {CallWords} from './call-words';
 import type {ActivityItem, FeedItem} from './feed';
 import {linesOf, runsOf, shownFeed, summaryOf} from './runs';
 
@@ -12,10 +13,9 @@ const call = (
   kind: 'tool',
   id,
   tool: 'other',
-  verb: '',
-  target,
+  icon: 'tool',
+  words: {verb: '', target},
   status,
-  output: '',
   at: AT,
 });
 
@@ -37,9 +37,8 @@ describe('runsOf', () => {
       {
         kind: 'run',
         id: 'run-t1',
-        tool: 'other',
-        verb: '',
-        target: 'tukod: add_tag',
+        icon: 'tool',
+        words: {verb: '', target: 'tukod: add_tag'},
         count: 3,
         calls: tags,
         running: false,
@@ -47,9 +46,8 @@ describe('runsOf', () => {
       {
         kind: 'run',
         id: 'run-t4',
-        tool: 'other',
-        verb: '',
-        target: 'tukod: set_fact',
+        icon: 'tool',
+        words: {verb: '', target: 'tukod: set_fact'},
         count: 2,
         calls: facts,
         running: false,
@@ -95,10 +93,9 @@ const tool = (
   kind: 'tool',
   id,
   tool: 'execute',
-  verb: 'Ran',
-  target: `cmd ${id}`,
+  icon: 'command',
+  words: {verb: 'Ran', target: `cmd ${id}`, code: true},
   status: 'done',
-  output: '',
   at: new Date(AT.getTime() + second * 1000),
   ...(more.status !== 'running' && {
     endedAt: new Date(AT.getTime() + (second + 1) * 1000),
@@ -106,8 +103,11 @@ const tool = (
   ...more,
 });
 
-const own = (id: string, name: string, says: string, second = 0) =>
-  tool(id, {tool: 'other', verb: '', target: '', own: name, says}, second);
+const own = (id: string, name: string, words: CallWords, second = 0) =>
+  tool(id, {tool: 'other', icon: 'tool', words, own: name}, second);
+
+const tag = (id: string, name: string) =>
+  own(id, 'add_tag', {verb: 'Added tag', target: name});
 
 const thought = (id: string): ActivityItem => ({
   kind: 'thought',
@@ -126,14 +126,12 @@ const plan = (id: string): ActivityItem => ({
 
 describe('runsOf, of tukod’s own tools', () => {
   it('counts what they did in words', () => {
-    const tags = ['auth', 'db'].map((name, at) =>
-      own(`t${at}`, 'add_tag', `Added tag ${name}`),
-    );
+    const tags = ['auth', 'db'].map((name, at) => tag(`t${at}`, name));
 
     expect(runsOf(tags)).toEqual([
       expect.objectContaining({
         kind: 'run',
-        says: 'Added 2 tags',
+        words: {verb: 'Added 2 tags'},
         count: null,
         calls: tags,
       }),
@@ -246,14 +244,14 @@ describe('linesOf', () => {
   it('is one line while they run too, saying what the newest one does', () => {
     const [line] = linesOf([
       tool('a'),
-      own('b', 'get_board', 'Read the board'),
+      own('b', 'get_board', {verb: 'Read the board'}),
       tool('c'),
       tool('d', {status: 'running', says: 'Compare Raymond’s branch'}),
     ]);
 
     expect(line).toMatchObject({
       kind: 'fold',
-      summary: 'Running 3 commands, 1 tool',
+      summary: 'Running 3 commands, using 1 tool',
       running: true,
       doing: 'Compare Raymond’s branch',
       ms: null,
@@ -262,12 +260,10 @@ describe('linesOf', () => {
   });
 
   it('says one tool of tukod’s again and again in its own words, with no fold around it', () => {
-    const tags = Array.from({length: 14}, (_, at) =>
-      own(`t${at}`, 'add_tag', `Added tag n${at}`),
-    );
+    const tags = Array.from({length: 14}, (_, at) => tag(`t${at}`, `n${at}`));
 
     expect(linesOf(tags)).toEqual([
-      expect.objectContaining({kind: 'run', says: 'Added 14 tags'}),
+      expect.objectContaining({kind: 'run', words: {verb: 'Added 14 tags'}}),
     ]);
     // Among others, it is one line in the fold.
     expect(linesOf([tool('a'), ...tags])).toEqual([
@@ -276,7 +272,10 @@ describe('linesOf', () => {
         summary: 'Ran 1 command, used 14 tools',
         lines: [
           tool('a'),
-          expect.objectContaining({kind: 'run', says: 'Added 14 tags'}),
+          expect.objectContaining({
+            kind: 'run',
+            words: {verb: 'Added 14 tags'},
+          }),
         ],
       }),
     ]);
@@ -333,27 +332,38 @@ describe('summaryOf', () => {
   const edit = (id: string, ...files: string[]) =>
     tool(id, {tool: 'edit', files});
 
-  it('counts commands, the files edited once each, and every other tool', () => {
+  it('counts commands, and the files read and edited once each, then says the rest', () => {
     const calls = [
       edit('a', 'a.ts'),
       edit('b', 'a.ts'),
       edit('c', 'b.ts', 'c.ts'),
       tool('d'),
-      tool('e', {tool: 'read'}),
-      tool('f', {tool: 'search'}),
+      tool('e', {tool: 'read', files: ['a.ts']}),
+      tool('f', {tool: 'read', files: ['a.ts']}),
+      tool('g', {tool: 'search', icon: 'search'}),
+      tool('h', {tool: 'search', icon: 'search'}),
+      tool('i', {tool: 'fetch', icon: 'web'}),
+      tool('j', {tool: 'think', icon: 'helper'}),
+      own('k', 'get_board', {verb: 'Read the board'}),
     ];
 
     expect(summaryOf(calls, false)).toBe(
-      'Ran 1 command, edited 3 files, used 2 tools',
+      'Ran 1 command, read 1 file, edited 3 files, searched the files, searched the web, asked a helper, used 1 tool',
     );
-    expect(summaryOf(calls, true)).toBe('Running 1 command, 3 edits, 2 tools');
+    expect(summaryOf(calls, true)).toBe(
+      'Running 1 command, reading 1 file, editing 3 files, searching the files, searching the web, asking a helper, using 1 tool',
+    );
   });
 
   it('starts with what there is', () => {
+    const read = tool('a', {tool: 'read', files: ['a.ts']});
+    const helper = tool('b', {tool: 'think', icon: 'helper'});
     expect(summaryOf([edit('a', 'a.ts')], false)).toBe('Edited 1 file');
     expect(summaryOf([edit('a', 'a.ts')], true)).toBe('Editing 1 file');
-    expect(summaryOf([tool('a', {tool: 'read'})], false)).toBe('Used 1 tool');
-    expect(summaryOf([tool('a', {tool: 'read'})], true)).toBe('Using 1 tool');
+    expect(summaryOf([read], false)).toBe('Read 1 file');
+    expect(summaryOf([helper, {...helper, id: 'c'}], false)).toBe(
+      'Asked 2 helpers',
+    );
   });
 });
 

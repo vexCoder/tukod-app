@@ -21,12 +21,20 @@ export {
   Verb,
 } from './ChatEvent';
 export {
-  CallDetail,
-  type CallDetailProps,
   CallFold,
   type CallFoldProps,
   CallLine,
   type CallLineProps,
+  ChangeDetail,
+  type ChangeDetailProps,
+  type ChangedLine,
+  CommandDetail,
+  type CommandDetailProps,
+  FileDetail,
+  type FileDetailProps,
+  MarkdownDetail,
+  TextDetail,
+  type TextDetailProps,
 } from './ToolCalls';
 export {ChatScroll, type ChatScrollProps} from './ChatScroll';
 export {CodeBlock, type CodeBlockProps} from './CodeBlock';

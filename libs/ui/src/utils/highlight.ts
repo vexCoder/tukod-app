@@ -172,7 +172,7 @@ const BY_NAME = new Map(
  * `dockerfile` for `Dockerfile`. `null` when it isn't one tukod colours.
  */
 export function languageOf(path: string): string | null {
-  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+  const name = path.split(/[\\/]/).at(-1)!.toLowerCase();
   const end = name.slice(name.lastIndexOf('.') + 1);
   return BY_NAME.has(end) ? end : null;
 }
@@ -195,12 +195,17 @@ const ROLES: Record<string, CodeRole> = {
   deletion: 'removed',
 };
 
-/** What a part is, from its classes, like `hljs-title function_`. */
-function roleOf(classes: readonly unknown[]): CodeRole | null | undefined {
+/** What a part is, from its classes, like `hljs-title function_`, in a grammar. */
+function roleOf(
+  classes: readonly unknown[],
+  grammar: string,
+): CodeRole | null | undefined {
   const [first, ...more] = classes.map(String);
   const kind = first?.replace(/^hljs-/, '') ?? '';
   if (kind === 'title') return more.includes('class_') ? 'type' : 'fn';
   if (kind === 'variable') return more.includes('language_') ? 'key' : null;
+  // A key and its value would look the same otherwise.
+  if (kind === 'attr' && grammar === 'json') return 'fn';
   // Code inside a string, like `${name}`.
   if (kind === 'subst') return null;
   return ROLES[kind];
@@ -236,7 +241,7 @@ type Tree = ReturnType<typeof lowlight.highlight>;
 type TreeNode = Tree['children'][number];
 
 /** The tree's text as lines, each part with the role of what it is in. */
-function linesOf(tree: Tree): CodeLine[] {
+function linesOf(tree: Tree, grammar: string): CodeLine[] {
   const lines: CodeToken[][] = [[]];
   const add = (nodes: readonly TreeNode[], role: CodeRole | null) => {
     for (const node of nodes) {
@@ -247,7 +252,9 @@ function linesOf(tree: Tree): CodeLine[] {
         });
       } else if (node.type === 'element') {
         const {className} = node.properties;
-        const own = Array.isArray(className) ? roleOf(className) : undefined;
+        const own = Array.isArray(className)
+          ? roleOf(className, grammar)
+          : undefined;
         // Everything in a comment is the comment's.
         add(
           node.children,
@@ -271,5 +278,5 @@ export async function highlight(
   const grammar = BY_NAME.get(language.toLowerCase());
   if (grammar === undefined || code.length > MAX_HIGHLIGHTED) return null;
   await ready(grammar);
-  return inTurn(() => linesOf(lowlight.highlight(grammar, code)));
+  return inTurn(() => linesOf(lowlight.highlight(grammar, code), grammar));
 }

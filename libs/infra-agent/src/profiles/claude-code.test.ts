@@ -293,10 +293,83 @@ describe('ClaudeCode’s context', () => {
     expect(of('ToolSearch', {query: 'select:x'})).toBe('Loaded its tools');
   });
 
+  it('says what a tool does and to what, from its name and its input', () => {
+    const claude = new ClaudeCode();
+    const of = (tool: string | null, rawInput?: unknown, response?: unknown) =>
+      claude.deedOf({
+        tool,
+        update: {
+          toolCallId: 'c1',
+          rawInput,
+          _meta: {claudeCode: {toolResponse: response}},
+        },
+      });
+
+    expect(of('WebSearch', {query: 'oauth state'})).toEqual({
+      act: 'search_web',
+      to: 'oauth state',
+    });
+    expect(of('Grep', {pattern: 'verify', path: 'src'})).toEqual({
+      act: 'search_text',
+      to: 'verify',
+      in: 'src',
+    });
+    expect(of('Agent', {description: 'Find the check', prompt: 'x'})).toEqual({
+      act: 'ask_helper',
+      to: 'Find the check',
+    });
+    // Its input often comes only in a later update.
+    expect(of('Skill', {})).toEqual({act: 'load_skill'});
+    expect(of('mcp__linear__get_issue', {id: 'J1210'})).toEqual({
+      act: 'use_app',
+      app: 'linear',
+      to: 'get_issue',
+    });
+    // Only what it answers says whether there was such a file.
+    expect(of('Write', {file_path: 'a.ts'})).toBeNull();
+    expect(of('Write', {file_path: 'a.ts'}, {type: 'update'})).toBeNull();
+    expect(of('Write', {file_path: 'a.ts'}, {type: 'create'})).toEqual({
+      act: 'create_file',
+    });
+    expect(of('Bash', {command: 'ls'})).toBeNull();
+    expect(of(null)).toBeNull();
+  });
+
+  it('takes a file’s own lines from what Read answers, not the numbered text', () => {
+    const claude = new ClaudeCode();
+    const of = (tool: string, toolResponse: unknown) =>
+      claude.fileOf({
+        tool,
+        update: {toolCallId: 'c1', _meta: {claudeCode: {toolResponse}}},
+      });
+    const file = {
+      filePath: 'W:\\a.ts',
+      content: '1\tone\ntwo',
+      numLines: 2,
+      startLine: 40,
+      totalLines: 90,
+    };
+
+    expect(of('Read', {type: 'text', file})).toEqual({
+      path: 'W:\\a.ts',
+      text: '1\tone\ntwo',
+      from: 40,
+      part: true,
+    });
+    expect(
+      of('Read', {type: 'text', file: {...file, startLine: 1, totalLines: 2}}),
+    ).toMatchObject({from: 1, part: false});
+    expect(of('Read', {type: 'image', file: {base64: ''}})).toBeNull();
+    expect(of('Read', undefined)).toBeNull();
+    expect(of('Edit', {type: 'text', file})).toBeNull();
+  });
+
   it("takes the one outer fence off a command's output, and leaves everything else", () => {
     const claude = new ClaudeCode();
-    const of = (text: string, {tool = 'Bash', ended = true} = {}) =>
-      claude.outputOf({tool, text, ended});
+    const of = (
+      text: string,
+      {tool = 'Bash', ended = true, failed = false} = {},
+    ) => claude.outputOf({tool, text, ended, failed});
 
     expect(of('```console\n$ ok\n\n  2 passed\n```')).toBe(
       '$ ok\n\n  2 passed',
@@ -310,13 +383,22 @@ describe('ClaudeCode’s context', () => {
     expect(of('```console\n\n```')).toBe('');
     expect(of('no fence')).toBe('no fence');
     expect(of('```ts\nlet a;\n```', {tool: 'Read'})).toBe('```ts\nlet a;\n```');
+    // Why any other tool failed comes in one too.
+    expect(of('```\nNo such file.\n```', {tool: 'Read', failed: true})).toBe(
+      'No such file.',
+    );
   });
 
   it("doesn't take the description shown before a command has output for its output", () => {
     const claude = new ClaudeCode();
 
     expect(
-      claude.outputOf({tool: 'Bash', text: 'Run the tests', ended: false}),
+      claude.outputOf({
+        tool: 'Bash',
+        text: 'Run the tests',
+        ended: false,
+        failed: false,
+      }),
     ).toBe('');
     // What a command has printed so far is in its fence.
     expect(
@@ -324,6 +406,7 @@ describe('ClaudeCode’s context', () => {
         tool: 'Bash',
         text: '```console\n1 passed\n```',
         ended: false,
+        failed: false,
       }),
     ).toBe('1 passed');
   });

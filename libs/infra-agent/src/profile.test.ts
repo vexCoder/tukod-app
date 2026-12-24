@@ -30,7 +30,12 @@ describe('AgentProfile', () => {
       plain.descriptionOf({tool: 'Shell', input: {description: 'Look'}}),
     ).toBeNull();
     expect(
-      plain.outputOf({tool: 'Shell', text: '```\nok\n```', ended: true}),
+      plain.outputOf({
+        tool: 'Shell',
+        text: '```\nok\n```',
+        ended: true,
+        failed: false,
+      }),
     ).toBe('```\nok\n```');
   });
 

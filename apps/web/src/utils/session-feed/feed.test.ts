@@ -175,14 +175,12 @@ describe('feedOf', () => {
         {kind: 'thought', text: 'Looking at the service', ms: 6000},
         {
           kind: 'tool',
-          verb: 'Read',
-          target: 'board.service.ts',
+          words: {verb: 'Read', target: 'board.service.ts', code: true},
           status: 'running',
         },
         {
           kind: 'tool',
-          verb: 'Searched',
-          target: 'ColumnSession',
+          words: {verb: 'Searched for', target: 'ColumnSession', code: true},
           status: 'running',
         },
       ],
@@ -213,10 +211,9 @@ describe('feedOf', () => {
       items: [
         {
           kind: 'tool',
-          verb: 'Ran',
-          target: 'pnpm test',
+          words: {verb: 'Ran', target: 'pnpm test', code: true},
           status: 'failed',
-          output: '1 failed',
+          opens: {kind: 'command', command: 'pnpm test', output: '1 failed'},
         },
         {kind: 'thought'},
       ],
@@ -251,11 +248,14 @@ describe('feedOf', () => {
         items: [
           {
             kind: 'tool',
-            verb: 'Ran',
-            target: 'pnpm test',
+            words: {verb: 'Ran', target: 'pnpm test', code: true},
             says: 'Run it',
-            command: 'pnpm test',
-            output: '2 passed',
+            opens: {
+              kind: 'command',
+              command: 'pnpm test',
+              output: '2 passed',
+              json: false,
+            },
             endedAt: expect.any(Date),
           },
         ],
@@ -274,7 +274,9 @@ describe('feedOf', () => {
       }),
     ]);
 
-    expect(item).toMatchObject({items: [{output: '', status: 'running'}]});
+    expect(item).toMatchObject({
+      items: [{opens: {output: ''}, status: 'running'}],
+    });
   });
 
   it('says a tool of tukod’s in words, and one with words of its own by them alone', () => {
@@ -302,8 +304,12 @@ describe('feedOf', () => {
     expect(items).toMatchObject([
       {
         items: [
-          {says: 'Added tag auth', own: 'add_tag', verb: '', target: ''},
-          {says: 'Loaded its tools', verb: '', target: ''},
+          {
+            words: {verb: 'Added tag', target: 'auth'},
+            icon: 'add',
+            own: 'add_tag',
+          },
+          {says: 'Loaded its tools', words: {verb: ''}},
         ],
       },
     ]);
@@ -487,13 +493,189 @@ describe('feedOf', () => {
 
     const tools = items.flatMap(i => (i.kind === 'activity' ? i.items : []));
     expect(tools).toMatchObject([
-      {kind: 'tool', verb: 'Edited', target: 'board.ts', status: 'done'},
-      {kind: 'tool', verb: 'Read'},
+      {
+        kind: 'tool',
+        words: {verb: 'Edited', target: 'board.ts'},
+        status: 'done',
+      },
+      {kind: 'tool', words: {verb: 'Read'}},
     ]);
     expect(tools.map(t => (t.kind === 'tool' ? t.diff : null))).toEqual([
       {added: 5, removed: 2},
       undefined,
     ]);
+  });
+
+  /** The one call these updates are of, as its line has it. */
+  const callOf = (...updates: Array<Record<string, unknown>>) => {
+    const [item] = feedOf(
+      updates.map((data, at) =>
+        ev(at === 0 ? 'tool_call' : 'tool_update', {toolCallId: 't1', ...data}),
+      ),
+    );
+    const line = item?.kind === 'activity' ? item.items[0] : undefined;
+    if (line?.kind !== 'tool') throw new Error('There is no call.');
+    return line;
+  };
+  const gave = (text: string) => [
+    {type: 'content', content: {type: 'text', text}},
+  ];
+
+  it('says what a call does as its agent’s reading tells it, whichever update told which part', () => {
+    expect(
+      callOf(
+        {title: 'Skill', kind: 'other', reading: {deed: {act: 'load_skill'}}},
+        {reading: {deed: {act: 'load_skill', to: 'code-review'}}},
+        {status: 'completed', reading: {deed: {act: 'load_skill'}}},
+      ),
+    ).toMatchObject({
+      icon: 'skill',
+      words: {verb: 'Loaded skill', target: 'code-review'},
+    });
+    expect(
+      callOf({
+        title: 'linear: get_issue',
+        kind: 'other',
+        rawInput: {id: 'J1210'},
+        reading: {deed: {act: 'use_app', app: 'linear', to: 'get_issue'}},
+      }),
+    ).toMatchObject({
+      icon: 'app',
+      words: {verb: 'Linear', target: 'Get issue', about: 'J1210'},
+    });
+  });
+
+  it('opens a file read to its own lines, saying which when they are not all of it', () => {
+    const read = (part: boolean) =>
+      callOf(
+        {title: 'Read a.ts', kind: 'read', locations: [{path: 'src/a.ts'}]},
+        {
+          status: 'completed',
+          content: gave('40\tlet a;\n41\tlet b;'),
+          reading: {
+            output: '40\tlet a;\n41\tlet b;',
+            file: {path: 'src/a.ts', text: 'let a;\nlet b;\n', from: 40, part},
+          },
+        },
+      );
+
+    expect(read(true)).toMatchObject({
+      words: {verb: 'Read', target: 'a.ts', about: 'lines 40–41'},
+      opens: {kind: 'file', path: 'src/a.ts', text: 'let a;\nlet b;', from: 40},
+    });
+    expect(read(false).words).not.toHaveProperty('about');
+  });
+
+  it('opens an edit to its lines in every place it changed, with a gap between them', () => {
+    const {opens, diff} = callOf({
+      title: 'Edit a.ts',
+      kind: 'edit',
+      status: 'completed',
+      content: [
+        {type: 'diff', path: 'a.ts', oldText: 'one\ntwo', newText: 'one\n2'},
+        {type: 'diff', path: 'a.ts', oldText: 'nine', newText: 'nine\nten'},
+      ],
+    });
+
+    expect(diff).toEqual({added: 2, removed: 1});
+    expect(opens).toEqual({
+      kind: 'changes',
+      files: [
+        {
+          path: 'a.ts',
+          lines: [
+            {kind: 'context', text: 'one'},
+            {kind: 'remove', text: 'two'},
+            {kind: 'add', text: '2'},
+            null,
+            {kind: 'context', text: 'nine'},
+            {kind: 'add', text: 'ten'},
+          ],
+        },
+      ],
+    });
+  });
+
+  it('opens what another tool gave as JSON when it is, what a search found as it came, and the rest as Markdown', () => {
+    const opens = (kind: string, text: string) =>
+      callOf({title: 'x', kind, status: 'completed', content: gave(text)})
+        .opens;
+
+    expect(opens('other', '{"id":1}')).toEqual({
+      kind: 'json',
+      text: '{\n  "id": 1\n}',
+    });
+    expect(opens('search', 'a.ts\nb.ts')).toEqual({
+      kind: 'plain',
+      text: 'a.ts\nb.ts',
+    });
+    expect(opens('fetch', '**So**')).toEqual({
+      kind: 'markdown',
+      text: '**So**',
+    });
+    expect(opens('execute', '[1]')).toMatchObject({
+      kind: 'command',
+      output: '[\n  1\n]',
+      json: true,
+    });
+    expect(opens('other', '')).toBeUndefined();
+  });
+
+  it('says what one that failed couldn’t do, and opens to why', () => {
+    expect(
+      callOf({
+        title: 'tukod: create_task',
+        kind: 'other',
+        status: 'failed',
+        rawInput: {title: 'Sign in', goal: 'So people can.'},
+        content: gave('There is no branch called “develop”.'),
+        reading: {ownTool: 'create_task'},
+      }),
+    ).toMatchObject({
+      words: {verb: 'Couldn’t create task', target: 'Sign in'},
+      status: 'failed',
+      opens: {kind: 'markdown', text: 'There is no branch called “develop”.'},
+    });
+  });
+
+  it('says once, on its own line, that the person said no to a call, with nothing it gave', () => {
+    const items = feedOf([
+      ev('tool_call', {
+        toolCallId: 't1',
+        title: 'rm -r dist',
+        kind: 'execute',
+        rawInput: {command: 'rm -r dist'},
+        reading: {command: 'rm -r dist', description: 'Delete the build'},
+      }),
+      ev('permission_asked', {
+        toolCallId: 't1',
+        toolCall: {title: 'rm -r dist'},
+      }),
+      ev('permission', {toolCallId: 't1', decision: 'reject'}),
+      ev('tool_update', {
+        toolCallId: 't1',
+        status: 'failed',
+        content: gave('The user doesn’t want to proceed.'),
+      }),
+    ]);
+
+    expect(items).toMatchObject([
+      {
+        kind: 'activity',
+        items: [
+          {
+            kind: 'tool',
+            icon: 'no',
+            refused: true,
+            says: 'Delete the build',
+            words: {verb: 'Ran', target: 'rm -r dist'},
+            opens: {kind: 'command', command: 'rm -r dist', output: ''},
+          },
+        ],
+      },
+    ]);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveProperty('items.length', 1);
   });
 
   it('says which columns a move and a refused one went between, with their colours when the event says', () => {

@@ -299,10 +299,9 @@ describe('ChatFeed', () => {
               kind: 'tool',
               id: 't1',
               tool: 'edit',
-              verb: 'Edited',
-              target: 'board.ts',
+              icon: 'change',
+              words: {verb: 'Edited', target: 'board.ts', code: true},
               status: 'done',
-              output: '',
               diff: {added: 12, removed: 3},
               at: AT,
             },
@@ -310,10 +309,14 @@ describe('ChatFeed', () => {
               kind: 'tool',
               id: 't2',
               tool: 'read',
-              verb: 'Read',
-              target: 'line.ts',
+              icon: 'file',
+              words: {
+                verb: 'Read',
+                target: 'line.ts',
+                code: true,
+                about: 'lines 4–9',
+              },
               status: 'done',
-              output: '',
               at: AT,
             },
           ),
@@ -325,7 +328,7 @@ describe('ChatFeed', () => {
       .element(page.getByLabelText('12 lines added, 3 removed'))
       .toBeVisible();
     expect(railLine('board.ts')?.textContent).toBe('Editedboard.ts+12−314:07');
-    expect(railLine('line.ts')?.textContent).toBe('Readline.ts14:07');
+    expect(railLine('line.ts')?.textContent).toBe('Readline.tslines 4–914:07');
   });
 
   it('marks the columns a move and a refused one went between with their colours', async () => {
@@ -527,10 +530,9 @@ describe('ChatFeed', () => {
       kind: 'tool',
       id,
       tool: 'execute',
-      verb: 'Ran',
-      target,
+      icon: 'command',
+      words: {verb: 'Ran', target, code: true},
       status,
-      output: '',
       at: AT,
     });
     await render(
@@ -565,11 +567,15 @@ describe('ChatFeed', () => {
             kind: 'tool',
             id: 't1',
             tool: 'execute',
-            verb: 'Ran',
-            target: 'pnpm test',
-            command: 'pnpm test',
+            icon: 'command',
+            words: {verb: 'Ran', target: 'pnpm test', code: true},
             status: 'failed',
-            output: '1 failed\n2 passed',
+            opens: {
+              kind: 'command',
+              command: 'pnpm test',
+              output: '1 failed\n2 passed',
+              json: false,
+            },
             at: AT,
           }),
         ]}
@@ -635,7 +641,7 @@ describe('ChatFeed', () => {
     );
 
     expect(lineWith('pnpm one')).toBe('Allowedpnpm one14:07');
-    expect(lineWith('pnpm two')).toBe('Rejectedpnpm two14:07');
+    expect(lineWith('pnpm two')).toBe('You said nopnpm two14:07');
     expect(lineWith('pnpm three')).toBe('Not answeredpnpm three14:07');
     expect(page.getByRole('button', {name: 'Allow'}).elements()).toEqual([]);
   });
@@ -697,12 +703,16 @@ describe('ChatFeed', () => {
     kind: 'tool',
     id: `c${n}`,
     tool: 'execute',
-    verb: 'Ran',
-    target: `cmd ${n}`,
-    command: `cmd ${n}\n--all`,
+    icon: 'command',
+    words: {verb: 'Ran', target: `cmd ${n}`, code: true},
     says: `Step ${n}`,
     status: 'done',
-    output: `out ${n}`,
+    opens: {
+      kind: 'command',
+      command: `cmd ${n}\n--all`,
+      output: `out ${n}`,
+      json: false,
+    },
     at: new Date(AT.getTime() + n * 3_000),
     endedAt: new Date(AT.getTime() + (n + 1) * 3_000),
     ...more,
@@ -785,19 +795,17 @@ describe('ChatFeed', () => {
       kind: 'tool',
       id: `t${n}`,
       tool: 'other',
-      verb: '',
-      target: '',
+      icon: 'add',
+      words: {verb: 'Added tag', target: `n${n}`},
       own: 'add_tag',
-      says: `Added tag n${n}`,
       status: 'done',
-      output: 'Done.',
       at: AT,
     }));
     await render(<ChatFeed items={[activity(...tags)]} />);
 
     await page.getByRole('button', {name: /^Added 14 tags/}).click();
 
-    await expect.element(page.getByText('Added tag n13')).toBeVisible();
+    await expect.element(page.getByText('n13')).toBeVisible();
   });
 
   it('reads what another tool gave as Markdown', async () => {
@@ -808,12 +816,11 @@ describe('ChatFeed', () => {
             kind: 'tool',
             id: 't1',
             tool: 'other',
-            verb: '',
-            target: '',
+            icon: 'see',
+            words: {verb: 'Read the list of tasks'},
             own: 'list_tasks',
-            says: 'Read the list of tasks',
             status: 'done',
-            output: '- TUK-1: Google auth',
+            opens: {kind: 'markdown', text: '- TUK-1: Google auth'},
             at: AT,
           }),
         ]}
@@ -825,6 +832,106 @@ describe('ChatFeed', () => {
     await expect
       .element(page.getByRole('listitem'))
       .toHaveTextContent('TUK-1: Google auth');
+  });
+
+  it('opens a file, a change and JSON each as what it is', async () => {
+    const opening = (
+      name: string,
+      opens: Extract<ActivityItem, {kind: 'tool'}>['opens'],
+    ): FeedItem => ({
+      kind: 'activity',
+      id: `of-${name}`,
+      items: [
+        {
+          kind: 'tool',
+          id: name,
+          tool: 'read',
+          icon: 'file',
+          words: {verb: 'Read', target: name, code: true},
+          status: 'done',
+          at: AT,
+          ...(opens && {opens}),
+        },
+      ],
+    });
+    await render(
+      <ChatFeed
+        items={[
+          opening('a file', {
+            kind: 'file',
+            path: 'src/a.ts',
+            text: 'let a;',
+            from: 12,
+          }),
+          opening('a change', {
+            kind: 'changes',
+            files: [
+              {
+                path: 'src/b.ts',
+                lines: [
+                  {kind: 'remove', text: 'let b;'},
+                  {kind: 'add', text: 'let c;'},
+                ],
+              },
+            ],
+          }),
+          opening('an answer', {kind: 'json', text: '{\n  "id": 1\n}'}),
+          opening('nothing', undefined),
+        ]}
+      />,
+    );
+    for (const name of ['a file', 'a change', 'an answer']) {
+      await page.getByRole('button', {name: new RegExp(name)}).click();
+    }
+
+    // What says all it did has nothing to open.
+    await expect
+      .element(page.getByRole('button', {name: /nothing/}))
+      .not.toBeInTheDocument();
+    const [file, change, json] = page.getByRole('figure').elements();
+    expect(file!.querySelector('figcaption')!.textContent).toBe('src/a.ts');
+    expect(
+      file!
+        .querySelector('[data-line-number]')
+        ?.getAttribute('data-line-number'),
+    ).toBe('12');
+    expect(
+      [...change!.querySelectorAll('[data-kind]')].map(line => [
+        line.getAttribute('data-kind'),
+        line.textContent,
+      ]),
+    ).toEqual([
+      ['remove', '−let b;'],
+      ['add', '+let c;'],
+    ]);
+    expect(json!.querySelector('figcaption')!.textContent).toBe('json');
+  });
+
+  it('says the person said no to a call, in place of how it went', async () => {
+    await render(
+      <ChatFeed
+        items={[
+          activity({
+            kind: 'tool',
+            id: 't1',
+            tool: 'execute',
+            icon: 'no',
+            words: {verb: 'Ran', target: 'rm -r dist', code: true},
+            says: 'Delete the old build',
+            status: 'failed',
+            refused: true,
+            at: AT,
+          }),
+        ]}
+      />,
+    );
+
+    expect(railLine('Delete the old build')?.textContent).toBe(
+      'You said noDelete the old buildrm -r dist14:07',
+    );
+    await expect
+      .element(page.getByRole('img', {name: 'failed'}))
+      .not.toBeInTheDocument();
   });
 
   it('shows why a turn failed, and a note, each with its time', async () => {

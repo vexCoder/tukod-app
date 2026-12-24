@@ -4,8 +4,18 @@ import {type Picture, picturesOf} from '@/utils/pictures/pictures';
 // board did, how the turn ended), each one line. Events that say nothing to
 // a person, like usage or settings, are left out.
 import type {ColumnColor, SessionEvent, TextChunk} from '@/lib/api';
-import {diffLines} from './diff';
-import {ownWords} from './own-tools';
+import {
+  type CallIcon,
+  type CallWords,
+  type Deed,
+  deedWords,
+  failedWords,
+  kindIcon,
+  kindWords,
+} from './call-words';
+import {type DiffLine, diffLines, nearChanges} from './diff';
+import {prettyJson} from './json';
+import {ownDetail, ownIcon, ownWords} from './own-tools';
 import {saidIn} from './said';
 
 export type ToolKind =
@@ -50,25 +60,43 @@ export type NoteShows =
   /** A test case its agent marked: passed or failed, with its note. */
   | {kind: 'marked'; number: number; passed: boolean; note: string | null};
 
+/** What a call ran, read, wrote or gave, by how it is drawn. */
+export type CallOpens =
+  /** A command and what it printed. */
+  | {kind: 'command'; command: string; output: string; json: boolean}
+  /** Lines of a file, from one of them on. */
+  | {kind: 'file'; path: string; text: string; from: number}
+  /** The lines it changed in each file; `null` for lines left out between. */
+  | {
+      kind: 'changes';
+      files: Array<{path: string; lines: Array<DiffLine | null>}>;
+    }
+  | {kind: 'json'; text: string}
+  /** Text as it came, like the files a search found. */
+  | {kind: 'plain'; text: string}
+  | {kind: 'markdown'; text: string};
+
 export type ActivityItem =
   | {kind: 'thought'; id: string; text: string; ms: number | null; at: Date}
   | {
       kind: 'tool';
       id: string;
       tool: ToolKind;
-      verb: string;
-      target: string;
+      icon: CallIcon;
+      /** What its line says; for a command, the command itself. */
+      words: CallWords;
       status: 'running' | 'done' | 'failed';
-      output: string;
+      /** The person said no to it, so it never ran. */
+      refused?: true;
+      /** What its line opens to; nothing for one that says all it did. */
+      opens?: CallOpens;
       /** The lines its edits added and removed, for a call that edits. */
       diff?: {added: number; removed: number};
-      /** What it does, in words: the agent's own, or tukod's for its tools. */
+      /** What it does, in the agent's own words. */
       says?: string;
-      /** The whole command, for a call that runs one. */
-      command?: string;
       /** The tool of tukod's it calls, like `add_tag`. */
       own?: string;
-      /** The files it edits. */
+      /** The files it reads or edits. */
       files?: string[];
       at: Date;
       /** When it was done, or failed. */
@@ -164,25 +192,18 @@ export function whereOf(context: string | undefined): string | null {
   return match?.[1] ?? null;
 }
 
-const VERBS: Record<ToolKind, string> = {
-  read: 'Read',
-  edit: 'Edited',
-  delete: 'Deleted',
-  move: 'Moved',
-  search: 'Searched',
-  execute: 'Ran',
-  think: 'Thought about',
-  fetch: 'Fetched',
-  switch_mode: 'Switched to',
-  other: 'Used',
-};
-
-const KINDS = new Set<string>(Object.keys(VERBS));
-
-/** The last part of a path, on Windows or anywhere else. */
-function baseName(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-}
+const KINDS: ReadonlySet<string> = new Set<ToolKind>([
+  'read',
+  'edit',
+  'delete',
+  'move',
+  'search',
+  'execute',
+  'think',
+  'fetch',
+  'switch_mode',
+  'other',
+]);
 
 /** A file's text before and after an edit; `null` before for a new file. */
 interface FileEdit {
@@ -198,8 +219,9 @@ interface ToolState {
   input: Data;
   paths: string[];
   output: string;
-  /** Its edits, the latest per file. */
-  edits: Record<string, FileEdit>;
+  /** Its edits, the latest per file, each in its parts. */
+  edits: Record<string, FileEdit[]>;
+  refused: boolean;
   /** What the agent's profile read out of its updates so far. */
   reading: ToolReading;
   at: Date;
@@ -214,86 +236,153 @@ interface ToolReading {
   ownTool?: string;
   command?: string;
   description?: string;
+  deed?: Deed;
+  file?: {path: string; text: string; from: number; part: boolean};
   output?: string;
 }
 
 /** The edits a tool call's content carries, by file. */
-function editsOf(data: Data): Record<string, FileEdit> {
+function editsOf(data: Data): Record<string, FileEdit[]> {
   const content = Array.isArray(data['content']) ? data['content'] : [];
-  const edits: Record<string, FileEdit> = {};
+  const edits: Record<string, FileEdit[]> = {};
   for (const part of content) {
     const item = (part ?? {}) as Data;
     if (item['type'] !== 'diff' || typeof item['path'] !== 'string') continue;
     const oldText = item['oldText'];
-    edits[item['path']] = {
+    // One update can change a file in several places.
+    (edits[item['path']] ??= []).push({
       oldText: typeof oldText === 'string' ? oldText : null,
       newText: text(item, 'newText'),
-    };
+    });
   }
   return edits;
 }
 
-/** The lines the edits added and removed, over all their files. `null` for none. */
-function diffOf(
-  edits: Record<string, FileEdit>,
-): {added: number; removed: number} | null {
-  const all = Object.values(edits);
-  if (all.length === 0) return null;
-  let added = 0;
-  let removed = 0;
-  for (const {oldText, newText} of all) {
-    for (const line of diffLines(oldText ?? '', newText)) {
-      if (line.kind === 'add') added += 1;
-      if (line.kind === 'remove') removed += 1;
-    }
-  }
-  return {added, removed};
+/** The lines the edits changed in each file, in its parts. */
+function changesOf(edits: Record<string, FileEdit[]>) {
+  return Object.entries(edits).map(([path, parts]) => ({
+    path,
+    parts: parts.map(({oldText, newText}) => diffLines(oldText ?? '', newText)),
+  }));
 }
 
-/** What a tool call did, in a verb and what it did it to. */
+/** What a call's line says, and what stands for it. */
+function saysOf(state: ToolState, command: string) {
+  const {kind, input, reading, title} = state;
+  const [path] = state.paths;
+  if (reading.ownTool !== undefined) {
+    return {
+      words: ownWords(reading.ownTool, input),
+      icon: ownIcon(reading.ownTool),
+    };
+  }
+  const deed = reading.deed && deedWords(reading.deed, input, path);
+  if (deed) return deed;
+  const words = kindWords(kind, {
+    command,
+    query: text(input, 'pattern') || text(input, 'query'),
+    url: text(input, 'url'),
+    path,
+    title,
+  });
+  const {file} = reading;
+  if (file?.part) {
+    const last =
+      file.from + file.text.replace(/\n$/, '').split('\n').length - 1;
+    words.about = `lines ${file.from}–${last}`;
+  }
+  return {words, icon: kindIcon(kind)};
+}
+
+/** What a call opens to. `null` for one whose line says all it did. */
+function opensOf(
+  state: ToolState,
+  command: string,
+  changes: ReturnType<typeof changesOf>,
+): CallOpens | null {
+  const {kind, reading, output, refused, input} = state;
+  const failed = state.status === 'failed';
+  if (kind === 'execute') {
+    const gave = refused ? '' : output;
+    const json = prettyJson(gave);
+    return {
+      kind: 'command',
+      command: command || state.title,
+      output: json ?? gave,
+      json: json !== null,
+    };
+  }
+  if (refused) return null;
+  // What went wrong comes before what it would have done.
+  if (failed) {
+    if (output === '') return null;
+    // tukod's own say it in words, not as a program prints it.
+    const as = reading.ownTool === undefined ? 'plain' : 'markdown';
+    return {kind: as, text: output};
+  }
+  if (changes.length > 0) {
+    return {
+      kind: 'changes',
+      files: changes.map(({path, parts}) => ({
+        path,
+        lines: parts.flatMap((lines, at) => [
+          ...(at === 0 ? [] : [null]),
+          ...nearChanges(lines),
+        ]),
+      })),
+    };
+  }
+  if (reading.file) {
+    const {path, text: read, from} = reading.file;
+    return {kind: 'file', path, text: read.replace(/\n$/, ''), from};
+  }
+  const said =
+    reading.ownTool === undefined
+      ? output
+      : ownDetail(reading.ownTool, input, output);
+  if (said === '') return null;
+  const json = prettyJson(said);
+  if (json !== null) return {kind: 'json', text: json};
+  return kind === 'search'
+    ? {kind: 'plain', text: said}
+    : {kind: 'markdown', text: said};
+}
+
+/** What a tool call did, to what, and what it opens to. */
 function toolLine(state: ToolState): ActivityItem {
-  const {kind, input} = state;
-  const {ownTool, description} = state.reading;
-  const command = state.reading.command ?? text(input, 'command');
-  const says = ownTool === undefined ? description : ownWords(ownTool, input);
-  const query = text(input, 'pattern') || text(input, 'query');
-  const url = text(input, 'url');
-  const path = state.paths[0];
-  const diff = diffOf(state.edits);
-  const target =
-    // Its words say it all, but for the command.
-    says !== undefined && kind !== 'execute'
-      ? ''
-      : kind === 'execute' && command
-        ? command
-        : kind === 'search' && query
-          ? query
-          : kind === 'fetch' && url
-            ? url
-            : path && ['read', 'edit', 'delete', 'move'].includes(kind)
-              ? baseName(path)
-              : state.title;
+  const {kind, input, reading, refused} = state;
+  const command = reading.command ?? text(input, 'command');
+  const changes = changesOf(state.edits);
+  const lines = changes.flatMap(({parts}) => parts.flat());
+  const {words, icon} = saysOf(state, command);
+  const failed = state.status === 'failed';
+  const opens = opensOf(state, command, changes);
+  const says = reading.ownTool === undefined ? reading.description : undefined;
   return {
     kind: 'tool',
     id: state.id,
     tool: kind,
-    verb: kind === 'other' ? '' : VERBS[kind],
-    target,
+    icon: refused ? 'no' : icon,
+    words: failed && !refused ? failedWords(words) : words,
     status:
-      state.status === 'completed'
-        ? 'done'
-        : state.status === 'failed'
-          ? 'failed'
+      failed || refused
+        ? 'failed'
+        : state.status === 'completed'
+          ? 'done'
           : 'running',
-    output: state.output,
-    ...(diff && {diff}),
+    ...(refused && {refused: true as const}),
+    ...(opens && {opens}),
+    ...(changes.length > 0 &&
+      !failed && {
+        diff: {
+          added: lines.filter(line => line.kind === 'add').length,
+          removed: lines.filter(line => line.kind === 'remove').length,
+        },
+      }),
     ...(says !== undefined && {says}),
-    ...(kind === 'execute' && {command: command || state.title}),
-    ...(ownTool !== undefined && {own: ownTool}),
-    ...(kind === 'edit' && {
-      files: Object.keys(state.edits).length
-        ? Object.keys(state.edits)
-        : state.paths,
+    ...(reading.ownTool !== undefined && {own: reading.ownTool}),
+    ...((kind === 'edit' || kind === 'read') && {
+      files: changes.length > 0 ? changes.map(c => c.path) : state.paths,
     }),
     at: state.at,
     ...(state.endedAt && {endedAt: state.endedAt}),
@@ -570,7 +659,18 @@ export function feedOf(
               : (old?.paths ?? []),
           output: (reading?.output ?? outputOf(data)) || old?.output || '',
           edits: {...old?.edits, ...editsOf(data)},
-          reading: {...old?.reading, ...reading},
+          refused: old?.refused ?? false,
+          reading: {
+            ...old?.reading,
+            ...reading,
+            // An update may say what it does but not to what, said before.
+            ...((old?.reading.deed || reading?.deed) && {
+              deed: {
+                ...old?.reading.deed,
+                ...reading?.deed,
+              } as Deed,
+            }),
+          },
           at: old?.at ?? event.createdAt,
           endedAt:
             old?.endedAt ??
@@ -584,13 +684,7 @@ export function feedOf(
           push(toolLine(state));
         } else {
           // Replaces the line where it was, in whichever run it is in.
-          for (const item of items) {
-            if (item.kind !== 'activity') continue;
-            const at = item.items.findIndex(
-              a => a.kind === 'tool' && a.id === state.id,
-            );
-            if (at >= 0) item.items[at] = toolLine(state);
-          }
+          replaceLine(items, state);
         }
         break;
       }
@@ -675,6 +769,18 @@ export function feedOf(
     }
   }
 
+  for (const [toolCallId, item] of asked) {
+    const state = tools.get(toolCallId);
+    if (item.answer !== 'reject' || !state) continue;
+    // Its call's line says it, in place of one that failed.
+    replaceLine(items, {...state, refused: true});
+    for (const run of items) {
+      if (run.kind === 'activity') {
+        run.items = run.items.filter(line => line !== item);
+      }
+    }
+  }
+
   if (draft?.kind === 'message') {
     items.push({
       kind: 'agent',
@@ -689,6 +795,17 @@ export function feedOf(
     items.push({kind: 'thinking', id: 'working', text: '', since: last});
   }
   return items;
+}
+
+/** Draws a call again where its line is, in whichever run that is. */
+function replaceLine(items: readonly FeedItem[], state: ToolState): void {
+  for (const item of items) {
+    if (item.kind !== 'activity') continue;
+    const at = item.items.findIndex(
+      line => line.kind === 'tool' && line.id === state.id,
+    );
+    if (at >= 0) item.items[at] = toolLine(state);
+  }
 }
 
 /** Puts an answer with the question it is to: the last one asked by that number. */
