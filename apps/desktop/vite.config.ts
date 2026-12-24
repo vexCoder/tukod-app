@@ -12,7 +12,10 @@ export default defineConfig({
       sourcemap: true,
       deps: {neverBundle: ['electron']},
       clean: ['dist/main', 'dist/renderer'],
-      copy: [{from: '../web/dist', to: 'dist', rename: 'renderer'}],
+      copy: [
+        {from: '../web/dist', to: 'dist', rename: 'renderer'},
+        {from: 'build/icon.ico', to: 'dist/main'},
+      ],
     },
     {
       entry: {index: 'src/preload/index.ts'},

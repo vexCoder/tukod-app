@@ -18,6 +18,7 @@ files:
 asar: false
 npmRebuild: false
 win:
+  icon: build/icon.ico
   target:
     - nsis
     - portable

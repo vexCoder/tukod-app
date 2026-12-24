@@ -30,6 +30,7 @@ function createWindow(theme: Theme): void {
     height: 800,
     // The UI draws its own title bar: the window bar, with its own buttons.
     frame: false,
+    icon: join(import.meta.dirname, 'icon.ico'),
     backgroundColor: windowColor[theme],
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
