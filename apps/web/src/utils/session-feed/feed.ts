@@ -6,6 +6,7 @@ import {type Picture, picturesOf} from '@/utils/pictures/pictures';
 import type {ColumnColor, SessionEvent, TextChunk} from '@/lib/api';
 import {diffLines} from './diff';
 import {ownWords} from './own-tools';
+import {saidIn} from './said';
 
 export type ToolKind =
   | 'read'
@@ -514,7 +515,7 @@ export function feedOf(
         items.push({
           kind: 'you',
           id: event.id,
-          text: text(data, 'text'),
+          text: saidIn(data),
           where,
           at: event.createdAt,
           ...(answers.length > 0 && {answers}),

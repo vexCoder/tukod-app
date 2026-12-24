@@ -149,6 +149,18 @@ describe('activityOf', () => {
     ]);
   });
 
+  it('leaves out what tukod told the agent after your words', () => {
+    const note = 'Go on with what you were doing.';
+    const asked = event('Build', 'prompt', {
+      text: `Try again\n\n${note}`,
+      note,
+    });
+
+    expect(activityOf([asked])).toMatchObject([
+      {kind: 'said', author: 'You', text: 'Try again'},
+    ]);
+  });
+
   it('names a named agent’s stretch with its coding agent, like Build · Claude Code, its events together', () => {
     const thought = event('Build', 'thought', {text: 'Look at the routes'});
     const said = event('Build', 'message', {text: 'Done.', messageId: null});

@@ -11,6 +11,7 @@ import {
   type ColumnRef,
   type ToldAnswer,
 } from '@/utils/session-feed/feed';
+import {saidIn} from '@/utils/session-feed/said';
 
 /** Who the task's story is from, as listEvents names it. */
 export const STORY = 'tukod';
@@ -361,7 +362,7 @@ export function activityOf(
       const from = textOf((data['source'] ?? {}) as Data, 'from');
       const said = {
         id: event.id,
-        text: textOf(data, 'text'),
+        text: from === '' ? saidIn(data) : textOf(data, 'text'),
         at: event.createdAt,
         ...withPictures(data),
       };

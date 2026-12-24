@@ -66,6 +66,13 @@ describe('feedOf', () => {
     ]);
   });
 
+  it('leaves out what tukod told the agent after your words', () => {
+    const note = '(Questions you asked wait for the person. Still open: Q1.)';
+    expect(
+      feedOf([ev('prompt', {text: `This is a test\n\n${note}`, note})]),
+    ).toMatchObject([{kind: 'you', text: 'This is a test'}]);
+  });
+
   it('says where you were with what you sent, and keeps it until you move', () => {
     const items = feedOf([
       ev('prompt', {
