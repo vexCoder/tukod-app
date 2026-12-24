@@ -245,10 +245,8 @@ describe('FactEditor', () => {
 
     await expect.element(key()).toBeInvalid();
     await expect
-      .element(
-        page.getByText('Another fact has the key "rule.never-call-xero".'),
-      )
-      .toBeVisible();
+      .element(page.getByRole('alert'))
+      .toHaveTextContent('Another fact has the key "rule.never-call-xero".');
     await expect.element(label()).not.toBeInvalid();
     expect(paths(backend)).toEqual([]);
     expect(onDone).not.toHaveBeenCalled();
