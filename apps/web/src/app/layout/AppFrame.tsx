@@ -24,7 +24,6 @@ import {TaskDeeds} from '@/features/tasks/components/TaskDeeds';
 import {useTRPC} from '@/lib/trpc';
 import {useChatDock} from '@/stores/chat-dock';
 import {usePlaces} from '@/stores/places';
-import {CommandCenter} from '../palette/CommandCenter';
 
 export interface AppFrameProps {
   /** The project shown, open on the rail, whose chat the dock holds. */
@@ -88,7 +87,6 @@ export function AppFrame({
       <AddProjectDialog />
       <NewTaskDialog />
       <TaskDeeds />
-      <CommandCenter chatOwner={chatProjectId} />
     </BarSlots>
   );
 }

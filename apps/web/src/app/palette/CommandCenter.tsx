@@ -1,5 +1,5 @@
 import {keepPreviousData, useQueries, useQuery} from '@tanstack/react-query';
-import {useNavigate, useParams} from '@tanstack/react-router';
+import {useNavigate, useParams, useRouterState} from '@tanstack/react-router';
 import {
   CommandPalette,
   hasWords,
@@ -41,17 +41,12 @@ interface ItemSection extends Omit<PaletteSection, 'rows'> {
   items: readonly Item[];
 }
 
-export interface CommandCenterProps {
-  /** Whose chats the dock beside the page holds, if it has one. */
-  chatOwner: ChatOwner | undefined;
-}
-
 /**
  * The command palette on every page: Ctrl+K opens it over whatever shows,
  * to find anything in tukod or do something. It keeps which tasks and
  * workflows were open last, to go back to.
  */
-export function CommandCenter({chatOwner}: CommandCenterProps) {
+export function CommandCenter() {
   const [open, setOpen] = useState(false);
   const [used, setUsed] = useState(0);
   useEffect(() => {
@@ -87,21 +82,27 @@ export function CommandCenter({chatOwner}: CommandCenterProps) {
   return (
     <Suspense>
       {/* Each time it opens it starts with nothing typed. */}
-      <Palette
-        key={used}
-        open={open}
-        onOpenChange={setOpen}
-        chatOwner={chatOwner}
-      />
+      <Palette key={used} open={open} onOpenChange={setOpen} />
     </Suspense>
   );
+}
+
+/** Whose chats the dock beside the page holds, if it has one. */
+function useChatOwner(): ChatOwner | undefined {
+  const {data: projects} = useProjects();
+  const {projectId} = useParams({strict: false});
+  const onWorkflows = useRouterState({
+    select: s => /^\/workflows(\/|$)/.test(s.location.pathname),
+  });
+  if (onWorkflows) return null;
+  // The page of one that is gone has no dock.
+  return projects.find(({id}) => id === projectId)?.id;
 }
 
 function Palette({
   open,
   onOpenChange,
-  chatOwner,
-}: CommandCenterProps & {
+}: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -109,6 +110,7 @@ function Palette({
   const [whole, setWhole] = useState<ReadonlySet<string>>(new Set());
   const said = words.trim();
   const {key, rest} = typedIn(said);
+  const chatOwner = useChatOwner();
   const actions = useActions(key, {
     chatOwner,
     typing: said !== '',

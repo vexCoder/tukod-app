@@ -142,6 +142,34 @@ describe('the command palette', () => {
     await expect.element(palette()).not.toBeInTheDocument();
   });
 
+  it('stays open with what is typed as another project, Settings or the workflows open under it', async () => {
+    const {backend, history, projectId, signage} = await openWorld(
+      ({signage: id}) => `/projects/${id}/tasks`,
+    );
+    const [workflow] = await backend.api.workflows.listWorkflows();
+    await openPalette();
+    await press('sign in');
+
+    for (const path of [
+      `/projects/${projectId}/tasks`,
+      '/settings',
+      `/workflows/${workflow!.id}`,
+      `/projects/${signage}/tasks`,
+    ]) {
+      history.push(path);
+      await expect.poll(() => history.location.pathname).toBe(path);
+      await expect
+        .element(
+          page.getByRole('button', {name: 'Minimise', includeHidden: true}),
+        )
+        .toBeInTheDocument();
+      await expect
+        .element(palette().getByRole('combobox'))
+        .toHaveValue('sign in');
+      await expect.element(palette().getByRole('combobox')).toHaveFocus();
+    }
+  });
+
   it('finds in tasks, projects and workflows, each row saying what it is and where', async () => {
     await openWorld(board, (b, {projectId}) => {
       const [workflow] = b.workflows;

@@ -24,6 +24,7 @@ import {
   usePlaces,
 } from '@/stores/places';
 import {AppFrame} from './layout/AppFrame';
+import {CommandCenter} from './palette/CommandCenter';
 import {type PlanTab, tabOf} from '@/features/tasks/utils/task/tabs';
 import {
   BoardRoute,
@@ -53,7 +54,13 @@ export interface RouterContext {
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
-  component: Outlet,
+  component: () => (
+    <>
+      <Outlet />
+      {/* Over every screen, so that it stays open as they change. */}
+      <CommandCenter />
+    </>
+  ),
 });
 
 /** The last project open, or the first; the first launch with none. */
