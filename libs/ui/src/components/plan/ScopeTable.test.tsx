@@ -63,10 +63,42 @@ describe('ScopeTable', () => {
     expect(page.getByText('Left out').elements()).toEqual([]);
   });
 
-  it('keeps a long path inside its column', async () => {
+  it('scrolls sideways in a narrow page, with every column wide enough to read', async () => {
+    await render(
+      <div data-testid="page" style={{width: 550}}>
+        <ScopeTable
+          places={[
+            {...USERS, changes: 'Takes replacement_service_template_uuid'},
+          ]}
+        />
+      </div>,
+    );
+
+    const widths = page
+      .getByRole('columnheader')
+      .elements()
+      .map(head => Math.round(head.getBoundingClientRect().width));
+    expect(widths).toEqual([88, 229, 264, 96, 203]);
+    const around = page.getByTestId('page').element();
+    expect(around.scrollWidth).toBe(550);
+    const area = page.getByRole('table').element().parentElement!;
+    area.scrollLeft = 1000;
+    expect(area.scrollLeft).toBe(330);
+  });
+
+  it('keeps a long path and a long name inside their columns', async () => {
     await render(
       <div style={{width: 600}}>
-        <ScopeTable places={[{...USERS, module: 'src/features/'.repeat(8)}]} />
+        <ScopeTable
+          places={[
+            {
+              ...USERS,
+              module: 'src/features/'.repeat(8),
+              changes: 'replacement_service_template_uuid'.repeat(2),
+              notes: 'replacement_service_template_uuid'.repeat(2),
+            },
+          ]}
+        />
       </div>,
     );
 
@@ -128,6 +160,47 @@ describe('ScopeFields', () => {
         USERS,
         {...BUTTON, module: 'button.tsx', notes: 'Shared', impact: 'medium'},
       ]);
+  });
+
+  it('keeps every line in the same columns in a narrow page, and scrolls sideways', async () => {
+    const long = {
+      ...BUTTON,
+      changes: 'replacement_service_template_uuid'.repeat(2),
+      notes: 'What could break here is said at some length',
+    };
+    await render(
+      <div data-testid="page" style={{width: 500}}>
+        <ScopeFields places={[USERS, long]} onPlacesChange={() => {}} />
+      </div>,
+    );
+    const lefts = (place: number) =>
+      ['scope', 'module', 'changes', 'impact', 'notes'].map(
+        name =>
+          page
+            .getByLabelText(`Place ${place}, ${name}`)
+            .element()
+            .getBoundingClientRect().left,
+      );
+
+    expect(lefts(2)).toEqual(lefts(1));
+    // 96, 200, 250, 96 and 200 wide, 12 apart.
+    expect(lefts(1).map(left => left - lefts(1)[0]!)).toEqual([
+      0, 108, 320, 582, 690,
+    ]);
+    expect(page.getByTestId('page').element().scrollWidth).toBe(500);
+  });
+
+  it('shows a long path whole, on one line however it is pasted', async () => {
+    const now = await open([USERS]);
+    const path = 'src/app/engagements/services/service-templates.service.ts';
+
+    const module = page.getByLabelText('Place 1, module');
+    await module.fill(`${path.slice(0, 20)}\n  ${path.slice(20)}`);
+
+    await expect.poll(() => now()[0]?.module).toBe(path);
+    const field = module.element();
+    expect(field.scrollWidth).toBeLessThanOrEqual(field.clientWidth);
+    expect(field.scrollHeight).toBeLessThanOrEqual(field.clientHeight);
   });
 
   it('adds a place in the same app as the last, and removes the one asked', async () => {

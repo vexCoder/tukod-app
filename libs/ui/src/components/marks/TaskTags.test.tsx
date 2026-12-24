@@ -221,7 +221,24 @@ describe('a # in a field', () => {
     );
     const notes = page.getByRole('textbox', {name: 'Place 1, notes'});
     await notes.click();
-    await userEvent.keyboard('#9{Enter}');
+    await userEvent.keyboard('#9');
+    await expect.element(list()).toBeVisible();
+    // Over the page: the lines around the field scroll, and don't cut it off.
+    await expect
+      .poll(() => {
+        const box = list().element().getBoundingClientRect();
+        const at = document.elementFromPoint(box.left + 20, box.bottom - 8);
+        return list().element().contains(at);
+      })
+      .toBe(true);
+    await expect
+      .poll(
+        () =>
+          list().element().getBoundingClientRect().top -
+          notes.element().getBoundingClientRect().bottom,
+      )
+      .toBeCloseTo(4, 0);
+    await userEvent.keyboard('{Enter}');
     await expect.element(notes).toHaveValue('#TUK-9 ');
     expect(onSubmit).not.toHaveBeenCalled();
     await userEvent.keyboard('{Enter}');
