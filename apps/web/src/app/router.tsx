@@ -331,7 +331,7 @@ const workItemRoute = createRoute({
   component: WorkItemRoute,
 });
 
-/** A place its scope names, by its number there, from 1; or `new`, one to add. */
+/** A place in its scope, by its number, like 2 for S2; or `new`, one to add. */
 const placeRoute = createRoute({
   getParentRoute: () => taskRoute,
   path: 'scope/$place',

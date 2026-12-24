@@ -7,7 +7,7 @@ const row = (
   module: string,
   changes = '',
   notes = '',
-): ScopeRow => ({scope, module, changes, impact: 'low', notes});
+): ScopeRow => ({number: 1, scope, module, changes, impact: 'low', notes});
 
 /** TUK-`number`, being planned, with nothing it is related by. */
 const task = (number: number, fields: Partial<Relatable> = {}): Relatable => ({

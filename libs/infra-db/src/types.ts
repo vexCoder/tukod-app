@@ -499,6 +499,8 @@ export type Impact = 'low' | 'medium' | 'high';
 
 /** One place a task changes. */
 export interface ScopeRow {
+  /** Its own in the task, like 2 for S2. It stays as the row changes. */
+  number: number;
   /** The app, package or repo it is in, by the name the project uses. */
   scope: string;
   /** The folder or file in it. */

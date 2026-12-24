@@ -1,6 +1,6 @@
 import type {Meta, StoryObj} from '@storybook/react-vite';
 import {GoalItem, MilestoneItem, PlanWorkItem} from './PlanItems';
-import {LeftOut, ScopeItem, ScopeList, type ScopePlace} from './ScopeItem';
+import {LeftOut, ScopeItem, type ScopePlace} from './ScopeItem';
 import {
   AnsweredQuestion,
   AskQuestion,
@@ -183,6 +183,7 @@ export const GoalsAndMilestones: Story = {
 
 const PLACES: ScopePlace[] = [
   {
+    number: 1,
     scope: 'hq-be',
     module: 'users/user.entity.ts',
     changes: 'Adds a Google ID',
@@ -190,6 +191,7 @@ const PLACES: ScopePlace[] = [
     notes: 'Every sign-in reads this table',
   },
   {
+    number: 2,
     scope: 'hq-be',
     module: 'auth/',
     changes: 'Adds Google sign-in',
@@ -197,6 +199,7 @@ const PLACES: ScopePlace[] = [
     notes: 'Email sign-in shares this code',
   },
   {
+    number: 3,
     scope: 'hq-fe',
     module: 'sign-in/',
     changes: 'Adds the Google button',
@@ -207,7 +210,7 @@ const PLACES: ScopePlace[] = [
 
 export const Scope: Story = {
   render: () => (
-    <ScopeList places={PLACES}>
+    <div>
       {PLACES.map(place => (
         <ScopeItem
           key={place.module}
@@ -221,6 +224,6 @@ export const Scope: Story = {
           Other sign-ins, like GitHub or Apple
         </span>
       </LeftOut>
-    </ScopeList>
+    </div>
   ),
 };

@@ -7,7 +7,7 @@ import {viewOf, workflowNameOf} from '@/lib/view';
 export function useView(): string | undefined {
   const trpc = useTRPC();
   const routeId = useRouterState({select: s => s.matches.at(-1)?.routeId});
-  const {taskId, number, workflowId} = useParams({strict: false});
+  const {taskId, number, place, workflowId} = useParams({strict: false});
   const {data: whole} = useQuery({
     ...trpc.workflows.getWorkflow.queryOptions({id: workflowId ?? ''}),
     enabled: workflowId !== undefined,
@@ -19,6 +19,7 @@ export function useView(): string | undefined {
   return viewOf(routeId, {
     task: task?.key,
     item: number === undefined ? undefined : `W${number}`,
+    place: typeof place === 'number' ? `S${place}` : undefined,
     workflow: workflowNameOf(whole?.workflow),
   });
 }

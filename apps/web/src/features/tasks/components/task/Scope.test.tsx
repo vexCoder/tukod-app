@@ -8,6 +8,7 @@ import {OneEditAtATime} from '../EditInPlace';
 import {Scope} from './Scope';
 
 const USERS: ScopePlace = {
+  number: 1,
   scope: 'api',
   module: 'users/',
   changes: 'Adds a Google ID',
@@ -16,6 +17,7 @@ const USERS: ScopePlace = {
 };
 const BUTTON: ScopePlace = {
   ...USERS,
+  number: 2,
   scope: 'web',
   module: 'sign-in/',
   impact: 'low',
@@ -81,14 +83,14 @@ describe('Scope', () => {
   it('removes one, and says why when it is refused', async () => {
     const {backend, taskId} = await open();
 
-    await page.getByRole('button', {name: 'Remove users/'}).click();
+    await page.getByRole('button', {name: 'Remove S1'}).click();
     await expect.poll(modules).toEqual(['sign-in/']);
     expect(callsTo(backend, 'tasks.updateTask')).toEqual([
       {id: taskId, scope: [BUTTON]},
     ]);
 
     backend.tasks.splice(0, 1);
-    await page.getByRole('button', {name: 'Remove sign-in/'}).click();
+    await page.getByRole('button', {name: 'Remove S2'}).click();
     await expect
       .element(page.getByRole('alert'))
       .toHaveTextContent(`There is no task "${taskId}".`);

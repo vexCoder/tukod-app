@@ -3,6 +3,7 @@ import type {
   PickedBy,
   ProjectRecord,
   ProjectRepository,
+  ScopeRow,
   TaskCleaning,
   TaskRecord,
   TaskRepository,
@@ -224,10 +225,11 @@ export class TaskService {
 
   /** Changes what is given. A title can't be made blank, nor two tasks wait for each other. */
   async updateTask(id: string, edit: TaskEdit): Promise<void> {
+    const scope = edit.scope && scopeRows(edit.scope, await this.scopeOf(id));
     const changes = {
       ...(edit.title !== undefined && {title: taskTitle(edit.title)}),
       ...(edit.overview !== undefined && {overview: edit.overview.trim()}),
-      ...(edit.scope !== undefined && {scope: scopeRows(edit.scope)}),
+      ...(scope !== undefined && {scope}),
       ...(edit.leftOut !== undefined && {leftOut: edit.leftOut.trim()}),
       ...(edit.type !== undefined && {type: edit.type}),
     };
@@ -239,6 +241,13 @@ export class TaskService {
       throw new TaskNotFoundError(id);
     }
     this.boardEvents.changed(id);
+  }
+
+  /** The rows its scope has now. */
+  private async scopeOf(id: string): Promise<ScopeRow[]> {
+    const task = await this.taskRepository.getTask(id);
+    if (task === null) throw new TaskNotFoundError(id);
+    return task.scope;
   }
 
   /**

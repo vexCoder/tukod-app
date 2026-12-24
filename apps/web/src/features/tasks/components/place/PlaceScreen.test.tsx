@@ -12,6 +12,7 @@ beforeEach(async () => {
 });
 
 const USERS: ScopePlace = {
+  number: 1,
   scope: 'api',
   module: 'users/',
   changes: 'Adds a Google ID',
@@ -19,6 +20,7 @@ const USERS: ScopePlace = {
   notes: 'Every sign-in reads it',
 };
 const AUTH: ScopePlace = {
+  number: 2,
   scope: 'api',
   module: 'auth/',
   changes: 'Adds the client',
@@ -26,6 +28,7 @@ const AUTH: ScopePlace = {
   notes: '',
 };
 const BUTTON: ScopePlace = {
+  number: 3,
   scope: 'web',
   module: 'sign-in/',
   changes: 'Adds the button',
@@ -80,10 +83,11 @@ const saved = (backend: FakeBackend) =>
   );
 
 describe('PlaceScreen', () => {
-  it('shows the place, what changes there and its notes, beside its app, impact and task', async () => {
+  it('shows the place’s key, what changes there and its notes, beside its app, impact and task', async () => {
     await open(1);
 
     await expect.element(heading()).toHaveTextContent('users/');
+    await expect.element(page.getByText('TUK-1-S1')).toBeVisible();
     await expect
       .element(page.getByRole('region', {name: 'Changes'}))
       .toHaveTextContent('ChangesAdds a Google ID');
@@ -164,40 +168,50 @@ describe('PlaceScreen', () => {
     expect(saved(backend)).toEqual([]);
   });
 
-  it('stays on the place when its impact moves it in the scope', async () => {
+  it('keeps its number and its page when its impact changes', async () => {
     const {backend, history, at} = await open(3);
 
     await impact().click();
     await page.getByRole('option', {name: 'High'}).click();
 
-    await expect.poll(() => history.location.pathname).toBe(`${at}/2`);
-    await expect.element(heading()).toHaveTextContent('sign-in/');
     await expect.element(impact()).toHaveTextContent('High');
+    await expect.element(heading()).toHaveTextContent('sign-in/');
+    expect(history.location.pathname).toBe(`${at}/3`);
     expect(saved(backend)).toEqual([
-      [USERS, {...BUTTON, impact: 'high'}, AUTH],
+      [USERS, AUTH, {...BUTTON, impact: 'high'}],
+    ]);
+    // It could break as much as the first now, and is still S3.
+    expect(backend.tasks[0]!.scope.map(place => place.number)).toEqual([
+      1, 3, 2,
     ]);
   });
 
-  it('stays on the place when its agent puts another before it', async () => {
-    const {backend, history, taskId, at} = await open(2);
-    await expect.element(heading()).toHaveTextContent('auth/');
+  it('keeps what is being typed when its agent changes the scope, and saves it on the same place', async () => {
+    const {backend, taskId} = await open(2);
+    await page.getByRole('button', {name: 'Add notes'}).click();
+    await field('Notes').fill('Shared');
 
+    const roles = {...USERS, number: 4, module: 'roles/'};
+    const auth = {...AUTH, changes: 'Adds three clients'};
     await backend.api.tasks.updateTask({
       id: taskId,
-      scope: [USERS, {...USERS, module: 'roles/'}, AUTH, BUTTON],
+      scope: [roles, USERS, auth],
     });
-    backend.changeTask(taskId, {});
+    await expect.element(page.getByText('Adds three clients')).toBeVisible();
+    await expect.element(field('Notes')).toHaveValue('Shared');
+    backend.calls.splice(0);
+    await userEvent.keyboard('{Enter}');
 
-    await expect.poll(() => history.location.pathname).toBe(`${at}/3`);
-    await expect.element(heading()).toHaveTextContent('auth/');
+    await expect.element(field('Notes')).not.toBeInTheDocument();
+    expect(saved(backend)).toEqual([
+      [roles, USERS, {...auth, notes: 'Shared'}],
+    ]);
   });
 
   it('says there is no such place', async () => {
     await open(7);
     await expect
-      .element(
-        page.getByRole('heading', {name: 'TUK-1’s scope has no such place'}),
-      )
+      .element(page.getByRole('heading', {name: 'TUK-1 has no S7'}))
       .toBeVisible();
   });
 
@@ -226,7 +240,7 @@ describe('PlaceScreen', () => {
 describe('a new place', () => {
   const add = () => page.getByRole('button', {name: 'Add', exact: true});
 
-  it('starts empty in the last one’s app, and is added among those that could break as much', async () => {
+  it('starts empty in the last one’s app, and gets the next number', async () => {
     const {backend, history, at} = await open('new');
 
     await expect.element(field('Module')).toHaveFocus();
@@ -242,12 +256,13 @@ describe('a new place', () => {
     await field('Changes').fill('Adds sign-out');
     await userEvent.keyboard('{Enter}');
 
-    await expect.poll(() => history.location.pathname).toBe(`${at}/3`);
+    await expect.poll(() => history.location.pathname).toBe(`${at}/4`);
     await expect.element(heading()).toHaveTextContent('menu.tsx');
     expect(saved(backend)).toEqual([
       [
         USERS,
         AUTH,
+        BUTTON,
         {
           scope: 'web',
           module: 'menu.tsx',
@@ -255,7 +270,6 @@ describe('a new place', () => {
           impact: 'medium',
           notes: '',
         },
-        BUTTON,
       ],
     ]);
   });
@@ -277,7 +291,7 @@ describe('a new place', () => {
 
     await expect
       .element(
-        page.getByRole('heading', {name: 'TUK-1’s scope has no such place'}),
+        page.getByRole('heading', {name: 'Nothing can be added to TUK-1'}),
       )
       .toBeVisible();
     expect(page.getByRole('textbox').elements()).toEqual([]);

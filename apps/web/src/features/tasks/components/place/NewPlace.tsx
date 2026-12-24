@@ -10,7 +10,7 @@ import {
 import {useState} from 'react';
 import {messageOf, type Task} from '@/lib/api';
 import {useUpdateTask} from '../../api/tasks';
-import {withPlace} from '../../utils/task/scope';
+import {nextNumber} from '../../utils/task/questions';
 import {LinkedTask} from '../task/TaskLinks';
 import {ImpactProperty} from './PlaceProperties';
 
@@ -29,18 +29,25 @@ export function NewPlace({task}: {task: Task}) {
   const ready = [module, scope, changes].every(words => words.trim() !== '');
 
   async function add(): Promise<void> {
-    const added = withPlace(task.scope, {
-      scope: scope.trim(),
-      module: module.trim(),
-      changes: changes.trim(),
-      impact,
-      notes: notes.trim(),
-    });
+    // The backend gives it the next number too.
+    const number = nextNumber(task.scope);
     try {
-      await update.mutateAsync({id: task.id, scope: added.scope});
+      await update.mutateAsync({
+        id: task.id,
+        scope: [
+          ...task.scope,
+          {
+            scope: scope.trim(),
+            module: module.trim(),
+            changes: changes.trim(),
+            impact,
+            notes: notes.trim(),
+          },
+        ],
+      });
       await navigate({
         to: '/projects/$projectId/tasks/$taskId/scope/$place',
-        params: {...params, place: added.number},
+        params: {...params, place: number},
         replace: true,
       });
     } catch (error) {

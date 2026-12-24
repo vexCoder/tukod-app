@@ -20,7 +20,6 @@ export {
   LeftOut,
   ScopeItem,
   type ScopeItemProps,
-  ScopeList,
   type ScopePlace,
 } from './ScopeItem';
 export {

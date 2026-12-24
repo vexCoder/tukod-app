@@ -181,6 +181,7 @@ describe('taskPlan', () => {
           overview: 'Keep them',
           scope: [
             {
+              number: 2,
               scope: 'api',
               module: 'auth/',
               changes: 'Adds sessions',
@@ -188,6 +189,7 @@ describe('taskPlan', () => {
               notes: 'Every sign-in reads them',
             },
             {
+              number: 1,
               scope: 'api',
               module: 'auth/',
               changes: 'Drops the old tokens',
@@ -267,10 +269,8 @@ describe('taskPlan', () => {
     ).toEqual({
       'task.title': 'Title: Sessions',
       'task.overview': 'Overview: Keep them',
-      'scope.api/auth/':
-        'Scope: api, auth/: Adds sessions. Impact: High. Every sign-in reads them',
-      'scope.api/auth/.2':
-        'Scope: api, auth/: Drops the old tokens. Impact: Medium.',
+      S2: 'S2: api, auth/: Adds sessions. Impact: High. Every sign-in reads them',
+      S1: 'S1: api, auth/: Drops the old tokens. Impact: Medium.',
       'task.leftOut': 'Left out: Terminals',
       Q1: 'Q1: Question 1?',
       Q2: 'Q2: Question 2?',

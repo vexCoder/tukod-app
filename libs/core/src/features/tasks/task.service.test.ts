@@ -309,6 +309,7 @@ describe('createTask', () => {
       overview: 'Talk to the agent',
       scope: [
         {
+          number: 1,
           scope: 'api',
           module: 'auth/',
           changes: 'Sessions',
@@ -331,6 +332,7 @@ describe('createTask', () => {
         overview: 'Talk to the agent',
         scope: [
           {
+            number: 1,
             scope: 'api',
             module: 'auth/',
             changes: 'Sessions',
@@ -672,8 +674,21 @@ describe('getTask and listTasks', () => {
 });
 
 describe('updateTask', () => {
-  it('changes only what is given, trimmed, and tells the board', async () => {
-    const {service, taskRepository, boardEvents} = setup([task('t1')]);
+  it('changes only what is given, trimmed, its scope’s rows keeping their numbers, and tells the board', async () => {
+    const {service, taskRepository, boardEvents} = setup([
+      task('t1', {
+        scope: [
+          {
+            number: 3,
+            scope: 'api',
+            module: 'auth/',
+            changes: 'w',
+            impact: 'low',
+            notes: '',
+          },
+        ],
+      }),
+    ]);
 
     await service.updateTask('t1', {overview: ' Talk to any agent '});
     await service.updateTask('t1', {
@@ -700,6 +715,7 @@ describe('updateTask', () => {
           title: 'Agents',
           scope: [
             {
+              number: 4,
               scope: 'web',
               module: 'db/',
               changes: 'y',
@@ -707,6 +723,7 @@ describe('updateTask', () => {
               notes: 'z',
             },
             {
+              number: 3,
               scope: 'api',
               module: 'auth/',
               changes: 'x',

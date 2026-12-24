@@ -6,7 +6,7 @@ import {SlideIn, SlideList} from '../lists/SlideList';
 import {TestCaseRow, WorkItemTag} from '../work-item/TestCaseRow';
 import {GoalItem, MilestoneItem, PlanWorkItem, SideWorkItem} from './PlanItems';
 import {AnsweredQuestion, OpenQuestion, WaitingQuestion} from './Question';
-import {LeftOut, ScopeItem, ScopeList} from './ScopeItem';
+import {LeftOut, ScopeItem} from './ScopeItem';
 
 /** The lowest opacity the element is seen at over the next `ms`, frame by frame. */
 function lowestOpacity(find: () => Element, ms = 400): Promise<number> {
@@ -266,21 +266,20 @@ describe('the plan’s lines', () => {
           onAnswer={() => {}}
           inPlan
         />
-        <ScopeList places={[{scope: 'api'}]}>
-          <ScopeItem
-            place={{
-              scope: 'api',
-              module: 'auth/',
-              changes: 'Sessions',
-              impact: 'low',
-              notes: '',
-            }}
-            render={<a href="#place" />}
-          />
-          <LeftOut>
-            <p>Not this</p>
-          </LeftOut>
-        </ScopeList>
+        <ScopeItem
+          place={{
+            number: 4,
+            scope: 'api',
+            module: 'auth/',
+            changes: 'Sessions',
+            impact: 'low',
+            notes: '',
+          }}
+          render={<a href="#place" />}
+        />
+        <LeftOut>
+          <p>Not this</p>
+        </LeftOut>
       </div>,
     );
     const box = (words: string) =>
@@ -301,7 +300,7 @@ describe('the plan’s lines', () => {
     ]) {
       expect([words, box(words).left - from]).toEqual([words, 88]);
     }
-    for (const words of ['G1', 'M1', 'W12', 'T1', 'Q2', 'Q1', 'Q3', 'api']) {
+    for (const words of ['G1', 'M1', 'W12', 'T1', 'Q2', 'Q1', 'Q3', 'S4']) {
       expect([words, box(words).left - from]).toEqual([words, 24]);
     }
     for (const words of ['no tests', 'Answer', 'Change']) {

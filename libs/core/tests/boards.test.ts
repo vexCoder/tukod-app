@@ -210,16 +210,21 @@ describe('the scope of a task', () => {
     expect(await services.taskService.getTask(id)).toMatchObject({
       overview: 'People sign in.',
       scope: [
-        {module: 'users.ts', impact: 'high', notes: 'Every sign-in reads it.'},
-        {module: 'sign-in/', impact: 'low', notes: ''},
+        {
+          number: 1,
+          module: 'users.ts',
+          impact: 'high',
+          notes: 'Every sign-in reads it.',
+        },
+        {number: 2, module: 'sign-in/', impact: 'low', notes: ''},
       ],
       leftOut: 'Other sign-ins',
     });
     expect(read).toContain(
       [
         '## Scope',
-        '- api, users.ts: A new column. Impact: High. Every sign-in reads it.',
-        '- web, sign-in/: A form. Impact: Low.',
+        '- S1: api, users.ts: A new column. Impact: High. Every sign-in reads it.',
+        '- S2: web, sign-in/: A form. Impact: Low.',
         'Left out: Other sign-ins',
       ].join('\n'),
     );

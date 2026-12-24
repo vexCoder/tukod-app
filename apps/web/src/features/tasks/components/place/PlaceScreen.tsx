@@ -1,4 +1,4 @@
-import {Link, useNavigate} from '@tanstack/react-router';
+import {Link} from '@tanstack/react-router';
 import {
   BackButton,
   EmptyLayout,
@@ -8,13 +8,12 @@ import {
   TaggedText,
 } from '@tukod/ui';
 import {FileQuestion, SquareKanban} from 'lucide-react';
-import {type ReactNode, useEffect, useState} from 'react';
+import type {ReactNode} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import type {Task} from '@/lib/api';
 import {useWatchBoard} from '../../api/board';
 import {useTask, useUpdateTask} from '../../api/tasks';
 import {lockedBy, ReadOnly, useReadOnly} from '../../hooks/read-only';
-import {changedPlace, numberNow} from '../../utils/task/scope';
 import {EditInPlace, OneEditAtATime} from '../EditInPlace';
 import {TaskBanner} from '../TaskBanner';
 import {TaskTags} from '../TaskTags';
@@ -33,11 +32,18 @@ export function PlaceScreen({
 }: {
   projectId: string;
   taskId: string;
-  /** Its number in the task's scope, from 1. */
+  /** Its number, like 2 for S2. */
   place: number | 'new';
 }) {
   useWatchBoard(projectId);
   const {data: task} = useTask(taskId);
+  // A task that can only be read takes no new one.
+  const which =
+    place === 'new'
+      ? task && lockedBy(task) === null
+        ? place
+        : undefined
+      : task?.scope.find(row => row.number === place);
   return (
     <>
       <ScreenBar>
@@ -61,12 +67,12 @@ export function PlaceScreen({
       ) : (
         <TaskTags projectId={projectId} taskId={taskId}>
           <ReadOnly value={lockedBy(task)}>
-            {place !== 'new' ? (
-              <Numbered task={task} number={place} />
-            ) : lockedBy(task) === null ? (
+            {which === undefined ? (
+              <NoPlace task={task} place={place} />
+            ) : which === 'new' ? (
               <NewPlace task={task} />
             ) : (
-              <NoPlace task={task} />
+              <PlacePage key={which.number} task={task} place={which} />
             )}
           </ReadOnly>
         </TaskTags>
@@ -75,84 +81,58 @@ export function PlaceScreen({
   );
 }
 
-function NoPlace({task}: {task: Task}) {
+function NoPlace({task, place}: {task: Task; place: number | 'new'}) {
   return (
     <EmptyLayout>
       <EmptyState
         icon={FileQuestion}
-        title={`${task.key}’s scope has no such place`}
+        title={
+          place === 'new'
+            ? `Nothing can be added to ${task.key}`
+            : `${task.key} has no S${place}`
+        }
       >
-        It was removed, or its link is from somewhere else.
+        {place === 'new'
+          ? 'It can only be read.'
+          : 'It was removed, or its link is from somewhere else.'}
       </EmptyState>
     </EmptyLayout>
   );
 }
 
-/** The place of that number, followed to its new one when the scope's order changes. */
-function Numbered({task, number}: {task: Task; number: number}) {
-  const navigate = useNavigate();
-  const [shown, setShown] = useState({number, place: task.scope[number - 1]});
-  // Another number in the address: another place.
-  const last = shown.number === number ? shown.place : undefined;
-  const now = numberNow(task.scope, number, last);
-  const place = task.scope[now - 1];
-  if (shown.number !== number || shown.place !== place) {
-    setShown({number, place});
-  }
-  const {id: taskId, projectId} = task;
-  useEffect(() => {
-    if (now === number) return;
-    void navigate({
-      to: '/projects/$projectId/tasks/$taskId/scope/$place',
-      params: {projectId, taskId, place: now},
-      replace: true,
-    });
-  }, [navigate, projectId, taskId, now, number]);
-  if (place === undefined) return <NoPlace task={task} />;
-  return (
-    <PlacePage
-      key={`${place.scope} ${place.module}`}
-      task={task}
-      number={now}
-      place={place}
-    />
-  );
-}
-
-function PlacePage({
-  task,
-  number,
-  place,
-}: {
-  task: Task;
-  number: number;
-  place: ScopePlace;
-}) {
+function PlacePage({task, place}: {task: Task; place: ScopePlace}) {
   const update = useUpdateTask(task);
   const change = (changes: Partial<ScopePlace>) =>
     update.mutateAsync({
       id: task.id,
-      scope: changedPlace(task.scope, number, changes).scope,
+      scope: task.scope.map(row =>
+        row.number === place.number ? {...row, ...changes} : row,
+      ),
     });
   return (
     <OneEditAtATime>
       <SplitLayout
         banner={<TaskBanner task={task} className="px-56" />}
-        label={place.module}
+        label={`S${place.number} ${place.module}`}
         side={<PlaceProperties task={task} place={place} onChange={change} />}
       >
-        <EditInPlace
-          label="Module"
-          kind="code"
-          value={place.module}
-          placeholder="Folder or file"
-          required="It needs a folder or a file."
-          onSave={module => change({module})}
-        >
-          <h1 className="font-mono text-title font-semibold wrap-anywhere text-fg select-text">
-            {place.module}
-          </h1>
-        </EditInPlace>
+        <header className="flex flex-col gap-10">
+          <p className="font-mono text-small text-faint select-text">
+            {`${task.key}-S${place.number}`}
+          </p>
+          <EditInPlace
+            label="Module"
+            kind="code"
+            value={place.module}
+            placeholder="Folder or file"
+            required="It needs a folder or a file."
+            onSave={module => change({module})}
+          >
+            <h1 className="font-mono text-title font-semibold wrap-anywhere text-fg select-text">
+              {place.module}
+            </h1>
+          </EditInPlace>
+        </header>
         <Said title="Changes">
           <EditInPlace
             label="Changes"

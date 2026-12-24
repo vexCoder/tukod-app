@@ -7,6 +7,7 @@ const at = new Date('2026-11-30T14:04:00');
 const EMPTY: Plan = {scope: [], questions: [], goals: [], tests: [], items: []};
 
 const row = {
+  number: 1,
   scope: 'api',
   module: 'auth/',
   changes: 'Sessions',

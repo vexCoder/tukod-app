@@ -1,9 +1,9 @@
 import {Button} from '@ui-sdk/react/button';
-import type {ComponentProps, CSSProperties, ReactNode} from 'react';
+import type {ComponentProps, ReactNode} from 'react';
 import {cn} from '../../utils/cn';
 import {useEntering} from '../lists/SlideList';
 import {TaggedText} from '../marks/TaskTags';
-import {MARK_COLUMN} from './columns';
+import {MARK_COLUMN, NUMBER_COLUMN} from './columns';
 import {RowActions} from './PlanItems';
 
 /** How much could break by a change, by the backend's names. */
@@ -11,6 +11,8 @@ export type Impact = 'low' | 'medium' | 'high';
 
 /** One place a task changes. */
 export interface ScopePlace {
+  /** Its own in the task, like 2 for S2. */
+  number: number;
   /** The app, package or repo it is in. */
   scope: string;
   /** The folder or file in it. */
@@ -56,34 +58,6 @@ export function ImpactMark({
   );
 }
 
-/** The longest name of an app its column grows for, in letters. */
-const LONGEST = 16;
-
-/**
- * A task's scope: a line for each place, and what is left out under them. The
- * apps' names get one column, as wide as a goal's number or as the longest of
- * them needs.
- */
-export function ScopeList({
-  places,
-  children,
-}: {
-  places: ReadonlyArray<Pick<ScopePlace, 'scope'>>;
-  children: ReactNode;
-}) {
-  const longest = Math.max(0, ...places.map(({scope}) => scope.length));
-  // Letters of the code font, so only for what is set in it.
-  const width = `max(64px, ${Math.min(longest, LONGEST) + 2}ch)`;
-  return (
-    <div
-      style={{'--scope-column': width} as CSSProperties}
-      className="flex flex-col"
-    >
-      {children}
-    </div>
-  );
-}
-
 export interface ScopeItemProps {
   place: ScopePlace;
   /** Opens its page, as a router's link. */
@@ -92,12 +66,12 @@ export interface ScopeItemProps {
 }
 
 /**
- * One place a task changes, as a goal's line: how much could break, the app,
- * the folder or file, and two lines of what changes there. The rest is on
- * its page.
+ * One place a task changes, as a goal's line: how much could break, its
+ * number, the folder or file, and two lines of the app it is in and what
+ * changes there. The rest is on its page.
  */
 export function ScopeItem({place, render, onRemove}: ScopeItemProps) {
-  const {scope, module, changes, impact} = place;
+  const {number, scope, module, changes, impact} = place;
   // It fades in when it comes, but not with its list's first show.
   const entering = useEntering();
   return (
@@ -110,11 +84,8 @@ export function ScopeItem({place, render, onRemove}: ScopeItemProps) {
       <span className={cn(MARK_COLUMN, 'relative z-1 h-20 items-center')}>
         <ImpactMark impact={impact} />
       </span>
-      <span
-        title={scope}
-        className="w-(--scope-column) shrink-0 truncate pr-8 font-mono text-small leading-20 text-faint"
-      >
-        {scope}
+      <span className={cn(NUMBER_COLUMN, 'leading-20 text-faint')}>
+        S{number}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <Button
@@ -125,12 +96,14 @@ export function ScopeItem({place, render, onRemove}: ScopeItemProps) {
         </Button>
         {/* The tasks tagged in it are links of their own, over the line's. */}
         <span className="line-clamp-2 text-small text-faint select-text [&_a]:relative [&_a]:z-1">
+          <span className="font-mono text-muted">{scope}</span>
+          {' · '}
           <TaggedText text={changes} />
         </span>
       </span>
       {onRemove && (
         <span className="flex h-20 items-center pl-20">
-          <RowActions name={module} onRemove={onRemove} />
+          <RowActions name={`S${number}`} onRemove={onRemove} />
         </span>
       )}
     </div>
@@ -141,8 +114,8 @@ export function ScopeItem({place, render, onRemove}: ScopeItemProps) {
 export function LeftOut({children}: {children: ReactNode}) {
   return (
     <div className="flex items-start py-4">
-      <span className="w-[calc(24px+var(--scope-column))] shrink-0 font-mono text-small leading-20">
-        <span className="font-sans text-faint">Left out</span>
+      <span className="w-88 shrink-0 text-small leading-20 text-faint">
+        Left out
       </span>
       <div className="min-w-0 flex-1">{children}</div>
     </div>

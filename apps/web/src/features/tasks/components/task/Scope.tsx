@@ -1,17 +1,9 @@
 import {Link, useNavigate} from '@tanstack/react-router';
-import {
-  LeftOut,
-  ScopeItem,
-  ScopeList,
-  SlideIn,
-  SlideList,
-  TaggedText,
-} from '@tukod/ui';
+import {LeftOut, ScopeItem, SlideIn, SlideList, TaggedText} from '@tukod/ui';
 import {useState} from 'react';
 import {messageOf, type Task} from '@/lib/api';
 import {useUpdateTask} from '../../api/tasks';
 import {useReadOnly} from '../../hooks/read-only';
-import {withoutPlace} from '../../utils/task/scope';
 import {EditInPlace} from '../EditInPlace';
 import {AddAction, AddActions, NothingYet, PlanSection, Refusal} from './parts';
 
@@ -29,7 +21,10 @@ export function Scope({task}: {task: Task}) {
   function remove(number: number): Promise<void> {
     setRefusal(null);
     return update
-      .mutateAsync({id: task.id, scope: withoutPlace(scope, number)})
+      .mutateAsync({
+        id: task.id,
+        scope: scope.filter(place => place.number !== number),
+      })
       .catch((error: unknown) => setRefusal(messageOf(error)));
   }
 
@@ -40,38 +35,36 @@ export function Scope({task}: {task: Task}) {
           Nothing yet. Its agent fills it in before it changes any code.
         </NothingYet>
       )}
-      <ScopeList places={scope}>
-        <SlideList>
-          {scope.map((place, at) => (
-            <SlideIn
-              key={`${place.scope} ${place.module} ${sameBefore(scope, at)}`}
-            >
-              <ScopeItem
-                place={place}
-                render={<Link to={PLACE} params={{...params, place: at + 1}} />}
-                {...(!readOnly && {onRemove: () => remove(at + 1)})}
-              />
-            </SlideIn>
-          ))}
-        </SlideList>
-        {refusal && <Refusal>{refusal}</Refusal>}
-        {(leftOut !== '' || !readOnly) && (
-          <LeftOut>
-            <EditInPlace
-              label="Left out"
-              add="Say what it doesn’t do"
-              kind="lines"
-              value={leftOut}
-              placeholder="What it doesn’t do"
-              onSave={next => update.mutateAsync({id: task.id, leftOut: next})}
-            >
-              <p className="text-body whitespace-pre-wrap text-muted select-text">
-                <TaggedText text={leftOut} />
-              </p>
-            </EditInPlace>
-          </LeftOut>
-        )}
-      </ScopeList>
+      <SlideList>
+        {scope.map(place => (
+          <SlideIn key={place.number}>
+            <ScopeItem
+              place={place}
+              render={
+                <Link to={PLACE} params={{...params, place: place.number}} />
+              }
+              {...(!readOnly && {onRemove: () => remove(place.number)})}
+            />
+          </SlideIn>
+        ))}
+      </SlideList>
+      {refusal && <Refusal>{refusal}</Refusal>}
+      {(leftOut !== '' || !readOnly) && (
+        <LeftOut>
+          <EditInPlace
+            label="Left out"
+            add="Say what it doesn’t do"
+            kind="lines"
+            value={leftOut}
+            placeholder="What it doesn’t do"
+            onSave={next => update.mutateAsync({id: task.id, leftOut: next})}
+          >
+            <p className="text-body whitespace-pre-wrap text-muted select-text">
+              <TaggedText text={leftOut} />
+            </p>
+          </EditInPlace>
+        </LeftOut>
+      )}
       <AddActions always={scope.length === 0}>
         <AddAction
           onClick={() =>
@@ -83,12 +76,4 @@ export function Scope({task}: {task: Task}) {
       </AddActions>
     </PlanSection>
   );
-}
-
-/** How many before it are at the same place, so two of them are told apart. */
-function sameBefore(scope: Task['scope'], at: number): number {
-  const place = scope[at]!;
-  return scope
-    .slice(0, at)
-    .filter(p => p.scope === place.scope && p.module === place.module).length;
 }

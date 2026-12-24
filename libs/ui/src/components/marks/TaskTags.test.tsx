@@ -86,6 +86,7 @@ describe('a tag in a text', () => {
       <Around>
         <ScopeItem
           place={{
+            number: 1,
             scope: 'api',
             module: 'auth/',
             changes: 'As #TUK-9',

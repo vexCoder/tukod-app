@@ -102,6 +102,7 @@ export function describeDatabaseContract(
         overview: 'Talk to the agent',
         scope: [
           {
+            number: 1,
             scope: 'api',
             module: 'auth/',
             changes: 'Adds sessions',
@@ -1394,6 +1395,7 @@ export function describeDatabaseContract(
           overview: 'Talk to the agent',
           scope: [
             {
+              number: 1,
               scope: 'api',
               module: 'auth/',
               changes: 'Adds sessions',
@@ -1414,6 +1416,7 @@ export function describeDatabaseContract(
           overview: 'Talk to the agent',
           scope: [
             {
+              number: 1,
               scope: 'api',
               module: 'auth/',
               changes: 'Adds sessions',

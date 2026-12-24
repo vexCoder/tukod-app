@@ -3,15 +3,10 @@ import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {box} from '../../test-layout';
 import {rgb, styleOf} from '../../test-utils';
-import {
-  ImpactMark,
-  LeftOut,
-  ScopeItem,
-  ScopeList,
-  type ScopePlace,
-} from './ScopeItem';
+import {ImpactMark, LeftOut, ScopeItem, type ScopePlace} from './ScopeItem';
 
 const USERS: ScopePlace = {
+  number: 2,
   scope: 'link-hq-be',
   module: 'users/user.entity.ts',
   changes: 'Adds a Google ID',
@@ -19,6 +14,7 @@ const USERS: ScopePlace = {
   notes: 'Every sign-in reads this table',
 };
 const BUTTON: ScopePlace = {
+  number: 11,
   scope: 'web',
   module: 'sign-in/',
   changes: 'Adds the button',
@@ -36,7 +32,7 @@ function Scope({
 }) {
   return (
     <div data-testid="page" style={{width: 600}}>
-      <ScopeList places={places}>
+      <div>
         {places.map(place => (
           <ScopeItem
             key={place.module}
@@ -48,7 +44,7 @@ function Scope({
         <LeftOut>
           <p>Other sign-ins</p>
         </LeftOut>
-      </ScopeList>
+      </div>
     </div>
   );
 }
@@ -59,7 +55,7 @@ const left = (words: string) =>
   box(page.getByTestId('page').element()).left;
 
 describe('ScopeItem', () => {
-  it('says how much could break, where it is and what changes, and leaves its notes to its page', async () => {
+  it('says how much could break, its number, where it is and what changes, and leaves its notes to its page', async () => {
     await render(<Scope places={[USERS]} />);
 
     await expect
@@ -68,8 +64,10 @@ describe('ScopeItem', () => {
     await expect
       .element(page.getByRole('img', {name: 'High impact'}))
       .toHaveAttribute('title', 'High impact');
-    await expect.element(page.getByText('link-hq-be')).toBeVisible();
-    await expect.element(page.getByText('Adds a Google ID')).toBeVisible();
+    await expect.element(page.getByText('S2')).toBeVisible();
+    await expect
+      .element(page.getByText('link-hq-be · Adds a Google ID'))
+      .toBeVisible();
     expect(page.getByText(USERS.notes).elements()).toEqual([]);
   });
 
@@ -77,13 +75,11 @@ describe('ScopeItem', () => {
     const onRemove = vi.fn<(module: string) => void>();
     await render(<Scope places={[USERS]} onRemove={onRemove} />);
 
-    await page.getByText('Adds a Google ID').click({force: true});
+    await page.getByText(/Adds a Google ID/).click({force: true});
     expect(location.hash).toBe('#users/user.entity.ts');
 
     location.hash = '';
-    await page
-      .getByRole('button', {name: 'Remove users/user.entity.ts'})
-      .click();
+    await page.getByRole('button', {name: 'Remove S2'}).click();
     expect(onRemove.mock.calls).toEqual([['users/user.entity.ts']]);
     expect(location.hash).toBe('');
   });
@@ -101,21 +97,20 @@ describe('ScopeItem', () => {
       />,
     );
 
-    const changes = page.getByText(/^It takes the uuid/).element();
+    const changes = page.getByText(/It takes the uuid/).element();
     // Two lines of 12 at 1.4.
     expect(Math.round(box(changes).height)).toBe(34);
     const around = page.getByTestId('page').element();
     expect(around.scrollWidth).toBe(600);
   });
 
-  it('starts every place’s words, and what is left out, in one column that fits the longest app', async () => {
+  it('starts every place’s words, and what is left out, in one column', async () => {
     await render(<Scope places={[USERS, BUTTON]} />);
 
-    const words = left('users/user.entity.ts');
-    expect([left('sign-in/'), left('Other sign-ins')]).toEqual([words, words]);
-    expect([left('link-hq-be'), left('web')]).toEqual([24, 24]);
-    const app = page.getByText('link-hq-be').element();
-    expect(app.scrollWidth).toBeLessThanOrEqual(app.clientWidth);
+    expect(
+      ['users/user.entity.ts', 'sign-in/', 'Other sign-ins'].map(left),
+    ).toEqual([88, 88, 88]);
+    expect([left('S2'), left('S11')]).toEqual([24, 24]);
   });
 });
 

@@ -50,6 +50,33 @@ import {foundIn, searchIn, waitingIn} from './fake-search';
 
 export type TaskRecord = Omit<Task, 'key' | 'status'>;
 
+type Places = TaskRecord['scope'];
+
+/**
+ * A scope as the backend keeps it: what could break the most first, each
+ * place with the number it has in `before`, a new one with the next.
+ */
+function scopeOf(
+  places: ReadonlyArray<Omit<Places[number], 'number'> & {number?: number}>,
+  before: Places = [],
+): Places {
+  const order = ['high', 'medium', 'low'];
+  let last = Math.max(0, ...before.map(({number}) => number));
+  return places
+    .toSorted((a, b) => order.indexOf(a.impact) - order.indexOf(b.impact))
+    .map(place => ({
+      ...place,
+      number:
+        before.find(
+          was =>
+            was.number === place.number ||
+            (place.number === undefined &&
+              was.scope === place.scope &&
+              was.module === place.module),
+        )?.number ?? ++last,
+    }));
+}
+
 /** What is held back for an agent that stopped. */
 export type HeldSend = TaskRecord['heldSends'][number];
 
@@ -1960,7 +1987,7 @@ export class FakeBackend {
             number,
             title,
             overview: input.overview?.trim() ?? '',
-            scope: input.scope ?? [],
+            scope: scopeOf(input.scope ?? []),
             leftOut: input.leftOut?.trim() ?? '',
             type: input.type,
             cancelledAt: null,
@@ -1984,7 +2011,7 @@ export class FakeBackend {
           this.boardChanged(task.id);
           return this.stateOf(task);
         }),
-        updateTask: call('tasks.updateTask', ({id, needs, ...edit}) => {
+        updateTask: call('tasks.updateTask', ({id, needs, scope, ...edit}) => {
           const task = this.task(id);
           for (const other of needs ?? []) {
             if (this.needs.get(other)?.includes(id)) {
@@ -1999,6 +2026,7 @@ export class FakeBackend {
               throw new Error('A task needs a title.');
             edit.title = edit.title.trim();
           }
+          if (scope) task.scope = scopeOf(scope, task.scope);
           Object.assign(task, edit, {updatedAt: new Date()});
           this.boardChanged(id);
         }),

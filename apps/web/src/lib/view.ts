@@ -5,12 +5,13 @@ import type {RegisteredRouter, RouteIds} from '@tanstack/react-router';
 type RouteId = RouteIds<RegisteredRouter['routeTree']>;
 
 /**
- * What a view's words name: the task and work item shown, like TUK-12 and
- * W3, and the workflow open, like `the saved workflow "Default"`.
+ * What a view's words name: the task and work item or place in its scope
+ * shown, like TUK-12, W3 and S2, and the workflow open, like `the saved workflow "Default"`.
  */
 export interface ViewNames {
   task?: string;
   item?: string;
+  place?: string;
   workflow?: string;
 }
 
@@ -28,8 +29,8 @@ const VIEWS: Partial<Record<RouteId, (names: ViewNames) => string>> = {
   '/projects/$projectId/tasks/$taskId/changes': ({task}) => `${task}'s changes`,
   '/projects/$projectId/tasks/$taskId/items/$number': ({task, item}) =>
     `${item} of ${task}`,
-  '/projects/$projectId/tasks/$taskId/scope/$place': ({task}) =>
-    `a place in ${task}'s scope`,
+  '/projects/$projectId/tasks/$taskId/scope/$place': ({task, place}) =>
+    `${place} of ${task}`,
   '/workflows/$workflowId': ({workflow}) =>
     `${workflow} in the workflow editor`,
 };
@@ -45,9 +46,10 @@ export function viewOf(
   const {
     task = 'the task',
     item = 'the work item',
+    place = 'a new place in the scope',
     workflow = 'a workflow',
   } = names;
-  return view({task, item, workflow});
+  return view({task, item, place, workflow});
 }
 
 /** The workflow open, as the chat's workflow tools name it. */

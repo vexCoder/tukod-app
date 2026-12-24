@@ -145,7 +145,7 @@ export function useUpdateTask(task: TaskRef) {
   const refresh = useRefreshTask(task);
   return useMutation(
     trpc.tasks.updateTask.mutationOptions({
-      onSuccess: (_, {id, needs: _needs, ...edit}) => {
+      onSuccess: (_, {id, needs: _needs, scope: _scope, ...edit}) => {
         queryClient.setQueryData(trpc.tasks.getTask.queryKey({id}), old =>
           old
             ? {

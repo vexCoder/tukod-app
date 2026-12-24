@@ -157,6 +157,9 @@ it("tells a task's agent to fill in the scope before it changes code, and to sta
   expect(lines[0]).toContain(
     'Before you change any code, read what is there, and fill it in with update_task',
   );
+  expect(lines[0]).toContain(
+    'Each row has a number, like S2, that stays with it: give it back with the row when you change the scope.',
+  );
   expect(lines).toContain(
     '- For each row of medium or high impact, add a test case that checks what could break, with add_test_case.',
   );

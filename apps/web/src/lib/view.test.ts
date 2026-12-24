@@ -10,7 +10,7 @@ describe('viewOf', () => {
     expect(viewOf('/projects/$projectId/facts')).toBe("the project's facts");
   });
 
-  it("names a task's pages by its key, and a work item by its number", () => {
+  it("names a task's pages by its key, a work item by its number, and a place in its scope by its own", () => {
     expect(
       viewOf('/projects/$projectId/tasks/$taskId/', {task: 'TUK-12'}),
     ).toBe("TUK-12's page");
@@ -26,8 +26,14 @@ describe('viewOf', () => {
     expect(
       viewOf('/projects/$projectId/tasks/$taskId/scope/$place', {
         task: 'TUK-12',
+        place: 'S2',
       }),
-    ).toBe("a place in TUK-12's scope");
+    ).toBe('S2 of TUK-12');
+    expect(
+      viewOf('/projects/$projectId/tasks/$taskId/scope/$place', {
+        task: 'TUK-12',
+      }),
+    ).toBe('a new place in the scope of TUK-12');
   });
 
   it('names the saved workflow open in the editor', () => {

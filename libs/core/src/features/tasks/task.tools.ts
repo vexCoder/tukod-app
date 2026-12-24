@@ -592,7 +592,7 @@ export async function taskPlan(
   return Object.fromEntries([
     ['task.title', `Title: ${task.title}`],
     ['task.overview', `Overview: ${task.overview || 'Not set.'}`],
-    ...scopeParts(task.scope),
+    ...task.scope.map(row => [`S${row.number}`, scopeText(row)]),
     ...(task.leftOut ? [['task.leftOut', `Left out: ${task.leftOut}`]] : []),
     ...needs.map(need => [
       `needs.${need.key}`,
@@ -632,20 +632,6 @@ export async function taskPlan(
       ];
     }),
   ]);
-}
-
-/** Each place the task changes under where it is, which is what it is known by. */
-function scopeParts(rows: TaskState['scope']): Array<[string, string]> {
-  const times = new Map<string, number>();
-  return rows.map(row => {
-    const place = `${row.scope}/${row.module}`;
-    const nth = (times.get(place) ?? 0) + 1;
-    times.set(place, nth);
-    return [
-      `scope.${place}${nth === 1 ? '' : `.${nth}`}`,
-      `Scope: ${scopeText(row)}`,
-    ];
-  });
 }
 
 /** How far a work item is, in words. */

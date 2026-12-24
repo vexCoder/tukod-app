@@ -27,6 +27,8 @@ const plan = {
   scope: z
     .array(
       z.object({
+        /** Of one there is; a new one gets its own. */
+        number: z.number().int().optional(),
         scope: z.string(),
         module: z.string(),
         changes: z.string(),

@@ -14,6 +14,7 @@ const OVERVIEW =
 const LEFT_OUT = 'Other providers, and the calendar sync';
 const SCOPE = [
   {
+    number: 1,
     scope: 'desktop',
     module: 'auth/',
     changes: 'Adds the OAuth client',
@@ -217,11 +218,9 @@ describe('reading a task’s page', () => {
     await expect
       .element(scope.getByRole('link', {name: 'auth/'}))
       .toBeVisible();
+    await expect.element(scope.getByText('S1')).toBeVisible();
     await expect
-      .element(scope.getByText('desktop', {exact: true}))
-      .toBeVisible();
-    await expect
-      .element(scope.getByText('Adds the OAuth client'))
+      .element(scope.getByText('desktop · Adds the OAuth client'))
       .toBeVisible();
     await expect.element(scope.getByText(LEFT_OUT)).toBeVisible();
   });
@@ -556,14 +555,14 @@ describe('editing the task', () => {
     };
 
     await page.getByRole('link', {name: 'Back to TUK-1'}).click();
-    await section('Scope').getByRole('button', {name: 'Remove auth/'}).click();
+    await section('Scope').getByRole('button', {name: 'Remove S1'}).click();
     await expect
       .element(section('Scope').getByRole('link', {name: 'auth/'}))
       .not.toBeInTheDocument();
 
     expect(callsTo(backend, 'tasks.updateTask')).toEqual([
       {id: taskId, scope: [SCOPE[0], users]},
-      {id: taskId, scope: [users]},
+      {id: taskId, scope: [{...users, number: 2}]},
     ]);
   });
 

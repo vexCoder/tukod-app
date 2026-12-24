@@ -55,7 +55,7 @@ export function agentInstructions({
     "- tukod puts its .env files there, and other files git ignores, as picked for the task: list_envs shows which. To have others, use use_env rather than copying them from the project's own folder.",
     '',
     '## Scope',
-    "- The task's scope is the list of every place it changes: the scope and module it is in, what changes there, its impact and notes. Before you change any code, read what is there, and fill it in with update_task: one row for each place you will change.",
+    "- The task's scope is the list of every place it changes: the scope and module it is in, what changes there, its impact and notes. Before you change any code, read what is there, and fill it in with update_task: one row for each place you will change. Each row has a number, like S2, that stays with it: give it back with the row when you change the scope.",
     '- For each row of medium or high impact, add a test case that checks what could break, with add_test_case.',
     '- Say what the task leaves out, if it could be expected.',
     '- Change only what is in the scope, and the tests for it. If you need another place, ask first with ask_question, and add its row once they say yes.',
