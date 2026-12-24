@@ -15,6 +15,7 @@ import {useEffect, useRef, useState} from 'react';
 import {useCodingAgents} from '@/api/coding-agents';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {messageOf, type NodeTypeInfo, type Workflow} from '@/lib/api';
+import {useAsks} from '@/stores/asks';
 import {
   useAddNode,
   useAddWire,
@@ -91,6 +92,14 @@ function Editor({whole, types}: EditorProps) {
   const [busy, setBusy] = useState(false);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const [focus, setFocus] = useState<{id: string; seq: number} | null>(null);
+  // What is added or edited from elsewhere, in its tab.
+  const asked = useAsks(s =>
+    s.asked?.of === workflow.id ? s.asked.what : null,
+  );
+  useEffect(() => {
+    if (asked === 'add-column') setTab('columns');
+    if (asked === 'add-agent' || asked === 'edit-agent') setTab('agents');
+  }, [asked]);
   const centre = useRef<(() => Point) | null>(null);
   const {data: problems = []} = useProblems(workflow.id);
   const {data: wiring} = useWiring(workflow.id);

@@ -77,7 +77,8 @@ function NewTaskForm({
   const navigate = useNavigate();
   const onTasks = useOnTasks(projectId);
   const [draft, setDraft] = useState<Draft>(() => ({
-    title: '',
+    // Read once, as each opening starts anew.
+    title: useDialogs.getState().newTaskTitle,
     type: 'feat',
     overview: '',
     envId: null,

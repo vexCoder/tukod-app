@@ -1,6 +1,6 @@
-import {useNavigate, useParams, useRouterState} from '@tanstack/react-router';
+import {useNavigate} from '@tanstack/react-router';
 import {SessionsButton} from '@tukod/ui';
-import {useChatDock} from '@/stores/chat-dock';
+import {useOpenChat} from '@/hooks/use-open-chat';
 import {
   useRunningSessions,
   useStopAllSessions,
@@ -16,12 +16,8 @@ export function SessionsCell() {
   const sessions = useRunningSessions();
   const stop = useStopRunning();
   const stopAll = useStopAllSessions();
-  const show = useChatDock(s => s.show);
+  const openChat = useOpenChat();
   const navigate = useNavigate();
-  const here = useParams({strict: false}).projectId;
-  const onWorkflows = useRouterState({
-    select: s => s.location.pathname.startsWith('/workflows'),
-  });
 
   function open(id: string): void {
     const session = sessions.find(s => s.sessionId === id);
@@ -29,19 +25,7 @@ export function SessionsCell() {
     const place = placeOf(session);
     switch (place.kind) {
       case 'chat':
-        show(place.projectId, place.sessionId);
-        // A chat with no project opens on the workflows' pages, unless there.
-        if (place.projectId === null) {
-          if (!onWorkflows) void navigate({to: '/workflows'});
-          return;
-        }
-        // In its project already, the page stays as it is.
-        if (place.projectId !== here) {
-          void navigate({
-            to: '/projects/$projectId',
-            params: {projectId: place.projectId},
-          });
-        }
+        openChat(place.projectId, place.sessionId);
         return;
       case 'task':
         void navigate({

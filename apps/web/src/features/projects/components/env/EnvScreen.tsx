@@ -17,6 +17,7 @@ import {useState} from 'react';
 import {useEnvs} from '@/api/files';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {type Env, messageOf} from '@/lib/api';
+import {useAsked} from '@/stores/asks';
 import {useAddEnv, useRemoveEnv, useRenameEnv} from '../../api/envs';
 import {EnvLines} from './EnvLines';
 
@@ -38,6 +39,8 @@ export function EnvScreen({projectId}: {projectId: string}) {
   const [asked, setAsked] = useState<Env | null>(null);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useAsked('add-env', projectId, () => setNaming({kind: 'new'}));
 
   const copy = (id: string | null, name: string): MenuAction => ({
     label: 'Duplicate…',

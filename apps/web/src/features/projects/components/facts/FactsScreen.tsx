@@ -17,6 +17,7 @@ import {List, Pencil, Plus, X} from 'lucide-react';
 import {useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {type Fact, messageOf} from '@/lib/api';
+import {useAsked} from '@/stores/asks';
 import {useFacts, useRemoveFact} from '../../api/facts';
 import {useLabels} from '../../api/labels';
 import {listedGroups, type Section} from '../../utils/facts/sections';
@@ -24,8 +25,8 @@ import {overviewItem} from '../../utils/overview/overview';
 import {CrossFade} from '../CrossFade';
 import {FactEditor} from './FactEditor';
 
-/** What `adding` is while the first fact is being added. */
-const FIRST = 'first';
+/** What `adding` is while a fact of any section is being added. */
+const ANY = 'any';
 
 /**
  * The project's facts, by section, each opening in place to edit. The
@@ -49,6 +50,15 @@ export function FactsScreen({projectId}: {projectId: string}) {
     setAdding(null);
     setEditing(fact.id);
   }
+
+  useAsked('add-fact', projectId, () => {
+    setEditing(null);
+    setAdding(ANY);
+  });
+  useAsked('edit-fact', projectId, ({id}) => {
+    const fact = facts.find(f => f.id === id);
+    if (fact) edit(fact);
+  });
 
   async function removeFact(fact: Fact): Promise<void> {
     setError(null);
@@ -81,7 +91,7 @@ export function FactsScreen({projectId}: {projectId: string}) {
                 <Button
                   kind="primary"
                   icon={Plus}
-                  onClick={() => setAdding(FIRST)}
+                  onClick={() => setAdding(ANY)}
                 >
                   Add fact
                 </Button>
@@ -92,8 +102,8 @@ export function FactsScreen({projectId}: {projectId: string}) {
           )
         }
       >
-        {/* The first fact, by hand: the key typed says its section. */}
-        {facts.length === 0 && adding === FIRST && (
+        {/* A fact by hand, like the first: the key typed says its section. */}
+        {adding === ANY && (
           <FactEditor
             projectId={projectId}
             facts={facts}

@@ -51,7 +51,7 @@ export function TaskBanner({
             {locked === 'archived' ? (
               <ArchivedBanner
                 ago={spanOf(task.archivedAt ?? now, now)}
-                onDelete={actions.askDelete}
+                onDelete={() => actions.ask('delete')}
                 className={className}
               />
             ) : locked === 'cleaning' ? (
@@ -65,7 +65,7 @@ export function TaskBanner({
               <CancelledBanner
                 ago={spanOf(task.cancelledAt ?? now, now)}
                 onRestore={actions.restore}
-                onDelete={actions.askDelete}
+                onDelete={() => actions.ask('delete')}
                 className={className}
               />
             )}

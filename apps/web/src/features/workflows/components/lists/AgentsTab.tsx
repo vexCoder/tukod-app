@@ -20,6 +20,7 @@ import {
   type Workflow,
   type WorkflowAgent,
 } from '@/lib/api';
+import {useAsked} from '@/stores/asks';
 import {
   AUTO,
   type AutoCompact,
@@ -97,6 +98,8 @@ function withCurrent(
 export function AgentsTab({whole}: {whole: Workflow}) {
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useAsked('add-agent', whole.workflow.id, () => setEditing('new'));
+  useAsked('edit-agent', whole.workflow.id, ({id}) => setEditing(id ?? null));
   const {agents: codingAgents} = useCodingAgents();
   const remove = useRemoveAgent(whole.workflow);
 

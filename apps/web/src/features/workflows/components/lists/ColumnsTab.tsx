@@ -17,6 +17,7 @@ import {Columns3, GripVertical, Pencil, Split, Trash2} from 'lucide-react';
 import {Reorder, useDragControls} from 'motion/react';
 import {type KeyboardEvent, useRef, useState} from 'react';
 import {type Column, messageOf, type Workflow} from '@/lib/api';
+import {useAsked} from '@/stores/asks';
 import {
   useAddColumn,
   useMoveColumn,
@@ -44,6 +45,7 @@ export function ColumnsTab({whole}: {whole: Workflow}) {
   const [error, setError] = useState<string | null>(null);
   /** The order while a column is dragged or its move is saved. */
   const [moving, setMoving] = useState<string[] | null>(null);
+  useAsked('add-column', whole.workflow.id, () => setEditing('new'));
   const latest = useRef<string[] | null>(null);
   const remove = useRemoveColumn(whole.workflow);
   const move = useMoveColumn(whole.workflow);

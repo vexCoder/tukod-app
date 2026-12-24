@@ -19,8 +19,8 @@ export interface TaskActions {
   dialogs: ReactNode;
   /** Restores a cancelled task at once: it loses nothing. */
   restore: () => void;
-  /** Asks first, then deletes the task. */
-  askDelete: () => void;
+  /** Asks first, then cancels, archives or deletes the task. */
+  ask: (which: Asked) => void;
 }
 
 type Asked = 'cancel' | 'archive' | 'delete';
@@ -202,7 +202,7 @@ export function useTaskActions(
     </>
   );
 
-  return {items, dialogs, restore: restoreIt, askDelete: () => ask('delete')};
+  return {items, dialogs, restore: restoreIt, ask};
 }
 
 /** The dialog has more to say than it did before tukod had looked. */

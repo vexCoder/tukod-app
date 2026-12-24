@@ -10,6 +10,7 @@ import {FileX} from 'lucide-react';
 import {useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import type {BoardTask, Task, Workflow} from '@/lib/api';
+import {useAsked} from '@/stores/asks';
 import {TASKS_PAGES, tasksPageOf, usePlaces} from '@/stores/places';
 import {useBoard, useBoardTasks, useWatchBoard} from '../../api/board';
 import {useCleanTask, useTask} from '../../api/tasks';
@@ -77,6 +78,9 @@ function TaskPage({
   const {feeds, listeners} = useSessionFeeds(onBoard.sessions.map(s => s.id));
   const locked = lockedBy(task);
   const [up, setUp] = useState<QuestionUp | null>(null);
+  useAsked('answer', task.id, ({id}) => {
+    if (id !== undefined) setUp({id, goTo: true});
+  });
   return (
     <ReadOnly value={locked}>
       {listeners}

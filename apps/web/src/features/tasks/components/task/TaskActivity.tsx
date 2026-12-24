@@ -13,7 +13,9 @@ import {useRef, useState} from 'react';
 import {type SessionFeed, useAnswerPermission, useChats} from '@/api/sessions';
 import {usePictureDraft} from '@/hooks/use-picture-draft';
 import {useSearch} from '@/hooks/use-search';
+import {useShowSaid} from '@/hooks/use-show-said';
 import {type BoardTask, messageOf, type WorkflowAgent} from '@/lib/api';
+import {useAsked} from '@/stores/asks';
 import {type ActivityView, usePlaces} from '@/stores/places';
 import {agentName} from '@/utils/context/who';
 import {useAnswerer, useCommentOnTask, useTaskEvents} from '../../api/activity';
@@ -177,6 +179,13 @@ export function TaskActivity({
       }
     },
   });
+  // What was said shows among all of it, whatever was picked to show.
+  useShowSaid(task.id, thread, id => {
+    if (!rows.some(row => row.id === id)) setView('all');
+  });
+  useAsked('comment', task.id, () =>
+    section.current?.querySelector('textarea')?.focus(),
+  );
   const cuts = interruptedBy(text, task.agents, answerer);
   const fail = (e: unknown) => setError(messageOf(e));
 

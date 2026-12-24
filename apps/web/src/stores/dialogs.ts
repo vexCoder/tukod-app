@@ -5,8 +5,10 @@ interface DialogsState {
   addProject: boolean;
   /** The project a New task dialog is open for, or `null`. */
   newTaskFor: string | null;
+  /** What its title starts as, as it was typed elsewhere. */
+  newTaskTitle: string;
   openAddProject: () => void;
-  openNewTask: (projectId: string) => void;
+  openNewTask: (projectId: string, title?: string) => void;
   close: () => void;
 }
 
@@ -14,7 +16,9 @@ interface DialogsState {
 export const useDialogs = create<DialogsState>()(set => ({
   addProject: false,
   newTaskFor: null,
+  newTaskTitle: '',
   openAddProject: () => set({addProject: true, newTaskFor: null}),
-  openNewTask: projectId => set({addProject: false, newTaskFor: projectId}),
+  openNewTask: (projectId, title = '') =>
+    set({addProject: false, newTaskFor: projectId, newTaskTitle: title}),
   close: () => set({addProject: false, newTaskFor: null}),
 }));

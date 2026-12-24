@@ -20,6 +20,7 @@ import {useFiles} from '@/api/files';
 import {useProject} from '@/api/projects';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {messageOf, type ProjectFile} from '@/lib/api';
+import {useAsked} from '@/stores/asks';
 import {useFileChanges} from '../../api/files';
 import {usePickFile} from '../../api/projects';
 import {FileVersions} from './FileVersions';
@@ -36,6 +37,7 @@ export function FilesScreen({projectId}: {projectId: string}) {
   const [asked, setAsked] = useState<ProjectFile | null>(null);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useAsked('add-file', projectId, () => setAdding(true));
   const added = asked?.versions.length ?? 0;
 
   return (

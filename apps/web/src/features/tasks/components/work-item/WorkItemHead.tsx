@@ -8,6 +8,7 @@ import {
 import {Pencil, Trash2} from 'lucide-react';
 import {useState} from 'react';
 import {messageOf, type Task, type WorkItem} from '@/lib/api';
+import {useAsked} from '@/stores/asks';
 import {useRemoveWorkItem, useUpdateWorkItem} from '../../api/plan';
 import {useReadOnly} from '../../hooks/read-only';
 
@@ -36,6 +37,10 @@ export function WorkItemHead({task, item, onRemoved}: WorkItemHeadProps) {
     setError(null);
     setEditing(true);
   }
+
+  useAsked('edit-item', task.id, () => {
+    if (!readOnly) edit();
+  });
 
   async function save(): Promise<void> {
     setError(null);

@@ -11,6 +11,7 @@ export {
   SPRING,
 } from './utils/motion';
 export {isInstalled, quoted} from './utils/fonts';
+export {hasWords} from './utils/found';
 export {useRoleColor, useTheme, type ThemeName} from './utils/theme';
 export * from './components/base';
 export * from './components/actions';

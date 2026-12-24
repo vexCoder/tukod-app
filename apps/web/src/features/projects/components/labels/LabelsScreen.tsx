@@ -25,6 +25,7 @@ import {
 import {useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {messageOf, type Label} from '@/lib/api';
+import {useAsked} from '@/stores/asks';
 import {useFacts} from '../../api/facts';
 import {
   useAddLabel,
@@ -65,6 +66,8 @@ export function LabelsScreen({projectId}: {projectId: string}) {
     facts: use.facts.length,
     workItems: use.workItems,
   });
+
+  useAsked('add-label', projectId, startAdding);
 
   function startAdding(): void {
     setRenaming(null);

@@ -26,6 +26,7 @@ import {useNow} from '@/hooks/use-now';
 import {usePictureDraft} from '@/hooks/use-picture-draft';
 import {useReport, useReports} from '@/hooks/use-reports';
 import {useSearch} from '@/hooks/use-search';
+import {useShowSaid} from '@/hooks/use-show-said';
 import {
   type Chat,
   type CodingAgent,
@@ -33,7 +34,9 @@ import {
   type SessionEvent,
 } from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
+import {useAsked} from '@/stores/asks';
 import {ownerKey, useChatDock} from '@/stores/chat-dock';
+import {useRecents} from '@/stores/recents';
 import {ageOf} from '@/utils/age';
 import {type Picture, sourceOf} from '@/utils/pictures/pictures';
 import {answersOf, type FeedItem, feedOf} from '@/utils/session-feed/feed';
@@ -91,6 +94,11 @@ function DockedChat({projectId}: {projectId: string | null}) {
   const show = useChatDock(s => s.show);
   const chat = chats.find(c => c.id === picked) ?? chats.at(-1)!;
   const name = chatName(chat);
+  const opened = useRecents(s => s.opened);
+  useEffect(() => {
+    // One with nothing said has nothing to come back to.
+    if (chat.title !== null) opened({kind: 'chat', id: chat.id, projectId});
+  }, [chat.id, chat.title, projectId, opened]);
   const feed = useSessionFeed(chat.id, projectId);
   const questions = useChatQuestions(chat.id, feed.events);
   const card = cardOf(questions, usePickedQuestion(projectId));
@@ -171,6 +179,26 @@ function DockedChat({projectId}: {projectId: string | null}) {
     })),
   ];
 
+  /** Shows a new chat, with something to say in it if any. */
+  async function newChat(words = ''): Promise<void> {
+    try {
+      // An untitled chat still empty is opened rather than another made.
+      const {id} =
+        blankChat(chats) ?? (await createChat.mutateAsync({projectId}));
+      show(projectId, id);
+      if (words !== '') setTexts(t => ({...t, [id]: words}));
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  useAsked('new-chat', projectId, async ({text: words}) => {
+    await newChat(words);
+    messages.current?.closest('aside')?.querySelector('textarea')?.focus();
+  });
+  useAsked('delete-chat', chat.id, () => deletion.ask(chat));
+  useShowSaid(chat.id, messages);
+
   const search = useSearch({
     area: () => messages.current?.closest('aside') ?? null,
     drawn: messages,
@@ -208,20 +236,7 @@ function DockedChat({projectId}: {projectId: string | null}) {
         }))}
         chatId={chat.id}
         onChatChange={id => show(projectId, id)}
-        onNewChat={async () => {
-          // An untitled chat still empty is opened rather than another made.
-          const blank = blankChat(chats);
-          if (blank) {
-            show(projectId, blank.id);
-            return;
-          }
-          try {
-            const made = await createChat.mutateAsync({projectId});
-            show(projectId, made.id);
-          } catch (e) {
-            fail(e);
-          }
-        }}
+        onNewChat={() => newChat()}
         onSwitcherOpenChange={setSwitching}
         context={
           <>

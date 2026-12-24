@@ -340,6 +340,7 @@ test('plans a new task in a worktree of its own, on the board, which lets none i
     .getByRole('alert')
     .filter({hasText: 'Finish first: its work items (it has none yet)'});
   await expect(why).toBeVisible();
+  await page.getByRole('tab', {name: /^Work items/}).click();
   await page.getByRole('button', {name: 'Add work item'}).first().click();
   const adding = page.getByRole('form', {name: 'Add W1'});
   await adding.getByLabel('Title').fill('Callback route');
@@ -380,4 +381,35 @@ test('shows a picture attached in the chat, which the app lets load', async () =
       ),
     )
     .toBe(1);
+});
+
+test('makes a task from what is typed in the command palette, and finds it again by its words after a restart', async () => {
+  let page = await launch();
+  await addRepo(page, repo('linkhq'));
+  const palette = page.getByRole('dialog', {name: 'Search or do anything'});
+
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('Let people sign in');
+  await palette.getByRole('option', {name: /^New task “Let people/}).click();
+  const dialog = page.getByRole('dialog', {name: 'New task'});
+  await expect(dialog.getByLabel('Title')).toHaveValue('Let people sign in');
+  await dialog.getByRole('button', {name: 'Add task'}).click();
+  await expect(dialog).toBeHidden();
+
+  await quit();
+  page = await launch();
+  await expect(
+    page.getByRole('navigation', {name: 'linkhq pages'}),
+  ).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('sign peo');
+  const found = page.getByRole('option', {
+    name: /^LIN-1, Let people sign in, .*Task$/,
+  });
+  await expect(found).toBeVisible();
+  await page.keyboard.press('Enter');
+
+  await expect(
+    page.getByRole('heading', {name: 'Let people sign in', level: 1}),
+  ).toBeVisible();
 });

@@ -10,6 +10,7 @@ import {
 import {CopyPlus, Pencil, Plus, Trash2, Workflow} from 'lucide-react';
 import {useState} from 'react';
 import type {WorkflowSummary} from '@/lib/api';
+import {useAsked} from '@/stores/asks';
 import {
   useCreateWorkflow,
   useDuplicateWorkflow,
@@ -36,6 +37,7 @@ export function WorkflowsSidebar() {
   const {workflowId: openId} = useParams({strict: false});
   const [creating, setCreating] = useState(false);
   const [asking, setAsking] = useState<Asking | null>(null);
+  useAsked('new-workflow', null, () => setCreating(true));
   const create = useCreateWorkflow();
   const duplicate = useDuplicateWorkflow();
   const navigate = useNavigate();
