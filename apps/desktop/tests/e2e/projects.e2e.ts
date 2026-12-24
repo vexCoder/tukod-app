@@ -13,6 +13,12 @@ import {
 
 const desktop = join(import.meta.dirname, '..', '..');
 const electronPath = createRequire(import.meta.url)('electron') as string;
+/** The packaged app's exe, to test that in place of the built app. */
+const packaged = process.env['TUKOD_PACKAGED_APP'];
+/** What starts the app: its program, and what that is given. */
+const starts = packaged
+  ? {executablePath: packaged, args: []}
+  : {executablePath: electronPath, args: [desktop]};
 
 let dir: string;
 let app: ElectronApplication | null = null;
@@ -43,20 +49,18 @@ function repo(name: string): string {
   return folder;
 }
 
-/** Starts the built app with its data in the test's folder. */
-async function launch(): Promise<Page> {
-  // The built renderer, never a dev server.
-  const env = Object.fromEntries(
+/** What the app runs with: its data in the test's folder, and the built renderer, never a dev server. */
+const appEnv = () =>
+  Object.fromEntries(
     Object.entries({...process.env, TUKOD_DATA_DIR: join(dir, 'data')}).filter(
       (entry): entry is [string, string] =>
         entry[1] !== undefined && entry[0] !== 'TUKOD_DEV_SERVER_URL',
     ),
   );
-  app = await electron.launch({
-    executablePath: electronPath,
-    args: [desktop],
-    env,
-  });
+
+/** Starts the built app. */
+async function launch(): Promise<Page> {
+  app = await electron.launch({...starts, env: appEnv()});
   const page = await app.firstWindow();
   // The design's window, so every page has room for what it shows.
   await page.setViewportSize({width: 1440, height: 900});
@@ -432,4 +436,25 @@ test('makes a task from what is typed in the command palette, and finds it again
   await expect(
     page.getByRole('heading', {name: 'Let people sign in', level: 1}),
   ).toBeVisible();
+});
+
+test('shows the window it has when it is opened again', async () => {
+  await launch();
+  const minimized = (to?: boolean) =>
+    app!.evaluate(({BrowserWindow}, minimize) => {
+      const [win] = BrowserWindow.getAllWindows();
+      if (minimize) win!.minimize();
+      return win!.isMinimized();
+    }, to);
+  await minimized(true);
+  await expect.poll(() => minimized()).toBe(true);
+
+  // It throws if the second one fails, or stays open.
+  execFileSync(starts.executablePath, starts.args, {
+    env: appEnv(),
+    stdio: 'pipe',
+    timeout: 20_000,
+  });
+
+  await expect.poll(() => minimized()).toBe(false);
 });

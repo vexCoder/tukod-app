@@ -92,7 +92,18 @@ async function start(): Promise<void> {
   container.cradle.codingAgentService.listAgents().catch(() => {});
 }
 
-void app.whenReady().then(start);
+// One tukod at a time over the same data: opening it again shows the window
+// there is.
+if (app.requestSingleInstanceLock()) {
+  app.on('second-instance', () => {
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.focus();
+  });
+  void app.whenReady().then(start);
+} else {
+  console.log('tukod is already open.');
+  app.quit();
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

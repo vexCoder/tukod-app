@@ -5,6 +5,11 @@
       "dependsOn": ["^build"],
       "outputs": ["dist/**"]
     },
+    "package": {
+      "dependsOn": ["build"],
+      "outputs": [],
+      "cache": false
+    },
     "test": {
       "dependsOn": ["^build"]
     },

@@ -1,0 +1,31 @@
+# What `pnpm package` makes of the built app, in `release/`: a Windows
+# installer, and one exe that runs without installing. Both keep their data in
+# %APPDATA%\tukod, as in development.
+appId: app.tukod.desktop
+productName: tukod
+directories:
+  output: release
+files:
+  - dist/**
+  - package.json
+  - '!**/*.map'
+  - '!**/*.d.{mts,cts,ts}'
+  # Of tukod's own libs, only what runs.
+  - '!**/node_modules/@tukod/*/{src,tests,.turbo}/**'
+  - '!**/node_modules/@tukod/*/{tsconfig.json,vite.config.ts,drizzle.config.ts}'
+# Claude Code runs as a program of its own from these files, which it can't
+# from inside an archive.
+asar: false
+npmRebuild: false
+win:
+  target:
+    - nsis
+    - portable
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  artifactName: tukod-${version}-setup.${ext}
+portable:
+  artifactName: tukod-${version}-portable.${ext}
+  # It unpacks itself each time it starts: about 6 s this way, 26 s as 7z.
+  useZip: true
