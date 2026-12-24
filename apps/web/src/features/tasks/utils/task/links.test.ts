@@ -55,13 +55,11 @@ describe('startedEarly', () => {
 
   it('says which it needs that are not done yet', () => {
     expect(startedEarly(needing(['task-2', 'task-4']), doing, others)).toBe(
-      'TUK-1 needs TUK-2 done first, and it isn’t yet.',
+      'TUK-1 requires TUK-2, and it isn’t done yet.',
     );
     expect(
       startedEarly(needing(['task-2', 'task-3', 'task-6']), doing, others),
-    ).toBe(
-      'TUK-1 needs TUK-2, TUK-3 and TUK-6 done first, and they aren’t yet.',
-    );
+    ).toBe('TUK-1 requires TUK-2, TUK-3 and TUK-6, and they aren’t done yet.');
   });
 
   it('says nothing once they are over, or gone, or it needs none', () => {

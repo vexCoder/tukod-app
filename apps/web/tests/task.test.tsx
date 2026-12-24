@@ -172,12 +172,6 @@ async function openTask<T extends Ids>(
   return {...app, ...at};
 }
 
-/** Opens the task to edit, from its menu. */
-async function editTask() {
-  await page.getByRole('button', {name: /'s actions$/}).click();
-  await page.getByRole('menuitem', {name: 'Edit task'}).click();
-}
-
 const section = (name: string) =>
   page.getByRole('article', {name: /^TUK-/}).getByRole('region', {name});
 
@@ -202,12 +196,13 @@ const rowText = (title: string) => () => {
 };
 
 describe('reading a task’s page', () => {
-  it('shows the task: its key and type, title and overview, and under Scope what it changes', async () => {
+  it('shows the task: its title and overview, its key and type beside them, and under Scope what it changes', async () => {
     await openTask(designedTask);
 
-    const main = page.getByRole('main');
-    await expect.element(main.getByText('TUK-1', {exact: true})).toBeVisible();
-    await expect.element(main.getByText('feat', {exact: true})).toBeVisible();
+    await expect.element(property('Task')).toHaveTextContent('TaskTUK-1');
+    await expect
+      .element(property('Type').getByRole('combobox'))
+      .toHaveTextContent('feat');
     await expect
       .element(page.getByRole('heading', {name: 'Google auth', level: 1}))
       .toBeVisible();
@@ -216,21 +211,18 @@ describe('reading a task’s page', () => {
     await tab('Scope').click();
 
     const scope = section('Scope');
-    expect(
-      scope
-        .getByRole('row')
-        .elements()
-        .map(row => [...row.children].map(cell => cell.textContent)),
-    ).toEqual([
-      ['Scope', 'Module', 'Changes', 'Impact', 'Notes'],
-      [
-        'desktop',
-        'auth/',
-        'Adds the OAuth client',
-        'Medium',
-        'Email sign-in shares it',
-      ],
-    ]);
+    await expect
+      .element(scope.getByRole('img', {name: 'Medium impact'}))
+      .toBeVisible();
+    await expect
+      .element(scope.getByRole('link', {name: 'auth/'}))
+      .toBeVisible();
+    await expect
+      .element(scope.getByText('desktop', {exact: true}))
+      .toBeVisible();
+    await expect
+      .element(scope.getByText('Adds the OAuth client'))
+      .toBeVisible();
     await expect.element(scope.getByText(LEFT_OUT)).toBeVisible();
   });
 
@@ -470,58 +462,46 @@ describe('reading a task’s page', () => {
 });
 
 describe('editing the task', () => {
-  it('opens its title, type, overview and scope in place, and saves them', async () => {
-    const {backend, taskId} = await openTask(designedTask);
+  const field = (name: string) => page.getByRole('textbox', {name});
 
-    await editTask();
-    const form = page.getByRole('form', {name: 'Edit the task'});
-    await expect
-      .element(form.getByLabelText('Title'))
-      .toHaveValue('Google auth');
-    await expect.element(form.getByRole('radio', {name: 'feat'})).toBeChecked();
-    await expect.element(form.getByLabelText('Overview')).toHaveValue(OVERVIEW);
-    await expect
-      .element(form.getByLabelText('Place 1, module'))
-      .toHaveValue('auth/');
-    await expect.element(form.getByLabelText('Left out')).toHaveValue(LEFT_OUT);
-    await expect
-      .element(form.getByText('Its agents read the change on their next turn'))
-      .toBeVisible();
+  it('changes its title, overview, what it leaves out and its type, each where it is', async () => {
+    const {backend, taskId} = await openTask(designedTask, 'Scope');
 
-    await form.getByLabelText('Title').fill('Google sign-in');
-    await form.getByRole('radio', {name: 'refactor'}).click();
-    await form
-      .getByLabelText('Overview')
-      .fill('  People sign in with Google.  ');
-    await form.getByLabelText('Place 1, module').fill('auth/google/');
-    await form.getByLabelText('Left out').fill('');
-    await form.getByRole('button', {name: 'Save'}).click();
-
-    await expect.element(form).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.updateTask')).toEqual([
-      {
-        id: taskId,
-        title: 'Google sign-in',
-        type: 'refactor',
-        overview: 'People sign in with Google.',
-        scope: [{...SCOPE[0], module: 'auth/google/'}],
-        leftOut: '',
-        needs: [],
-      },
-    ]);
+    await page.getByRole('heading', {name: 'Google auth', level: 1}).dblClick();
+    await expect.element(field('Title')).toHaveValue('Google auth');
+    await field('Title').fill('Google sign-in');
+    await userEvent.keyboard('{Enter}');
     await expect
       .element(page.getByRole('heading', {name: 'Google sign-in', level: 1}))
       .toBeVisible();
-    await expect
-      .element(page.getByRole('main').getByText('refactor', {exact: true}))
-      .toBeVisible();
+
+    await page.getByRole('button', {name: 'Edit overview'}).click();
+    await expect.element(field('Overview')).toHaveValue(OVERVIEW);
+    await field('Overview').fill('  People sign in with Google.  ');
+    await userEvent.keyboard('{Enter}');
     await expect
       .element(page.getByText('People sign in with Google.'))
       .toBeVisible();
-    await tab('Scope').click();
+
+    await section('Scope').getByText(LEFT_OUT).dblClick();
+    await field('Left out').fill('Other providers');
+    await userEvent.keyboard('{Enter}');
     await expect
-      .element(section('Scope').getByText('auth/google/'))
+      .element(section('Scope').getByText('Other providers', {exact: true}))
       .toBeVisible();
+
+    await property('Type').getByRole('combobox', {name: 'Type'}).click();
+    await page.getByRole('option', {name: 'refactor'}).click();
+    await expect
+      .element(property('Type').getByRole('combobox'))
+      .toHaveTextContent('refactor');
+
+    expect(callsTo(backend, 'tasks.updateTask')).toEqual([
+      {id: taskId, title: 'Google sign-in'},
+      {id: taskId, overview: 'People sign in with Google.'},
+      {id: taskId, leftOut: 'Other providers'},
+      {id: taskId, type: 'refactor'},
+    ]);
     // The sidebar's active task has the new title too.
     await expect
       .element(
@@ -532,7 +512,62 @@ describe('editing the task', () => {
       .toBeVisible();
   });
 
-  it('ties it to others: one it needs first, one tagged in its overview and one in a comment, and says so when it starts early', async () => {
+  it('opens a place of its scope on a page of its own, changes it there, and goes back to the scope', async () => {
+    const {backend, taskId, history} = await openTask(designedTask, 'Scope');
+
+    await section('Scope').getByRole('link', {name: 'auth/'}).click();
+    await expect
+      .element(page.getByRole('heading', {name: 'auth/', level: 1}))
+      .toBeVisible();
+    await page.getByText('Email sign-in shares it').dblClick();
+    await field('Notes').fill('Email sign-in reads it');
+    await userEvent.keyboard('{Enter}');
+
+    await expect
+      .element(page.getByText('Email sign-in reads it'))
+      .toBeVisible();
+    expect(callsTo(backend, 'tasks.updateTask')).toEqual([
+      {id: taskId, scope: [{...SCOPE[0], notes: 'Email sign-in reads it'}]},
+    ]);
+    await page.getByRole('link', {name: 'Back to TUK-1'}).click();
+    await expect
+      .element(section('Scope').getByRole('link', {name: 'auth/'}))
+      .toBeVisible();
+    expect(history.location.search).toBe('?tab=scope');
+  });
+
+  it('adds a place to its scope, and takes one off', async () => {
+    const {backend, taskId} = await openTask(designedTask, 'Scope');
+
+    await page.getByRole('button', {name: 'Add place'}).click();
+    await expect.element(field('Module')).toHaveFocus();
+    await field('Module').fill('users/');
+    await field('Changes').fill('Finds them by email');
+    await userEvent.keyboard('{Enter}');
+    await expect
+      .element(page.getByRole('heading', {name: 'users/', level: 1}))
+      .toBeVisible();
+    const users = {
+      scope: 'desktop',
+      module: 'users/',
+      changes: 'Finds them by email',
+      impact: 'low',
+      notes: '',
+    };
+
+    await page.getByRole('link', {name: 'Back to TUK-1'}).click();
+    await section('Scope').getByRole('button', {name: 'Remove auth/'}).click();
+    await expect
+      .element(section('Scope').getByRole('link', {name: 'auth/'}))
+      .not.toBeInTheDocument();
+
+    expect(callsTo(backend, 'tasks.updateTask')).toEqual([
+      {id: taskId, scope: [SCOPE[0], users]},
+      {id: taskId, scope: [users]},
+    ]);
+  });
+
+  it('ties it to others: one it requires, one tagged in its overview and one in a comment, and says so when it starts early', async () => {
     let first = '';
     const {backend, taskId} = await openTask(async b => {
       const {projectId} = withProject(b, 'tukod');
@@ -545,24 +580,23 @@ describe('editing the task', () => {
     const main = page.getByRole('main');
     const chips = () => main.getByRole('link', {name: 'TUK-2', exact: true});
 
-    await editTask();
-    const form = page.getByRole('form', {name: 'Edit the task'});
-    await form.getByLabelText('Overview').click();
-    await userEvent.keyboard('Finds them as #acc{Enter}does');
-    await form.getByRole('button', {name: 'Add a task it needs first'}).click();
+    await page.getByRole('button', {name: 'Add overview'}).click();
+    await field('Overview').click();
+    await userEvent.keyboard('Finds them as #acc{Enter}does{Enter}');
+    await expect.poll(() => chips().elements().length).toBe(1);
+    await property('Requires')
+      .getByRole('button', {name: 'Add a task it requires'})
+      .click();
     await page.getByRole('option', {name: /Find accounts by email/}).click();
     await userEvent.keyboard('{Escape}');
-    await form.getByRole('button', {name: 'Save'}).click();
 
-    await expect.element(form).not.toBeInTheDocument();
-    expect(callsTo(backend, 'tasks.updateTask')).toMatchObject([
-      {id: taskId, overview: 'Finds them as #TUK-2 does', needs: [first]},
-    ]);
     await expect
-      .element(main.getByRole('definition'))
-      .toHaveTextContent('TUK-2');
-    // In the overview, and under it.
-    await expect.poll(() => chips().elements().length).toBe(2);
+      .element(property('Requires').getByRole('link', {name: 'TUK-2'}))
+      .toBeVisible();
+    expect(callsTo(backend, 'tasks.updateTask')).toEqual([
+      {id: taskId, overview: 'Finds them as #TUK-2 does'},
+      {id: taskId, needs: [first]},
+    ]);
 
     await section('Activity').getByRole('textbox', {name: 'Message'}).click();
     await userEvent.keyboard('Look at #2{Enter}first{Enter}');
@@ -573,75 +607,56 @@ describe('editing the task', () => {
       .getByRole('button', {name: 'In progress'})
       .click();
     await expect
-      .element(
-        page.getByText('TUK-1 needs TUK-2 done first, and it isn’t yet.'),
-      )
+      .element(page.getByText('TUK-1 requires TUK-2, and it isn’t done yet.'))
       .toBeVisible();
 
-    await chips().last().click();
+    await property('Requires').getByRole('link', {name: 'TUK-2'}).click();
     await expect
       .element(
         page.getByRole('heading', {name: 'Find accounts by email', level: 1}),
       )
       .toBeVisible();
-    await expect
-      .element(main.getByRole('term'))
-      .toHaveTextContent('Waits for this');
   });
 
-  it('leaves the task as it was on Cancel, and on Esc', async () => {
-    const {backend} = await openTask(designedTask);
+  it('leaves what was being typed behind when another task’s page opens from it', async () => {
+    const {backend} = await openTask(async b => {
+      const {projectId} = withProject(b, 'tukod');
+      const make = (title: string) =>
+        b.api.tasks.createTask({projectId, title, type: 'feat'});
+      const {id: taskId} = await make('Google auth');
+      b.needs.set(taskId, [(await make('Find accounts by email')).id]);
+      return {projectId, taskId};
+    });
 
-    await editTask();
-    const form = page.getByRole('form', {name: 'Edit the task'});
-    await form.getByLabelText('Title').fill('Something else');
-    await form.getByRole('button', {name: 'Cancel'}).click();
-    await expect.element(form).not.toBeInTheDocument();
-    await expect
-      .element(page.getByRole('heading', {name: 'Google auth', level: 1}))
-      .toBeVisible();
+    await page.getByRole('button', {name: 'Edit title'}).click();
+    await field('Title').fill('Google sign-in');
+    await property('Requires').getByRole('link', {name: 'TUK-2'}).click();
 
-    await editTask();
-    await form.getByLabelText('Title').fill('Something else');
-    await userEvent.keyboard('{Escape}');
-    await expect.element(form).not.toBeInTheDocument();
     await expect
-      .element(page.getByRole('heading', {name: 'Google auth', level: 1}))
+      .element(
+        page.getByRole('heading', {name: 'Find accounts by email', level: 1}),
+      )
       .toBeVisible();
+    expect(field('Title').elements()).toEqual([]);
     expect(callsTo(backend, 'tasks.updateTask')).toEqual([]);
   });
 
-  it('can’t save a blank title', async () => {
-    await openTask(designedTask);
-
-    await editTask();
-    const form = page.getByRole('form', {name: 'Edit the task'});
-    await form.getByLabelText('Title').fill('   ');
-
-    await expect
-      .element(form.getByRole('button', {name: 'Save'}))
-      .toBeDisabled();
-  });
-
-  it('says why a save is refused, keeping the editor open', async () => {
+  it('says why a save is refused, keeping what was typed', async () => {
     const {backend, taskId} = await openTask(designedTask);
 
-    await editTask();
-    const form = page.getByRole('form', {name: 'Edit the task'});
-    await form.getByLabelText('Title').fill('Google sign-in');
+    await page.getByRole('button', {name: 'Edit title'}).click();
+    await field('Title').fill('Google sign-in');
     // The task is removed elsewhere while it is being edited.
     backend.tasks.splice(
       backend.tasks.findIndex(t => t.id === taskId),
       1,
     );
-    await form.getByRole('button', {name: 'Save'}).click();
+    await userEvent.keyboard('{Enter}');
 
     await expect
       .element(page.getByRole('alert'))
       .toHaveTextContent(`There is no task "${taskId}".`);
-    await expect
-      .element(form.getByLabelText('Title'))
-      .toHaveValue('Google sign-in');
+    await expect.element(field('Title')).toHaveValue('Google sign-in');
   });
 });
 

@@ -350,6 +350,17 @@ describe('ProjectSidebar', () => {
     expect(links().slice(8)).toEqual(['Task (open)', 'Changes']);
   });
 
+  it('marks the task’s page on the page of a place in its scope', async () => {
+    await openSidebar({
+      titles: ['Google auth', 'Short links'],
+      route: '/projects/$projectId/tasks/$taskId/scope/$place',
+      path: ({projectId, task}) =>
+        `/projects/${projectId}/tasks/${task['Google auth']}/scope/1`,
+    });
+
+    expect(links().slice(8)).toEqual(['Task (open)', 'Changes']);
+  });
+
   it('opens a New task dialog for the project', async () => {
     const {ids} = await openSidebar();
 

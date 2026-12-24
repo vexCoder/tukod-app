@@ -59,6 +59,7 @@ export function EditPanel({
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    if (busy || confirmDisabled) return;
     setBusy(true);
     try {
       await onConfirm();

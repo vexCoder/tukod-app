@@ -31,6 +31,8 @@ export interface SelectProps {
    * head, like All sessions ▾. Its label names it for screen readers.
    */
   quiet?: boolean;
+  /** What is picked is code, like a task's type: in the code font and the accent. Only with `quiet`. */
+  mono?: boolean;
   /** In an outline, in a row that says its label already: that names it for screen readers. */
   boxed?: boolean;
   /** Nothing is picked and something must be: its underline turns red. */
@@ -48,6 +50,7 @@ export function Select({
   hint,
   placeholder = 'Pick one',
   quiet,
+  mono,
   boxed,
   invalid,
   name,
@@ -71,7 +74,10 @@ export function Select({
           className={cn(
             'flex cursor-default items-center text-left outline-none',
             quiet
-              ? 'gap-6 self-end text-small text-muted transition-colors duration-120 hover:text-fg-soft focus-visible:text-fg data-open:text-fg-soft'
+              ? cn(
+                  'gap-6 self-end text-small transition-colors duration-120 hover:text-fg-soft focus-visible:text-fg data-open:text-fg-soft',
+                  mono ? 'font-mono text-accent-ink' : 'text-muted',
+                )
               : cn(
                   'w-full gap-8 text-body text-fg',
                   boxed ? 'h-control border px-10' : 'border-b pt-4 pb-6',

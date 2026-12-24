@@ -5,7 +5,7 @@ import {render} from 'vitest-browser-react';
 import {Composer} from '../chat/Composer';
 import {Markdown} from '../chat/Markdown';
 import {TextField} from '../forms/TextField';
-import {ScopeFields, type ScopePlace, ScopeTable} from '../plan/ScopeTable';
+import {ScopeItem} from '../plan/ScopeItem';
 import {TaggedText, TaskChip, TaskTagsProvider} from './TaskTags';
 
 const TASKS = [
@@ -81,24 +81,25 @@ describe('a tag in a text', () => {
     await expect.element(nine()).not.toBeInTheDocument();
   });
 
-  it('is one in what a scope changes, its notes and what is left out', async () => {
+  it('is one in what a scope changes, a link of its own over the line’s', async () => {
     await render(
       <Around>
-        <ScopeTable
-          places={[
-            {
-              scope: 'api',
-              module: 'auth/',
-              changes: 'As #TUK-9',
-              impact: 'low',
-              notes: '#TUK-9 reads it',
-            },
-          ]}
-          leftOut="What #TUK-9 does"
+        <ScopeItem
+          place={{
+            scope: 'api',
+            module: 'auth/',
+            changes: 'As #TUK-9',
+            impact: 'low',
+            notes: '',
+          }}
+          render={<a href="#place" />}
         />
       </Around>,
     );
-    await expect.poll(() => nine().elements().length).toBe(3);
+    await expect.element(nine()).toBeVisible();
+    const {left, top, width, height} = nine().element().getBoundingClientRect();
+    const at = document.elementFromPoint(left + width / 2, top + height / 2);
+    expect(nine().element().contains(at)).toBe(true);
   });
 });
 
@@ -111,6 +112,28 @@ describe('TaskChip', () => {
       .toBeVisible();
     await page.getByRole('button', {name: 'Remove TUK-9'}).click();
     expect(onRemove).toHaveBeenCalledOnce();
+  });
+
+  it('opens its page and comes off, each on its own', async () => {
+    const onRemove = vi.fn<() => void>();
+    await render(
+      <TaskChip
+        task={TASKS[1]}
+        render={<a href="#nine" />}
+        onRemove={onRemove}
+      />,
+    );
+    const link = page.getByRole('link', {name: 'TUK-9', exact: true});
+    const remove = page.getByRole('button', {name: 'Remove TUK-9'});
+    expect(link.element().contains(remove.element())).toBe(false);
+
+    await remove.click();
+    expect(onRemove).toHaveBeenCalledOnce();
+    expect(location.hash).toBe('');
+
+    await link.click();
+    expect(location.hash).toBe('#nine');
+    location.hash = '';
   });
 });
 
@@ -197,12 +220,10 @@ describe('a # in a field', () => {
     expect(onSend.mock.calls[0]?.[0]).toBe('@Build see #TUK-14');
   });
 
-  it('lists them in the notes of a scope, where Enter picks one before it saves', async () => {
+  it('lists them where Enter saves: it picks one before it does', async () => {
     const onSubmit = vi.fn<() => void>();
-    function Places() {
-      const [places, setPlaces] = useState<ScopePlace[]>([
-        {scope: 'api', module: 'a', changes: 'b', impact: 'low', notes: ''},
-      ]);
+    function Notes() {
+      const [notes, setNotes] = useState('');
       return (
         <form
           onSubmit={event => {
@@ -210,36 +231,31 @@ describe('a # in a field', () => {
             onSubmit();
           }}
         >
-          <ScopeFields places={places} onPlacesChange={setPlaces} />
+          <TextField
+            label="Notes"
+            multiline
+            tags
+            enterSaves
+            value={notes}
+            onValueChange={setNotes}
+          />
         </form>
       );
     }
     await render(
       <Around>
-        <Places />
+        <Notes />
       </Around>,
     );
-    const notes = page.getByRole('textbox', {name: 'Place 1, notes'});
+    const notes = page.getByRole('textbox', {name: 'Notes'});
     await notes.click();
     await userEvent.keyboard('#9');
     await expect.element(list()).toBeVisible();
-    // Over the page: the lines around the field scroll, and don't cut it off.
-    await expect
-      .poll(() => {
-        const box = list().element().getBoundingClientRect();
-        const at = document.elementFromPoint(box.left + 20, box.bottom - 8);
-        return list().element().contains(at);
-      })
-      .toBe(true);
-    await expect
-      .poll(
-        () =>
-          list().element().getBoundingClientRect().top -
-          notes.element().getBoundingClientRect().bottom,
-      )
-      .toBeCloseTo(4, 0);
     await userEvent.keyboard('{Enter}');
     await expect.element(notes).toHaveValue('#TUK-9 ');
+    expect(onSubmit).not.toHaveBeenCalled();
+    await userEvent.keyboard('{Shift>}{Enter}{/Shift}Then');
+    await expect.element(notes).toHaveValue('#TUK-9 \nThen');
     expect(onSubmit).not.toHaveBeenCalled();
     await userEvent.keyboard('{Enter}');
     expect(onSubmit).toHaveBeenCalledOnce();

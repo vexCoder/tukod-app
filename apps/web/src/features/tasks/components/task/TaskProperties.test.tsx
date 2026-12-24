@@ -64,6 +64,42 @@ const told = (backend: FakeBackend) =>
     .map(e => (e.data as {text: string}).text);
 
 describe('TaskProperties', () => {
+  describe('Task and type', () => {
+    const type = () => property('Type').getByRole('combobox', {name: 'Type'});
+
+    it('says its key and type, and saves another as it is picked', async () => {
+      const {backend, taskId} = await openProperties();
+      expect(says('Task')()).toBe('TUK-1');
+      await expect.element(type()).toHaveTextContent('feat');
+
+      await type().click();
+      expect(
+        page
+          .getByRole('option')
+          .elements()
+          .map(option => option.textContent),
+      ).toEqual(['feat', 'fix', 'chore', 'docs', 'refactor', 'test']);
+      await page.getByRole('option', {name: 'fix'}).click();
+
+      await expect.element(type()).toHaveTextContent('fix');
+      expect(callsTo(backend, 'tasks.updateTask')).toEqual([
+        {id: taskId, type: 'fix'},
+      ]);
+    });
+
+    it('says Cancelled or Archived beside its key, and its type can’t change', async () => {
+      const {backend, taskId} = await openProperties((b, seeded) =>
+        b.api.tasks.cancelTask({id: seeded.taskId}),
+      );
+      expect(says('Task')()).toBe('TUK-1Cancelled');
+      expect(says('Type')()).toBe('feat');
+      expect(type().elements()).toEqual([]);
+
+      backend.archive(taskId);
+      await expect.poll(says('Task')).toBe('TUK-1Archived');
+    });
+  });
+
   describe('Status', () => {
     it('says its column, and that it is idle', async () => {
       await openProperties();
@@ -554,9 +590,18 @@ describe('TaskProperties', () => {
           .getByRole('complementary', {name: 'Properties'})
           .getByRole('region')
           .elements()
-          .map(r => r.getAttribute('aria-label'))
-          .slice(2, 5),
-      ).toEqual(['Agents', 'Work items', 'Folder']);
+          .map(r => r.getAttribute('aria-label')),
+      ).toEqual([
+        'Task',
+        'Type',
+        'Status',
+        'Move to',
+        'Requires',
+        'Agents',
+        'Work items',
+        'Folder',
+        'Context',
+      ]);
     });
 
     it('shows the one being done and those after it of more than six, and the rest once asked', async () => {

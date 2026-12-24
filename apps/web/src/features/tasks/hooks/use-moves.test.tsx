@@ -85,7 +85,7 @@ describe('useMoves', () => {
     await expect.element(page.getByText('In In progress')).toBeVisible();
     await expect
       .element(said('toast'))
-      .toHaveTextContent('TUK-1 needs TUK-2 done first, and it isn’t yet.');
+      .toHaveTextContent('TUK-1 requires TUK-2, and it isn’t done yet.');
     await expect.element(said('refused')).toBeEmptyDOMElement();
   });
 

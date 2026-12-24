@@ -836,18 +836,4 @@ describe('a card’s menu', () => {
 
     await expect.poll(() => cardsIn('In progress')).toEqual([AUTH, FIX]);
   });
-
-  it('opens the ticket with its editor open', async () => {
-    const {history, projectId, task} = await openBoard();
-
-    await openMenu(FIX);
-    await item('Edit task').click();
-
-    await expect
-      .poll(() => history.location.pathname)
-      .toBe(`/projects/${projectId}/tasks/${task['TUK-2']}`);
-    await expect
-      .element(main().getByRole('textbox', {name: 'Title'}))
-      .toHaveValue('Stop runs outliving the board');
-  });
 });

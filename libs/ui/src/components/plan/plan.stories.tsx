@@ -1,10 +1,6 @@
 import type {Meta, StoryObj} from '@storybook/react-vite';
-import {useState} from 'react';
-import {EditPanel, TitleInput} from '../forms/EditPanel';
-import {Segmented} from '../forms/Segmented';
-import {TextField} from '../forms/TextField';
 import {GoalItem, MilestoneItem, PlanWorkItem} from './PlanItems';
-import {type ScopePlace, ScopeFields, ScopeTable} from './ScopeTable';
+import {LeftOut, ScopeItem, ScopeList, type ScopePlace} from './ScopeItem';
 import {
   AnsweredQuestion,
   AskQuestion,
@@ -211,55 +207,20 @@ const PLACES: ScopePlace[] = [
 
 export const Scope: Story = {
   render: () => (
-    <ScopeTable
-      places={PLACES}
-      leftOut="Other sign-ins, like GitHub or Apple"
-    />
+    <ScopeList places={PLACES}>
+      {PLACES.map(place => (
+        <ScopeItem
+          key={place.module}
+          place={place}
+          render={<a href="#place" />}
+          onRemove={() => {}}
+        />
+      ))}
+      <LeftOut>
+        <span className="text-body text-muted">
+          Other sign-ins, like GitHub or Apple
+        </span>
+      </LeftOut>
+    </ScopeList>
   ),
-};
-
-export const TaskHeadEditing: Story = {
-  render: function Render() {
-    const [title, setTitle] = useState('Google auth');
-    const [type, setType] = useState('feat');
-    const [overview, setOverview] = useState(
-      'People sign in with their Google account, and stay signed in across restarts.',
-    );
-    const [places, setPlaces] = useState<ScopePlace[]>([PLACES[0]!]);
-    return (
-      <EditPanel
-        label="Edit the task"
-        hint="Its agents read the change on their next turn"
-        onConfirm={() => {}}
-        onCancel={() => {}}
-      >
-        <TitleInput
-          label="Title"
-          value={title}
-          onValueChange={setTitle}
-          error={title.trim() === '' ? 'A task needs a title.' : null}
-        />
-        <Segmented
-          label="Type"
-          hideLabel
-          mono
-          options={['feat', 'fix', 'chore', 'docs', 'refactor', 'test'].map(
-            t => ({
-              value: t,
-              label: t,
-            }),
-          )}
-          value={type}
-          onValueChange={setType}
-        />
-        <TextField
-          label="Overview"
-          value={overview}
-          onValueChange={setOverview}
-          multiline
-        />
-        <ScopeFields places={places} onPlacesChange={setPlaces} />
-      </EditPanel>
-    );
-  },
 };

@@ -28,6 +28,8 @@ const VIEWS: Partial<Record<RouteId, (names: ViewNames) => string>> = {
   '/projects/$projectId/tasks/$taskId/changes': ({task}) => `${task}'s changes`,
   '/projects/$projectId/tasks/$taskId/items/$number': ({task, item}) =>
     `${item} of ${task}`,
+  '/projects/$projectId/tasks/$taskId/scope/$place': ({task}) =>
+    `a place in ${task}'s scope`,
   '/workflows/$workflowId': ({workflow}) =>
     `${workflow} in the workflow editor`,
 };

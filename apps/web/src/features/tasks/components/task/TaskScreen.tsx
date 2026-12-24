@@ -17,6 +17,7 @@ import {useCleanTask, useTask} from '../../api/tasks';
 import {lockedBy, ReadOnly} from '../../hooks/read-only';
 import {useSessionFeeds} from '../../hooks/use-session-feeds';
 import type {QuestionUp} from '../../utils/task/questions';
+import {OneEditAtATime} from '../EditInPlace';
 import {TaskBanner} from '../TaskBanner';
 import {TaskTags} from '../TaskTags';
 import {Refusal} from './parts';
@@ -84,28 +85,37 @@ function TaskPage({
   return (
     <ReadOnly value={locked}>
       {listeners}
-      <SplitLayout
-        banner={<TaskBanner task={task} className="px-56" />}
-        label={`${task.key} ${task.title}`}
-        side={<TaskProperties task={onBoard} board={board} feeds={feeds} />}
-      >
-        <TaskHead task={task} onBoard={onBoard} />
-        {locked === null && <HeldBack task={onBoard} />}
-        <TaskPlan
-          key={task.id}
-          task={task}
-          onBoard={onBoard}
-          agents={board?.agents ?? []}
-          onGoTo={({id}) => setUp({id, goTo: true})}
-        />
-        <TaskActivity
-          task={onBoard}
-          agents={board?.agents ?? []}
-          feeds={feeds}
-          up={up}
-          onUp={setUp}
-        />
-      </SplitLayout>
+      <OneEditAtATime of={task.id}>
+        <SplitLayout
+          banner={<TaskBanner task={task} className="px-56" />}
+          label={`${task.key} ${task.title}`}
+          side={
+            <TaskProperties
+              key={task.id}
+              task={onBoard}
+              board={board}
+              feeds={feeds}
+            />
+          }
+        >
+          <TaskHead task={task} />
+          {locked === null && <HeldBack task={onBoard} />}
+          <TaskPlan
+            key={task.id}
+            task={task}
+            onBoard={onBoard}
+            agents={board?.agents ?? []}
+            onGoTo={({id}) => setUp({id, goTo: true})}
+          />
+          <TaskActivity
+            task={onBoard}
+            agents={board?.agents ?? []}
+            feeds={feeds}
+            up={up}
+            onUp={setUp}
+          />
+        </SplitLayout>
+      </OneEditAtATime>
     </ReadOnly>
   );
 }

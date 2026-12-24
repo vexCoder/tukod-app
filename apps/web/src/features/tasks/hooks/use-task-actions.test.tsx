@@ -1,4 +1,4 @@
-import {describe, expect, it, vi} from 'vite-plus/test';
+import {describe, expect, it} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {MoreMenu} from '@tukod/ui';
 import type {FakeBackend} from '@/testing/fake-backend';
@@ -12,20 +12,14 @@ import {useTaskActions} from './use-task-actions';
 const MENU = "TUK-1's actions";
 
 /** The task as the cache keeps it, with its menu and the dialogs it opens. */
-function Actions({taskId, onEdit}: {taskId: string; onEdit?: () => void}) {
+function Actions({taskId}: {taskId: string}) {
   const {data: task} = useTask(taskId);
   if (!task) return <p>The task is gone</p>;
-  return <Menu task={task} onEdit={onEdit} />;
+  return <Menu task={task} />;
 }
 
-function Menu({
-  task,
-  onEdit,
-}: {
-  task: NonNullable<ReturnType<typeof useTask>['data']>;
-  onEdit?: (() => void) | undefined;
-}) {
-  const actions = useTaskActions(task, onEdit ? {onEdit} : {});
+function Menu({task}: {task: NonNullable<ReturnType<typeof useTask>['data']>}) {
+  const actions = useTaskActions(task);
   return (
     <>
       <p>
@@ -46,14 +40,12 @@ async function openActions({
   cancelled = false,
   archived = false,
   seed,
-  onEdit,
   route = '/',
   path,
 }: {
   cancelled?: boolean;
   archived?: boolean;
   seed?: (backend: FakeBackend, taskId: string) => unknown;
-  onEdit?: () => void;
   route?: string;
   path?: (ids: {projectId: string; taskId: string}) => string;
 } = {}) {
@@ -70,7 +62,7 @@ async function openActions({
     await seed?.(backend, task.id);
     ids = {projectId, taskId: task.id};
     return {
-      ui: <Actions taskId={task.id} onEdit={onEdit} />,
+      ui: <Actions taskId={task.id} />,
       route,
       ...(path && {path: path(ids)}),
     };
@@ -90,31 +82,17 @@ const entries = () =>
     .map(item => item.textContent);
 
 describe('useTaskActions', () => {
-  it('offers an open task Edit task, Cancel task…, Archive… and Delete task…', async () => {
-    const onEdit = vi.fn<() => void>();
-    await openActions({onEdit});
-
-    await page.getByRole('button', {name: MENU}).click();
-    await expect
-      .poll(entries)
-      .toEqual(['Edit task', 'Cancel task…', 'Archive…', 'Delete task…']);
-    await page.getByRole('menuitem', {name: 'Edit task'}).click();
-
-    expect(onEdit).toHaveBeenCalledOnce();
-  });
-
-  it('leaves out Edit task where nothing edits it', async () => {
+  it('offers an open task Cancel task…, Archive… and Delete task…', async () => {
     await openActions();
 
     await page.getByRole('button', {name: MENU}).click();
-
     await expect
       .poll(entries)
       .toEqual(['Cancel task…', 'Archive…', 'Delete task…']);
   });
 
   it('offers a cancelled task Restore task, Archive… and Delete task…', async () => {
-    await openActions({cancelled: true, onEdit: () => {}});
+    await openActions({cancelled: true});
 
     await page.getByRole('button', {name: MENU}).click();
 
@@ -124,7 +102,7 @@ describe('useTaskActions', () => {
   });
 
   it('offers an archived task only Delete task…', async () => {
-    await openActions({archived: true, onEdit: () => {}});
+    await openActions({archived: true});
 
     await page.getByRole('button', {name: MENU}).click();
 

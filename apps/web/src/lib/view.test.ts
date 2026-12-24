@@ -23,6 +23,11 @@ describe('viewOf', () => {
         item: 'W3',
       }),
     ).toBe('W3 of TUK-12');
+    expect(
+      viewOf('/projects/$projectId/tasks/$taskId/scope/$place', {
+        task: 'TUK-12',
+      }),
+    ).toBe("a place in TUK-12's scope");
   });
 
   it('names the saved workflow open in the editor', () => {

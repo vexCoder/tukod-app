@@ -1,10 +1,9 @@
-// What can be done to a task from its menu: editing it, cancelling it,
-// restoring it once cancelled, archiving it and deleting it, with the
-// dialogs that ask first.
+// What can be done to a task from its menu: cancelling it, restoring it once
+// cancelled, archiving it and deleting it, with the dialogs that ask first.
 import {useQueryClient} from '@tanstack/react-query';
 import {useNavigate, useParams} from '@tanstack/react-router';
 import {ConfirmDialog, type MenuAction, TextAction} from '@tukod/ui';
-import {Archive, CircleX, Pencil, RotateCcw, Trash2} from 'lucide-react';
+import {Archive, CircleX, RotateCcw, Trash2} from 'lucide-react';
 import {Fragment, type ReactNode, useRef, useState} from 'react';
 import {messageOf, type Task, type WouldLose} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
@@ -35,10 +34,7 @@ type Loss = WouldLose | {failed: string} | null;
  * pages shows goes back to its project's board, or its list if that was used
  * last; anywhere else, the page stays.
  */
-export function useTaskActions(
-  task: Task,
-  {onEdit}: {onEdit?: () => void} = {},
-): TaskActions {
+export function useTaskActions(task: Task): TaskActions {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const cancel = useCancelTask(task);
@@ -122,9 +118,6 @@ export function useTaskActions(
             deleteItem,
           ]
         : [
-            ...(onEdit
-              ? [{label: 'Edit task', icon: Pencil, onSelect: onEdit}]
-              : []),
             {
               label: 'Cancel task…',
               icon: CircleX,

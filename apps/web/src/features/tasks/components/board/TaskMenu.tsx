@@ -1,5 +1,4 @@
 import {useQuery} from '@tanstack/react-query';
-import {useNavigate} from '@tanstack/react-router';
 import {
   AgentLogo,
   ColumnMark,
@@ -17,7 +16,6 @@ import {clockOf} from '@/components/chat-feed/ChatFeed';
 import {useNow} from '@/hooks/use-now';
 import type {BoardTask, TaskAgent, Workflow} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
-import {useTaskEditor} from '@/stores/task-editor';
 import {lockedBy} from '../../hooks/read-only';
 import {useTaskActions} from '../../hooks/use-task-actions';
 import {agentRows} from '../../utils/task/agents';
@@ -36,7 +34,7 @@ export interface TaskMenuProps {
 /**
  * What a right-click on a task offers, on the board and in the list: its
  * agents, each stopped or continued from its row, where it can move, and
- * editing, cancelling, archiving and deleting it. A cancelled or archived
+ * cancelling, archiving and deleting it. A cancelled or archived
  * one only comes back or goes.
  */
 export function TaskMenu({
@@ -46,17 +44,7 @@ export function TaskMenu({
   onPress,
   children,
 }: TaskMenuProps) {
-  const navigate = useNavigate();
-  const editTask = useTaskEditor(s => s.edit);
-  const actions = useTaskActions(task, {
-    onEdit: () => {
-      editTask(task.id);
-      void navigate({
-        to: '/projects/$projectId/tasks/$taskId',
-        params: {projectId: task.projectId, taskId: task.id},
-      });
-    },
-  });
+  const actions = useTaskActions(task);
   const open = lockedBy(task) === null;
   const entries = (danger: boolean) =>
     actions.items

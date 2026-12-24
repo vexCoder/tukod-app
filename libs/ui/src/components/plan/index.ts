@@ -17,12 +17,12 @@ export {
 export {
   type Impact,
   ImpactMark,
-  ScopeFields,
-  type ScopeFieldsProps,
+  LeftOut,
+  ScopeItem,
+  type ScopeItemProps,
+  ScopeList,
   type ScopePlace,
-  ScopeTable,
-  type ScopeTableProps,
-} from './ScopeTable';
+} from './ScopeItem';
 export {
   GoalItem,
   type GoalItemProps,

@@ -18,6 +18,7 @@ import {BoardScreen} from '@/features/tasks/components/board/BoardScreen';
 import {ListScreen} from '@/features/tasks/components/list/ListScreen';
 import {ChangesScreen} from '@/features/tasks/components/changes/ChangesScreen';
 import {TaskScreen} from '@/features/tasks/components/task/TaskScreen';
+import {PlaceScreen} from '@/features/tasks/components/place/PlaceScreen';
 import {WorkItemScreen} from '@/features/tasks/components/work-item/WorkItemScreen';
 import {WorkflowEditor} from '@/features/workflows/components/WorkflowEditor';
 import {WorkflowsSidebar} from '@/features/workflows/components/WorkflowsSidebar';
@@ -30,6 +31,7 @@ const changes = getRouteApi('/projects/$projectId/tasks/$taskId/changes');
 const workItem = getRouteApi(
   '/projects/$projectId/tasks/$taskId/items/$number',
 );
+const place = getRouteApi('/projects/$projectId/tasks/$taskId/scope/$place');
 const workflow = getRouteApi('/workflows/$workflowId');
 const settings = getRouteApi('/settings');
 
@@ -117,6 +119,11 @@ export function WorkItemRoute() {
   return (
     <WorkItemScreen projectId={projectId} taskId={taskId} number={number} />
   );
+}
+
+export function PlaceRoute() {
+  const {projectId, taskId, place: which} = place.useParams();
+  return <PlaceScreen projectId={projectId} taskId={taskId} place={which} />;
 }
 
 /** The workflows' pages: their chats have no project. */

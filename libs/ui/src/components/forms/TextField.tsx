@@ -7,7 +7,7 @@ import {
 import {Input} from '@ui-sdk/react/input';
 import {Textarea} from '@ui-sdk/react/textarea';
 import {CircleX, Lock} from 'lucide-react';
-import {type ReactNode, useRef} from 'react';
+import {type KeyboardEvent, type ReactNode, useRef} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {useTagging} from '../chat/use-tagging';
@@ -15,6 +15,13 @@ import {useTagging} from '../chat/use-tagging';
 /** The value's type: a path, key or branch is mono and a size smaller. */
 function valueClass(mono: boolean | undefined): string {
   return mono ? 'font-mono text-small' : 'text-body';
+}
+
+/** Enter saves, as in a field of one line; Shift+Enter starts a new one. */
+function saveOnEnter(event: KeyboardEvent<HTMLTextAreaElement>): void {
+  if (event.key !== 'Enter' || event.shiftKey) return;
+  event.preventDefault();
+  event.currentTarget.form?.requestSubmit();
 }
 
 export interface TextFieldProps {
@@ -39,6 +46,11 @@ export interface TextFieldProps {
   boxed?: boolean;
   /** A `#` in it lists the tasks around it to tag. Only with `multiline`. */
   tags?: boolean;
+  /**
+   * Enter saves its form, and Shift+Enter starts a line; it is as tall as
+   * what is in it. Only with `multiline`.
+   */
+  enterSaves?: boolean;
   /** Beside the field, like Choose… for a folder. */
   action?: ReactNode;
   name?: string;
@@ -65,6 +77,7 @@ export function TextField({
   multiline,
   boxed,
   tags = false,
+  enterSaves = false,
   action,
   name,
   required,
@@ -114,11 +127,17 @@ export function TextField({
               {...props}
               {...naming.aria}
               ref={area}
-              rows={3}
+              rows={enterSaves ? 1 : 3}
               onValueChange={naming.onType}
               onBlur={naming.onBlur}
-              onKeyDown={naming.onKeyDown}
-              className={cn(control, 'peer resize-none')}
+              onKeyDown={event => {
+                if (!naming.onKeyDown(event) && enterSaves) saveOnEnter(event);
+              }}
+              className={cn(
+                control,
+                'peer block resize-none',
+                enterSaves && 'field-sizing-content',
+              )}
             />
           ) : (
             <Input {...props} className={cn(control, 'peer')} />

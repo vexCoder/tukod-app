@@ -1,5 +1,5 @@
 import {useNavigate, useSearch} from '@tanstack/react-router';
-import {PageTabs, ScopeTable} from '@tukod/ui';
+import {PageTabs} from '@tukod/ui';
 import {useState} from 'react';
 import type {BoardTask, Question, Task, WorkflowAgent} from '@/lib/api';
 import {
@@ -11,8 +11,8 @@ import {
 import {firstTab, planTabs, tabOf} from '../../utils/task/tabs';
 import {Goals} from './Goals';
 import {Milestones} from './Milestones';
-import {NothingYet, PlanSection} from './parts';
 import {Questions} from './Questions';
+import {Scope} from './Scope';
 import {TaskTestCases} from './TaskTestCases';
 
 /**
@@ -73,19 +73,5 @@ export function TaskPlan({
         <Milestones task={task} waits={onBoard.attention !== null} />
       )}
     </PageTabs>
-  );
-}
-
-/** Every place the task changes, and what it leaves out. Edit task changes them. */
-function Scope({task}: {task: Pick<Task, 'scope' | 'leftOut'>}) {
-  return (
-    <PlanSection title="Scope">
-      {task.scope.length === 0 && (
-        <NothingYet>
-          Nothing yet. Its agent fills it in before it changes any code.
-        </NothingYet>
-      )}
-      <ScopeTable places={task.scope} leftOut={task.leftOut} />
-    </PlanSection>
   );
 }

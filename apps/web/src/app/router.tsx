@@ -42,6 +42,7 @@ import {
   TaskRoute,
   WorkflowRoute,
   WorkflowsLayout,
+  PlaceRoute,
   WorkItemRoute,
 } from './routes';
 
@@ -330,6 +331,19 @@ const workItemRoute = createRoute({
   component: WorkItemRoute,
 });
 
+/** A place its scope names, by its number there, from 1; or `new`, one to add. */
+const placeRoute = createRoute({
+  getParentRoute: () => taskRoute,
+  path: 'scope/$place',
+  params: {
+    parse: ({place}): {place: number | 'new'} => ({
+      place: place === 'new' ? place : Number(place),
+    }),
+    stringify: ({place}) => ({place: String(place)}),
+  },
+  component: PlaceRoute,
+});
+
 const workflowsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/workflows',
@@ -408,7 +422,12 @@ const routeTree = rootRoute.addChildren([
     foldersRoute,
     envRoute,
     filesRoute,
-    taskRoute.addChildren([taskIndexRoute, changesRoute, workItemRoute]),
+    taskRoute.addChildren([
+      taskIndexRoute,
+      changesRoute,
+      placeRoute,
+      workItemRoute,
+    ]),
   ]),
   workflowsRoute.addChildren([workflowsIndexRoute, workflowRoute]),
   settingsRoute,

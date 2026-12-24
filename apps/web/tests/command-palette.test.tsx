@@ -132,7 +132,6 @@ describe('the command palette', () => {
       Actions: [
         'Move to Review, TUK-2',
         'Comment, TUK-2',
-        'Edit task, TUK-2',
         'New task',
         'New chat',
         'New workflow',

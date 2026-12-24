@@ -33,7 +33,6 @@ import {type ChatOwner, useChatDock} from '@/stores/chat-dock';
 import {useDialogs} from '@/stores/dialogs';
 import {usePlaces} from '@/stores/places';
 import {type TaskDeed, useTaskDeeds} from '@/stores/task-deeds';
-import {useTaskEditor} from '@/stores/task-editor';
 
 /** Something the palette can do. */
 export interface Action {
@@ -197,15 +196,6 @@ export function useActions(
                   goToTask(of);
                 },
               })),
-            {
-              id: 'edit',
-              text: 'Edit task',
-              mark: <Icon icon={Pencil} />,
-              run: () => {
-                useTaskEditor.getState().edit(of.id);
-                goToTask(of);
-              },
-            },
           ]
         : [];
     // Moves first, then what is said, then its agents and the rest.

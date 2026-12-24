@@ -34,9 +34,9 @@ export function taggable(
 }
 
 /**
- * What to say of a task that just started though it needs others first:
- * `TUK-14 needs TUK-9 done first, and it isn’t yet.` `null` when it was
- * started already, or nothing it needs is left.
+ * What to say of a task that just started though it requires others first:
+ * `TUK-14 requires TUK-9, and it isn’t done yet.` `null` when it was
+ * started already, or nothing it requires is left.
  */
 export function startedEarly(
   task: Pick<BoardTask, 'key' | 'status' | 'needs'>,
@@ -53,5 +53,5 @@ export function startedEarly(
     keys.length === 1
       ? keys[0]
       : `${keys.slice(0, -1).join(', ')} and ${keys.at(-1)}`;
-  return `${task.key} needs ${names} done first, and ${keys.length === 1 ? 'it isn’t' : 'they aren’t'} yet.`;
+  return `${task.key} requires ${names}, and ${keys.length === 1 ? 'it isn’t' : 'they aren’t'} done yet.`;
 }

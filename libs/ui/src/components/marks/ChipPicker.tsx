@@ -32,6 +32,8 @@ export interface ChipPickerProps {
   chip: (id: string, onRemove: () => void) => ReactNode;
   /** Names the +, like `Add a label`. */
   add: string;
+  /** Said after the +, like `Add task`. */
+  words?: string;
   /** Names the field the list is searched with, like `Find a label`. */
   find: string;
   /** The rows are long, like a task's title. */
@@ -46,6 +48,7 @@ export function ChipPicker({
   onValueChange,
   chip,
   add,
+  words,
   find,
   wide,
   className,
@@ -82,9 +85,10 @@ export function ChipPicker({
           <ComboboxTrigger
             ref={setButton}
             aria-label={add}
-            className="inline-flex cursor-default text-faint outline-none hover:text-muted focus-visible:text-fg"
+            className="inline-flex h-20 cursor-default items-center gap-6 text-small text-faint outline-none hover:text-muted focus-visible:text-fg"
           >
             <Icon icon={Plus} size={12} />
+            {words}
           </ComboboxTrigger>
           <ComboboxContent
             ref={setContent}

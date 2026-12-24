@@ -7,8 +7,9 @@ import {
   ItemAgent,
   Properties,
   Property,
+  Select,
 } from '@tukod/ui';
-import {FolderX} from 'lucide-react';
+import {Archive, CircleX, FolderX} from 'lucide-react';
 import {useState} from 'react';
 import {clockOf} from '@/components/chat-feed/ChatFeed';
 import {useNow} from '@/hooks/use-now';
@@ -22,14 +23,18 @@ import {
 } from '@/lib/api';
 import {useTaskEvents} from '../../api/activity';
 import {useBoardTasks, useMoveTask} from '../../api/board';
+import {useUpdateTask} from '../../api/tasks';
 import {useAgentSwitch} from '../../hooks/use-agent-switch';
 import {useLockedBy} from '../../hooks/read-only';
 import {refusalWords, statusWord} from '../../utils/board/board';
+import {TASK_TYPES} from '../../utils/board/filters';
 import {startedEarly} from '../../utils/task/links';
 import {agentRows} from '../../utils/task/agents';
+import {Refusal} from './parts';
 import {SideWorkItems} from './SideWorkItems';
 import {TaskContext} from './TaskContext';
 import {TaskFiles} from './TaskFiles';
+import {Related, Requires} from './TaskLinks';
 
 export interface TaskPropertiesProps {
   task: BoardTask;
@@ -40,9 +45,10 @@ export interface TaskPropertiesProps {
 }
 
 /**
- * Beside its page: the column it is in and what it is doing, where it can
- * go, its named agents with what stops or continues each, its work items, its
- * env and files, its folder and its agents' context.
+ * Beside its page: its key and type, the column it is in and what it is
+ * doing, where it can go, the tasks it requires and those it is related to,
+ * its named agents with what stops or continues each, its work items, its env
+ * and files, its folder and its agents' context.
  */
 export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
   const move = useMoveTask(task.projectId);
@@ -71,6 +77,7 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
 
   return (
     <Properties>
+      <KeyAndType task={task} />
       <Property label="Status">
         <Flash value={task.columnId} className="flex items-center gap-8">
           {column ? (
@@ -119,6 +126,8 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
         )}
       </Property>
 
+      <Requires task={task} />
+      <Related task={task} />
       <Agents task={task} named={named} />
       <SideWorkItems task={task} />
 
@@ -141,6 +150,64 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
 
       <TaskContext task={task} agents={named} feeds={feeds} />
     </Properties>
+  );
+}
+
+/** Its key, whether it is cancelled or archived, and its type, picked from a list. */
+function KeyAndType({task}: {task: BoardTask}) {
+  const update = useUpdateTask(task);
+  const locked = useLockedBy();
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const over =
+    task.archivedAt !== null
+      ? {icon: Archive, word: 'Archived'}
+      : task.cancelledAt !== null
+        ? {icon: CircleX, word: 'Cancelled'}
+        : null;
+
+  function change(to: string): void {
+    const type = TASK_TYPES.find(t => t === to);
+    if (type === undefined || type === task.type) return;
+    setRefusal(null);
+    update
+      .mutateAsync({id: task.id, type})
+      .catch((error: unknown) => setRefusal(messageOf(error)));
+  }
+
+  return (
+    <div className="flex flex-col gap-8">
+      <div className="flex gap-32">
+        <Property label="Task">
+          <p className="flex items-center gap-8 text-small leading-20 text-fg-soft">
+            <span className="font-mono select-text">{task.key}</span>
+            {over && (
+              <span className="flex items-center gap-4 text-caption text-faint">
+                <Icon icon={over.icon} size={12} />
+                {over.word}
+              </span>
+            )}
+          </p>
+        </Property>
+        <Property label="Type">
+          {locked === null ? (
+            <Select
+              label="Type"
+              quiet
+              mono
+              className="h-20 justify-center"
+              options={TASK_TYPES.map(type => ({value: type, label: type}))}
+              value={task.type}
+              onValueChange={change}
+            />
+          ) : (
+            <p className="font-mono text-small leading-20 text-accent-ink">
+              {task.type}
+            </p>
+          )}
+        </Property>
+      </div>
+      {refusal && <Refusal>{refusal}</Refusal>}
+    </div>
   );
 }
 

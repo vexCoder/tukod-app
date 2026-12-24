@@ -19,7 +19,7 @@ const ACTION =
   'inline-flex cursor-default text-muted outline-none hover:text-fg-soft focus-visible:text-fg';
 
 /** Edit and remove, after any of the row's own, shown while their row is hovered or focused. */
-function RowActions({
+export function RowActions({
   name,
   onEdit,
   onRemove,

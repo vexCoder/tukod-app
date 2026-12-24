@@ -2,7 +2,6 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
-import {useTaskEditor} from '@/stores/task-editor';
 import {type Seeded, seedTask, WithTask} from '../../testing/seed';
 import {TaskMenu} from './TaskMenu';
 
@@ -63,7 +62,6 @@ describe('TaskMenu', () => {
 
     expect(items()).toEqual([
       'Move to',
-      'Edit task',
       'Cancel task…',
       'Archive…',
       'Delete task…',
@@ -116,7 +114,6 @@ describe('TaskMenu', () => {
       'In progress',
       'Review',
       'Done',
-      'Edit task',
       'Cancel task…',
       'Archive…',
       'Delete task…',
@@ -124,17 +121,6 @@ describe('TaskMenu', () => {
     await item('Review').click();
 
     expect(onMove.mock.calls).toEqual([[column.review]]);
-  });
-
-  it('opens the task’s page to edit it', async () => {
-    const {history, projectId, taskId} = await openMenu();
-
-    await item('Edit task').click();
-
-    await expect
-      .poll(() => history.location.pathname)
-      .toBe(`/projects/${projectId}/tasks/${taskId}`);
-    expect(useTaskEditor.getState().taskId).toBe(taskId);
   });
 
   it('asks before it cancels', async () => {

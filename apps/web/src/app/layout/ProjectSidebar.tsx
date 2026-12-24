@@ -137,7 +137,8 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
             const taskId = task.id;
             const page =
               at('/projects/$projectId/tasks/$taskId/', taskId) ||
-              at('/projects/$projectId/tasks/$taskId/items/$number', taskId);
+              at('/projects/$projectId/tasks/$taskId/items/$number', taskId) ||
+              at('/projects/$projectId/tasks/$taskId/scope/$place', taskId);
             const changes = at(
               '/projects/$projectId/tasks/$taskId/changes',
               taskId,

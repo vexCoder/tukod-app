@@ -9,7 +9,6 @@ import {usePlaces} from '@/stores/places';
 import {useProjectEditor} from '@/stores/project-editor';
 import {useRecents} from '@/stores/recents';
 import {useTaskDeeds} from '@/stores/task-deeds';
-import {useTaskEditor} from '@/stores/task-editor';
 import {useTaskFilters} from '@/stores/task-filters';
 import '@/app.css';
 
@@ -29,7 +28,6 @@ const initial = {
   projectEditor: useProjectEditor.getInitialState(),
   recents: useRecents.getInitialState(),
   taskDeeds: useTaskDeeds.getInitialState(),
-  taskEditor: useTaskEditor.getInitialState(),
   taskFilters: useTaskFilters.getInitialState(),
 };
 
@@ -42,7 +40,6 @@ beforeEach(async () => {
   useProjectEditor.setState(initial.projectEditor, true);
   useRecents.setState(initial.recents, true);
   useTaskDeeds.setState(initial.taskDeeds, true);
-  useTaskEditor.setState(initial.taskEditor, true);
   useTaskFilters.setState(initial.taskFilters, true);
   // A click leaves the pointer where the next test renders, hovering it.
   const html = document.documentElement;

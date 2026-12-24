@@ -43,15 +43,40 @@ export function TaskChip({
 }: TaskChipProps) {
   const look = cn(
     'inline-flex h-20 items-center gap-6 bg-control px-6 align-middle whitespace-nowrap font-mono text-small text-fg-soft no-underline',
-    render &&
-      'cursor-default outline-none transition-colors duration-120 hover:bg-chip hover:text-fg focus-visible:outline-1 focus-visible:outline-accent-ink',
+    render && 'transition-colors duration-120 hover:bg-chip hover:text-fg',
     className,
   );
   const title = note ? `${task.title} · ${note}` : task.title;
-  const inside = (
+  const named = (
     <>
       <ColumnMark color={task.color} size={6} decorative />
       {task.key}
+    </>
+  );
+  const link =
+    'cursor-default outline-none focus-visible:outline-1 focus-visible:outline-accent-ink';
+  if (render && !onRemove) {
+    return (
+      <Button render={render} title={title} className={cn(look, link)}>
+        {named}
+      </Button>
+    );
+  }
+  return (
+    <span title={title} className={look}>
+      {render ? (
+        <Button
+          render={render}
+          className={cn(
+            'inline-flex items-center gap-6 text-inherit no-underline',
+            link,
+          )}
+        >
+          {named}
+        </Button>
+      ) : (
+        named
+      )}
       {onRemove && (
         <Button
           aria-label={`Remove ${task.key}`}
@@ -61,15 +86,6 @@ export function TaskChip({
           <Icon icon={X} size={12} />
         </Button>
       )}
-    </>
-  );
-  return render ? (
-    <Button render={render} title={title} className={look}>
-      {inside}
-    </Button>
-  ) : (
-    <span title={title} className={look}>
-      {inside}
     </span>
   );
 }
