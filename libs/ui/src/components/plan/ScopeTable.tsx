@@ -1,11 +1,13 @@
 import {Input} from '@ui-sdk/react/input';
 import {Textarea} from '@ui-sdk/react/textarea';
 import {Plus, X} from 'lucide-react';
-import {type ReactNode, useRef, useState} from 'react';
+import {useRef, useState} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
+import {useTagging} from '../chat/use-tagging';
 import {Select} from '../forms/Select';
 import {SlideIn, SlideList} from '../lists/SlideList';
+import {TaggedText} from '../marks/TaskTags';
 
 /** How much could break by a change, by the backend's names. */
 export type Impact = 'low' | 'medium' | 'high';
@@ -55,21 +57,16 @@ const CELL = 'py-7 pr-12 align-baseline';
 export interface ScopeTableProps {
   places: readonly ScopePlace[];
   /** What it doesn't do, under the places. */
-  leftOut?: ReactNode;
-  /** What the notes say, as with the tickets tagged in them drawn. */
-  notes?: (text: string) => ReactNode;
+  leftOut?: string;
 }
 
 /**
  * Every place a task changes: the app and the folder or file, what changes
- * there, how much could break, and what to know of it. Its words start in
+ * there, how much could break, and what to know of it, with the tasks tagged
+ * in it as chips. Its words start in
  * line with those of the rest of the plan.
  */
-export function ScopeTable({
-  places,
-  leftOut,
-  notes = text => text,
-}: ScopeTableProps) {
+export function ScopeTable({places, leftOut}: ScopeTableProps) {
   return (
     <div className="flex flex-col gap-4">
       {places.length > 0 && (
@@ -112,12 +109,14 @@ export function ScopeTable({
                 >
                   {place.module}
                 </td>
-                <td className={cn(CELL, 'text-fg-soft')}>{place.changes}</td>
+                <td className={cn(CELL, 'text-fg-soft')}>
+                  <TaggedText text={place.changes} />
+                </td>
                 <td className={CELL}>
                   <ImpactMark impact={place.impact} />
                 </td>
                 <td className={cn(CELL, 'pr-0 text-small text-muted')}>
-                  {notes(place.notes)}
+                  <TaggedText text={place.notes} />
                 </td>
               </tr>
             ))}
@@ -128,7 +127,7 @@ export function ScopeTable({
         <div className="flex min-h-28 items-baseline py-4">
           <span className="w-88 shrink-0 text-small text-faint">Left out</span>
           <span className="min-w-0 text-body whitespace-pre-wrap text-muted select-text">
-            {leftOut}
+            <TaggedText text={leftOut} />
           </span>
         </div>
       )}
@@ -147,6 +146,40 @@ const FIELDS =
 
 const FIELD =
   'min-h-30 w-full min-w-0 border-b border-edge bg-transparent py-4 text-fg outline-none placeholder:text-faint focus:border-accent-ink';
+
+interface WordsProps {
+  'aria-label': string;
+  placeholder: string;
+  value: string;
+  onValueChange: (value: string) => void;
+}
+
+/** What is said of a place: it grows with what is typed, a `#` tags a task, and Enter saves, as in the other fields. */
+function Words({value, onValueChange, ...named}: WordsProps) {
+  const area = useRef<HTMLTextAreaElement>(null);
+  const naming = useTagging({area, value, onValueChange});
+  return (
+    <div onSelect={naming.onSelect} className="relative">
+      <Textarea
+        {...named}
+        {...naming.aria}
+        ref={area}
+        value={value}
+        rows={1}
+        onValueChange={naming.onType}
+        onBlur={naming.onBlur}
+        onKeyDown={event => {
+          if (naming.onKeyDown(event)) return;
+          if (event.key !== 'Enter' || event.shiftKey) return;
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }}
+        className={cn(FIELD, 'field-sizing-content resize-none text-body')}
+      />
+      {naming.deck}
+    </div>
+  );
+}
 
 export interface ScopeFieldsProps {
   places: readonly ScopePlace[];
@@ -189,19 +222,6 @@ export function ScopeFields({places, onPlacesChange}: ScopeFieldsProps) {
   const where = (...of: Parameters<typeof field>) => (
     <Input {...field(...of)} className={cn(FIELD, 'font-mono text-small')} />
   );
-  /** Said of it: it grows with what is typed, and Enter saves, as in the other fields. */
-  const words = (...of: Parameters<typeof field>) => (
-    <Textarea
-      {...field(...of)}
-      rows={1}
-      onKeyDown={event => {
-        if (event.key !== 'Enter' || event.shiftKey) return;
-        event.preventDefault();
-        event.currentTarget.form?.requestSubmit();
-      }}
-      className={cn(FIELD, 'field-sizing-content resize-none text-body')}
-    />
-  );
   return (
     <div role="group" aria-label="Scope" className="flex flex-col gap-6">
       {places.length > 0 ? (
@@ -219,7 +239,7 @@ export function ScopeFields({places, onPlacesChange}: ScopeFieldsProps) {
             <div className={cn(FIELDS, 'pb-4')}>
               {where(at, 'scope', 'App or repo')}
               {where(at, 'module', 'Folder or file')}
-              {words(at, 'changes', 'What changes')}
+              <Words {...field(at, 'changes', 'What changes')} />
               <Select
                 label={`Place ${at + 1}, impact`}
                 boxed
@@ -231,7 +251,7 @@ export function ScopeFields({places, onPlacesChange}: ScopeFieldsProps) {
                   })
                 }
               />
-              {words(at, 'notes', 'What could break')}
+              <Words {...field(at, 'notes', 'What could break')} />
               <button
                 type="button"
                 aria-label={`Remove place ${at + 1}`}

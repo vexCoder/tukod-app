@@ -15,7 +15,20 @@ export {
   type StatusProps,
   type TaskStatus,
 } from './Status';
-export {Tag, type TagProps} from './Tag';
-export {type TagChoice, TagPicker, type TagPickerProps} from './TagPicker';
+export {LabelChip, type LabelProps} from './LabelChip';
+export {
+  type LabelChoice,
+  LabelPicker,
+  type LabelPickerProps,
+} from './LabelPicker';
+export {ChipPicker, type ChipChoice, type ChipPickerProps} from './ChipPicker';
+export {
+  TaggedText,
+  type TaggedTask,
+  TaskChip,
+  type TaskChipProps,
+  TaskTagsProvider,
+  type TaskTagsValue,
+} from './TaskTags';
 export {WhereTag, type WhereTagProps} from './WhereTag';
 export {FactTag, type FactTagProps} from './FactTag';

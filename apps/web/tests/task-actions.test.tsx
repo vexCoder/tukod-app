@@ -260,19 +260,26 @@ describe('cancelling a task', () => {
 describe('a cancelled task’s work item', () => {
   const item = ({projectId, taskId}: Seeded) =>
     `/projects/${projectId}/tasks/${taskId}/items/1`;
-  it('can only be read, under its banner: nothing is edited, removed, tested or tagged', async () => {
+  it('can only be read, under its banner: nothing is edited, removed, tested or labelled', async () => {
     await openTask(item, {cancelled: true, asking: true});
 
     await expect.element(cancelled()).toHaveTextContent(BANNER);
     await expect
       .element(main().getByRole('heading', {name: 'End the sessions'}))
       .toBeVisible();
-    for (const name of ['Edit', 'Remove W1', 'Add a test case', 'Add a tag']) {
+    for (const name of [
+      'Edit',
+      'Remove W1',
+      'Add a test case',
+      'Add a label',
+    ]) {
       await expect
         .element(page.getByRole('button', {name, exact: true}))
         .not.toBeInTheDocument();
     }
-    await expect.element(property('Tags')).toHaveTextContent('TagsNo tags');
+    await expect
+      .element(property('Labels'))
+      .toHaveTextContent('LabelsNo labels');
   });
 
   it('can be edited again once restored from its banner', async () => {

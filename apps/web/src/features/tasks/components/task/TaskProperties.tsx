@@ -21,10 +21,11 @@ import {
   type WorkflowAgent,
 } from '@/lib/api';
 import {useTaskEvents} from '../../api/activity';
-import {useMoveTask} from '../../api/board';
+import {useBoardTasks, useMoveTask} from '../../api/board';
 import {useAgentSwitch} from '../../hooks/use-agent-switch';
 import {useLockedBy} from '../../hooks/read-only';
 import {refusalWords, statusWord} from '../../utils/board/board';
+import {startedEarly} from '../../utils/task/links';
 import {agentRows} from '../../utils/task/agents';
 import {SideWorkItems} from './SideWorkItems';
 import {TaskContext} from './TaskContext';
@@ -45,7 +46,10 @@ export interface TaskPropertiesProps {
  */
 export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
   const move = useMoveTask(task.projectId);
+  const {data: tasks} = useBoardTasks(task.projectId);
   const [error, setError] = useState<string | null>(null);
+  /** What it still needs, as it was just started anyway. */
+  const [early, setEarly] = useState<string | null>(null);
   const locked = useLockedBy();
   const columns = board?.columns ?? [];
   const named = board?.agents ?? [];
@@ -53,11 +57,13 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
 
   async function moveTo(to: Column): Promise<void> {
     setError(null);
+    setEarly(null);
     try {
       const result = await move.mutateAsync({taskId: task.id, to: to.id});
       if (!result.moved && result.refusal !== null) {
         setError(refusalWords(task.key, to.name, result.refusal).line);
       }
+      if (result.moved) setEarly(startedEarly(task, to, tasks));
     } catch (e) {
       setError(messageOf(e));
     }
@@ -104,6 +110,11 @@ export function TaskProperties({task, board, feeds = {}}: TaskPropertiesProps) {
         {error && (
           <p role="alert" className="text-small text-failed">
             {error}
+          </p>
+        )}
+        {early && (
+          <p role="status" className="text-small text-hue-amber">
+            {early}
           </p>
         )}
       </Property>

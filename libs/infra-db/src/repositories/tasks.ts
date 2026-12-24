@@ -4,6 +4,7 @@ import type {
   HeldSend,
   NewTask,
   TaskChanges,
+  TaskNeed,
   TaskRecord,
   TaskRepository,
 } from '../types';
@@ -108,6 +109,29 @@ export class DrizzleTaskRepository implements TaskRepository {
       db.delete(tasks).where(eq(tasks.id, id)).returning({id: tasks.id}),
     );
     return deleted.length > 0;
+  }
+
+  listNeedsByProject(projectId: string): Promise<TaskNeed[]> {
+    const {taskNeeds, tasks} = this.ctx.tables;
+    return this.ctx.db
+      .select({taskId: taskNeeds.taskId, needsId: taskNeeds.needsId})
+      .from(taskNeeds)
+      .innerJoin(tasks, eq(tasks.id, taskNeeds.taskId))
+      .where(eq(tasks.projectId, projectId))
+      .orderBy(asc(tasks.number), asc(taskNeeds.position));
+  }
+
+  async setNeeds(taskId: string, needsIds: readonly string[]): Promise<void> {
+    const {taskNeeds} = this.ctx.tables;
+    await this.ctx.transaction(async db => {
+      await db.delete(taskNeeds).where(eq(taskNeeds.taskId, taskId));
+      if (needsIds.length === 0) return;
+      await db
+        .insert(taskNeeds)
+        .values(
+          needsIds.map((needsId, position) => ({taskId, needsId, position})),
+        );
+    });
   }
 }
 

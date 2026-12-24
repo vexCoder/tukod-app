@@ -128,7 +128,7 @@ describe('ProjectSidebar', () => {
       'Board',
       'Overview',
       'Facts (open)',
-      'Tags',
+      'Labels',
       'Folders, 1',
       'Env, 1',
       'Files',
@@ -148,7 +148,7 @@ describe('ProjectSidebar', () => {
     await expect.poll(() => links()[0]).toBe('Overview');
   });
 
-  it('counts the facts, tags and folders, again as soon as an agent adds one', async () => {
+  it('counts the facts, labels and folders, again as soon as an agent adds one', async () => {
     const {backend, ids} = await openSidebar({
       seed: async ({api}, {projectId}) => {
         await api.projects.updateProject({
@@ -167,14 +167,14 @@ describe('ProjectSidebar', () => {
     expect(links().slice(2)).toEqual([
       'Overview',
       'Facts, 1',
-      'Tags',
+      'Labels',
       'Folders, 2',
       'Env, 1',
       'Files',
     ]);
 
     // As an agent's tools do: the change is made, then told.
-    await backend.api.projects.tags.addTag({projectId, name: 'api'});
+    await backend.api.projects.labels.addLabel({projectId, name: 'api'});
     await backend.api.projects.facts.setFact({
       projectId,
       key: 'people.josh',
@@ -188,7 +188,7 @@ describe('ProjectSidebar', () => {
       .toEqual([
         'Overview',
         'Facts, 2',
-        'Tags, 1',
+        'Labels, 1',
         'Folders, 2',
         'Env, 1',
         'Files',

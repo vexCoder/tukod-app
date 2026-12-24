@@ -11,14 +11,14 @@ import {
   PageTitle,
   SlideIn,
   SlideList,
-  Tag,
+  LabelChip,
 } from '@tukod/ui';
 import {List, Pencil, Plus, X} from 'lucide-react';
 import {useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {type Fact, messageOf} from '@/lib/api';
 import {useFacts, useRemoveFact} from '../../api/facts';
-import {useTags} from '../../api/tags';
+import {useLabels} from '../../api/labels';
 import {listedGroups, type Section} from '../../utils/facts/sections';
 import {overviewItem} from '../../utils/overview/overview';
 import {CrossFade} from '../CrossFade';
@@ -34,7 +34,7 @@ const FIRST = 'first';
  */
 export function FactsScreen({projectId}: {projectId: string}) {
   const {data: facts} = useFacts(projectId);
-  const {data: tags} = useTags(projectId);
+  const {data: labels} = useLabels(projectId);
   const remove = useRemoveFact(projectId);
   /** The fact open in its editor, by id. */
   const [editing, setEditing] = useState<string | null>(null);
@@ -43,7 +43,7 @@ export function FactsScreen({projectId}: {projectId: string}) {
   /** The fact last saved in an editor, by key: its value fades in as its row shows. */
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const tagName = (id: string) => tags.find(tag => tag.id === id)?.name;
+  const labelName = (id: string) => labels.find(label => label.id === id)?.name;
 
   function edit(fact: Fact): void {
     setAdding(null);
@@ -97,7 +97,7 @@ export function FactsScreen({projectId}: {projectId: string}) {
           <FactEditor
             projectId={projectId}
             facts={facts}
-            tags={tags}
+            labels={labels}
             onDone={() => setAdding(null)}
           />
         )}
@@ -117,7 +117,7 @@ export function FactsScreen({projectId}: {projectId: string}) {
                         projectId={projectId}
                         fact={fact}
                         facts={facts}
-                        tags={tags}
+                        labels={labels}
                         indent
                         onSaved={kept => setSaved(kept.key)}
                         onDone={() => setEditing(null)}
@@ -127,7 +127,9 @@ export function FactsScreen({projectId}: {projectId: string}) {
                         fact={fact}
                         section={section}
                         appear={saved === fact.key}
-                        tags={fact.tagIds.flatMap(id => tagName(id) ?? [])}
+                        labels={fact.labelIds.flatMap(
+                          id => labelName(id) ?? [],
+                        )}
                         onEdit={() => edit(fact)}
                         onRemove={() => removeFact(fact)}
                       />
@@ -141,7 +143,7 @@ export function FactsScreen({projectId}: {projectId: string}) {
                     projectId={projectId}
                     section={section.id}
                     facts={facts}
-                    tags={tags}
+                    labels={labels}
                     indent
                     onDone={() => setAdding(null)}
                   />
@@ -166,18 +168,18 @@ interface FactRowProps {
   section: Section;
   /** It was just saved: its value fades in. */
   appear: boolean;
-  /** Its tags' names. */
-  tags: string[];
+  /** Its labels' names. */
+  labels: string[];
   onEdit: () => void;
   onRemove: () => unknown;
 }
 
-/** A fact's row: its label, its value, its tags and its key; it opens to edit. */
+/** A fact's row: its label, its value, its labels and its key; it opens to edit. */
 function FactRow({
   fact,
   section,
   appear,
-  tags,
+  labels,
   onEdit,
   onRemove,
 }: FactRowProps) {
@@ -210,8 +212,8 @@ function FactRow({
       meta={
         <>
           <span className="flex min-w-44 justify-end gap-6">
-            {tags.map(tag => (
-              <Tag key={tag} name={tag} quiet />
+            {labels.map(label => (
+              <LabelChip key={label} name={label} quiet />
             ))}
           </span>
           <span className="w-170 truncate text-right font-mono text-small text-faint">

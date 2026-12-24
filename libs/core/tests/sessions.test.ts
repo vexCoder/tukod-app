@@ -421,7 +421,7 @@ describe('send', () => {
       description: '',
       milestoneId: null,
       goalIds: [],
-      tagIds: [],
+      labelIds: [],
     });
     const heard: unknown[] = [];
     sessions.onTurnStart(async (session, workItemId) => {

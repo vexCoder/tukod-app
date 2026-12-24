@@ -234,7 +234,7 @@ describe('reading a task’s page', () => {
     await expect.element(scope.getByText(LEFT_OUT)).toBeVisible();
   });
 
-  it('lists the questions by number: the one Build stopped at goes to its Activity, the answered ones are folded', async () => {
+  it('lists the questions, the open one first: the one Build stopped at goes to its Activity, the answered ones are folded', async () => {
     await openTask(designedTask);
 
     await expect.element(tab('Questions')).toHaveTextContent('Questions1 open');
@@ -242,8 +242,8 @@ describe('reading a task’s page', () => {
       .element(tab('Questions'))
       .toHaveAttribute('aria-selected', 'true');
     expect(questionNames()).toEqual([
-      'Q1 Where do tokens live?',
       'Q2 Which scopes do we ask for?',
+      'Q1 Where do tokens live?',
       'Q3 Which OAuth library?',
     ]);
 
@@ -506,6 +506,7 @@ describe('editing the task', () => {
         overview: 'People sign in with Google.',
         scope: [{...SCOPE[0], module: 'auth/google/'}],
         leftOut: '',
+        needs: [],
       },
     ]);
     await expect
@@ -529,6 +530,63 @@ describe('editing the task', () => {
           .getByText('Google sign-in'),
       )
       .toBeVisible();
+  });
+
+  it('ties it to others: one it needs first, one tagged in its overview and one in a comment, and says so when it starts early', async () => {
+    let first = '';
+    const {backend, taskId} = await openTask(async b => {
+      const {projectId} = withProject(b, 'tukod');
+      const make = (title: string) =>
+        b.api.tasks.createTask({projectId, title, type: 'feat'});
+      const {id} = await make('Google auth');
+      ({id: first} = await make('Find accounts by email'));
+      return {projectId, taskId: id};
+    });
+    const main = page.getByRole('main');
+    const chips = () => main.getByRole('link', {name: 'TUK-2', exact: true});
+
+    await editTask();
+    const form = page.getByRole('form', {name: 'Edit the task'});
+    await form.getByLabelText('Overview').click();
+    await userEvent.keyboard('Finds them as #acc{Enter}does');
+    await form.getByRole('button', {name: 'Add a task it needs first'}).click();
+    await page.getByRole('option', {name: /Find accounts by email/}).click();
+    await userEvent.keyboard('{Escape}');
+    await form.getByRole('button', {name: 'Save'}).click();
+
+    await expect.element(form).not.toBeInTheDocument();
+    expect(callsTo(backend, 'tasks.updateTask')).toMatchObject([
+      {id: taskId, overview: 'Finds them as #TUK-2 does', needs: [first]},
+    ]);
+    await expect
+      .element(main.getByRole('definition'))
+      .toHaveTextContent('TUK-2');
+    // In the overview, and under it.
+    await expect.poll(() => chips().elements().length).toBe(2);
+
+    await section('Activity').getByRole('textbox', {name: 'Message'}).click();
+    await userEvent.keyboard('Look at #2{Enter}first{Enter}');
+    await expect.poll(() => chips().elements().length).toBe(3);
+
+    await page
+      .getByRole('region', {name: 'Move to'})
+      .getByRole('button', {name: 'In progress'})
+      .click();
+    await expect
+      .element(
+        page.getByText('TUK-1 needs TUK-2 done first, and it isn’t yet.'),
+      )
+      .toBeVisible();
+
+    await chips().last().click();
+    await expect
+      .element(
+        page.getByRole('heading', {name: 'Find accounts by email', level: 1}),
+      )
+      .toBeVisible();
+    await expect
+      .element(main.getByRole('term'))
+      .toHaveTextContent('Waits for this');
   });
 
   it('leaves the task as it was on Cancel, and on Esc', async () => {
@@ -639,10 +697,10 @@ describe('asking a question', () => {
       .toBeVisible();
     await expect.element(tab('Questions')).toHaveTextContent('Questions2 open');
     expect(questionNames()).toEqual([
-      'Q1 Where do tokens live?',
       'Q2 Which scopes do we ask for?',
-      'Q3 Which OAuth library?',
       'Q4 Which sign-in providers come after Google?',
+      'Q1 Where do tokens live?',
+      'Q3 Which OAuth library?',
     ]);
   });
 

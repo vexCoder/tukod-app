@@ -129,8 +129,8 @@ export function summaryOf(
         ? [code('all'), text(' of them')]
         : [text('at least '), code(String(atLeast))];
     }
-    case 'has_tag':
-      return anyOf(textsIn(config, 'tags'), 'no tag yet');
+    case 'has_label':
+      return anyOf(textsIn(config, 'labels'), 'no label yet');
     case 'touches_files':
       return anyOf(textsIn(config, 'patterns'), 'no files yet');
     case 'column_has_room':

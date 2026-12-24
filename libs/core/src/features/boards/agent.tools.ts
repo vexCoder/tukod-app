@@ -12,7 +12,8 @@ import {
   questionNumber,
   recordAnswer,
 } from '../tasks/question.tools';
-import {planShape} from '../tasks/scope';
+import {needsShape, planShape} from '../tasks/scope';
+import {TaskNotFoundError} from '../tasks/task.errors';
 import {describeTask, type TaskTextServices} from '../tasks/task.tools';
 import type {AgentSessionService} from './agent-session.service';
 import type {BoardService} from './board.service';
@@ -62,6 +63,19 @@ export function agentTools(
     return item?.number ?? null;
   };
 
+  /** The ids of the tasks with these keys, in its own task's project. */
+  const idsOf = async (keys: string[]): Promise<string[]> => {
+    const task = await taskService.getTask(taskId);
+    if (task === null) throw new TaskNotFoundError(taskId);
+    return Promise.all(
+      keys.map(async key => {
+        const found = await taskService.getTaskByKey(task.projectId, key);
+        if (found === null) throw new TaskNotFoundError(key);
+        return found.id;
+      }),
+    );
+  };
+
   return [
     defineTool({
       name: 'get_task',
@@ -76,10 +90,14 @@ export function agentTools(
     defineTool({
       name: 'update_task',
       description:
-        "Changes what your task says it is for and what it changes: its overview, its scope and what it leaves out. What isn't given stays. Rewrite what is there rather than adding to its end, and keep what the person wrote.",
-      input: z.object(planShape),
-      run: async ({left_out: leftOut, ...edit}) => {
-        await taskService.updateTask(taskId, {...edit, leftOut});
+        "Changes what your task says it is for and what it changes: its overview, its scope, what it leaves out and what it needs done first. What isn't given stays. Rewrite what is there rather than adding to its end, and keep what the person wrote.",
+      input: z.object({...planShape, ...needsShape}),
+      run: async ({left_out: leftOut, needs, ...edit}) => {
+        await taskService.updateTask(taskId, {
+          ...edit,
+          leftOut,
+          needs: needs && (await idsOf(needs)),
+        });
       },
     }),
     defineTool({

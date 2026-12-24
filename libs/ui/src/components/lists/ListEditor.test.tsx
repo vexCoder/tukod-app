@@ -4,7 +4,7 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {ListEditor} from './ListEditor';
-import {TagPicker} from '../marks/TagPicker';
+import {LabelPicker} from '../marks/LabelPicker';
 
 describe('ListEditor', () => {
   function Renaming({
@@ -58,10 +58,10 @@ describe('ListEditor', () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it('closes only a tag list with Esc, then gives up with the next', async () => {
+  it('closes only a label list with Esc, then gives up with the next', async () => {
     const onCancel = vi.fn<() => void>();
-    function Tagging() {
-      const [tags, setTags] = useState<string[]>([]);
+    function Labelling() {
+      const [labels, setLabels] = useState<string[]>([]);
       return (
         <ListEditor
           icon={Tag}
@@ -69,17 +69,17 @@ describe('ListEditor', () => {
           onConfirm={() => {}}
           onCancel={onCancel}
         >
-          <TagPicker
-            tags={[{id: 't1', label: 'db'}]}
-            value={tags}
-            onValueChange={setTags}
+          <LabelPicker
+            labels={[{id: 't1', label: 'db'}]}
+            value={labels}
+            onValueChange={setLabels}
           />
         </ListEditor>
       );
     }
-    await render(<Tagging />);
+    await render(<Labelling />);
 
-    await page.getByRole('button', {name: 'Add a tag'}).click();
+    await page.getByRole('button', {name: 'Add a label'}).click();
     await expect.element(page.getByRole('option', {name: 'db'})).toBeVisible();
     await userEvent.keyboard('{Escape}');
 
@@ -87,7 +87,7 @@ describe('ListEditor', () => {
       .element(page.getByRole('option', {name: 'db'}))
       .not.toBeInTheDocument();
     expect(onCancel).not.toHaveBeenCalled();
-    await page.getByRole('button', {name: 'Add a tag'}).click();
+    await page.getByRole('button', {name: 'Add a label'}).click();
     await page.getByRole('option', {name: 'db'}).click();
     (page.getByRole('button', {name: 'Save'}).element() as HTMLElement).focus();
     await userEvent.keyboard('{Escape}');

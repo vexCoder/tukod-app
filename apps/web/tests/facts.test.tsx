@@ -3,7 +3,7 @@ import {page, userEvent} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderAppAfter, withProject} from '@/testing/render-app';
 
-// The design's window: wide enough for a row's title, value, tags and key.
+// The design's window: wide enough for a row's title, value, labels and key.
 beforeEach(async () => {
   await page.viewport(1440, 900);
 });
@@ -24,11 +24,11 @@ async function openFacts(
   return {...app, projectId};
 }
 
-/** A few facts in four sections, two of them tagged. */
+/** A few facts in four sections, two of them labelled. */
 async function someFacts(backend: FakeBackend, projectId: string) {
-  const {facts, tags} = backend.api.projects;
-  const db = await tags.addTag({projectId, name: 'db'});
-  const api = await tags.addTag({projectId, name: 'api'});
+  const {facts, labels} = backend.api.projects;
+  const db = await labels.addLabel({projectId, name: 'db'});
+  const api = await labels.addLabel({projectId, name: 'api'});
   await facts.setFact({
     projectId,
     key: 'command.build',
@@ -46,14 +46,14 @@ async function someFacts(backend: FakeBackend, projectId: string) {
     key: 'rule.never-call-xero',
     label: 'Never call Xero',
     value: 'It is production: a call moves real money',
-    tagIds: [api.id],
+    labelIds: [api.id],
   });
   await facts.setFact({
     projectId,
     key: 'glance.database',
     label: 'Database',
     value: 'SQLite, one migration',
-    tagIds: [db.id],
+    labelIds: [db.id],
   });
   await facts.setFact({
     projectId,
@@ -80,7 +80,7 @@ const bands = () =>
     .map(element => element.getAttribute('aria-label'));
 
 describe('the facts page', () => {
-  it('lists the facts by section, About, Stack, Rules, Commands and People in that order, each with its value, tags and key', async () => {
+  it('lists the facts by section, About, Stack, Rules, Commands and People in that order, each with its value, labels and key', async () => {
     await openFacts(someFacts);
 
     await expect
@@ -111,7 +111,7 @@ describe('the facts page', () => {
       .toHaveTextContent('Buildpnpm buildcommand.buildAdd command');
   });
 
-  it('opens a fact in place and saves its label, value and tags', async () => {
+  it('opens a fact in place and saves its label, value and labels', async () => {
     const {backend, projectId} = await openFacts(someFacts);
 
     await page.getByRole('button', {name: 'Database'}).click();
@@ -122,12 +122,12 @@ describe('the facts page', () => {
       .element(page.getByLabelText('Key'))
       .toHaveValue('glance.database');
     await expect.element(page.getByLabelText('Value')).toHaveFocus();
-    await page.getByLabelText('Label').fill('Storage');
+    await page.getByLabelText('Name').fill('Storage');
     await page.getByLabelText('Value').fill('SQLite, in one file');
     await page.getByRole('button', {name: 'Remove db'}).click();
-    await page.getByRole('button', {name: 'Add a tag'}).click();
+    await page.getByRole('button', {name: 'Add a label'}).click();
     await page.getByRole('option', {name: 'api'}).click();
-    await page.getByLabelText('Label').click();
+    await page.getByLabelText('Name').click();
     await page.getByRole('button', {name: 'Save'}).click();
 
     await expect
@@ -135,12 +135,12 @@ describe('the facts page', () => {
       .toHaveTextContent(
         'LanguageTypeScript, strict, ESMglance.languageStorageSQLite, in one fileapiglance.databaseAdd to the stack',
       );
-    const [, api] = backend.tags;
+    const [, api] = backend.labels;
     expect(backend.facts.find(f => f.key === 'glance.database')).toMatchObject({
       projectId,
       label: 'Storage',
       value: 'SQLite, in one file',
-      tagIds: [api!.id],
+      labelIds: [api!.id],
     });
   });
 
@@ -187,8 +187,8 @@ describe('the facts page', () => {
     const {backend, projectId} = await openFacts(someFacts);
 
     await page.getByRole('button', {name: 'Add command'}).click();
-    await expect.element(page.getByLabelText('Label')).toHaveFocus();
-    await page.getByLabelText('Label').fill('Test');
+    await expect.element(page.getByLabelText('Name')).toHaveFocus();
+    await page.getByLabelText('Name').fill('Test');
     await page.getByLabelText('Key').fill('command.test');
     await page.getByLabelText('Value').fill('pnpm test');
     await page.getByRole('button', {name: 'Add', exact: true}).click();
@@ -198,13 +198,13 @@ describe('the facts page', () => {
       .toHaveTextContent(
         'Buildpnpm buildcommand.buildTestpnpm testcommand.testAdd command',
       );
-    await expect.element(page.getByLabelText('Label')).not.toBeInTheDocument();
+    await expect.element(page.getByLabelText('Name')).not.toBeInTheDocument();
     expect(backend.facts.at(-1)).toMatchObject({
       projectId,
       key: 'command.test',
       label: 'Test',
       value: 'pnpm test',
-      tagIds: [],
+      labelIds: [],
     });
   });
 
@@ -212,7 +212,7 @@ describe('the facts page', () => {
     const {backend} = await openFacts(someFacts);
 
     await page.getByRole('button', {name: 'Add command'}).click();
-    await page.getByLabelText('Label').fill('Deploys');
+    await page.getByLabelText('Name').fill('Deploys');
     await page.getByLabelText('Key').fill('Deploy Notes');
     await page.getByRole('button', {name: 'Add', exact: true}).click();
 
@@ -232,14 +232,14 @@ describe('the facts page', () => {
 
     await page.getByRole('button', {name: 'Build'}).hover();
     await page.getByRole('button', {name: 'Edit Build'}).click();
-    await page.getByLabelText('Label').fill('  ');
+    await page.getByLabelText('Name').fill('  ');
     await page.getByRole('button', {name: 'Save'}).click();
 
     await expect
       .element(page.getByRole('alert'))
-      .toHaveTextContent('A fact needs a label.');
+      .toHaveTextContent('A fact needs a name.');
     await expect
-      .element(page.getByLabelText('Label'))
+      .element(page.getByLabelText('Name'))
       .toHaveAttribute('aria-invalid', 'true');
     expect(backend.facts.find(f => f.key === 'command.build')).toMatchObject({
       label: 'Build',

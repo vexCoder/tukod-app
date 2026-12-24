@@ -66,14 +66,14 @@ describe('WorkItemProperties', () => {
       .toHaveTextContent('StatusTo doChanges asked for');
   });
 
-  it('has only its status, milestone, goals and tags: agents, folder and moves are its task’s', async () => {
+  it('has only its status, milestone, goals and labels: agents, folder and moves are its task’s', async () => {
     await openProperties();
 
     expect(
       [...properties().element().querySelectorAll('section')].map(section =>
         section.getAttribute('aria-label'),
       ),
-    ).toEqual(['Status', 'Milestone', 'Goals', 'Tags']);
+    ).toEqual(['Status', 'Milestone', 'Goals', 'Labels']);
   });
 
   it('says when it is in no milestone and serves no goal', async () => {
@@ -123,29 +123,29 @@ describe('WorkItemProperties', () => {
       );
   });
 
-  it('adds a tag to it from the project’s tags', async () => {
+  it('adds a label to it from the project’s labels', async () => {
     let db = '';
     const {backend, taskId} = await openProperties(async (b, seeded) => {
       const {projectId} = seeded;
-      await b.api.projects.tags.addTag({projectId, name: 'api'});
-      db = (await b.api.projects.tags.addTag({projectId, name: 'db'})).id;
+      await b.api.projects.labels.addLabel({projectId, name: 'api'});
+      db = (await b.api.projects.labels.addLabel({projectId, name: 'db'})).id;
       await addItem(b, seeded, 'Google OAuth client');
     });
 
-    await property('Tags').getByRole('button', {name: 'Add a tag'}).click();
+    await property('Labels').getByRole('button', {name: 'Add a label'}).click();
     await page.getByRole('option', {name: 'db'}).click();
 
     await expect
       .poll(() => callsTo(backend, 'tasks.workItems.updateWorkItem'))
-      .toEqual([{taskId, number: 1, tagIds: [db]}]);
+      .toEqual([{taskId, number: 1, labelIds: [db]}]);
     await expect
-      .element(property('Tags').getByRole('button', {name: 'Remove db'}))
+      .element(property('Labels').getByRole('button', {name: 'Remove db'}))
       .toBeVisible();
   });
 
-  it('shows a tag picked at once, and takes it off again with why once refused', async () => {
+  it('shows a label picked at once, and takes it off again with why once refused', async () => {
     const {backend} = await openProperties(async (b, seeded) => {
-      await b.api.projects.tags.addTag({
+      await b.api.projects.labels.addLabel({
         projectId: seeded.projectId,
         name: 'db',
       });
@@ -157,9 +157,9 @@ describe('WorkItemProperties', () => {
         refuse = () => reject(new Error('The task has no work item W1.'));
       });
     const chip = () =>
-      property('Tags').getByRole('button', {name: 'Remove db'});
+      property('Labels').getByRole('button', {name: 'Remove db'});
 
-    await property('Tags').getByRole('button', {name: 'Add a tag'}).click();
+    await property('Labels').getByRole('button', {name: 'Add a label'}).click();
     await page.getByRole('option', {name: 'db'}).click();
     await expect.element(chip()).toBeVisible();
     await expect.poll(() => refuse).toBeTypeOf('function');
@@ -171,21 +171,23 @@ describe('WorkItemProperties', () => {
     await expect.element(chip()).not.toBeInTheDocument();
   });
 
-  it('only shows its tags on a task that can only be read', async () => {
+  it('only shows its labels on a task that can only be read', async () => {
     await openProperties(async (b, seeded) => {
       const {projectId} = seeded;
-      await b.api.projects.tags.addTag({projectId, name: 'api'});
-      const db = await b.api.projects.tags.addTag({projectId, name: 'db'});
-      await addItem(b, seeded, 'Google OAuth client', {tagIds: [db.id]});
+      await b.api.projects.labels.addLabel({projectId, name: 'api'});
+      const db = await b.api.projects.labels.addLabel({projectId, name: 'db'});
+      await addItem(b, seeded, 'Google OAuth client', {labelIds: [db.id]});
     }, 'archived');
 
-    await expect.element(property('Tags')).toHaveTextContent('Tagsdb');
-    expect(property('Tags').getByRole('button').elements()).toEqual([]);
+    await expect.element(property('Labels')).toHaveTextContent('Labelsdb');
+    expect(property('Labels').getByRole('button').elements()).toEqual([]);
   });
 
-  it('says it has no tags on a task that can only be read', async () => {
+  it('says it has no labels on a task that can only be read', async () => {
     await openProperties(undefined, 'cancelled');
 
-    await expect.element(property('Tags')).toHaveTextContent('TagsNo tags');
+    await expect
+      .element(property('Labels'))
+      .toHaveTextContent('LabelsNo labels');
   });
 });

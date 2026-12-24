@@ -63,7 +63,7 @@ export function useChatDeletion(
       confirmLabel="Delete chat"
       confirmKind="danger"
       onConfirm={confirm}
-      keeps="What it changed stays: files in the repo, its commits and branches, and the facts and tags it wrote."
+      keeps="What it changed stays: files in the repo, its commits and branches, and the facts and labels it wrote."
       note={
         error && (
           <span role="alert" className="text-small text-failed">

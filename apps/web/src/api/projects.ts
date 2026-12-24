@@ -27,7 +27,7 @@ export function useProjectChanges(projectId: string): void {
         if (changed !== projectId) return;
         for (const queryKey of [
           trpc.projects.facts.listFacts.queryKey({projectId}),
-          trpc.projects.tags.listTags.queryKey({projectId}),
+          trpc.projects.labels.listLabels.queryKey({projectId}),
           trpc.projects.envs.pathKey(),
           trpc.projects.files.pathKey(),
         ]) {

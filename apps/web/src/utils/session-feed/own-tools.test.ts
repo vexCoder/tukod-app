@@ -8,7 +8,7 @@ const said = (...call: Parameters<typeof ownWords>) =>
 describe('ownWords', () => {
   it('says what a tool of tukod’s did, with what it did it to', () => {
     expect(said('get_board', {})).toBe('Read the board');
-    expect(said('add_tag', {name: 'auth'})).toBe('Added tag auth');
+    expect(said('add_label', {name: 'auth'})).toBe('Added label auth');
     expect(said('set_fact', {key: 'command.serve', value: 'pnpm dev'})).toBe(
       'Set fact command.serve',
     );
@@ -25,13 +25,15 @@ describe('ownWords', () => {
     expect(said('update_test_case', {number: 2, item: 1})).toBe(
       'Changed T2 of W1',
     );
-    expect(said('rename_tag', {name: 'auth', newName: 'login'})).toBe(
-      'Renamed tag auth to login',
+    expect(said('rename_label', {name: 'auth', newName: 'login'})).toBe(
+      'Renamed label auth to login',
     );
   });
 
   it('still reads as words before its input has come, or without it', () => {
-    expect(said('add_tag', {})).toBe('Added a tag');
+    expect(said('add_label', {})).toBe('Added a label');
+    // As a chat from before labels were called that has it.
+    expect(said('remove_tag', {name: 'auth'})).toBe('Removed label auth');
     expect(said('get_task', {})).toBe('Read the task');
     expect(said('finish_work_item', {outcome: 'Done.'})).toBe(
       'Finished its work item',
@@ -40,8 +42,8 @@ describe('ownWords', () => {
   });
 
   it('sets what it did it to apart from how it begins', () => {
-    expect(ownWords('add_tag', {name: 'auth'})).toEqual({
-      verb: 'Added tag',
+    expect(ownWords('add_label', {name: 'auth'})).toEqual({
+      verb: 'Added label',
       target: 'auth',
     });
     expect(ownWords('get_task', {task: 'TUK-12'})).toEqual({
@@ -78,8 +80,8 @@ describe('ownWordsFor', () => {
     );
 
   it('counts the things several calls in a row did', () => {
-    expect(each('add_tag', {name: 'auth'}, {name: 'db'}, {})).toBe(
-      'Added 3 tags',
+    expect(each('add_label', {name: 'auth'}, {name: 'db'}, {})).toBe(
+      'Added 3 labels',
     );
     expect(each('add_wire', {}, {})).toBe('Added 2 lines');
     expect(each('get_task', {task: 'TUK-1'}, {task: 'TUK-2'})).toBe(
@@ -98,7 +100,7 @@ describe('ownWordsFor', () => {
 describe('ownIcon', () => {
   it('stands for what the tool does, or for any tool when it isn’t known', () => {
     expect(
-      ['get_task', 'add_tag', 'update_node', 'move_task', 'polish_task'].map(
+      ['get_task', 'add_label', 'update_node', 'move_task', 'polish_task'].map(
         ownIcon,
       ),
     ).toEqual(['see', 'add', 'change', 'move', 'tool']);
@@ -117,7 +119,7 @@ describe('ownDetail', () => {
     expect(
       ownDetail('update_node', {config: {text: 'Build it.'}}, 'Changed 2b3.'),
     ).toBe('Build it.');
-    expect(ownDetail('add_tag', {name: 'auth'}, '{"id":"f5"}')).toBe('');
+    expect(ownDetail('add_label', {name: 'auth'}, '{"id":"f5"}')).toBe('');
     expect(ownDetail('set_test_result', {number: 1}, 'Done.')).toBe('');
   });
 

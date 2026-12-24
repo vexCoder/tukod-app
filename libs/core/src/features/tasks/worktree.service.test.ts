@@ -112,7 +112,7 @@ const item = (
   request: null,
   milestoneId: null,
   goalIds: [],
-  tagIds: [],
+  labelIds: [],
   outcome: null,
   ...stamped,
 });

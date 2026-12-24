@@ -71,7 +71,7 @@ const workItem = (
   request: null,
   milestoneId: null,
   goalIds: [],
-  tagIds: [],
+  labelIds: [],
   outcome: null,
   ...stamped,
 });
@@ -329,7 +329,7 @@ describe('askQuestion', () => {
 
     await service.askQuestion('t1', {
       text: 'Which tables?',
-      options: [{label: 'facts'}, {label: 'tags'}],
+      options: [{label: 'facts'}, {label: 'labels'}],
       multiple: true,
     });
 
@@ -355,7 +355,7 @@ describe('askQuestion', () => {
 });
 
 describe('questions an agent asks', () => {
-  it('links one to the work item its agent was doing, and logs it in its session, tagged with the work item and what set its turn off', async () => {
+  it('links one to the work item its agent was doing, and logs it in its session, labelled with the work item and what set its turn off', async () => {
     const {service, log, causes} = setup();
     causes.set('build', {event: 'task_moved', byPerson: false});
 
@@ -477,7 +477,7 @@ describe('questions an agent asks', () => {
     expect(log.map(([id]) => id)).toEqual(['chat']);
   });
 
-  it("logs the answer in the asking session and sends it to its agent, both tagged with the work item, as the person's and part of what it was doing", async () => {
+  it("logs the answer in the asking session and sends it to its agent, both labelled with the work item, as the person's and part of what it was doing", async () => {
     const {service, log, sent, causes} = setup();
     causes.set('build', {event: 'task_moved', byPerson: false});
     await service.askQuestion(
@@ -907,7 +907,7 @@ describe('answerText', () => {
     text: 'Which tables?',
     options: [
       {label: 'facts', description: null},
-      {label: 'tags', description: null},
+      {label: 'labels', description: null},
       {label: 'tasks', description: null},
     ],
     multiple: true,
@@ -938,7 +938,7 @@ describe('answerText', () => {
         chosenOptions: [1],
         customAnswer: 'and a cache',
       }),
-    ).toBe('tags, and a cache');
+    ).toBe('labels, and a cache');
     expect(answerText({...answered, customAnswer: 'none of them'})).toBe(
       'none of them',
     );

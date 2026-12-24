@@ -17,7 +17,8 @@ import type {CodingAgentService} from '../agents/coding-agent.service';
 import {ProjectNotFoundError} from '../projects/project.errors';
 import type {SessionService, SessionState} from '../sessions/session.service';
 import {TaskNotFoundError} from '../tasks/task.errors';
-import type {TaskService, TaskState} from '../tasks/task.service';
+import type {TaskService} from '../tasks/task.service';
+import type {TaskState} from '../tasks/task-state';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
 import type {WorkItemService} from '../tasks/work-item.service';
 import type {Leftovers, WorktreeService} from '../tasks/worktree.service';
@@ -118,6 +119,8 @@ export type BoardTask = TaskState & {
   state: TaskStateName;
   /** The named agents that work on it, in the workflow's order. */
   agents: TaskAgent[];
+  /** The tasks that must be done before it, by id. */
+  needs: string[];
 };
 
 /** What the person, or an agent for them, wants changed. */
@@ -477,7 +480,7 @@ export class BoardService {
         description: whole,
         milestoneId: null,
         goalIds: [],
-        tagIds: [],
+        labelIds: [],
       });
     }
     await this.log(task, 'changes_requested', {
@@ -666,6 +669,7 @@ export class BoardService {
     ).flat();
     const sessions = await this.agentSessions(task.id);
     const open = closedReason(task) === null;
+    const needs = await this.taskRepository.listNeedsByProject(task.projectId);
     return {
       ...task,
       workItems: items.map(({number, title, status}) => ({
@@ -681,6 +685,7 @@ export class BoardService {
       attention: open ? await this.attentionOf(task, sessions) : null,
       state: open ? await this.graphRunner.stateOf(task.id) : 'idle',
       agents: await this.agentsOf(task, sessions),
+      needs: needs.filter(n => n.taskId === task.id).map(n => n.needsId),
     };
   }
 

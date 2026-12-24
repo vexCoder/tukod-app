@@ -6,7 +6,7 @@ import {Icon} from '../base/Icon';
 import {InGroup} from './in-group';
 
 export interface AddRowProps {
-  /** What it adds, like `Add tag` or `New task`. */
+  /** What it adds, like `Add label` or `New task`. */
   label: string;
   /** Opens the new thing's editor, or its dialog, where the row is. */
   onAdd: () => unknown;

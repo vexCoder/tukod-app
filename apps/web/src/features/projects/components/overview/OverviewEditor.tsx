@@ -1,6 +1,6 @@
 import {ListEditor, TextField} from '@tukod/ui';
 import {useState} from 'react';
-import {type Fact, messageOf, type Tag} from '@/lib/api';
+import {type Fact, messageOf, type Label} from '@/lib/api';
 import {type FactDraft, useSaveFact} from '../../api/facts';
 import {
   newFactKey,
@@ -12,7 +12,7 @@ import {
   factIcon,
   fieldNamesOf,
 } from '../../utils/overview/overview';
-import {TagsField} from '../facts/TagsField';
+import {LabelsField} from '../facts/LabelsField';
 
 export interface OverviewEditorProps {
   projectId: string;
@@ -22,7 +22,7 @@ export interface OverviewEditorProps {
   fact?: Fact;
   /** The project's facts, whose keys a new one's can't take. */
   facts: readonly Fact[];
-  tags: readonly Tag[];
+  labels: readonly Label[];
   /** Saved or given up: it closes. */
   onDone: () => void;
 }
@@ -37,14 +37,14 @@ export function OverviewEditor({
   section,
   fact,
   facts,
-  tags,
+  labels,
   onDone,
 }: OverviewEditorProps) {
   const save = useSaveFact(projectId);
   const names = fieldNamesOf(section);
   const [label, setLabel] = useState(fact?.label ?? '');
   const [value, setValue] = useState(fact?.value ?? '');
-  const [tagIds, setTagIds] = useState(fact?.tagIds ?? []);
+  const [labelIds, setLabelIds] = useState(fact?.labelIds ?? []);
   const [labelError, setLabelError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,7 +61,7 @@ export function OverviewEditor({
         ),
       label,
       value,
-      tagIds,
+      labelIds,
     };
     try {
       await save(draft);
@@ -97,7 +97,11 @@ export function OverviewEditor({
         mono={names.valueMono}
         autoFocus={fact !== undefined}
       />
-      <TagsField tags={tags} value={tagIds} onValueChange={setTagIds} />
+      <LabelsField
+        labels={labels}
+        value={labelIds}
+        onValueChange={setLabelIds}
+      />
       {error && (
         <p role="alert" className="text-small text-failed">
           {error}

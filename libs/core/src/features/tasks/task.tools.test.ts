@@ -6,12 +6,13 @@ import type {
   WorkItemRecord,
 } from '@tukod/infra-db';
 import {describe, expect, it, vi} from 'vite-plus/test';
-import type {TagService} from '../projects/tag.service';
+import type {LabelService} from '../projects/label.service';
 import type {WorkflowService} from '../workflows/workflow.service';
 import type {GoalService} from './goal.service';
 import type {MilestoneService} from './milestone.service';
 import type {QuestionService} from './question.service';
-import type {TaskState} from './task.service';
+import type {LinkedTask} from './task-link.service';
+import type {TaskState} from './task-state';
 import {taskPlan} from './task.tools';
 import type {TestCaseService} from './test-case.service';
 import type {WorkItemService} from './work-item.service';
@@ -57,7 +58,7 @@ const item = (
   request: null,
   milestoneId: null,
   goalIds: [],
-  tagIds: [],
+  labelIds: [],
   outcome: null,
   ...stamped,
   ...changes,
@@ -106,6 +107,7 @@ interface Plan {
   goals?: GoalRecord[];
   workItems?: WorkItemRecord[];
   testCases?: TestCaseRecord[];
+  needs?: LinkedTask[];
 }
 
 /** The plan of `task`, from services that answer with what t1 has. */
@@ -117,6 +119,7 @@ function planOf(
     goals = [],
     workItems = [],
     testCases = [],
+    needs = [],
   }: Plan = {},
 ) {
   const ofT1 = <T>(records: T[]) =>
@@ -146,13 +149,30 @@ function planOf(
           ),
       } as unknown as TestCaseService,
       workflowService: {} as WorkflowService,
-      tagService: {} as TagService,
+      labelService: {} as LabelService,
+      taskLinkService: {
+        linksOf: () => Promise.resolve({needs, waitedBy: [], related: []}),
+      },
     },
     of,
   );
 }
 
 describe('taskPlan', () => {
+  it('has a line for each task needed done first', async () => {
+    const nine: LinkedTask = {
+      id: 't9',
+      key: 'TUK-9',
+      title: 'Keep people signed in',
+      status: 'in_progress',
+      columnId: null,
+    };
+    expect(await planOf(task, {needs: [nine]})).toMatchObject({
+      'needs.TUK-9':
+        'Needs done first: TUK-9 "Keep people signed in" [in_progress]',
+    });
+  });
+
   it('is a line for each thing planned, under a key of its own', async () => {
     expect(
       await planOf(

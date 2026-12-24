@@ -1,5 +1,5 @@
 // Words that cross-fade to their new ones when they change, as a fact's
-// value does once it is saved, and a tag's name once it is renamed. They
+// value does once it is saved, and a label's name once it is renamed. They
 // stand still on first show, unless they are new there.
 import {DURATION, EASE_OUT, cn} from '@tukod/ui';
 import {AnimatePresence, motion} from 'motion/react';

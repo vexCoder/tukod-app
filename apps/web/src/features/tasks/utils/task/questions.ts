@@ -2,9 +2,12 @@
 // says in short, and who asked.
 import type {Chat, Question} from '@/lib/api';
 
-/** By number: one answered stays where it is. */
+/** Those that wait for an answer first, then those answered, each by number. */
 export function inOrder(questions: readonly Question[]): Question[] {
-  return [...questions].sort((a, b) => a.number - b.number);
+  const answered = ({answeredAt}: Question) => Number(answeredAt !== null);
+  return questions.toSorted(
+    (a, b) => answered(a) - answered(b) || a.number - b.number,
+  );
 }
 
 /** The number the next question, goal, milestone or work item gets. */

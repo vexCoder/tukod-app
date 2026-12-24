@@ -44,7 +44,7 @@ describe('stillUp', () => {
 });
 
 describe('inOrder', () => {
-  it('goes by number, one answered staying where it is', () => {
+  it('puts those that wait first, then those answered, each by number', () => {
     const questions = [
       question({number: 3, answeredAt: at}),
       question({number: 4}),
@@ -52,7 +52,7 @@ describe('inOrder', () => {
       question({number: 2}),
     ];
 
-    expect(inOrder(questions).map(q => q.number)).toEqual([1, 2, 3, 4]);
+    expect(inOrder(questions).map(q => q.number)).toEqual([2, 4, 1, 3]);
   });
 });
 

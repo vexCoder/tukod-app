@@ -24,7 +24,7 @@ import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {useEntering} from '../lists/SlideList';
 import {Count} from '../marks/Count';
-import {Tag} from '../marks/Tag';
+import {LabelChip} from '../marks/LabelChip';
 
 export interface OverviewSectionProps {
   title: string;
@@ -99,9 +99,9 @@ export interface OverviewItemProps {
   mono?: boolean;
   /** What it says in full, under its name, wrapping: `code` reads as code. */
   value?: string;
-  /** Its tags, quiet after its name, wrapping under it on a short line. */
-  tags?: readonly string[];
-  /** Hands it to the chat, as a fact tag in the composer. */
+  /** Its labels, quiet after its name, wrapping under it on a short line. */
+  labels?: readonly string[];
+  /** Hands it to the chat, as a fact label in the composer. */
   onAsk?: () => unknown;
   onEdit?: () => unknown;
   onRemove?: () => unknown;
@@ -110,16 +110,16 @@ export interface OverviewItemProps {
 
 /**
  * One fact of an overview section: its short name after its mark, with its
- * tags, and what it says in full under it (design/tukod.figcraft, Overview ›
+ * labels, and what it says in full under it (design/tukod.figcraft, Overview ›
  * Fact row). Its actions show at the end of its name's line while hovered;
- * they keep their width, and the name and tags give way.
+ * they keep their width, and the name and labels give way.
  */
 export function OverviewItem({
   icon,
   label,
   mono,
   value,
-  tags = [],
+  labels = [],
   onAsk,
   onEdit,
   onRemove,
@@ -148,8 +148,8 @@ export function OverviewItem({
           >
             {label}
           </span>
-          {tags.map(tag => (
-            <Tag key={tag} name={tag} quiet />
+          {labels.map(label => (
+            <LabelChip key={label} name={label} quiet />
           ))}
         </span>
         <span className="flex shrink-0 items-center gap-10 opacity-0 transition-opacity duration-120 group-focus-within:opacity-100 group-hover:opacity-100">
@@ -227,19 +227,19 @@ export interface OverviewValueProps {
   label: string;
   /** What it says, wrapping: `code` reads as code. */
   value: string;
-  /** Its own tags, quiet after it. */
-  tags?: readonly string[];
-  /** Hands it to the chat, as a fact tag in the composer. */
+  /** Its own labels, quiet after it. */
+  labels?: readonly string[];
+  /** Hands it to the chat, as a fact label in the composer. */
   onAsk?: () => unknown;
   onEdit?: () => unknown;
   onRemove?: () => unknown;
 }
 
-/** One value of an overview row, bright, with its own tags, and its actions while it is hovered. */
+/** One value of an overview row, bright, with its own labels, and its actions while it is hovered. */
 export function OverviewValue({
   label,
   value,
-  tags = [],
+  labels = [],
   onAsk,
   onEdit,
   onRemove,
@@ -255,8 +255,8 @@ export function OverviewValue({
       <span className="min-w-0 text-body wrap-anywhere text-fg select-text">
         <WithCode text={value} />
       </span>
-      {tags.map(tag => (
-        <Tag key={tag} name={tag} quiet />
+      {labels.map(label => (
+        <LabelChip key={label} name={label} quiet />
       ))}
       <span className="flex shrink-0 items-center gap-8 pl-2 opacity-0 transition-opacity duration-120 group-focus-within:opacity-100 group-hover:opacity-100">
         {actions.map(
@@ -302,7 +302,7 @@ export interface FileNode {
   name: string;
   /** What it is for, faint beside it. */
   note?: string;
-  tags?: readonly string[];
+  labels?: readonly string[];
   /** It is a file, not a folder: no children, and a file's mark. */
   file?: boolean;
   children?: readonly FileNode[];
@@ -399,8 +399,8 @@ function FileRow({node, depth}: {node: FileNode; depth: number}) {
               {node.note}
             </span>
           )}
-          {node.tags?.map(tag => (
-            <Tag key={tag} name={tag} quiet className="shrink-0" />
+          {node.labels?.map(label => (
+            <LabelChip key={label} name={label} quiet className="shrink-0" />
           ))}
         </span>
       </TreeItemLabel>

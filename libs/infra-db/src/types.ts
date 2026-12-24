@@ -57,7 +57,7 @@ export interface ProjectRepository {
   /** `false` if there is no such project. */
   updateProject(id: string, changes: ProjectChanges): Promise<boolean>;
   /**
-   * Everything of the project goes with it: facts, tags, columns, tasks and
+   * Everything of the project goes with it: facts, labels, columns, tasks and
    * sessions. `false` if there is no such project.
    */
   deleteProject(id: string): Promise<boolean>;
@@ -164,15 +164,15 @@ export interface FactRecord extends Timestamps {
   /** What's shown, like `Language`, a folder's path, or the rule itself. */
   label: string;
   value: string;
-  /** The project's tags it is about, in the order given. None means all of it. */
-  tagIds: string[];
+  /** The project's labels it is about, in the order given. None means all of it. */
+  labelIds: string[];
   /** Its place in the project's list: 1, 2, 3, … */
   position: number;
 }
 
 export type NewFact = Pick<
   FactRecord,
-  'projectId' | 'key' | 'label' | 'value' | 'tagIds'
+  'projectId' | 'key' | 'label' | 'value' | 'labelIds'
 >;
 
 export interface FactRepository {
@@ -188,27 +188,27 @@ export interface FactRepository {
   deleteFact(id: string): Promise<boolean>;
 }
 
-export interface TagRecord extends Timestamps {
+export interface LabelRecord extends Timestamps {
   id: string;
   projectId: string;
   /** Unique within the project. */
   name: string;
 }
 
-export type NewTag = Pick<TagRecord, 'projectId' | 'name'>;
+export type NewLabel = Pick<LabelRecord, 'projectId' | 'name'>;
 
-export type TagChanges = Pick<TagRecord, 'name'>;
+export type LabelChanges = Pick<LabelRecord, 'name'>;
 
-export interface TagRepository {
-  createTag(tag: NewTag): Promise<TagRecord>;
-  getTag(id: string): Promise<TagRecord | null>;
-  getTagByName(projectId: string, name: string): Promise<TagRecord | null>;
+export interface LabelRepository {
+  createLabel(label: NewLabel): Promise<LabelRecord>;
+  getLabel(id: string): Promise<LabelRecord | null>;
+  getLabelByName(projectId: string, name: string): Promise<LabelRecord | null>;
   /** By name, ignoring case. */
-  listTagsByProject(projectId: string): Promise<TagRecord[]>;
-  /** `false` if there is no such tag. */
-  updateTag(id: string, changes: TagChanges): Promise<boolean>;
-  /** Also takes the tag off every fact and work item. `false` if there is no such tag. */
-  deleteTag(id: string): Promise<boolean>;
+  listLabelsByProject(projectId: string): Promise<LabelRecord[]>;
+  /** `false` if there is no such label. */
+  updateLabel(id: string, changes: LabelChanges): Promise<boolean>;
+  /** Also takes the label off every fact and work item. `false` if there is no such label. */
+  deleteLabel(id: string): Promise<boolean>;
 }
 
 /** What a column means for its tickets: not started, started, or done. */
@@ -556,6 +556,12 @@ export type TaskChanges = Partial<
   >
 >;
 
+/** One task needs another done first. */
+export interface TaskNeed {
+  taskId: string;
+  needsId: string;
+}
+
 export interface TaskRepository {
   /** Numbers it one past the project's highest, in one step. */
   createTask(task: NewTask): Promise<TaskRecord>;
@@ -572,6 +578,10 @@ export interface TaskRepository {
   updateTask(id: string, changes: TaskChanges): Promise<boolean>;
   /** Its questions, milestones, goals and work items go with it. */
   deleteTask(id: string): Promise<boolean>;
+  /** Everything the project's tasks need, each task's in the order given. */
+  listNeedsByProject(projectId: string): Promise<TaskNeed[]>;
+  /** What the task needs done first: they replace what it needed. */
+  setNeeds(taskId: string, needsIds: readonly string[]): Promise<void>;
 }
 
 /** A choice offered with a question. */
@@ -731,8 +741,8 @@ export interface WorkItemRecord extends Timestamps {
   milestoneId: string | null;
   /** The task's goals it serves. */
   goalIds: string[];
-  /** The project's tags it is about, in the order given. */
-  tagIds: string[];
+  /** The project's labels it is about, in the order given. */
+  labelIds: string[];
   /** What its agent said it did, for the work items after it. */
   outcome: string | null;
 }
@@ -770,7 +780,7 @@ export interface HeldSend {
 
 export type NewWorkItem = Pick<
   WorkItemRecord,
-  'taskId' | 'title' | 'description' | 'milestoneId' | 'goalIds' | 'tagIds'
+  'taskId' | 'title' | 'description' | 'milestoneId' | 'goalIds' | 'labelIds'
 >;
 
 export type WorkItemChanges = Partial<
@@ -817,6 +827,12 @@ export interface TestCaseRepository {
   deleteTestCase(id: string): Promise<boolean>;
 }
 
+/** One of a task's work items has the label. */
+export interface TaskLabel {
+  taskId: string;
+  labelId: string;
+}
+
 export interface WorkItemRepository {
   /** Numbers it one past the task's highest, with its links, in one step. */
   createWorkItem(item: NewWorkItem): Promise<WorkItemRecord>;
@@ -827,6 +843,8 @@ export interface WorkItemRepository {
   ): Promise<WorkItemRecord | null>;
   /** By number. */
   listWorkItemsByTask(taskId: string): Promise<WorkItemRecord[]>;
+  /** The labels each of the project's tasks has on any of its work items, each once. */
+  listTaskLabelsByProject(projectId: string): Promise<TaskLabel[]>;
   /** Links given are replaced whole. `false` if there is no such work item. */
   updateWorkItem(id: string, changes: WorkItemChanges): Promise<boolean>;
   deleteWorkItem(id: string): Promise<boolean>;
@@ -1057,7 +1075,7 @@ export interface Database {
   readonly projects: ProjectRepository;
   readonly counters: CounterRepository;
   readonly facts: FactRepository;
-  readonly tags: TagRepository;
+  readonly labels: LabelRepository;
   readonly envs: EnvRepository;
   readonly projectFiles: ProjectFileRepository;
   readonly fileVersions: FileVersionRepository;

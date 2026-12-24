@@ -5,7 +5,7 @@ import {render} from 'vitest-browser-react';
 import {slowFrames} from '../../test-utils';
 import {Filter, type FilterOption} from './Filter';
 
-const TAGS: FilterOption[] = [
+const LABELS: FilterOption[] = [
   {value: 't1', label: 'api', count: 2},
   {value: 't2', label: 'auth', count: 1},
   {value: 't3', label: 'db', count: 2},
@@ -22,8 +22,8 @@ function Kept({
   const [value, setValue] = useState(start);
   return (
     <Filter
-      label="Tags"
-      options={TAGS}
+      label="Labels"
+      options={LABELS}
       value={value}
       onValueChange={next => {
         setValue(next);
@@ -34,13 +34,13 @@ function Kept({
 }
 
 /** The chip, named by what it filters and the values picked. */
-const chip = () => page.getByRole('button', {name: /^Tags/});
+const chip = () => page.getByRole('button', {name: /^Labels/});
 
 describe('Filter', () => {
   it('shows what it filters by, then the values picked', async () => {
     await render(<Kept start={['t1', 't2']} onChange={() => {}} />);
 
-    await expect.element(chip()).toHaveTextContent('Tagsapiauth');
+    await expect.element(chip()).toHaveTextContent('Labelsapiauth');
   });
 
   it('opens a list of the values with their counts, to tick and untick', async () => {
@@ -65,7 +65,7 @@ describe('Filter', () => {
     await render(<Kept onChange={() => {}} />);
 
     await chip().click();
-    await page.getByRole('combobox', {name: 'Filter tags'}).fill('au');
+    await page.getByRole('combobox', {name: 'Filter labels'}).fill('au');
 
     await expect
       .poll(() =>
@@ -85,7 +85,7 @@ describe('Filter', () => {
     await page.getByRole('button', {name: 'Clear filter'}).click();
 
     expect(onChange).toHaveBeenLastCalledWith([]);
-    await expect.element(chip()).toHaveTextContent('Tags');
+    await expect.element(chip()).toHaveTextContent('Labels');
   });
 
   it('gives focus back to the chip when it closes', async () => {
@@ -93,7 +93,7 @@ describe('Filter', () => {
 
     await chip().click();
     await expect
-      .element(page.getByRole('combobox', {name: 'Filter tags'}))
+      .element(page.getByRole('combobox', {name: 'Filter labels'}))
       .toHaveFocus();
     await userEvent.keyboard('{Escape}');
 
@@ -106,12 +106,12 @@ describe('Filter', () => {
     try {
       await chip().click();
       await expect
-        .element(page.getByRole('combobox', {name: 'Filter tags'}))
+        .element(page.getByRole('combobox', {name: 'Filter labels'}))
         .toHaveFocus();
       await userEvent.keyboard('{Escape}');
 
       await expect
-        .element(page.getByRole('combobox', {name: 'Filter tags'}))
+        .element(page.getByRole('combobox', {name: 'Filter labels'}))
         .not.toBeInTheDocument();
       await expect.element(chip()).toHaveFocus();
     } finally {

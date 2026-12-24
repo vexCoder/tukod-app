@@ -17,7 +17,7 @@ export interface ListLayoutProps {
 }
 
 /**
- * A list screen's page, like Tasks or Tags: its rows edge to edge, or its
+ * A list screen's page, like Tasks or Labels: its rows edge to edge, or its
  * empty state while it has none (design/tukod.figcraft, Screens › Tasks).
  */
 export function ListLayout({notice, empty, children}: ListLayoutProps) {

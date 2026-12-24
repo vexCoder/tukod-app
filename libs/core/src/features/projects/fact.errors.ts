@@ -16,7 +16,7 @@ export class BlankFactLabelError extends Error {
   override readonly name = 'BlankFactLabelError';
 
   constructor() {
-    super('A fact needs a label.');
+    super('A fact needs a name.');
   }
 }
 

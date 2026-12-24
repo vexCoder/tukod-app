@@ -19,49 +19,49 @@ import {
   Pencil,
   Plus,
   ScrollText,
-  Tag as TagIcon,
+  Tag as LabelIcon,
   X,
 } from 'lucide-react';
 import {useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {messageOf, type Tag} from '@/lib/api';
+import {messageOf, type Label} from '@/lib/api';
 import {useFacts} from '../../api/facts';
 import {
-  useAddTag,
+  useAddLabel,
   useProjectWorkItems,
-  useRemoveTag,
-  useRenameTag,
-  useTags,
-} from '../../api/tags';
+  useRemoveLabel,
+  useRenameLabel,
+  useLabels,
+} from '../../api/labels';
 import {
   byName,
   removeNote,
   renameHint,
-  tagLine,
-  type TagUse,
+  labelLine,
+  type LabelUse,
   usageOf,
-} from '../../utils/tags/usage';
+} from '../../utils/labels/usage';
 import {CrossFade} from '../CrossFade';
 
 /**
- * The project's tags, each with what it is on; renamed in place, and added
+ * The project's labels, each with what it is on; renamed in place, and added
  * from the row at the end of the list.
  */
-export function TagsScreen({projectId}: {projectId: string}) {
-  const {data: tags} = useTags(projectId);
+export function LabelsScreen({projectId}: {projectId: string}) {
+  const {data: labels} = useLabels(projectId);
   const {data: facts} = useFacts(projectId);
   const workItems = useProjectWorkItems(projectId);
-  const remove = useRemoveTag(projectId);
-  /** The tag being renamed, by id. */
+  const remove = useRemoveLabel(projectId);
+  /** The label being renamed, by id. */
   const [renaming, setRenaming] = useState<string | null>(null);
-  /** The tag last renamed, by id: its new name fades in as its row shows. */
+  /** The label last renamed, by id: its new name fades in as its row shows. */
   const [renamed, setRenamed] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  /** The tag on something whose removal was last asked about; kept while the question closes. */
-  const [asked, setAsked] = useState<{tag: Tag; note: string} | null>(null);
+  /** The label on something whose removal was last asked about; kept while the question closes. */
+  const [asked, setAsked] = useState<{label: Label; note: string} | null>(null);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const counts = (use: TagUse) => ({
+  const counts = (use: LabelUse) => ({
     facts: use.facts.length,
     workItems: use.workItems,
   });
@@ -71,10 +71,10 @@ export function TagsScreen({projectId}: {projectId: string}) {
     setAdding(true);
   }
 
-  async function removeTag(tag: Tag): Promise<void> {
+  async function removeLabel(label: Label): Promise<void> {
     setError(null);
     try {
-      await remove.mutateAsync({id: tag.id});
+      await remove.mutateAsync({id: label.id});
     } catch (e) {
       setError(messageOf(e));
     }
@@ -83,7 +83,7 @@ export function TagsScreen({projectId}: {projectId: string}) {
   return (
     <>
       <ScreenBar>
-        <PageTitle title="Tags" count={tags.length}>
+        <PageTitle title="Labels" count={labels.length}>
           <span className="text-small text-faint">
             · you and the chat keep these
           </span>
@@ -92,48 +92,49 @@ export function TagsScreen({projectId}: {projectId: string}) {
       <ListLayout
         notice={error}
         empty={
-          tags.length === 0 &&
+          labels.length === 0 &&
           !adding && (
             <EmptyState
-              icon={TagIcon}
-              title="No tags yet"
+              icon={LabelIcon}
+              title="No labels yet"
               action={
                 <Button kind="primary" icon={Plus} onClick={startAdding}>
-                  Add tag
+                  Add label
                 </Button>
               }
             >
-              Tags name the parts of the project facts and work items are about.
+              Labels name the parts of the project facts and work items are
+              about.
             </EmptyState>
           )
         }
       >
         <SlideList>
-          {byName(tags).map(tag => {
-            const use = usageOf(tag.id, facts, workItems);
+          {byName(labels).map(label => {
+            const use = usageOf(label.id, facts, workItems);
             return (
-              <SlideIn key={tag.id}>
-                {renaming === tag.id ? (
-                  <TagEditor
+              <SlideIn key={label.id}>
+                {renaming === label.id ? (
+                  <LabelEditor
                     projectId={projectId}
-                    tag={tag}
+                    label={label}
                     hint={renameHint(counts(use))}
-                    onSaved={() => setRenamed(tag.id)}
+                    onSaved={() => setRenamed(label.id)}
                     onDone={() => setRenaming(null)}
                   />
                 ) : (
-                  <TagRow
-                    tag={tag}
+                  <LabelRow
+                    label={label}
                     use={use}
-                    appear={renamed === tag.id}
+                    appear={renamed === label.id}
                     onRename={() => {
                       setAdding(false);
-                      setRenaming(tag.id);
+                      setRenaming(label.id);
                     }}
                     onRemove={() => {
                       const note = removeNote(counts(use));
-                      if (note === null) return removeTag(tag);
-                      setAsked({tag, note});
+                      if (note === null) return removeLabel(label);
+                      setAsked({label, note});
                       setAsking(true);
                     }}
                   />
@@ -142,25 +143,25 @@ export function TagsScreen({projectId}: {projectId: string}) {
             );
           })}
         </SlideList>
-        {/* A new tag is added where the list ends. */}
+        {/* A new label is added where the list ends. */}
         {adding ? (
-          <TagEditor
+          <LabelEditor
             projectId={projectId}
-            hint="Facts and work items can be tagged with it"
+            hint="Facts and work items can be labelled with it"
             onDone={() => setAdding(false)}
           />
         ) : (
-          tags.length > 0 && <AddRow label="Add tag" onAdd={startAdding} />
+          labels.length > 0 && <AddRow label="Add label" onAdd={startAdding} />
         )}
       </ListLayout>
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}
-        title={`Remove ${asked?.tag.name ?? 'the tag'}?`}
+        title={`Remove ${asked?.label.name ?? 'the label'}?`}
         cancelLabel="Keep it"
-        confirmLabel="Remove tag"
+        confirmLabel="Remove label"
         onConfirm={async () => {
-          if (asked) await removeTag(asked.tag);
+          if (asked) await removeLabel(asked.label);
           setAsking(false);
         }}
       >
@@ -170,27 +171,27 @@ export function TagsScreen({projectId}: {projectId: string}) {
   );
 }
 
-interface TagRowProps {
-  tag: Tag;
-  use: TagUse;
+interface LabelRowProps {
+  label: Label;
+  use: LabelUse;
   /** It was just renamed: its new name fades in. */
   appear: boolean;
   onRename: () => void;
   onRemove: () => unknown;
 }
 
-/** A tag's row: its name, the facts it is on, and how many facts and work items. */
-function TagRow({tag, use, appear, onRename, onRemove}: TagRowProps) {
+/** A label's row: its name, the facts it is on, and how many facts and work items. */
+function LabelRow({label, use, appear, onRename, onRemove}: LabelRowProps) {
   return (
     <ListRow
-      icon={<Icon icon={TagIcon} className="text-faint" />}
+      icon={<Icon icon={LabelIcon} className="text-faint" />}
       // Renaming cross-fades the old name to the new one.
-      title={<CrossFade text={tag.name} appear={appear} />}
+      title={<CrossFade text={label.name} appear={appear} />}
       onOpen={onRename}
       line={
-        <span className="truncate text-small text-faint">{tagLine(use)}</span>
+        <span className="truncate text-small text-faint">{labelLine(use)}</span>
       }
-      // React Bits' Count Up: the counts tick when the chat tags or untags a
+      // React Bits' Count Up: the counts tick when the chat labels or unlabels a
       // fact or a work item.
       meta={
         <>
@@ -212,13 +213,13 @@ function TagRow({tag, use, appear, onRename, onRemove}: TagRowProps) {
         <>
           <IconButton
             icon={Pencil}
-            label={`Rename ${tag.name}`}
+            label={`Rename ${label.name}`}
             onClick={onRename}
           />
           <IconButton
             icon={X}
             size={14}
-            label={`Remove ${tag.name}`}
+            label={`Remove ${label.name}`}
             onClick={onRemove}
           />
         </>
@@ -227,11 +228,11 @@ function TagRow({tag, use, appear, onRename, onRemove}: TagRowProps) {
   );
 }
 
-interface TagEditorProps {
+interface LabelEditorProps {
   projectId: string;
-  /** The tag renamed; none to add one. */
-  tag?: Tag;
-  /** What saving does, like what keeps the tag. */
+  /** The label renamed; none to add one. */
+  label?: Label;
+  /** What saving does, like what keeps the label. */
   hint: string;
   /** Saved or given up: it closes. */
   onDone: () => void;
@@ -239,16 +240,22 @@ interface TagEditorProps {
   onSaved?: () => void;
 }
 
-/** A tag's name opened in place: a new one's, or a new name for one. */
-function TagEditor({projectId, tag, hint, onDone, onSaved}: TagEditorProps) {
-  const add = useAddTag(projectId);
-  const rename = useRenameTag(projectId);
-  const [name, setName] = useState(tag?.name ?? '');
+/** A label's name opened in place: a new one's, or a new name for one. */
+function LabelEditor({
+  projectId,
+  label,
+  hint,
+  onDone,
+  onSaved,
+}: LabelEditorProps) {
+  const add = useAddLabel(projectId);
+  const rename = useRenameLabel(projectId);
+  const [name, setName] = useState(label?.name ?? '');
   const [error, setError] = useState<string | null>(null);
 
   async function confirm(): Promise<void> {
     try {
-      if (tag) await rename.mutateAsync({id: tag.id, name});
+      if (label) await rename.mutateAsync({id: label.id, name});
       else await add.mutateAsync({projectId, name});
       onSaved?.();
       onDone();
@@ -259,9 +266,9 @@ function TagEditor({projectId, tag, hint, onDone, onSaved}: TagEditorProps) {
 
   return (
     <ListEditor
-      icon={TagIcon}
+      icon={LabelIcon}
       hint={hint}
-      confirmLabel={tag ? 'Rename' : 'Add'}
+      confirmLabel={label ? 'Rename' : 'Add'}
       onConfirm={confirm}
       onCancel={onDone}
     >

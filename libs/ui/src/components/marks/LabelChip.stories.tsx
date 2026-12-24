@@ -1,11 +1,11 @@
 import type {Meta, StoryObj} from '@storybook/react-vite';
-import {Tag} from './Tag';
+import {LabelChip} from './LabelChip';
 
 const meta = {
-  title: 'Marks/Tag',
-  component: Tag,
+  title: 'Marks/LabelChip',
+  component: LabelChip,
   args: {name: 'auth'},
-} satisfies Meta<typeof Tag>;
+} satisfies Meta<typeof LabelChip>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

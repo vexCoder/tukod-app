@@ -371,7 +371,7 @@ describe("a chat's workflow tools", () => {
       call('add_node', {workflow: 'Default', type, config});
 
     await add('agent_is', {agentIds: [' reviewer ', build!.id]});
-    await add('has_tag', {tags: ['Review', 'Build']});
+    await add('has_label', {labels: ['Review', 'Build']});
     await expect(
       add('agent_is', {agentIds: ['Build', 'No one']}),
     ).rejects.toStrictEqual(new AgentNotFoundError('No one'));
@@ -384,7 +384,7 @@ describe("a chat's workflow tools", () => {
     expect(added.map(n => [n.type, n.config])).toEqual([
       ['agent_is', {agentIds: [reviewer!.id, build!.id]}],
       // Only settings for columns and agents are taken for their names.
-      ['has_tag', {tags: ['Review', 'Build']}],
+      ['has_label', {labels: ['Review', 'Build']}],
     ]);
   });
 

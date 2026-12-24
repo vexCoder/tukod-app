@@ -38,7 +38,7 @@ import {
   NoWorkflowsRoute,
   ProjectLayout,
   SettingsRoute,
-  TagsRoute,
+  LabelsRoute,
   TaskRoute,
   WorkflowRoute,
   WorkflowsLayout,
@@ -98,7 +98,7 @@ const projectRoute = createRoute({
         trpc.projects.facts.listFacts.queryOptions({projectId}),
       ),
       queryClient.ensureQueryData(
-        trpc.projects.tags.listTags.queryOptions({projectId}),
+        trpc.projects.labels.listLabels.queryOptions({projectId}),
       ),
       queryClient.ensureQueryData(
         trpc.projects.envs.listEnvs.queryOptions({projectId}),
@@ -168,7 +168,7 @@ const overviewRoute = createRoute({
         trpc.projects.facts.listFacts.queryOptions({projectId}),
       ),
       queryClient.ensureQueryData(
-        trpc.projects.tags.listTags.queryOptions({projectId}),
+        trpc.projects.labels.listLabels.queryOptions({projectId}),
       ),
     ]),
   component: OverviewRoute,
@@ -183,23 +183,23 @@ const factsRoute = createRoute({
         trpc.projects.facts.listFacts.queryOptions({projectId}),
       ),
       queryClient.ensureQueryData(
-        trpc.projects.tags.listTags.queryOptions({projectId}),
+        trpc.projects.labels.listLabels.queryOptions({projectId}),
       ),
     ]),
   component: FactsRoute,
 });
 
-const tagsRoute = createRoute({
+const labelsRoute = createRoute({
   getParentRoute: () => projectRoute,
-  path: 'tags',
-  // A tag counts the work items it is on, in every task.
+  path: 'labels',
+  // A label counts the work items it is on, in every task.
   loader: async ({context: {queryClient, trpc}, params: {projectId}}) => {
     const [, , tasks] = await Promise.all([
       queryClient.ensureQueryData(
         trpc.projects.facts.listFacts.queryOptions({projectId}),
       ),
       queryClient.ensureQueryData(
-        trpc.projects.tags.listTags.queryOptions({projectId}),
+        trpc.projects.labels.listLabels.queryOptions({projectId}),
       ),
       queryClient.ensureQueryData(
         trpc.tasks.listTasks.queryOptions({projectId}),
@@ -213,7 +213,7 @@ const tagsRoute = createRoute({
       ),
     );
   },
-  component: TagsRoute,
+  component: LabelsRoute,
 });
 
 const foldersRoute = createRoute({
@@ -324,7 +324,7 @@ const workItemRoute = createRoute({
         trpc.tasks.goals.listGoals.queryOptions({taskId}),
       ),
       queryClient.ensureQueryData(
-        trpc.projects.tags.listTags.queryOptions({projectId}),
+        trpc.projects.labels.listLabels.queryOptions({projectId}),
       ),
     ]),
   component: WorkItemRoute,
@@ -404,7 +404,7 @@ const routeTree = rootRoute.addChildren([
     boardRoute,
     overviewRoute,
     factsRoute,
-    tagsRoute,
+    labelsRoute,
     foldersRoute,
     envRoute,
     filesRoute,

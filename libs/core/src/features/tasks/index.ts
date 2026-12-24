@@ -27,9 +27,11 @@ export {
 export {
   BlankTaskTitleError,
   IncompleteScopeRowError,
+  NeedsItselfError,
   NoBaseBranchError,
   NoWorktreeError,
   TaskNotFoundError,
+  WaitsForItError,
 } from './task.errors';
 export {IMPACTS, type ScopeRowInput} from './scope';
 export {
@@ -39,9 +41,15 @@ export {
   type TaskInput,
   TaskService,
   type TaskServiceDeps,
-  type TaskState,
-  type TaskStatus,
 } from './task.service';
+export {taggedIn} from './links';
+export {
+  type LinkedTask,
+  type TaskLinks,
+  TaskLinkService,
+  type TaskLinkServiceDeps,
+} from './task-link.service';
+export type {TaskState, TaskStatus} from './task-state';
 export {
   describeTask,
   taskText,

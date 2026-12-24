@@ -1,11 +1,11 @@
-import {Ban} from 'lucide-react';
+import {Ban, TriangleAlert} from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import {useEffect, useRef} from 'react';
 import {cn} from '../../utils/cn';
 import {DURATION, EASE_IN, EASE_OUT} from '../../utils/motion';
 import {Icon} from '../base/Icon';
 
-/** What a refused move says in the toast. */
+/** What a move says in the toast. */
 export interface BoardToastValue {
   /** Which one it is: a new one replaces the one shown, and starts its time again. */
   id: string;
@@ -13,6 +13,8 @@ export interface BoardToastValue {
   text: string;
   /** Faint after it, like `refused by Default`. */
   note?: string;
+  /** It did move, and this is only to know. */
+  moved?: boolean;
 }
 
 export interface BoardToastProps {
@@ -27,7 +29,7 @@ export interface BoardToastProps {
 
 /**
  * A refused move, said once over the board: a ban mark, what happened and
- * who refused it. It rises in (base) and fades after 4s (fast). Place it at
+ * who refused it; or a warning of one that went through. It rises in (base) and fades after 4s (fast). Place it at
  * the board's bottom centre.
  */
 export function BoardToast({
@@ -66,7 +68,11 @@ export function BoardToast({
             className,
           )}
         >
-          <Icon icon={Ban} size={14} className="text-failed" />
+          <Icon
+            icon={toast.moved ? TriangleAlert : Ban}
+            size={14}
+            className={toast.moved ? 'text-hue-amber' : 'text-failed'}
+          />
           <span className="min-w-0 text-body text-fg select-text">
             {toast.text}
           </span>

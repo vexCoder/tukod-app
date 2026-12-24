@@ -10,7 +10,7 @@ import {FilesScreen} from '@/features/projects/components/files/FilesScreen';
 import {FoldersScreen} from '@/features/projects/components/folders/FoldersScreen';
 import {FirstLaunch} from '@/features/projects/components/list/FirstLaunch';
 import {OverviewScreen} from '@/features/projects/components/overview/OverviewScreen';
-import {TagsScreen} from '@/features/projects/components/tags/TagsScreen';
+import {LabelsScreen} from '@/features/projects/components/labels/LabelsScreen';
 import {SettingsScreen} from '@/features/settings/components/SettingsScreen';
 import {SettingsSidebar} from '@/features/settings/components/SettingsSidebar';
 import {pageOf} from '@/features/settings/utils/pages';
@@ -85,8 +85,8 @@ export function FactsRoute() {
   return <FactsScreen projectId={project.useParams().projectId} />;
 }
 
-export function TagsRoute() {
-  return <TagsScreen projectId={project.useParams().projectId} />;
+export function LabelsRoute() {
+  return <LabelsScreen projectId={project.useParams().projectId} />;
 }
 
 export function FoldersRoute() {

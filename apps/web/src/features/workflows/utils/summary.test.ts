@@ -58,7 +58,7 @@ describe('summaryOf', () => {
       {text: 'at least '},
       {code: '3'},
     ]);
-    expect(line('has_tag', {tags: ['auth']})).toEqual([{code: 'auth'}]);
+    expect(line('has_label', {labels: ['auth']})).toEqual([{code: 'auth'}]);
     expect(line('touches_files', {patterns: ['src/db/**']})).toEqual([
       {code: 'src/db/**'},
     ]);
@@ -69,16 +69,16 @@ describe('summaryOf', () => {
     ]);
   });
 
-  it('names every agent, tag or path a check takes, any of which will do', () => {
+  it('names every agent, label or path a check takes, any of which will do', () => {
     expect(line('agent_is', {agentIds: ['build', 'review']})).toEqual([
       {code: 'Build'},
       {text: ' or '},
       {code: 'Reviewer'},
     ]);
-    expect(plainOf(line('has_tag', {tags: ['auth', 'db', 'api']}))).toBe(
+    expect(plainOf(line('has_label', {labels: ['auth', 'db', 'api']}))).toBe(
       'auth, db or api',
     );
-    expect(line('has_tag', {tags: ['auth', 'db']})).toEqual([
+    expect(line('has_label', {labels: ['auth', 'db']})).toEqual([
       {code: 'auth'},
       {text: ' or '},
       {code: 'db'},
@@ -101,7 +101,7 @@ describe('summaryOf', () => {
 
   it('says a check that takes nothing yet has none', () => {
     expect(plainOf(line('agent_is'))).toBe('no agent yet');
-    expect(plainOf(line('has_tag'))).toBe('no tag yet');
+    expect(plainOf(line('has_label'))).toBe('no label yet');
     expect(plainOf(line('touches_files'))).toBe('no files yet');
   });
 

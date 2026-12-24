@@ -168,11 +168,16 @@ describe('allFactsLabel', () => {
   });
 });
 
-const entry = (key: string, path: string, note = '', tags: string[] = []) => ({
+const entry = (
+  key: string,
+  path: string,
+  note = '',
+  labels: string[] = [],
+) => ({
   key,
   path,
   note,
-  tags,
+  labels,
 });
 
 describe('folderTree', () => {
@@ -205,7 +210,7 @@ describe('folderTree', () => {
                     id: 'folder.routers',
                     name: 'api/routers/',
                     note: 'routes',
-                    tags: ['api'],
+                    labels: ['api'],
                   },
                 ],
               },

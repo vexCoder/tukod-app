@@ -3,6 +3,7 @@ import {Children, memo, type ReactNode} from 'react';
 import ReactMarkdown, {type Components, type ExtraProps} from 'react-markdown';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
+import {TaskTag} from '../marks/TaskTags';
 import {Callout, type CalloutKind} from './Callout';
 import {CodeBlock} from './CodeBlock';
 import {PLUGINS} from './markdown-plugins';
@@ -139,6 +140,14 @@ const components: Components = {
       <blockquote className="flex flex-col gap-8 border-l-2 border-strong pl-12 text-fg-soft">
         {children}
       </blockquote>
+    );
+  },
+  span: ({node, children}) => {
+    const tag = node?.properties['dataTask'];
+    return typeof tag === 'string' ? (
+      <TaskTag tag={tag}>{children}</TaskTag>
+    ) : (
+      <span>{children}</span>
     );
   },
   hr: () => <hr className="my-4 h-1 border-0 bg-edge" />,

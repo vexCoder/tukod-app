@@ -168,7 +168,7 @@ export function useSessionFeed(
             before !== 'idle' &&
             update.status === 'idle'
           ) {
-            // The agent may have changed facts, tags or plans on its turn.
+            // The agent may have changed facts, labels or plans on its turn.
             void queryClient.invalidateQueries({
               queryKey: trpc.projects.pathKey(),
             });

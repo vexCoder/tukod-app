@@ -28,8 +28,9 @@ import {
   RunningSessionService,
   SessionService,
   sessionScopes,
-  TagService,
+  LabelService,
   TaskFilesService,
+  TaskLinkService,
   TaskService,
   TestCaseService,
   WorkflowService,
@@ -78,7 +79,7 @@ export function servicesFor(
     projectRepository: db.projects,
     counterRepository: db.counters,
     factRepository: db.facts,
-    tagRepository: db.tags,
+    labelRepository: db.labels,
     envRepository: db.envs,
     projectFileRepository: db.projectFiles,
     fileVersionRepository: db.fileVersions,
@@ -118,7 +119,7 @@ export function servicesFor(
   };
 
   const factService = new FactService(repositories);
-  const tagService = new TagService(repositories);
+  const labelService = new LabelService(repositories);
   const workflowService = new WorkflowService(repositories);
   const milestoneService = new MilestoneService({
     ...repositories,
@@ -182,11 +183,16 @@ export function servicesFor(
     sessionService,
     boardEvents,
   });
+  const taskLinkService = new TaskLinkService({
+    ...repositories,
+    workflowService,
+  });
   taskService = new TaskService({
     ...repositories,
     workflowService,
     worktreeService,
     taskFilesService,
+    taskLinkService,
     graphRunner: lazy.graphRunner,
     sessionService,
     boardEvents,
@@ -200,7 +206,8 @@ export function servicesFor(
     workItemService,
     workflowService,
     testCaseService,
-    tagService,
+    labelService,
+    taskLinkService,
   };
   const workItemTurns = new WorkItemTurns({
     ...repositories,
@@ -272,9 +279,10 @@ export function servicesFor(
   return {
     projectService,
     factService,
-    tagService,
+    labelService,
     workflowService,
     taskService,
+    taskLinkService,
     questionService,
     milestoneService,
     goalService,

@@ -18,10 +18,12 @@ import type {SessionService} from '../sessions/session.service';
 import type {WorkflowService} from '../workflows/workflow.service';
 import {
   BlankTaskTitleError,
+  NeedsItselfError,
   NoBaseBranchError,
   TaskNotFoundError,
 } from './task.errors';
 import {TaskService} from './task.service';
+import type {TaskLinkService} from './task-link.service';
 import type {WorktreeService} from './worktree.service';
 
 const now = new Date(Date.UTC(2026, 10, 28, 12, 0));
@@ -180,6 +182,10 @@ function setup(
         }),
       ),
   };
+  const taskLinkService = {
+    checkNeeds: vi.fn<TaskLinkService['checkNeeds']>().mockResolvedValue(),
+    setNeeds: vi.fn<TaskLinkService['setNeeds']>().mockResolvedValue(),
+  };
   const graphRunner = {
     fire: vi.fn<GraphRunner['fire']>().mockResolvedValue(),
     halt: vi.fn<GraphRunner['halt']>().mockResolvedValue(),
@@ -203,6 +209,7 @@ function setup(
     workflowService: workflowService as unknown as WorkflowService,
     worktreeService: worktreeService as unknown as WorktreeService,
     taskFilesService,
+    taskLinkService,
     graphRunner: graphRunner as unknown as GraphRunner,
     sessionService,
     boardEvents: boardEvents as unknown as BoardEvents,
@@ -211,6 +218,7 @@ function setup(
   });
   return {
     service,
+    taskLinkService,
     taskRepository,
     workflowService,
     worktreeService,
@@ -235,6 +243,43 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('what a task needs done first', () => {
+  it('is saved for a new task, once it could be checked', async () => {
+    const {service, taskRepository, taskLinkService} = setup([task('t1')]);
+
+    const {id} = await service.createTask('p1', {
+      type: 'feat',
+      title: 'Sessions',
+      needs: ['t1'],
+    });
+
+    expect(taskLinkService.checkNeeds).toHaveBeenCalledWith('p1', null, ['t1']);
+    expect(taskLinkService.setNeeds).toHaveBeenCalledWith(id, ['t1']);
+
+    taskLinkService.checkNeeds.mockRejectedValue(new TaskNotFoundError('t9'));
+    await expect(
+      service.createTask('p1', {type: 'feat', title: 'No', needs: ['t9']}),
+    ).rejects.toStrictEqual(new TaskNotFoundError('t9'));
+    expect(taskRepository.createTask).toHaveBeenCalledOnce();
+  });
+
+  it('replaces what it had, or refuses the whole change; without a word it stays', async () => {
+    const {service, taskRepository, taskLinkService} = setup([task('t1')]);
+
+    await service.updateTask('t1', {title: 'New'});
+    expect(taskLinkService.setNeeds).not.toHaveBeenCalled();
+    await service.updateTask('t1', {needs: []});
+    expect(taskLinkService.setNeeds).toHaveBeenCalledWith('t1', []);
+
+    taskRepository.updateTask.mockClear();
+    taskLinkService.setNeeds.mockRejectedValue(new NeedsItselfError());
+    await expect(
+      service.updateTask('t1', {title: 'Newer', needs: ['t1']}),
+    ).rejects.toStrictEqual(new NeedsItselfError());
+    expect(taskRepository.updateTask).not.toHaveBeenCalled();
+  });
 });
 
 describe('createTask', () => {

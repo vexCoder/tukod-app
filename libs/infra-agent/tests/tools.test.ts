@@ -317,7 +317,7 @@ describe('tools', () => {
       description: 'Always fails.',
       input: z.object({}),
       run: () =>
-        Promise.reject(new Error('The project already has a tag "db".')),
+        Promise.reject(new Error('The project already has a label "db".')),
     });
     const session = await (
       await connect(seen)
@@ -328,7 +328,7 @@ describe('tools', () => {
     await session.send('fail {}');
 
     expect(toolResult(events)).toEqual({
-      text: 'The project already has a tag "db".',
+      text: 'The project already has a label "db".',
       isError: true,
     });
   });

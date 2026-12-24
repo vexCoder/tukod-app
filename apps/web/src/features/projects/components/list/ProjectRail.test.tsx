@@ -210,7 +210,7 @@ describe('ProjectRail’s project menu', () => {
     await expect
       .element(dialog())
       .toHaveTextContent(
-        'Remove linkhq?tukod forgets linkhq: its 2 tasks go, with their worktrees and any changes still in them, and so do its chats, facts and tags.The repo stays as it is: W:\\work\\linkhq, its files, commits and branches.Its 2 working agents are stopped first.It can’t be undone.Keep itEscRemove projectEnter',
+        'Remove linkhq?tukod forgets linkhq: its 2 tasks go, with their worktrees and any changes still in them, and so do its chats, facts and labels.The repo stays as it is: W:\\work\\linkhq, its files, commits and branches.Its 2 working agents are stopped first.It can’t be undone.Keep itEscRemove projectEnter',
       );
     await dialog().getByRole('button', {name: 'Keep it'}).click();
 
@@ -230,7 +230,7 @@ describe('ProjectRail’s project menu', () => {
     await expect
       .element(dialog())
       .toHaveTextContent(
-        'Remove pixel?tukod forgets pixel: its chats, facts and tags go.The repo stays as it is: W:\\work\\pixel, its files, commits and branches.It can’t be undone.Keep itEscRemove projectEnter',
+        'Remove pixel?tukod forgets pixel: its chats, facts and labels go.The repo stays as it is: W:\\work\\pixel, its files, commits and branches.It can’t be undone.Keep itEscRemove projectEnter',
       );
   });
 

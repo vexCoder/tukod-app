@@ -15,7 +15,7 @@ import {DrizzleProjectRepository} from '../../repositories/projects';
 import {DrizzleQuestionRepository} from '../../repositories/questions';
 import {DrizzleSessionEventRepository} from '../../repositories/session-events';
 import {DrizzleSessionRepository} from '../../repositories/sessions';
-import {DrizzleTagRepository} from '../../repositories/tags';
+import {DrizzleLabelRepository} from '../../repositories/labels';
 import {DrizzleTaskRepository} from '../../repositories/tasks';
 import {DrizzleTestCaseRepository} from '../../repositories/test-cases';
 import {DrizzleWireRepository} from '../../repositories/wires';
@@ -45,7 +45,7 @@ export class SqliteAdapter extends DatabaseAdapter<'sqlite'> {
       projects: new DrizzleProjectRepository(ctx),
       counters: new DrizzleCounterRepository(ctx),
       facts: new DrizzleFactRepository(ctx),
-      tags: new DrizzleTagRepository(ctx),
+      labels: new DrizzleLabelRepository(ctx),
       envs: new DrizzleEnvRepository(ctx),
       projectFiles: new DrizzleProjectFileRepository(ctx),
       fileVersions: new DrizzleFileVersionRepository(ctx),

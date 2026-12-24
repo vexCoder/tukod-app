@@ -3,14 +3,14 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {slowFrames} from '../../test-utils';
-import {TagPicker} from './TagPicker';
+import {LabelPicker} from './LabelPicker';
 
-describe('TagPicker', () => {
+describe('LabelPicker', () => {
   function Picked() {
     const [value, setValue] = useState<string[]>([]);
     return (
-      <TagPicker
-        tags={[
+      <LabelPicker
+        labels={[
           {id: 't1', label: 'auth'},
           {id: 't2', label: 'db'},
         ]}
@@ -19,8 +19,8 @@ describe('TagPicker', () => {
       />
     );
   }
-  const plus = () => page.getByRole('button', {name: 'Add a tag'});
-  const find = () => page.getByRole('combobox', {name: 'Find a tag'});
+  const plus = () => page.getByRole('button', {name: 'Add a label'});
+  const find = () => page.getByRole('combobox', {name: 'Find a label'});
 
   /** Opens the list from its +, then closes it with Escape. */
   async function openAndEscape() {
@@ -51,14 +51,14 @@ describe('TagPicker', () => {
   });
 });
 
-describe('TagPicker', () => {
-  it('takes tags off with their ×, and adds them from its +', async () => {
+describe('LabelPicker', () => {
+  it('takes labels off with their ×, and adds them from its +', async () => {
     const onChange = vi.fn<(value: string[]) => void>();
     function Kept() {
       const [value, setValue] = useState(['t1']);
       return (
-        <TagPicker
-          tags={[
+        <LabelPicker
+          labels={[
             {id: 't1', label: 'db'},
             {id: 't2', label: 'api'},
           ]}
@@ -72,7 +72,7 @@ describe('TagPicker', () => {
     }
     await render(<Kept />);
 
-    await page.getByRole('button', {name: 'Add a tag'}).click();
+    await page.getByRole('button', {name: 'Add a label'}).click();
     await page.getByRole('option', {name: 'api'}).click();
     await userEvent.keyboard('{Escape}');
     await page.getByRole('button', {name: 'Remove db'}).click();

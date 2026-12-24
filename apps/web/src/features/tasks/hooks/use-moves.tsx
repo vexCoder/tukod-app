@@ -3,8 +3,9 @@
 import type {BoardToastValue} from '@tukod/ui';
 import {useState} from 'react';
 import {type BoardTask, messageOf, type Workflow} from '@/lib/api';
-import {useMoveTask} from '../api/board';
+import {useBoardTasks, useMoveTask} from '../api/board';
 import {type Refused, refusalWords} from '../utils/board/board';
+import {startedEarly} from '../utils/task/links';
 
 /** A move of a task the workflow refused, until it moves again. */
 interface Refusal extends Refused {
@@ -21,7 +22,7 @@ export interface Moves {
   errorOf: (task: BoardTask) => string | null;
   /** Drops why its last move failed, as another one starts. */
   forgetError: (taskId: string) => void;
-  /** The refusal to say over the board, until it is closed. */
+  /** The refusal, or that it started early, to say over the board until it is closed. */
   toast: BoardToastValue | null;
   closeToast: () => void;
 }
@@ -29,6 +30,7 @@ export interface Moves {
 /** The moves of a project's tasks over its board's columns. */
 export function useMoves(projectId: string, board: Workflow): Moves {
   const moveTask = useMoveTask(projectId);
+  const {data: tasks} = useBoardTasks(projectId);
   const [refusals, setRefusals] = useState<Record<string, Refusal>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<BoardToastValue | null>(null);
@@ -62,6 +64,14 @@ export function useMoves(projectId: string, board: Workflow): Moves {
             id,
             text: words.toast,
             note: `refused by ${board.workflow.name}`,
+          });
+        }
+        const early = result.moved ? startedEarly(task, column, tasks) : null;
+        if (early !== null) {
+          setToast({
+            id: `early-${task.id}-${Date.now()}`,
+            text: early,
+            moved: true,
           });
         }
       } catch (error) {

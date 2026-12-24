@@ -7,9 +7,10 @@ import {
 import {Input} from '@ui-sdk/react/input';
 import {Textarea} from '@ui-sdk/react/textarea';
 import {CircleX, Lock} from 'lucide-react';
-import type {ReactNode} from 'react';
+import {type ReactNode, useRef} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
+import {useTagging} from '../chat/use-tagging';
 
 /** The value's type: a path, key or branch is mono and a size smaller. */
 function valueClass(mono: boolean | undefined): string {
@@ -36,6 +37,8 @@ export interface TextFieldProps {
    * than over a line. Only with `multiline`.
    */
   boxed?: boolean;
+  /** A `#` in it lists the tasks around it to tag. Only with `multiline`. */
+  tags?: boolean;
   /** Beside the field, like Choose… for a folder. */
   action?: ReactNode;
   name?: string;
@@ -61,6 +64,7 @@ export function TextField({
   mono,
   multiline,
   boxed,
+  tags = false,
   action,
   name,
   required,
@@ -69,6 +73,8 @@ export function TextField({
   className,
 }: TextFieldProps) {
   const box = Boolean(multiline && boxed);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const naming = useTagging({area, value, onValueChange, off: !tags});
   const control = cn(
     'w-full min-w-0 text-fg outline-none placeholder:text-faint',
     box
@@ -98,16 +104,26 @@ export function TextField({
         {label}
       </FieldLabel>
       <div className="flex items-end gap-14">
-        <div className="relative min-w-0 flex-1">
+        <div
+          // The caret moving in the field reaches here from it.
+          onSelect={naming.onSelect}
+          className="relative min-w-0 flex-1"
+        >
           {multiline ? (
             <Textarea
               {...props}
+              {...naming.aria}
+              ref={area}
               rows={3}
+              onValueChange={naming.onType}
+              onBlur={naming.onBlur}
+              onKeyDown={naming.onKeyDown}
               className={cn(control, 'peer resize-none')}
             />
           ) : (
             <Input {...props} className={cn(control, 'peer')} />
           )}
+          {naming.deck}
           {/* The accent line, drawn from the left while you type. */}
           {!box && (
             <span

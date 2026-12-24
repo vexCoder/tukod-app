@@ -15,7 +15,7 @@ type Outputs = inferRouterOutputs<AppRouter>;
 export type Project = Outputs['projects']['listProjects'][number];
 export type RepoInfo = Outputs['projects']['inspectFolder'];
 export type Fact = Outputs['projects']['facts']['listFacts'][number];
-export type Tag = Outputs['projects']['tags']['listTags'][number];
+export type Label = Outputs['projects']['labels']['listLabels'][number];
 /** A named set of .env files a task can have in place of the project's own. */
 export type Env = Outputs['projects']['envs']['listEnvs'][number];
 /** One of an env's .env files: where it is in the project, and what it says. */
@@ -66,6 +66,8 @@ export type ColumnColor = Column['color'];
 /** A task, named by its key, and where it is. */
 export type Task = Outputs['tasks']['listTasks'][number];
 export type TaskType = Task['type'];
+/** The tasks it needs first, those that wait for it, and those it has to do with. */
+export type TaskLinks = Outputs['tasks']['listLinks'];
 export type TaskStatus = Task['status'];
 export type Question = Outputs['tasks']['questions']['listQuestions'][number];
 /** A question a chat asked that the person still has in front of them there. */

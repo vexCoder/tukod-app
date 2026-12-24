@@ -4,8 +4,8 @@ import type {
   NewFact,
   ProjectRecord,
   ProjectRepository,
-  TagRecord,
-  TagRepository,
+  LabelRecord,
+  LabelRepository,
 } from '@tukod/infra-db';
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {
@@ -15,7 +15,7 @@ import {
 } from './fact.errors';
 import {FactService} from './fact.service';
 import {ProjectNotFoundError} from './project.errors';
-import {TagNotFoundError} from './tag.errors';
+import {LabelNotFoundError} from './label.errors';
 
 const stamped = {createdAt: new Date(0), updatedAt: new Date(0)};
 
@@ -31,7 +31,7 @@ const project: ProjectRecord = {
   updatedAt: new Date(0),
 };
 
-const tags: TagRecord[] = [
+const labels: LabelRecord[] = [
   {id: 't1', projectId: 'p1', name: 'db', ...stamped},
   {id: 't2', projectId: 'p1', name: 'ui', ...stamped},
   {id: 'other', projectId: 'p2', name: 'db', ...stamped},
@@ -42,7 +42,7 @@ const fact = (key: string, value = 'x'): NewFact => ({
   key,
   label: key,
   value,
-  tagIds: [],
+  labelIds: [],
 });
 
 /**
@@ -62,7 +62,7 @@ function setup(stored: NewFact[] = []) {
           ...existing,
           label: input.label,
           value: input.value,
-          tagIds: input.tagIds,
+          labelIds: input.labelIds,
           updatedAt: new Date(1),
         }
       : {
@@ -117,18 +117,18 @@ function setup(stored: NewFact[] = []) {
         Promise.resolve(id === project.id ? project : null),
       ),
   };
-  const tagRepository = {
-    getTag: vi
-      .fn<TagRepository['getTag']>()
+  const labelRepository = {
+    getLabel: vi
+      .fn<LabelRepository['getLabel']>()
       .mockImplementation(id =>
-        Promise.resolve(tags.find(tag => tag.id === id) ?? null),
+        Promise.resolve(labels.find(label => label.id === id) ?? null),
       ),
   };
   // FactService only uses these methods, so only those are mocked.
   const service = new FactService({
     projectRepository: projectRepository as unknown as ProjectRepository,
     factRepository,
-    tagRepository: tagRepository as unknown as TagRepository,
+    labelRepository: labelRepository as unknown as LabelRepository,
   });
   const keys = () => facts.map(f => [f.key, f.value]);
   return {service, factRepository, keys};
@@ -162,7 +162,7 @@ describe('setFact', () => {
       key: 'glance.language',
       label: 'Language',
       value: 'TypeScript',
-      tagIds: [],
+      labelIds: [],
     });
     expect(saved).toEqual({
       id: 'f2',
@@ -170,7 +170,7 @@ describe('setFact', () => {
       key: 'glance.language',
       label: 'Language',
       value: 'TypeScript',
-      tagIds: [],
+      labelIds: [],
       position: 2,
       ...stamped,
     });
@@ -208,7 +208,7 @@ describe('setFact', () => {
       key: 'rule.no-xero',
       label: 'Never call Xero',
       value: "It's production",
-      tagIds: ['t1'],
+      labelIds: ['t1'],
     });
 
     expect(saved).toEqual({
@@ -217,24 +217,24 @@ describe('setFact', () => {
       key: 'rule.no-xero',
       label: 'Never call Xero',
       value: "It's production",
-      tagIds: ['t1'],
+      labelIds: ['t1'],
       position: 1,
       ...stamped,
     });
   });
 
-  it("keeps the project's tags it is given, each once, in order", async () => {
+  it("keeps the project's labels it is given, each once, in order", async () => {
     const {service, factRepository} = setup();
 
     await service.setFact('p1', {
       key: 'folder.infra-db',
       label: 'libs/infra-db/',
       value: 'the database',
-      tagIds: ['t2', 't1', 't2'],
+      labelIds: ['t2', 't1', 't2'],
     });
 
     expect(factRepository.upsertFact).toHaveBeenCalledWith(
-      expect.objectContaining({tagIds: ['t2', 't1']}),
+      expect.objectContaining({labelIds: ['t2', 't1']}),
     );
   });
 
@@ -271,21 +271,21 @@ describe('setFact', () => {
     ]);
   });
 
-  it("refuses a blank label, or a tag that isn't the project's", async () => {
+  it("refuses a blank label, or a label that isn't the project's", async () => {
     const {service, factRepository} = setup();
 
     await expect(
       service.setFact('p1', {key: 'summary', label: ' ', value: 'x'}),
     ).rejects.toStrictEqual(new BlankFactLabelError());
-    for (const tagId of ['other', 'nope']) {
+    for (const labelId of ['other', 'nope']) {
       await expect(
         service.setFact('p1', {
           key: 'summary',
           label: 'Summary',
           value: 'x',
-          tagIds: ['t1', tagId],
+          labelIds: ['t1', labelId],
         }),
-      ).rejects.toStrictEqual(new TagNotFoundError(tagId));
+      ).rejects.toStrictEqual(new LabelNotFoundError(labelId));
     }
     expect(factRepository.upsertFact).not.toHaveBeenCalled();
   });

@@ -3,14 +3,14 @@ import {afterEach, beforeEach, describe, expect, it} from 'vite-plus/test';
 import {
   FactNotFoundError,
   FactService,
-  TagNameTakenError,
-  TagNotFoundError,
-  TagService,
+  LabelNameTakenError,
+  LabelNotFoundError,
+  LabelService,
 } from '../src/index';
 
 let db: Database;
 let facts: FactService;
-let tags: TagService;
+let labels: LabelService;
 let projectId: string;
 
 beforeEach(async () => {
@@ -18,10 +18,10 @@ beforeEach(async () => {
   const deps = {
     projectRepository: db.projects,
     factRepository: db.facts,
-    tagRepository: db.tags,
+    labelRepository: db.labels,
   };
   facts = new FactService(deps);
-  tags = new TagService(deps);
+  labels = new LabelService(deps);
   ({id: projectId} = await db.projects.createProject({
     name: 'tukod',
     key: 'TUK',
@@ -36,13 +36,15 @@ afterEach(async () => {
 
 /** What's saved, without the ids. */
 const saved = async (id: string) =>
-  (await facts.listFacts(id)).map(({key, label, value, tagIds, position}) => ({
-    key,
-    label,
-    value,
-    tagIds,
-    position,
-  }));
+  (await facts.listFacts(id)).map(
+    ({key, label, value, labelIds, position}) => ({
+      key,
+      label,
+      value,
+      labelIds,
+      position,
+    }),
+  );
 
 describe('facts', () => {
   it('sets, replaces and removes facts, keeping their order', async () => {
@@ -67,14 +69,14 @@ describe('facts', () => {
         key: 'summary',
         label: 'Summary',
         value: 'Wraps coding agents',
-        tagIds: [],
+        labelIds: [],
         position: 1,
       },
       {
         key: 'command.test',
         label: 'test',
         value: 'npm test',
-        tagIds: [],
+        labelIds: [],
         position: 2,
       },
     ]);
@@ -86,14 +88,14 @@ describe('facts', () => {
     );
   });
 
-  it('keeps rules as facts in the rule section, with why and tags', async () => {
-    const dbTag = await tags.addTag(projectId, 'db');
+  it('keeps rules as facts in the rule section, with why and labels', async () => {
+    const dbLabel = await labels.addLabel(projectId, 'db');
 
     await facts.setFact(projectId, {
       key: 'rule.no-xero',
       label: 'Never call Xero',
       value: 'It is production',
-      tagIds: [dbTag.id],
+      labelIds: [dbLabel.id],
     });
 
     expect(await saved(projectId)).toEqual([
@@ -101,29 +103,29 @@ describe('facts', () => {
         key: 'rule.no-xero',
         label: 'Never call Xero',
         value: 'It is production',
-        tagIds: [dbTag.id],
+        labelIds: [dbLabel.id],
         position: 1,
       },
     ]);
   });
 
-  it("only takes tags of the fact's own project", async () => {
+  it("only takes labels of the fact's own project", async () => {
     const other = await db.projects.createProject({
       name: 'other',
       key: 'OTH',
       path: '/work/other',
       baseBranch: 'dev',
     });
-    const theirs = await tags.addTag(other.id, 'db');
+    const theirs = await labels.addLabel(other.id, 'db');
 
     await expect(
       facts.setFact(projectId, {
         key: 'folder.db',
         label: 'db/',
         value: 'x',
-        tagIds: [theirs.id],
+        labelIds: [theirs.id],
       }),
-    ).rejects.toStrictEqual(new TagNotFoundError(theirs.id));
+    ).rejects.toStrictEqual(new LabelNotFoundError(theirs.id));
     expect(await saved(projectId)).toEqual([]);
   });
 
@@ -148,39 +150,42 @@ describe('facts', () => {
   });
 });
 
-describe('tags', () => {
-  it('adds and renames tags, and refuses a name already taken', async () => {
-    const dbTag = await tags.addTag(projectId, 'db');
-    await tags.addTag(projectId, 'ui');
+describe('labels', () => {
+  it('adds and renames labels, and refuses a name already taken', async () => {
+    const dbLabel = await labels.addLabel(projectId, 'db');
+    await labels.addLabel(projectId, 'ui');
 
-    await expect(tags.addTag(projectId, 'db')).rejects.toStrictEqual(
-      new TagNameTakenError('db'),
+    await expect(labels.addLabel(projectId, 'db')).rejects.toStrictEqual(
+      new LabelNameTakenError('db'),
     );
-    await expect(tags.renameTag(dbTag.id, 'ui')).rejects.toStrictEqual(
-      new TagNameTakenError('ui'),
+    await expect(labels.renameLabel(dbLabel.id, 'ui')).rejects.toStrictEqual(
+      new LabelNameTakenError('ui'),
     );
-    await tags.renameTag(dbTag.id, 'database');
+    await labels.renameLabel(dbLabel.id, 'database');
 
-    expect((await tags.listTags(projectId)).map(t => t.name)).toEqual([
+    expect((await labels.listLabels(projectId)).map(t => t.name)).toEqual([
       'database',
       'ui',
     ]);
   });
 
-  it('keeps a renamed tag on its facts, and takes a removed one off', async () => {
-    const dbTag = await tags.addTag(projectId, 'db');
-    const uiTag = await tags.addTag(projectId, 'ui');
+  it('keeps a renamed label on its facts, and takes a removed one off', async () => {
+    const dbLabel = await labels.addLabel(projectId, 'db');
+    const uiLabel = await labels.addLabel(projectId, 'ui');
     await facts.setFact(projectId, {
       key: 'folder.infra-db',
       label: 'libs/infra-db/',
       value: 'the database',
-      tagIds: [dbTag.id, uiTag.id],
+      labelIds: [dbLabel.id, uiLabel.id],
     });
 
-    await tags.renameTag(dbTag.id, 'database');
-    expect((await saved(projectId))[0]?.tagIds).toEqual([dbTag.id, uiTag.id]);
+    await labels.renameLabel(dbLabel.id, 'database');
+    expect((await saved(projectId))[0]?.labelIds).toEqual([
+      dbLabel.id,
+      uiLabel.id,
+    ]);
 
-    await tags.removeTag(dbTag.id);
-    expect((await saved(projectId))[0]?.tagIds).toEqual([uiTag.id]);
+    await labels.removeLabel(dbLabel.id);
+    expect((await saved(projectId))[0]?.labelIds).toEqual([uiLabel.id]);
   });
 });

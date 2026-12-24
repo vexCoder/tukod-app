@@ -49,7 +49,7 @@ export const planShape = {
     .string()
     .optional()
     .describe(
-      'What the task is for and why, and the main idea of how it is done, in two or three sentences. Not questions, progress, tests or what a command gave.',
+      "What the task is for and why, and the main idea of how it is done, in two or three sentences. Not questions, progress, tests or what a command gave. Name another task by its key after a #, like #TUK-9: it is then linked. So in the scope's notes.",
     ),
   scope: z
     .array(
@@ -89,5 +89,15 @@ export const planShape = {
     .optional()
     .describe(
       "What the task doesn't do, though it could be expected to, in a few words.",
+    ),
+};
+
+/** What a tool takes to say which tasks come first. */
+export const needsShape = {
+  needs: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "The keys of the tasks that must be done before this one, like TUK-9: only those it can't be built or tested without. It replaces the ones there are.",
     ),
 };

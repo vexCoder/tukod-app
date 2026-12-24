@@ -1,5 +1,5 @@
-// What tukod's own tools do, in words: a line in the chat says "Added tag
-// auth" for a call of add_tag, and "Added 14 tags" for fourteen in a row; and
+// What tukod's own tools do, in words: a line in the chat says "Added label
+// auth" for a call of add_label, and "Added 14 labels" for fourteen in a row; and
 // what a call opens to: what the agent wrote with it, or read.
 import {type CallIcon, type CallWords, wordsText} from './call-words';
 
@@ -28,7 +28,7 @@ const at = (input: Input, key: string): string => {
 
 const says = (verb: string) => (): CallWords => ({verb});
 
-/** `verb` with what it was, like `Added tag` auth; without a name, `Added a tag`. */
+/** `verb` with what it was, like `Added label` auth; without a name, `Added a label`. */
 const named =
   (verb: string, thing: string, key: string) =>
   (input: Input): CallWords =>
@@ -272,23 +272,23 @@ const WORDS: Readonly<Record<string, Words>> = {
     one: named('Removed', 'fact', 'key'),
     many: count('Removed', 'facts'),
   },
-  add_tag: {
+  add_label: {
     icon: 'add',
-    one: named('Added', 'tag', 'name'),
-    many: count('Added', 'tags'),
+    one: named('Added', 'label', 'name'),
+    many: count('Added', 'labels'),
   },
-  rename_tag: {
+  rename_label: {
     icon: 'change',
     one: input => ({
-      ...named('Renamed', 'tag', 'name')(input),
+      ...named('Renamed', 'label', 'name')(input),
       ...(at(input, 'newName') && {about: `to ${at(input, 'newName')}`}),
     }),
-    many: count('Renamed', 'tags'),
+    many: count('Renamed', 'labels'),
   },
-  remove_tag: {
+  remove_label: {
     icon: 'delete',
-    one: named('Removed', 'tag', 'name'),
-    many: count('Removed', 'tags'),
+    one: named('Removed', 'label', 'name'),
+    many: count('Removed', 'labels'),
   },
 
   list_workflows: {
@@ -444,22 +444,29 @@ const WORDS: Readonly<Record<string, Words>> = {
   },
 };
 
+/** What a tool was called before, as chats from then still say it. */
+const RENAMED: Record<string, string> = {
+  add_tag: 'add_label',
+  rename_tag: 'rename_label',
+  remove_tag: 'remove_label',
+};
+
 const wordsOf = (tool: string): Words =>
   // One this list doesn't know yet still reads as words.
-  WORDS[tool] ?? {
+  WORDS[RENAMED[tool] ?? tool] ?? {
     icon: 'tool',
     reads: true,
     one: says(`Used ${tool.replaceAll('_', ' ')}`),
   };
 
-/** What one call of a tool of tukod's does, like `Added tag` auth. */
+/** What one call of a tool of tukod's does, like `Added label` auth. */
 export function ownWords(tool: string, input: Input): CallWords {
   return wordsOf(tool).one(input);
 }
 
 export const ownIcon = (tool: string): CallIcon => wordsOf(tool).icon;
 
-/** What several calls of it in a row do, from what each does: `Added 14 tags`. */
+/** What several calls of it in a row do, from what each does: `Added 14 labels`. */
 export function ownWordsFor(
   tool: string,
   calls: readonly CallWords[],

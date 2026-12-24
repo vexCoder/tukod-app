@@ -15,7 +15,7 @@ const projectInput = z.object({
 
 /**
  * What the UI can ask of projects and their details: facts, rules among them,
- * and tags. Each one hands off to its service.
+ * and labels. Each one hands off to its service.
  */
 export const projectRouter = router({
   inspectFolder: procedure
@@ -52,7 +52,7 @@ export const projectRouter = router({
     .input(z.object({id: z.string()}))
     .mutation(({ctx, input}) => ctx.projectService.removeProject(input.id)),
 
-  /** The id of each project whose facts or tags an agent changed. */
+  /** The id of each project whose facts or labels an agent changed. */
   watchChanges: procedure.subscription(async function* ({ctx, signal}) {
     yield* listen<string>(
       listener => ctx.projectEvents.watch(listener),
@@ -71,7 +71,7 @@ export const projectRouter = router({
           key: z.string(),
           label: z.string(),
           value: z.string(),
-          tagIds: z.array(z.string()).optional(),
+          labelIds: z.array(z.string()).optional(),
         }),
       )
       .mutation(({ctx, input: {projectId, ...fact}}) =>
@@ -84,23 +84,23 @@ export const projectRouter = router({
       ),
   }),
 
-  tags: router({
-    listTags: procedure
+  labels: router({
+    listLabels: procedure
       .input(z.object({projectId: z.string()}))
-      .query(({ctx, input}) => ctx.tagService.listTags(input.projectId)),
-    addTag: procedure
+      .query(({ctx, input}) => ctx.labelService.listLabels(input.projectId)),
+    addLabel: procedure
       .input(z.object({projectId: z.string(), name: z.string()}))
       .mutation(({ctx, input}) =>
-        ctx.tagService.addTag(input.projectId, input.name),
+        ctx.labelService.addLabel(input.projectId, input.name),
       ),
-    renameTag: procedure
+    renameLabel: procedure
       .input(z.object({id: z.string(), name: z.string()}))
       .mutation(({ctx, input}) =>
-        ctx.tagService.renameTag(input.id, input.name),
+        ctx.labelService.renameLabel(input.id, input.name),
       ),
-    removeTag: procedure
+    removeLabel: procedure
       .input(z.object({id: z.string()}))
-      .mutation(({ctx, input}) => ctx.tagService.removeTag(input.id)),
+      .mutation(({ctx, input}) => ctx.labelService.removeLabel(input.id)),
   }),
 
   /** The .env files its tasks can have: its own, Default, and the ones added. */

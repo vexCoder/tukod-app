@@ -789,19 +789,19 @@ describe('ChatFeed', () => {
   });
 
   it('says one of tukod’s own tools again and again in words, once', async () => {
-    const tags = Array.from({length: 14}, (_, n): ActivityItem => ({
+    const labels = Array.from({length: 14}, (_, n): ActivityItem => ({
       kind: 'tool',
       id: `t${n}`,
       tool: 'other',
       icon: 'add',
-      words: {verb: 'Added tag', target: `n${n}`},
-      own: 'add_tag',
+      words: {verb: 'Added label', target: `n${n}`},
+      own: 'add_label',
       status: 'done',
       at: AT,
     }));
-    await render(<ChatFeed items={[activity(...tags)]} />);
+    await render(<ChatFeed items={[activity(...labels)]} />);
 
-    await page.getByRole('button', {name: /^Added 14 tags/}).click();
+    await page.getByRole('button', {name: /^Added 14 labels/}).click();
 
     await expect.element(page.getByText('n13')).toBeVisible();
   });

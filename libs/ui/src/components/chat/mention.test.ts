@@ -55,3 +55,42 @@ describe('withMention', () => {
     ).toEqual({text: 'ask @Reviewer now', caret: 14});
   });
 });
+
+describe('a task, after a #', () => {
+  const TASKS = [
+    {key: 'TUK-14', name: 'Sign out everywhere'},
+    {key: 'TUK-9', name: 'Find accounts by email'},
+    {key: 'TUK-4', name: 'Move the 9 tables'},
+  ];
+  const keys = (term: string) => matching(TASKS, term).map(t => t.key);
+
+  it('begins at the last # on the line, but not in a heading, a colour in a word or a second #', () => {
+    expect(mentionAt('as #si', 6, '#')).toEqual({from: 3, term: 'si'});
+    expect(mentionAt('# Title', 7, '#')).toBeNull();
+    expect(mentionAt('##', 2, '#')).toBeNull();
+    expect(mentionAt('a#9', 3, '#')).toBeNull();
+    expect(mentionAt('@Build', 6, '#')).toBeNull();
+  });
+
+  it('is found by its key, its number, or a word of its title, by key first', () => {
+    expect(keys('')).toEqual(['TUK-14', 'TUK-9', 'TUK-4']);
+    expect(keys('tuk-1')).toEqual(['TUK-14']);
+    expect(keys('9')).toEqual(['TUK-9', 'TUK-4']);
+    expect(keys('ev')).toEqual(['TUK-14']);
+    expect(keys('4')).toEqual(['TUK-4']);
+    expect(keys('nothing')).toEqual([]);
+  });
+
+  it('is no longer listed once its key is typed whole', () => {
+    expect(keys('TUK-9')).toEqual([]);
+  });
+
+  it('is put in by its key', () => {
+    expect(
+      withMention('as #si now', {from: 3, term: 'si'}, 'TUK-14', '#'),
+    ).toEqual({
+      text: 'as #TUK-14 now',
+      caret: 11,
+    });
+  });
+});

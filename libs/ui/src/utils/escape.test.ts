@@ -37,7 +37,7 @@ describe('cancelOnEscape', () => {
     const {event, native} = press('Escape');
 
     cancelOnEscape(onCancel)(event);
-    // The tag list closes on the same press, after the editor heard it.
+    // The label list closes on the same press, after the editor heard it.
     native.defaultPrevented = true;
     vi.runAllTimers();
 

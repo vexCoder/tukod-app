@@ -49,7 +49,7 @@ type Story = StoryObj<typeof meta>;
 
 export const List: Story = {
   render: () => (
-    <ListLayout notice="The tag auth is in use">
+    <ListLayout notice="The label auth is in use">
       <ListGroup title="In progress" count={2}>
         <ListRow icon={<Icon icon={Tag} />} title="Google auth" />
         <ListRow icon={<Icon icon={Tag} />} title="Board" />

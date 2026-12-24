@@ -97,9 +97,9 @@ export const counters = sqliteTable('project_counters', {
   ...stamps(),
 });
 
-/** A project's tags, for its facts and work items to be about. */
-export const tags = sqliteTable(
-  'tags',
+/** A project's labels, for its facts and work items to be about. */
+export const labels = sqliteTable(
+  'labels',
   {
     id: text('id').primaryKey(),
     projectId: text('project_id')
@@ -108,7 +108,7 @@ export const tags = sqliteTable(
     name: text('name').notNull(),
     ...stamps(),
   },
-  t => [uniqueIndex('tags_project_name').on(t.projectId, t.name)],
+  t => [uniqueIndex('labels_project_name').on(t.projectId, t.name)],
 );
 
 /** A project's facts, numbered 1, 2, 3, … per project by `position`. */
@@ -131,19 +131,19 @@ export const facts = sqliteTable(
   ],
 );
 
-/** Which tags each fact is about, in the order they were given. */
-export const factTags = sqliteTable(
-  'fact_tags',
+/** Which labels each fact is about, in the order they were given. */
+export const factLabels = sqliteTable(
+  'fact_labels',
   {
     factId: text('fact_id')
       .notNull()
       .references(() => facts.id, {onDelete: 'cascade'}),
-    tagId: text('tag_id')
+    labelId: text('label_id')
       .notNull()
-      .references(() => tags.id, {onDelete: 'cascade'}),
+      .references(() => labels.id, {onDelete: 'cascade'}),
     position: integer('position').notNull(),
   },
-  t => [primaryKey({columns: [t.factId, t.tagId]})],
+  t => [primaryKey({columns: [t.factId, t.labelId]})],
 );
 
 /** A project's envs: the .env files a task can get in place of its own. */
@@ -323,6 +323,24 @@ export const tasks = sqliteTable(
   ],
 );
 
+/** Which tasks each task needs done first, in the order they were given. */
+export const taskNeeds = sqliteTable(
+  'task_needs',
+  {
+    taskId: text('task_id')
+      .notNull()
+      .references(() => tasks.id, {onDelete: 'cascade'}),
+    needsId: text('needs_id')
+      .notNull()
+      .references(() => tasks.id, {onDelete: 'cascade'}),
+    position: integer('position').notNull(),
+  },
+  t => [
+    primaryKey({columns: [t.taskId, t.needsId]}),
+    index('task_needs_needs').on(t.needsId),
+  ],
+);
+
 /** A task's questions, numbered Q1, Q2, … per task. */
 export const questions = sqliteTable(
   'questions',
@@ -443,19 +461,19 @@ export const workItemGoals = sqliteTable(
   t => [primaryKey({columns: [t.workItemId, t.goalId]})],
 );
 
-/** Which of the project's tags each work item is about, in the order given. */
-export const workItemTags = sqliteTable(
-  'work_item_tags',
+/** Which of the project's labels each work item is about, in the order given. */
+export const workItemLabels = sqliteTable(
+  'work_item_labels',
   {
     workItemId: text('work_item_id')
       .notNull()
       .references(() => workItems.id, {onDelete: 'cascade'}),
-    tagId: text('tag_id')
+    labelId: text('label_id')
       .notNull()
-      .references(() => tags.id, {onDelete: 'cascade'}),
+      .references(() => labels.id, {onDelete: 'cascade'}),
     position: integer('position').notNull(),
   },
-  t => [primaryKey({columns: [t.workItemId, t.tagId]})],
+  t => [primaryKey({columns: [t.workItemId, t.labelId]})],
 );
 
 /**

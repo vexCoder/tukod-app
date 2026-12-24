@@ -4,7 +4,7 @@ import type {
   GoalRecord,
   MilestoneRecord,
   QuestionRecord,
-  TagRecord,
+  LabelRecord,
   TestCaseRecord,
   WorkItemRecord,
 } from '@tukod/infra-db';
@@ -12,8 +12,8 @@ import {z} from 'zod';
 import type {BoardService} from '../boards/board.service';
 import {LIST_ENVS, taskFilesShape} from '../files/files.tools';
 import type {TaskFilesService} from '../files/task-files.service';
-import {TagNotFoundError} from '../projects/tag.errors';
-import type {TagService} from '../projects/tag.service';
+import {LabelNotFoundError} from '../projects/label.errors';
+import type {LabelService} from '../projects/label.service';
 import type {WorkflowService} from '../workflows/workflow.service';
 import type {GoalService} from './goal.service';
 import type {MilestoneService} from './milestone.service';
@@ -26,10 +26,12 @@ import {
   questionNumber,
   recordAnswer,
 } from './question.tools';
-import {planShape, scopeText} from './scope';
+import {needsShape, planShape, scopeText} from './scope';
 import type {TestCaseService} from './test-case.service';
 import {TaskNotFoundError} from './task.errors';
-import {TASK_TYPES, type TaskService, type TaskState} from './task.service';
+import type {LinkedTask, TaskLinks, TaskLinkService} from './task-link.service';
+import {TASK_TYPES, type TaskService} from './task.service';
+import type {TaskState} from './task-state';
 import type {WorkItemService} from './work-item.service';
 
 /** What a task's text is put together from. */
@@ -40,7 +42,8 @@ export interface TaskTextServices {
   workItemService: WorkItemService;
   workflowService: WorkflowService;
   testCaseService: TestCaseService;
-  tagService: TagService;
+  labelService: LabelService;
+  taskLinkService: Pick<TaskLinkService, 'linksOf'>;
 }
 
 /** What the task tools work through. */
@@ -69,7 +72,8 @@ export async function describeTask(
     workItems,
     testCases: testCases.flat(),
     columns: await services.workflowService.columnsOf(task.projectId),
-    tags: await services.tagService.listTags(task.projectId),
+    labels: await services.labelService.listLabels(task.projectId),
+    links: await services.taskLinkService.linksOf(task.id),
   });
 }
 
@@ -109,14 +113,18 @@ export function taskTools(
     return task;
   };
 
-  /** The ids of the project's tags with these names. */
-  const tagIds = async (names: string[] | undefined) => {
+  /** The ids of the project's tasks with these keys. */
+  const taskIds = async (keys: string[] | undefined) =>
+    keys && Promise.all(keys.map(async key => (await ownTask(key)).id));
+
+  /** The ids of the project's labels with these names. */
+  const labelIds = async (names: string[] | undefined) => {
     if (names === undefined) return undefined;
-    const tags = await services.tagService.listTags(projectId);
+    const labels = await services.labelService.listLabels(projectId);
     return names.map(name => {
-      const tag = tags.find(t => t.name === name);
-      if (!tag) throw new TagNotFoundError(name);
-      return tag.id;
+      const label = labels.find(t => t.name === name);
+      if (!label) throw new LabelNotFoundError(name);
+      return label.id;
     });
   };
 
@@ -129,10 +137,10 @@ export function taskTools(
       .array(number)
       .optional()
       .describe('The goals it serves, by number.'),
-    tags: z
+    labels: z
       .array(z.string())
       .optional()
-      .describe("Names of the project's tags it is about."),
+      .describe("Names of the project's labels it is about."),
   };
 
   return [
@@ -164,6 +172,7 @@ export function taskTools(
         title: z.string(),
         type: taskType,
         ...planShape,
+        ...needsShape,
         from: z
           .string()
           .optional()
@@ -173,12 +182,13 @@ export function taskTools(
         ...taskFilesShape,
       }),
       run: async input => {
-        const {env, files, left_out: leftOut, ...plan} = input;
+        const {env, files, left_out: leftOut, needs, ...plan} = input;
         const task = await taskService.createTask(
           projectId,
           {
             ...plan,
             leftOut,
+            needs: await taskIds(needs),
             ...(await taskFilesService.idsOf(projectId, {env, files})),
           },
           {kind: 'chat'},
@@ -189,18 +199,23 @@ export function taskTools(
     defineTool({
       name: 'update_task',
       description:
-        "Changes a task's title, type, overview, scope or what it leaves out, or the env and files its folder has. What isn't given stays.",
+        "Changes a task's title, type, overview, scope, what it leaves out or needs done first, or the env and files its folder has. What isn't given stays.",
       input: z.object({
         task: taskKey,
         title: z.string().optional(),
         type: taskType.optional(),
         ...planShape,
+        ...needsShape,
         ...taskFilesShape,
       }),
-      run: async ({task, env, files, left_out: leftOut, ...edit}) => {
+      run: async ({task, env, files, left_out: leftOut, needs, ...edit}) => {
         const found = await ownTask(task);
         const picked = await taskFilesService.idsOf(projectId, {env, files});
-        await taskService.updateTask(found.id, {...edit, leftOut});
+        await taskService.updateTask(found.id, {
+          ...edit,
+          leftOut,
+          needs: await taskIds(needs),
+        });
         await taskFilesService.setFiles(found.id, picked, {kind: 'chat'});
       },
     }),
@@ -340,11 +355,11 @@ export function taskTools(
         description: z.string().optional(),
         ...workItemLinks,
       }),
-      run: async ({task, tags, ...input}) => {
+      run: async ({task, labels, ...input}) => {
         const found = await ownTask(task);
         const item = await workItemService.addWorkItem(found.id, {
           ...input,
-          tagIds: await tagIds(tags),
+          labelIds: await labelIds(labels),
         });
         return `Added W${item.number}.`;
       },
@@ -360,11 +375,11 @@ export function taskTools(
         description: z.string().optional(),
         ...workItemLinks,
       }),
-      run: async ({task, number: n, tags, ...edit}) => {
+      run: async ({task, number: n, labels, ...edit}) => {
         const found = await ownTask(task);
         await workItemService.updateWorkItem(found.id, n, {
           ...edit,
-          tagIds: await tagIds(tags),
+          labelIds: await labelIds(labels),
         });
       },
     }),
@@ -434,7 +449,8 @@ export function taskText({
   workItems,
   testCases = [],
   columns,
-  tags,
+  labels,
+  links = {needs: [], waitedBy: [], related: []},
 }: {
   task: TaskState;
   questions: QuestionRecord[];
@@ -443,7 +459,8 @@ export function taskText({
   workItems: WorkItemRecord[];
   testCases?: TestCaseRecord[];
   columns: ColumnRecord[];
-  tags: TagRecord[];
+  labels: LabelRecord[];
+  links?: TaskLinks;
 }): string {
   const numberOf = <T extends {id: string; number: number}>(
     list: T[],
@@ -460,7 +477,7 @@ export function taskText({
     const n = q.workItemId === null ? undefined : itemNumber.get(q.workItemId);
     return n === undefined ? '' : ` (asked by W${n})`;
   };
-  const tagName = new Map(tags.map(t => [t.id, t.name]));
+  const labelName = new Map(labels.map(t => [t.id, t.name]));
   const column = columns.find(c => c.id === task.columnId);
   const none = (lines: string[]) => (lines.length > 0 ? lines : ['None yet.']);
 
@@ -470,6 +487,20 @@ export function taskText({
     `Status: ${task.status}${column ? `, in the column "${column.name}"` : ''}`,
     `Folder: ${task.worktreePath ?? 'none: it was removed when the task was archived.'}`,
     `Overview: ${task.overview || 'Not set.'}`,
+    ...(links.needs.length > 0
+      ? [`Needs these done first: ${links.needs.map(linkText).join('; ')}`]
+      : []),
+    ...(links.waitedBy.length > 0
+      ? [`These wait for it: ${links.waitedBy.map(linkText).join('; ')}`]
+      : []),
+    ...(links.related.length > 0
+      ? [
+          `Related: ${links.related
+            .slice(0, RELATED)
+            .map(link => `${linkText(link)}, ${lowered(link.why)}`)
+            .join('; ')}`,
+        ]
+      : []),
     '',
     '## Scope',
     ...none(task.scope.map(row => `- ${scopeText(row)}`)),
@@ -511,7 +542,7 @@ export function taskText({
         const marks = [
           ...(item.milestoneId ? [milestone(item.milestoneId)].flat() : []),
           ...item.goalIds.flatMap(goal),
-          ...item.tagIds.flatMap(id => tagName.get(id) ?? []),
+          ...item.labelIds.flatMap(id => labelName.get(id) ?? []),
         ];
         return [
           `- W${item.number}: ${item.title} (${STATUS_TEXT[item.status]})${marks.length > 0 ? ` [${marks.join(', ')}]` : ''}`,
@@ -527,6 +558,16 @@ export function taskText({
   ].join('\n');
 }
 
+/** How many related tasks an agent is told of. */
+const RELATED = 5;
+
+/** Another task, for an agent: `TUK-9 "Keep people signed in" [in_progress]`. */
+const linkText = ({key, title, status}: LinkedTask) =>
+  `${key} "${title}" [${status}]`;
+
+const lowered = (words: string) =>
+  `${words.charAt(0).toLowerCase()}${words.slice(1)}`;
+
 /**
  * What is planned for a task, line by line: each under a key that stays the
  * same when what it says changes. How far its work is isn't in it.
@@ -535,11 +576,12 @@ export async function taskPlan(
   services: TaskTextServices,
   task: TaskState,
 ): Promise<Record<string, string>> {
-  const [questions, milestones, goals, workItems] = await Promise.all([
+  const [questions, milestones, goals, workItems, {needs}] = await Promise.all([
     services.questionService.listQuestions(task.id),
     services.milestoneService.listMilestones(task.id),
     services.goalService.listGoals(task.id),
     services.workItemService.listWorkItems(task.id),
+    services.taskLinkService.linksOf(task.id),
   ]);
   const testCases = await Promise.all(
     workItems.map(item =>
@@ -552,6 +594,10 @@ export async function taskPlan(
     ['task.overview', `Overview: ${task.overview || 'Not set.'}`],
     ...scopeParts(task.scope),
     ...(task.leftOut ? [['task.leftOut', `Left out: ${task.leftOut}`]] : []),
+    ...needs.map(need => [
+      `needs.${need.key}`,
+      `Needs done first: ${linkText(need)}`,
+    ]),
     ...questions.flatMap(q => [
       [`Q${q.number}`, `Q${q.number}: ${q.text}`],
       ...(q.answeredAt === null

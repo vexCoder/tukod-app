@@ -2,7 +2,7 @@ import type {KeyboardEvent} from 'react';
 
 /**
  * Gives up an editor on Esc, unless one of its popups takes that Esc first,
- * like a tag picker's open list. A popup marks an Esc it handles as such, but
+ * like a label picker's open list. A popup marks an Esc it handles as such, but
  * only after the editor hears it, so the editor waits for the event to go by.
  */
 export function cancelOnEscape(onCancel: () => void) {

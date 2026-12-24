@@ -30,17 +30,17 @@ async function openOverview(
 const WHAT =
   'Wraps coding agents over ACP: a project’s tasks are planned, then worked across a board by agents.';
 
-/** What it is, and a stack, rules, folders and commands, api tagging two. */
+/** What it is, and a stack, rules, folders and commands, api labelling two. */
 async function someFacts(backend: FakeBackend, projectId: string) {
-  const {facts, tags} = backend.api.projects;
-  const api = await tags.addTag({projectId, name: 'api'});
-  await tags.addTag({projectId, name: 'db'});
+  const {facts, labels} = backend.api.projects;
+  const api = await labels.addLabel({projectId, name: 'api'});
+  await labels.addLabel({projectId, name: 'db'});
   const set = (
     key: string,
     label: string,
     value: string,
-    tagIds: string[] = [],
-  ) => facts.setFact({projectId, key, label, value, tagIds});
+    labelIds: string[] = [],
+  ) => facts.setFact({projectId, key, label, value, labelIds});
   await set('project.about', 'What it is', WHAT);
   await set('glance.language', 'Language', 'TypeScript, strict, ESM');
   await set('glance.packages', 'Package manager', 'pnpm workspaces');
@@ -117,7 +117,7 @@ describe('the overview', () => {
       .toHaveTextContent('Commands1builds every packageAsk the chatpnpm build');
   });
 
-  it('shows the folders as the repo’s tree, open, each with what it is for and its tags', async () => {
+  it('shows the folders as the repo’s tree, open, each with what it is for and its labels', async () => {
     await openOverview(someFacts);
     const tree = page.getByRole('tree', {name: 'Folders'});
 
@@ -145,14 +145,14 @@ describe('the overview', () => {
         key: string,
         label: string,
         value: string,
-        tagIds: string[] = [],
+        labelIds: string[] = [],
       ) =>
         b.api.projects.facts.setFact({
           projectId: id,
           key,
           label,
           value,
-          tagIds,
+          labelIds,
         });
       await set('glance.framework-nest', 'Framework', 'NestJS 10', [api.id]);
       await set('glance.language-py', 'language', 'Python 3.14');
@@ -266,7 +266,7 @@ describe('the overview', () => {
       projectId,
       label: 'What it is',
       value: 'Short links for the team.',
-      tagIds: [],
+      labelIds: [],
     });
     expect(backend.calls.map(c => c.path)).not.toContain(
       'projects.updateProject',
@@ -304,7 +304,7 @@ describe('the overview', () => {
     );
   });
 
-  it('edits a rule in place: its words, why and tags', async () => {
+  it('edits a rule in place: its words, why and labels', async () => {
     const {backend, api} = await openOverviewWithApi();
 
     await section('Rules').getByText('Never call Xero').hover();
@@ -336,7 +336,7 @@ describe('the overview', () => {
     ).toMatchObject({
       label: 'Never call Xero from tests',
       value: 'A call moves real money.',
-      tagIds: [],
+      labelIds: [],
     });
     expect(api).toBeDefined();
   });
@@ -362,11 +362,11 @@ describe('the overview', () => {
       key: 'rule.branches-come-from-dev',
       label: 'Branches come from dev',
       value: 'Every change is a branch cut from dev.',
-      tagIds: [],
+      labelIds: [],
     });
   });
 
-  it('shows the people already written down, and adds one with what they do and their tags', async () => {
+  it('shows the people already written down, and adds one with what they do and their labels', async () => {
     const {backend, projectId} = await openOverview(async (b, id) => {
       await someFacts(b, id);
       await b.api.projects.facts.setFact({
@@ -458,7 +458,7 @@ describe('the overview', () => {
         text: 'Why is this?',
         view: "the fact rule.never-call-xero on the project's overview",
       });
-    // The next message is about no fact: no tag shows, and the page never does.
+    // The next message is about no fact: no label shows, and the page never does.
     await expect
       .element(dock.getByRole('button', {name: "Don't ask about it"}))
       .not.toBeInTheDocument();

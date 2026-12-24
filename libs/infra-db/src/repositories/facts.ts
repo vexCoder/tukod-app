@@ -4,15 +4,15 @@ import type {Db} from '../adapters/sqlite/connection';
 import type {FactRecord, FactRepository, NewFact} from '../types';
 import type {RepositoryContext} from './context';
 
-type FactRow = Omit<FactRecord, 'tagIds'>;
+type FactRow = Omit<FactRecord, 'labelIds'>;
 
 export class DrizzleFactRepository implements FactRepository {
   constructor(private readonly ctx: RepositoryContext) {}
 
   async upsertFact(fact: NewFact): Promise<FactRecord> {
-    const {facts, factTags} = this.ctx.tables;
-    const {projectId, key, label, value, tagIds} = fact;
-    // Finding the fact, writing it and its tags all happen in one transaction,
+    const {facts, factLabels} = this.ctx.tables;
+    const {projectId, key, label, value, labelIds} = fact;
+    // Finding the fact, writing it and its labels all happen in one transaction,
     // so two changes at once can't overwrite each other halfway.
     return this.ctx.transaction(async db => {
       const [existing] = await db
@@ -35,7 +35,7 @@ export class DrizzleFactRepository implements FactRepository {
           .update(facts)
           .set({label, value, updatedAt})
           .where(eq(facts.id, id));
-        await db.delete(factTags).where(eq(factTags.factId, id));
+        await db.delete(factLabels).where(eq(factLabels.factId, id));
       } else {
         const [last] = await db
           .select({position: max(facts.position)})
@@ -55,12 +55,14 @@ export class DrizzleFactRepository implements FactRepository {
           updatedAt,
         });
       }
-      if (tagIds.length > 0) {
-        await db
-          .insert(factTags)
-          .values(
-            tagIds.map((tagId, at) => ({factId: id, tagId, position: at})),
-          );
+      if (labelIds.length > 0) {
+        await db.insert(factLabels).values(
+          labelIds.map((labelId, at) => ({
+            factId: id,
+            labelId,
+            position: at,
+          })),
+        );
       }
       return {
         id,
@@ -68,7 +70,7 @@ export class DrizzleFactRepository implements FactRepository {
         key,
         label,
         value,
-        tagIds,
+        labelIds,
         position,
         createdAt,
         updatedAt,
@@ -86,7 +88,7 @@ export class DrizzleFactRepository implements FactRepository {
       .from(facts)
       .where(and(eq(facts.projectId, projectId), eq(facts.key, key)))
       .limit(1);
-    const [fact] = await this.withTags(this.ctx.db, rows);
+    const [fact] = await this.withLabels(this.ctx.db, rows);
     return fact ?? null;
   }
 
@@ -97,34 +99,34 @@ export class DrizzleFactRepository implements FactRepository {
       .from(facts)
       .where(eq(facts.projectId, projectId))
       .orderBy(asc(facts.position));
-    return this.withTags(this.ctx.db, rows);
+    return this.withLabels(this.ctx.db, rows);
   }
 
   async deleteFact(id: string): Promise<boolean> {
     const {facts} = this.ctx.tables;
-    // Its tag links go with it, by their foreign key.
+    // Its label links go with it, by their foreign key.
     const deleted = await this.ctx.transaction(db =>
       db.delete(facts).where(eq(facts.id, id)).returning({id: facts.id}),
     );
     return deleted.length > 0;
   }
 
-  private async withTags(db: Db, rows: FactRow[]): Promise<FactRecord[]> {
+  private async withLabels(db: Db, rows: FactRow[]): Promise<FactRecord[]> {
     if (rows.length === 0) return [];
-    const {factTags} = this.ctx.tables;
+    const {factLabels} = this.ctx.tables;
     const links = await db
       .select()
-      .from(factTags)
+      .from(factLabels)
       .where(
         inArray(
-          factTags.factId,
+          factLabels.factId,
           rows.map(row => row.id),
         ),
       )
-      .orderBy(asc(factTags.factId), asc(factTags.position));
+      .orderBy(asc(factLabels.factId), asc(factLabels.position));
     return rows.map(row => ({
       ...row,
-      tagIds: links.filter(l => l.factId === row.id).map(l => l.tagId),
+      labelIds: links.filter(l => l.factId === row.id).map(l => l.labelId),
     }));
   }
 }

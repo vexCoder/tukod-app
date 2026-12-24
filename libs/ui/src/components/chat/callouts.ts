@@ -19,7 +19,7 @@ export interface MarkNode {
   type: string;
   value?: string;
   children?: MarkNode[];
-  data?: {hProperties?: Record<string, string>};
+  data?: {hName?: string; hProperties?: Record<string, string>};
 }
 
 /** Names the quote by its mark, and takes the mark off, if it starts with one. */

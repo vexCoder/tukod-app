@@ -48,16 +48,16 @@ async function openHead(
   return {...mounted, projectId};
 }
 
-/** What tukod is, as a fact labelled `label`, tagged `tagIds`. */
+/** What tukod is, as a fact labelled `label`, labelled `labelIds`. */
 const about =
-  (value: string, label = 'What it is', tagIds: string[] = []) =>
+  (value: string, label = 'What it is', labelIds: string[] = []) =>
   (b: FakeBackend, projectId: string) =>
     b.api.projects.facts.setFact({
       projectId,
       key: ABOUT_KEY,
       label,
       value,
-      tagIds,
+      labelIds,
     });
 
 const editor = () => page.getByRole('form', {name: 'Edit the project'});
@@ -212,10 +212,11 @@ describe('ProjectHead', () => {
     expect(paths(backend)).not.toContain('projects.facts.setFact');
   });
 
-  it('keeps what it is’s own label and tags, saving its words trimmed', async () => {
+  it('keeps what it is’s own label and labels, saving its words trimmed', async () => {
     let api = '';
     const {backend, projectId} = await openHead(async (b, id) => {
-      api = (await b.api.projects.tags.addTag({projectId: id, name: 'api'})).id;
+      api = (await b.api.projects.labels.addLabel({projectId: id, name: 'api'}))
+        .id;
       await about('Runs coding agents.', 'About it', [api])(b, id);
     });
     await editProject();
@@ -234,7 +235,7 @@ describe('ProjectHead', () => {
           key: 'project.about',
           label: 'About it',
           value: 'Runs coding agents on a board.',
-          tagIds: [api],
+          labelIds: [api],
         },
       },
     ]);

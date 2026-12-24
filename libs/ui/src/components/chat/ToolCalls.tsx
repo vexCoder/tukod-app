@@ -27,7 +27,7 @@ export interface CallLineProps {
   status: CallStatus | 'refused';
   /** What it does, in the agent's own words. The rest stands faint beside it. */
   says?: string;
-  /** How its line begins, like `Read` or `Added tag`. */
+  /** How its line begins, like `Read` or `Added label`. */
   verb?: string;
   /** What it does it to, known by a key or a number, like `TUK-12`. */
   reference?: string;

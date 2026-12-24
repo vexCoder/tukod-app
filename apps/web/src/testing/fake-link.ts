@@ -33,7 +33,7 @@ export type ApiImplementation = Implementation<AppRouter['_def']['record']>;
 
 type Procedure = (input: unknown, emit?: Emit<unknown>) => unknown;
 
-/** The function at a dotted path like `projects.tags.addTag`. */
+/** The function at a dotted path like `projects.labels.addLabel`. */
 function procedureAt(api: ApiImplementation, path: string): Procedure {
   let at: unknown = api;
   for (const part of path.split('.')) {

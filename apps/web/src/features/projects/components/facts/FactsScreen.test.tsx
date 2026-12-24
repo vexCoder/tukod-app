@@ -5,7 +5,7 @@ import {withProject} from '@/testing/render-app';
 import {renderComponent} from '@/testing/render-component';
 import {FactsScreen} from './FactsScreen';
 
-// The design's window: wide enough for a row's title, value, tags and key.
+// The design's window: wide enough for a row's title, value, labels and key.
 beforeEach(async () => {
   await page.viewport(1440, 900);
 });
@@ -26,15 +26,18 @@ async function openFacts(
   return {...mounted, projectId};
 }
 
-/** Two facts: the database, tagged db, and a rule. */
+/** Two facts: the database, labelled db, and a rule. */
 async function twoFacts(backend: FakeBackend, projectId: string) {
-  const db = await backend.api.projects.tags.addTag({projectId, name: 'db'});
+  const db = await backend.api.projects.labels.addLabel({
+    projectId,
+    name: 'db',
+  });
   await backend.api.projects.facts.setFact({
     projectId,
     key: 'glance.database',
     label: 'Database',
     value: 'SQLite, one migration',
-    tagIds: [db.id],
+    labelIds: [db.id],
   });
   await backend.api.projects.facts.setFact({
     projectId,
@@ -55,7 +58,7 @@ const outline = () =>
   ]
     .map(el => el.getAttribute('aria-label') ?? el.textContent)
     .filter(text => /^(Add|[A-Z][a-z]+, \d)/.test(text ?? ''));
-const editors = () => page.getByRole('textbox', {name: 'Label'}).elements();
+const editors = () => page.getByRole('textbox', {name: 'Name'}).elements();
 const empty = () => page.getByRole('heading', {name: 'No facts yet'});
 
 describe('FactsScreen', () => {
@@ -88,11 +91,11 @@ describe('FactsScreen', () => {
 
     await addRule().click();
     await expect
-      .element(page.getByRole('textbox', {name: 'Label'}))
+      .element(page.getByRole('textbox', {name: 'Name'}))
       .toHaveFocus();
     await expect.element(addRule()).not.toBeInTheDocument();
     await page
-      .getByRole('textbox', {name: 'Label'})
+      .getByRole('textbox', {name: 'Name'})
       .fill('Ask before migrating');
     await page.getByRole('textbox', {name: 'Value'}).fill('Always');
     await userEvent.keyboard('{Enter}');
@@ -111,7 +114,7 @@ describe('FactsScreen', () => {
           key: 'rule.ask-before-migrating',
           label: 'Ask before migrating',
           value: 'Always',
-          tagIds: [],
+          labelIds: [],
         },
       },
     ]);
@@ -129,9 +132,9 @@ describe('FactsScreen', () => {
     await page.getByRole('button', {name: 'Add fact'}).click();
     await expect.element(empty()).not.toBeInTheDocument();
     await expect
-      .element(page.getByRole('textbox', {name: 'Label'}))
+      .element(page.getByRole('textbox', {name: 'Name'}))
       .toHaveFocus();
-    await page.getByRole('textbox', {name: 'Label'}).fill('libs/infra-db/');
+    await page.getByRole('textbox', {name: 'Name'}).fill('libs/infra-db/');
     await page.getByRole('textbox', {name: 'Key'}).fill('folder.infra-db');
     await page.getByRole('textbox', {name: 'Value'}).fill('the database');
     await userEvent.keyboard('{Enter}');
@@ -149,7 +152,7 @@ describe('FactsScreen', () => {
           key: 'folder.infra-db',
           label: 'libs/infra-db/',
           value: 'the database',
-          tagIds: [],
+          labelIds: [],
         },
       },
     ]);
@@ -157,7 +160,7 @@ describe('FactsScreen', () => {
 
   it('holds one editor open at a time: opening a fact closes the add, and adding closes the fact', async () => {
     await openFacts(twoFacts);
-    const label = page.getByRole('textbox', {name: 'Label'});
+    const label = page.getByRole('textbox', {name: 'Name'});
 
     await addRule().click();
     await expect.element(label).toHaveValue('');
@@ -192,20 +195,23 @@ describe('FactsScreen', () => {
       .toHaveValue('glance.database');
   });
 
-  it('shows a fact’s tags by name, leaving out one it no longer knows', async () => {
+  it('shows a fact’s labels by name, leaving out one it no longer knows', async () => {
     let gone = '';
     await openFacts(async (b, projectId) => {
       await twoFacts(b, projectId);
-      const api = await b.api.projects.tags.addTag({projectId, name: 'api'});
+      const api = await b.api.projects.labels.addLabel({
+        projectId,
+        name: 'api',
+      });
       await b.api.projects.facts.setFact({
         projectId,
         key: 'rule.never-call-xero',
         label: 'Never call Xero',
         value: 'It is production',
-        tagIds: [b.tags[0]!.id, api.id],
+        labelIds: [b.labels[0]!.id, api.id],
       });
       // db went from the list, but the facts still name it.
-      gone = b.tags.splice(0, 1)[0]!.id;
+      gone = b.labels.splice(0, 1)[0]!.id;
     });
 
     await expect.element(page.getByText('api', {exact: true})).toBeVisible();

@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {describe, expect, it, vi} from 'vite-plus/test';
+import {beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {Trash2} from 'lucide-react';
@@ -46,6 +46,11 @@ const options = () =>
     .getByRole('option')
     .elements()
     .map(o => o.getAttribute('aria-label') ?? o.textContent);
+
+// Room for the whole dock: in less, its list moves over to fit.
+beforeEach(async () => {
+  await page.viewport(1280, 720);
+});
 
 describe('ChatHeader', () => {
   it('drops the switcher from the chat’s name, and picks another chat from it', async () => {
@@ -202,7 +207,8 @@ describe('ChatHeader', () => {
     await row.hover();
     await expect.element(row.getByText('3h')).not.toBeVisible();
     await expect.element(more).toBeVisible();
-    expect(box(more.element()).width).toBe(22);
+    // Once the list has scaled out.
+    await expect.poll(() => box(more.element()).width).toBe(22);
     await more.click();
     await page.getByRole('menuitem', {name: 'Delete chat…'}).click();
 

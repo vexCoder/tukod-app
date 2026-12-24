@@ -2,7 +2,7 @@ import type {Meta, StoryObj} from '@storybook/react-vite';
 import {Bot, Check, Milestone, Pencil, Target} from 'lucide-react';
 import {useEffect, useState} from 'react';
 import {Icon} from '../base/Icon';
-import {Tag} from '../marks/Tag';
+import {LabelChip} from '../marks/LabelChip';
 import {TestCaseRow} from './TestCaseRow';
 import {Changes, Outcome, Properties, Property} from './WorkItemParts';
 import {SplitLayout} from '../../layout/SplitLayout';
@@ -171,10 +171,10 @@ export const ItsProperties: Story = {
               People sign in with Google
             </p>
           </Property>
-          <Property label="Tags">
+          <Property label="Labels">
             <span className="flex gap-4">
-              <Tag name="api" />
-              <Tag name="auth" />
+              <LabelChip name="api" />
+              <LabelChip name="auth" />
             </span>
           </Property>
         </Properties>

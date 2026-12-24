@@ -7,7 +7,7 @@ import {renderComponent} from '@/testing/render-component';
 import {FactEditor} from './FactEditor';
 
 /**
- * The editor in linkhq, over its facts and tags as `seed` leaves them,
+ * The editor in linkhq, over its facts and labels as `seed` leaves them,
  * editing the fact under `editKey`, if any.
  */
 async function openEditor(
@@ -22,14 +22,14 @@ async function openEditor(
     projectId = withProject(backend).projectId;
     await seed?.(backend, projectId);
     const facts = await backend.api.projects.facts.listFacts({projectId});
-    const tags = await backend.api.projects.tags.listTags({projectId});
+    const labels = await backend.api.projects.labels.listLabels({projectId});
     return (
       <FactEditor
         projectId={projectId}
         fact={facts.find((f: Fact) => f.key === editKey)}
         section={section}
         facts={facts}
-        tags={tags}
+        labels={labels}
         onDone={onDone}
         onSaved={onSaved}
       />
@@ -38,15 +38,18 @@ async function openEditor(
   return {...mounted, onDone, onSaved, projectId};
 }
 
-/** Two facts: the database, tagged db, and a rule. */
+/** Two facts: the database, labelled db, and a rule. */
 async function twoFacts(backend: FakeBackend, projectId: string) {
-  const db = await backend.api.projects.tags.addTag({projectId, name: 'db'});
+  const db = await backend.api.projects.labels.addLabel({
+    projectId,
+    name: 'db',
+  });
   await backend.api.projects.facts.setFact({
     projectId,
     key: 'glance.database',
     label: 'Database',
     value: 'SQLite, one migration',
-    tagIds: [db.id],
+    labelIds: [db.id],
   });
   await backend.api.projects.facts.setFact({
     projectId,
@@ -56,7 +59,7 @@ async function twoFacts(backend: FakeBackend, projectId: string) {
   });
 }
 
-const label = () => page.getByRole('textbox', {name: 'Label'});
+const label = () => page.getByRole('textbox', {name: 'Name'});
 const key = () => page.getByRole('textbox', {name: 'Key'});
 const value = () => page.getByRole('textbox', {name: 'Value'});
 /** The Lucide icon before its fields, by name, like `scroll-text`. */
@@ -104,7 +107,7 @@ describe('FactEditor', () => {
           key: 'rule.never-call-xero-2',
           label: 'Never call Xero',
           value: 'Not even in tests',
-          tagIds: [],
+          labelIds: [],
         },
       },
     ]);
@@ -127,7 +130,7 @@ describe('FactEditor', () => {
             key: 'command.build',
             label: 'Build',
             value: '',
-            tagIds: [],
+            labelIds: [],
           },
         },
       ]);
@@ -179,7 +182,7 @@ describe('FactEditor', () => {
           key: 'command.build',
           label: 'Build',
           value: 'pnpm build',
-          tagIds: [],
+          labelIds: [],
         },
       },
     ]);
@@ -206,7 +209,7 @@ describe('FactEditor', () => {
           key: 'glance.database',
           label: 'Database',
           value: 'SQLite, in one file',
-          tagIds: [backend.tags[0]!.id],
+          labelIds: [backend.labels[0]!.id],
         },
       },
     ]);
@@ -283,14 +286,14 @@ describe('FactEditor', () => {
         .getByRole('alert')
         .elements()
         .map(alert => alert.textContent),
-    ).toEqual(['A fact needs a label.']);
+    ).toEqual(['A fact needs a name.']);
     expect(onDone).not.toHaveBeenCalled();
   });
 
   it('shows any other refusal below its fields', async () => {
     const onDone = vi.fn<() => void>();
     await renderComponent(() => (
-      <FactEditor projectId="gone" facts={[]} tags={[]} onDone={onDone} />
+      <FactEditor projectId="gone" facts={[]} labels={[]} onDone={onDone} />
     ));
 
     await label().fill('Build');

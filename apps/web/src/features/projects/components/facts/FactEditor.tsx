@@ -1,6 +1,6 @@
 import {ListEditor, TextField} from '@tukod/ui';
 import {useState} from 'react';
-import {type Fact, messageOf, type Tag} from '@/lib/api';
+import {type Fact, messageOf, type Label} from '@/lib/api';
 import {useSaveFact} from '../../api/facts';
 import {
   newFactKey,
@@ -8,7 +8,7 @@ import {
   sectionNamed,
   sectionOf,
 } from '../../utils/facts/sections';
-import {TagsField} from './TagsField';
+import {LabelsField} from './LabelsField';
 
 export interface FactEditorProps {
   projectId: string;
@@ -21,7 +21,7 @@ export interface FactEditorProps {
   section?: string;
   /** The project's facts, whose keys a new key can't take. */
   facts: readonly Fact[];
-  tags: readonly Tag[];
+  labels: readonly Label[];
   /** Its fields line up past a row's icon, as rows under a band do. */
   indent?: boolean;
   /** Saved or given up: it closes. */
@@ -33,7 +33,7 @@ export interface FactEditorProps {
 type Refusal = {field: 'key' | 'label' | null; message: string};
 
 /**
- * A fact opened in place: its label and key, its value, and its tags. Its
+ * A fact opened in place: its label and key, its value, and its labels. Its
  * icon follows the section its key is in.
  */
 export function FactEditor({
@@ -41,7 +41,7 @@ export function FactEditor({
   fact,
   section: addingTo,
   facts,
-  tags,
+  labels,
   indent,
   onDone,
   onSaved,
@@ -50,7 +50,7 @@ export function FactEditor({
   const [label, setLabel] = useState(fact?.label ?? '');
   const [key, setKey] = useState(fact?.key ?? '');
   const [value, setValue] = useState(fact?.value ?? '');
-  const [tagIds, setTagIds] = useState(fact?.tagIds ?? []);
+  const [labelIds, setLabelIds] = useState(fact?.labelIds ?? []);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   // The key a new fact in a section gets while its own is left blank.
   const made =
@@ -76,7 +76,7 @@ export function FactEditor({
       return;
     }
     try {
-      const kept = await save({key: newKey, label, value, tagIds}, fact?.key);
+      const kept = await save({key: newKey, label, value, labelIds}, fact?.key);
       onSaved?.(kept);
       onDone();
     } catch (error) {
@@ -96,7 +96,7 @@ export function FactEditor({
     >
       <div className="flex items-end gap-16">
         <TextField
-          label="Label"
+          label="Name"
           value={label}
           onValueChange={setLabel}
           error={errorOn('label')}
@@ -120,7 +120,11 @@ export function FactEditor({
         onValueChange={setValue}
         autoFocus={fact !== undefined}
       />
-      <TagsField tags={tags} value={tagIds} onValueChange={setTagIds} />
+      <LabelsField
+        labels={labels}
+        value={labelIds}
+        onValueChange={setLabelIds}
+      />
       {refusal?.field === null && (
         <p role="alert" className="text-small text-failed">
           {refusal.message}

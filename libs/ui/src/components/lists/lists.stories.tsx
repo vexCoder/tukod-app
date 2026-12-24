@@ -8,7 +8,7 @@ import {
   ListChecks,
   Pencil,
   ScrollText,
-  Tag as TagIcon,
+  Tag as LabelIcon,
   Terminal,
   TriangleAlert,
   X,
@@ -109,10 +109,10 @@ export const Tasks: Story = {
   ),
 };
 
-export const Tags: Story = {
+export const Labels: Story = {
   render: () => (
     <ListRow
-      icon={<Icon icon={TagIcon} className="text-muted" />}
+      icon={<Icon icon={LabelIcon} className="text-muted" />}
       title="api"
       onOpen={() => {}}
       line={
@@ -201,7 +201,7 @@ export const EventLines: Story = {
       <EventLine tone="working" icon={Terminal} of="W3">
         Ran pnpm test · fixing the refresh body…
       </EventLine>
-      <EventLine tone="quiet">Wrote down 9 facts and 4 tags.</EventLine>
+      <EventLine tone="quiet">Wrote down 9 facts and 4 labels.</EventLine>
     </div>
   ),
 };
@@ -244,7 +244,7 @@ export const EditingInPlace: Story = {
     const [name, setName] = useState('google-oauth');
     return (
       <ListEditor
-        icon={TagIcon}
+        icon={LabelIcon}
         hint="Its 1 work item keeps it, under the new name"
         confirmLabel="Rename"
         onConfirm={() => {}}

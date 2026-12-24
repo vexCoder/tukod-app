@@ -4,18 +4,18 @@ import {
   byName,
   removeNote,
   renameHint,
-  tagLine,
+  labelLine,
   usageOf,
-  withoutTag,
+  withoutLabel,
 } from './usage';
 
-const fact = (key: string, label: string, tagIds: string[]): Fact => ({
+const fact = (key: string, label: string, labelIds: string[]): Fact => ({
   id: key,
   projectId: 'p1',
   key,
   label,
   value: '',
-  tagIds,
+  labelIds,
   position: 1,
   createdAt: new Date(0),
   updatedAt: new Date(0),
@@ -23,15 +23,20 @@ const fact = (key: string, label: string, tagIds: string[]): Fact => ({
 
 describe('byName', () => {
   it('sorts by name, ignoring case, leaving the list as it was', () => {
-    const tags = [{name: 'ui'}, {name: 'API'}, {name: 'auth'}, {name: 'db'}];
+    const labels = [{name: 'ui'}, {name: 'API'}, {name: 'auth'}, {name: 'db'}];
 
-    expect(byName(tags).map(t => t.name)).toEqual(['API', 'auth', 'db', 'ui']);
-    expect(tags.map(t => t.name)).toEqual(['ui', 'API', 'auth', 'db']);
+    expect(byName(labels).map(t => t.name)).toEqual([
+      'API',
+      'auth',
+      'db',
+      'ui',
+    ]);
+    expect(labels.map(t => t.name)).toEqual(['ui', 'API', 'auth', 'db']);
   });
 });
 
 describe('usageOf', () => {
-  it('is the facts with the tag, in their order, and how many work items have it', () => {
+  it('is the facts with the label, in their order, and how many work items have it', () => {
     const rule = fact('rule.no-xero', 'Never call Xero', ['api', 'db']);
     const folder = fact('folder.routers', 'src/api/routers', ['api']);
     const other = fact('glance.language', 'Language', ['ui']);
@@ -40,35 +45,38 @@ describe('usageOf', () => {
       usageOf(
         'api',
         [rule, other, folder],
-        [{tagIds: ['api']}, {tagIds: []}, {tagIds: ['db', 'api']}],
+        [{labelIds: ['api']}, {labelIds: []}, {labelIds: ['db', 'api']}],
       ),
     ).toEqual({facts: [rule, folder], workItems: 2});
-    expect(usageOf('auth', [rule], [{tagIds: ['api']}])).toEqual({
+    expect(usageOf('auth', [rule], [{labelIds: ['api']}])).toEqual({
       facts: [],
       workItems: 0,
     });
   });
 });
 
-describe('withoutTag', () => {
-  it('takes the tag off, keeping its other tags in order', () => {
-    const item = {id: 'w1', tagIds: ['api', 'auth', 'db']};
+describe('withoutLabel', () => {
+  it('takes the label off, keeping its other labels in order', () => {
+    const item = {id: 'w1', labelIds: ['api', 'auth', 'db']};
 
-    expect(withoutTag(item, 'auth')).toEqual({id: 'w1', tagIds: ['api', 'db']});
-    expect(item.tagIds).toEqual(['api', 'auth', 'db']);
+    expect(withoutLabel(item, 'auth')).toEqual({
+      id: 'w1',
+      labelIds: ['api', 'db'],
+    });
+    expect(item.labelIds).toEqual(['api', 'auth', 'db']);
   });
 
-  it('gives the same one back when it doesn’t have the tag', () => {
-    const item = {id: 'w1', tagIds: ['api']};
+  it('gives the same one back when it doesn’t have the label', () => {
+    const item = {id: 'w1', labelIds: ['api']};
 
-    expect(withoutTag(item, 'db')).toBe(item);
+    expect(withoutLabel(item, 'db')).toBe(item);
   });
 });
 
-describe('tagLine', () => {
-  it('names the facts the tag is on', () => {
+describe('labelLine', () => {
+  it('names the facts the label is on', () => {
     expect(
-      tagLine({
+      labelLine({
         facts: [
           fact('rule.no-xero', 'Never call Xero', []),
           fact('folder.routers', 'src/api/routers', []),
@@ -76,12 +84,12 @@ describe('tagLine', () => {
         workItems: 3,
       }),
     ).toBe('Never call Xero · src/api/routers');
-    expect(tagLine({facts: [], workItems: 2})).toBe('');
+    expect(labelLine({facts: [], workItems: 2})).toBe('');
   });
 });
 
 describe('renameHint', () => {
-  it('says what keeps the tag under its new name', () => {
+  it('says what keeps the label under its new name', () => {
     expect(renameHint({facts: 0, workItems: 1})).toBe(
       'Its 1 work item keeps it, under the new name',
     );
@@ -105,7 +113,7 @@ describe('renameHint', () => {
 });
 
 describe('removeNote', () => {
-  it('says what the tag comes off', () => {
+  it('says what the label comes off', () => {
     expect(removeNote({facts: 2, workItems: 3})).toBe(
       'It comes off its 2 facts and 3 work items.',
     );
@@ -114,7 +122,7 @@ describe('removeNote', () => {
     );
   });
 
-  it('is nothing for a tag on nothing', () => {
+  it('is nothing for a label on nothing', () => {
     expect(removeNote({facts: 0, workItems: 0})).toBeNull();
   });
 });

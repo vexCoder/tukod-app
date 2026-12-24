@@ -28,8 +28,8 @@ export {
   type RepoInfo,
 } from './project.service';
 export {
-  BlankTagNameError,
-  TagNameTakenError,
-  TagNotFoundError,
-} from './tag.errors';
-export {TagService, type TagServiceDeps} from './tag.service';
+  BlankLabelNameError,
+  LabelNameTakenError,
+  LabelNotFoundError,
+} from './label.errors';
+export {LabelService, type LabelServiceDeps} from './label.service';

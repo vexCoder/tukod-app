@@ -79,10 +79,10 @@ function Canvas(props: {
       <div
         draggable
         data-testid="palette"
-        onDragStart={e => e.dataTransfer.setData(NODE_DRAG_TYPE, 'has_tag')}
+        onDragStart={e => e.dataTransfer.setData(NODE_DRAG_TYPE, 'has_label')}
         className="h-20 w-80"
       >
-        Has tag
+        Has label
       </div>
       <div style={{width: 1200, height: 700}}>
         <WorkflowCanvas
@@ -323,7 +323,7 @@ describe('WorkflowCanvas', () => {
 
     await expect.poll(() => on.drop.mock.calls.length).toBe(1);
     const [type, at] = on.drop.mock.calls[0]!;
-    expect(type).toBe('has_tag');
+    expect(type).toBe('has_label');
     expect([at.x % 12, at.y % 12]).toEqual([0, 0]);
   });
 

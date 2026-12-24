@@ -3,8 +3,8 @@ import {
   type PlanItemStatus,
   Properties,
   Property,
-  Tag,
-  TagPicker,
+  LabelChip,
+  LabelPicker,
   WorkItemMark,
 } from '@tukod/ui';
 import {Milestone as MilestoneIcon, Target} from 'lucide-react';
@@ -14,7 +14,7 @@ import {
   useGoals,
   useMilestones,
   usePatchItems,
-  useTags,
+  useLabels,
   useUpdateWorkItem,
 } from '../../api/plan';
 import {useReadOnly} from '../../hooks/read-only';
@@ -31,12 +31,12 @@ export interface WorkItemPropertiesProps {
 }
 
 /**
- * Beside its page: whether it is done, its milestone, goals and tags.
+ * Beside its page: whether it is done, its milestone, goals and labels.
  */
 export function WorkItemProperties({task, item}: WorkItemPropertiesProps) {
   const {data: milestones} = useMilestones(task.id);
   const {data: goals} = useGoals(task.id);
-  const {data: tags} = useTags(task.projectId);
+  const {data: labels} = useLabels(task.projectId);
   const update = useUpdateWorkItem(task);
   const patch = usePatchItems(task.id);
   const readOnly = useReadOnly();
@@ -100,29 +100,31 @@ export function WorkItemProperties({task, item}: WorkItemPropertiesProps) {
           </ul>
         )}
       </Property>
-      <Property label="Tags">
+      <Property label="Labels">
         {readOnly ? (
-          <ItsTags
-            names={item.tagIds.flatMap(
-              id => tags.find(tag => tag.id === id)?.name ?? [],
+          <ItsLabels
+            names={item.labelIds.flatMap(
+              id => labels.find(label => label.id === id)?.name ?? [],
             )}
           />
         ) : (
-          <TagPicker
-            tags={tags.map(tag => ({id: tag.id, label: tag.name}))}
-            value={item.tagIds}
-            onValueChange={tagIds => {
-              // The tags show as picked at once, and as they were if refused.
-              const before = item.tagIds;
-              const setTags = (ids: string[]) =>
+          <LabelPicker
+            labels={labels.map(label => ({id: label.id, label: label.name}))}
+            value={item.labelIds}
+            onValueChange={labelIds => {
+              // The labels show as picked at once, and as they were if refused.
+              const before = item.labelIds;
+              const setLabels = (ids: string[]) =>
                 patch(items =>
-                  items.map(i => (i.id === item.id ? {...i, tagIds: ids} : i)),
+                  items.map(i =>
+                    i.id === item.id ? {...i, labelIds: ids} : i,
+                  ),
                 );
-              setTags(tagIds);
+              setLabels(labelIds);
               update
-                .mutateAsync({taskId: task.id, number: item.number, tagIds})
+                .mutateAsync({taskId: task.id, number: item.number, labelIds})
                 .catch(e => {
-                  setTags(before);
+                  setLabels(before);
                   setError(messageOf(e));
                 });
             }}
@@ -138,14 +140,14 @@ export function WorkItemProperties({task, item}: WorkItemPropertiesProps) {
   );
 }
 
-/** A work item's tags, only shown, as on a cancelled task. */
-function ItsTags({names}: {names: readonly string[]}) {
+/** A work item's labels, only shown, as on a cancelled task. */
+function ItsLabels({names}: {names: readonly string[]}) {
   if (names.length === 0)
-    return <p className="text-small text-faint">No tags</p>;
+    return <p className="text-small text-faint">No labels</p>;
   return (
     <div className="flex flex-wrap gap-6">
       {names.map(name => (
-        <Tag key={name} name={name} />
+        <LabelChip key={name} name={name} />
       ))}
     </div>
   );

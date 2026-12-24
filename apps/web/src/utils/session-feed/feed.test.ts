@@ -283,15 +283,15 @@ describe('feedOf', () => {
     const items = feedOf([
       ev('tool_call', {
         toolCallId: 't1',
-        title: 'tukod: add_tag',
+        title: 'tukod: add_label',
         kind: 'other',
         rawInput: {},
-        reading: {ownTool: 'add_tag'},
+        reading: {ownTool: 'add_label'},
       }),
       ev('tool_update', {
         toolCallId: 't1',
         rawInput: {name: 'auth'},
-        reading: {ownTool: 'add_tag'},
+        reading: {ownTool: 'add_label'},
       }),
       ev('tool_call', {
         toolCallId: 't2',
@@ -305,9 +305,9 @@ describe('feedOf', () => {
       {
         items: [
           {
-            words: {verb: 'Added tag', target: 'auth'},
+            words: {verb: 'Added label', target: 'auth'},
             icon: 'add',
-            own: 'add_tag',
+            own: 'add_label',
           },
           {says: 'Loaded its tools', words: {verb: ''}},
         ],

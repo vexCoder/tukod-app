@@ -5,6 +5,7 @@ import {
   Message,
   Part,
   Pictures,
+  TaggedText,
   ThreadRow,
 } from '@tukod/ui';
 import type {ReactNode} from 'react';
@@ -49,7 +50,11 @@ function Said({said}: {said: Extract<ActivityEntry, {kind: 'said'}>}) {
       {said.answers ? (
         <GivenAnswers answers={said.answers} />
       ) : said.mine ? (
-        said.text !== '' && <p className="whitespace-pre-wrap">{said.text}</p>
+        said.text !== '' && (
+          <p className="whitespace-pre-wrap">
+            <TaggedText text={said.text} />
+          </p>
+        )
       ) : (
         <Markdown text={said.text} />
       )}

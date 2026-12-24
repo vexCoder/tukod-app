@@ -69,7 +69,7 @@ describe('misfitOf', () => {
     {what: 'Which status?', type: 'task_is', after: EVERY},
     {what: 'Work items done?', type: 'work_items_done', after: EVERY},
     {what: 'Test cases passed?', type: 'test_cases_pass', after: EVERY},
-    {what: 'Has tag?', type: 'has_tag', after: EVERY},
+    {what: 'Has label?', type: 'has_label', after: EVERY},
     {what: 'Touches files?', type: 'touches_files', after: EVERY},
     {what: 'Column has room?', type: 'column_has_room', after: EVERY},
     {what: 'Block', type: 'refuse', after: ['before_task_moved']},
@@ -116,9 +116,9 @@ describe('eventsBefore', () => {
         node('moved', 'task_moved'),
         node('finished', 'session_finished'),
         node('stuck', 'session_stuck'),
-        node('a', 'has_tag'),
+        node('a', 'has_label'),
         node('b', 'send'),
-        node('loose', 'has_tag'),
+        node('loose', 'has_label'),
       ],
       wires: wires('moved>a', 'a>b', 'b>a', 'finished>b'),
     };
@@ -137,7 +137,7 @@ describe('refusalOf', () => {
     node('moved', 'task_moved'),
     node('before', 'before_task_moved'),
     node('finished', 'session_finished'),
-    node('tag', 'has_tag'),
+    node('label', 'has_label'),
     node('by', 'moved_by'),
     node('who', 'agent_is'),
     node('block', 'refuse'),
@@ -153,45 +153,45 @@ describe('refusalOf', () => {
     expect(refusal('moved>by')).toBeNull();
     expect(refusal('finished>who')).toBeNull();
     expect(refusal('before>block')).toBeNull();
-    expect(refusal('tag>send', 'moved>tag')).toBeNull();
+    expect(refusal('label>send', 'moved>label')).toBeNull();
   });
 
   it('refuses one into an event, or from a node to itself', () => {
-    expect(refusal('tag>moved')).toBe(
+    expect(refusal('label>moved')).toBe(
       'Nothing is wired into an event: it starts a chain.',
     );
-    expect(refusal('tag>tag')).toBe("A node can't be wired to itself.");
+    expect(refusal('label>label')).toBe("A node can't be wired to itself.");
   });
 
   it('refuses one to a node the event that starts the chain can’t have, through the checks between', () => {
     expect(refusal('finished>by')).toBe('Moved by? needs a task move.');
-    expect(refusal('tag>by', 'finished>tag')).toBe(
+    expect(refusal('label>by', 'finished>label')).toBe(
       'Moved by? needs a task move.',
     );
-    expect(refusal('tag>who', 'moved>tag')).toBe(
+    expect(refusal('label>who', 'moved>label')).toBe(
       'From agent? needs an agent event.',
     );
-    expect(refusal('tag>send', 'before>tag')).toBe(
+    expect(refusal('label>send', 'before>label')).toBe(
       'Send comes after On before move, which can only check and block.',
     );
   });
 
   it('refuses one when any of the events before it can’t have the node', () => {
-    expect(refusal('tag>by', 'moved>tag', 'finished>tag')).toBe(
+    expect(refusal('label>by', 'moved>label', 'finished>label')).toBe(
       'Moved by? needs a task move.',
     );
   });
 
   it('refuses an event at the front of a chain with a wrong node further on, naming it', () => {
-    expect(refusal('finished>tag', 'tag>send', 'send>by')).toBe(
+    expect(refusal('finished>label', 'label>send', 'send>by')).toBe(
       'Moved by? needs a task move.',
     );
   });
 
   it('lets a chain no event starts yet be wired freely', () => {
-    expect(refusal('tag>by')).toBeNull();
-    expect(refusal('by>who', 'tag>by')).toBeNull();
-    expect(refusal('who>block', 'tag>by', 'by>who')).toBeNull();
+    expect(refusal('label>by')).toBeNull();
+    expect(refusal('by>who', 'label>by')).toBeNull();
+    expect(refusal('who>block', 'label>by', 'by>who')).toBeNull();
   });
 });
 

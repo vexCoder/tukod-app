@@ -7,7 +7,7 @@ import {renderComponent} from '@/testing/render-component';
 import {OverviewEditor, type OverviewEditorProps} from './OverviewEditor';
 
 /**
- * The editor in linkhq's `section`, over its facts and tags as `seed`
+ * The editor in linkhq's `section`, over its facts and labels as `seed`
  * leaves them, editing the fact `seed` gives back, if any.
  */
 async function openEditor(
@@ -23,12 +23,12 @@ async function openEditor(
         ? (given as Fact)
         : undefined;
     const facts = await backend.api.projects.facts.listFacts({projectId});
-    const tags = await backend.api.projects.tags.listTags({projectId});
+    const labels = await backend.api.projects.labels.listLabels({projectId});
     return (
       <OverviewEditor
         projectId={projectId}
         facts={facts}
-        tags={tags}
+        labels={labels}
         onDone={onDone}
         fact={fact}
         {...props}
@@ -88,7 +88,7 @@ describe('OverviewEditor', () => {
         key: 'rule.never-call-xero',
         label: 'Never call Xero',
         value: 'It is production.',
-        tagIds: [],
+        labelIds: [],
       },
     ]);
   });
@@ -114,17 +114,20 @@ describe('OverviewEditor', () => {
       .toEqual(['rule.never-call-xero-2']);
   });
 
-  it('saves a fact edited under its own key, keeping its tags', async () => {
+  it('saves a fact edited under its own key, keeping its labels', async () => {
     const {backend, onDone} = await openEditor(
       {section: 'rule'},
       async (b, projectId) => {
-        const db = await b.api.projects.tags.addTag({projectId, name: 'db'});
+        const db = await b.api.projects.labels.addLabel({
+          projectId,
+          name: 'db',
+        });
         return b.api.projects.facts.setFact({
           projectId,
           key: 'rule.one-migration',
           label: 'One migration',
           value: 'Until the first release.',
-          tagIds: [db.id],
+          labelIds: [db.id],
         });
       },
     );
@@ -146,7 +149,7 @@ describe('OverviewEditor', () => {
         key: 'rule.one-migration',
         label: 'One migration only',
         value: 'Until the first release.',
-        tagIds: [backend.tags[0]!.id],
+        labelIds: [backend.labels[0]!.id],
       },
     ]);
   });
@@ -164,7 +167,7 @@ describe('OverviewEditor', () => {
         .getByRole('alert')
         .elements()
         .map(alert => alert.textContent),
-    ).toEqual(['A fact needs a label.']);
+    ).toEqual(['A fact needs a name.']);
     expect(onDone).not.toHaveBeenCalled();
   });
 

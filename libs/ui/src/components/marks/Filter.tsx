@@ -23,7 +23,7 @@ export interface FilterOption {
 }
 
 export interface FilterProps {
-  /** What it filters by, like `Tags`. */
+  /** What it filters by, like `Labels`. */
   label: string;
   options: FilterOption[];
   /** The values picked. None shows everything. */

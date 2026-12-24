@@ -17,6 +17,7 @@ import {lockedBy, ReadOnly} from '../../hooks/read-only';
 import {useSessionFeeds} from '../../hooks/use-session-feeds';
 import type {QuestionUp} from '../../utils/task/questions';
 import {TaskBanner} from '../TaskBanner';
+import {TaskTags} from '../TaskTags';
 import {Refusal} from './parts';
 import {TaskActivity} from './TaskActivity';
 import {TaskHead} from './TaskHead';
@@ -56,7 +57,9 @@ export function TaskScreen({
           </EmptyState>
         </EmptyLayout>
       ) : (
-        <TaskPage task={task} onBoard={onBoard} board={board} />
+        <TaskTags projectId={projectId} taskId={taskId}>
+          <TaskPage task={task} onBoard={onBoard} board={board} />
+        </TaskTags>
       )}
     </>
   );
@@ -82,7 +85,7 @@ function TaskPage({
         label={`${task.key} ${task.title}`}
         side={<TaskProperties task={onBoard} board={board} feeds={feeds} />}
       >
-        <TaskHead task={task} />
+        <TaskHead task={task} onBoard={onBoard} />
         {locked === null && <HeldBack task={onBoard} />}
         <TaskPlan
           key={task.id}

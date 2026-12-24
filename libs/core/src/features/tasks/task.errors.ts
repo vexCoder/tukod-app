@@ -18,6 +18,24 @@ export class BlankTaskTitleError extends Error {
   }
 }
 
+/** A task was to be done before itself. */
+export class NeedsItselfError extends Error {
+  override readonly name = 'NeedsItselfError';
+
+  constructor() {
+    super("A task can't need itself.");
+  }
+}
+
+/** Two tasks would wait for each other, and neither could start. */
+export class WaitsForItError extends Error {
+  override readonly name = 'WaitsForItError';
+
+  constructor(readonly key: string) {
+    super(`${key} waits for this task already, so this one can't wait for it.`);
+  }
+}
+
 /** A row of its scope doesn't say where it is, or what changes there. */
 export class IncompleteScopeRowError extends Error {
   override readonly name = 'IncompleteScopeRowError';

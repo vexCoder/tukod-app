@@ -5,11 +5,12 @@ import {openDatabase, type Database} from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {
   QuestionNotFoundError,
-  TagNotFoundError,
+  LabelNotFoundError,
   TaskNotFoundError,
   UnknownOptionError,
   TestCaseNotFoundError,
   taskTools,
+  WaitsForItError,
   WorkItemActiveError,
   WorkItemNotFoundError,
 } from '../src/index';
@@ -158,7 +159,7 @@ describe("a project's task tools", () => {
       ],
       left_out: 'The terminal',
     });
-    await services.tagService.addTag(projectId, 'db');
+    await services.labelService.addLabel(projectId, 'db');
 
     expect(
       await call('ask_question', {
@@ -202,7 +203,7 @@ describe("a project's task tools", () => {
         description: 'The tables',
         milestone: 1,
         goals: [1],
-        tags: ['db'],
+        labels: ['db'],
       }),
     ).toBe('Added W1.');
     expect(await call('add_work_item', {task: 'TUK-1', title: 'Service'})).toBe(
@@ -263,6 +264,34 @@ describe("a project's task tools", () => {
         '- W2: Service (to do)',
       ].join('\n'),
     );
+  });
+
+  it('say what a task needs first, what waits for it and what it has to do with', async () => {
+    await call('create_task', {title: 'Sessions', type: 'feat'});
+    await call('create_task', {
+      title: 'Sign out',
+      type: 'feat',
+      needs: ['TUK-1'],
+      overview: 'Ends what #TUK-3 shows',
+    });
+    await call('create_task', {title: 'Show sessions', type: 'feat'});
+
+    expect(await call('get_task', {task: 'TUK-2'})).toContain(
+      [
+        'Overview: Ends what #TUK-3 shows',
+        'Needs these done first: TUK-1 "Sessions" [planning]',
+        'Related: TUK-3 "Show sessions" [planning], tagged in the overview',
+      ].join('\n'),
+    );
+    expect(await call('get_task', {task: 'TUK-1'})).toContain(
+      'These wait for it: TUK-2 "Sign out" [planning]',
+    );
+    await expect(
+      call('update_task', {task: 'TUK-1', needs: ['TUK-2']}),
+    ).rejects.toStrictEqual(new WaitsForItError('TUK-2'));
+
+    await call('update_task', {task: 'TUK-2', needs: []});
+    expect(await call('get_task', {task: 'TUK-1'})).not.toContain('wait');
   });
 
   it('say when a part of a task has nothing yet', async () => {
@@ -477,12 +506,12 @@ describe("a project's task tools", () => {
     ).rejects.toStrictEqual(new WorkItemNotFoundError(2));
   });
 
-  it("refuse a tag the project doesn't have", async () => {
+  it("refuse a label the project doesn't have", async () => {
     await call('create_task', {type: 'feat', title: 'Sessions'});
 
     await expect(
-      call('add_work_item', {task: 'TUK-1', title: 'x', tags: ['ui']}),
-    ).rejects.toStrictEqual(new TagNotFoundError('ui'));
+      call('add_work_item', {task: 'TUK-1', title: 'x', labels: ['ui']}),
+    ).rejects.toStrictEqual(new LabelNotFoundError('ui'));
     expect(
       await services.workItemService.listWorkItems((await taskOf('TUK-1')).id),
     ).toEqual([]);
@@ -500,7 +529,7 @@ describe("a project's task tools", () => {
     };
     await use('ask_question', {
       text: 'Which table?',
-      options: [{label: 'facts'}, {label: 'tags'}],
+      options: [{label: 'facts'}, {label: 'labels'}],
     });
     await use('ask_question', {text: 'Which index?'});
     await use('ask_question', {text: 'Who reviews?'});

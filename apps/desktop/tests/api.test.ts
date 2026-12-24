@@ -56,7 +56,7 @@ import {
   ProjectAlreadyAddedError,
   PermissionRequestNotFoundError,
   SessionNotFoundError,
-  TagNameTakenError,
+  LabelNameTakenError,
   UnknownBaseBranchError,
   UnknownCodingAgentError,
   NOT_SIGNED_IN,
@@ -682,19 +682,19 @@ describe('logging', () => {
 });
 
 describe('project details', () => {
-  it('keeps the facts, rules among them, and tags it is given', async () => {
+  it('keeps the facts, rules among them, and labels it is given', async () => {
     const {id: projectId} = await api.projects.addProject({
       folder: repo('linkhq'),
       baseBranch: 'dev',
     });
 
-    const dbTag = await api.projects.tags.addTag({projectId, name: 'db'});
+    const dbLabel = await api.projects.labels.addLabel({projectId, name: 'db'});
     const folder = await api.projects.facts.setFact({
       projectId,
       key: 'folder.infra-db',
       label: 'libs/infra-db/',
       value: 'the database',
-      tagIds: [dbTag.id],
+      labelIds: [dbLabel.id],
     });
     await api.projects.facts.setFact({
       projectId,
@@ -716,7 +716,7 @@ describe('project details', () => {
         key: 'folder.infra-db',
         label: 'libs/infra-db/',
         value: 'the database',
-        tagIds: [dbTag.id],
+        labelIds: [dbLabel.id],
         position: 1,
         createdAt: now,
         updatedAt: now,
@@ -727,23 +727,25 @@ describe('project details', () => {
         key: 'rule.no-xero',
         label: 'Never call Xero',
         value: 'It costs money',
-        tagIds: [],
+        labelIds: [],
         position: 2,
         createdAt: now,
         updatedAt: now,
       },
     ]);
-    expect(await api.projects.tags.listTags({projectId})).toEqual([dbTag]);
+    expect(await api.projects.labels.listLabels({projectId})).toEqual([
+      dbLabel,
+    ]);
 
-    await api.projects.tags.removeTag({id: dbTag.id});
+    await api.projects.labels.removeLabel({id: dbLabel.id});
     expect(
-      (await api.projects.facts.listFacts({projectId})).map(f => f.tagIds),
+      (await api.projects.facts.listFacts({projectId})).map(f => f.labelIds),
     ).toEqual([[], []]);
 
     await api.projects.facts.removeFact({projectId, key: 'rule.no-xero'});
     await api.projects.facts.removeFact({projectId, key: 'folder.infra-db'});
     expect(await api.projects.facts.listFacts({projectId})).toEqual([]);
-    expect(await api.projects.tags.listTags({projectId})).toEqual([]);
+    expect(await api.projects.labels.listLabels({projectId})).toEqual([]);
   });
 
   it('gives their refusals their own codes', async () => {
@@ -751,7 +753,7 @@ describe('project details', () => {
       folder: repo('linkhq'),
       baseBranch: 'dev',
     });
-    await api.projects.tags.addTag({projectId, name: 'db'});
+    await api.projects.labels.addLabel({projectId, name: 'db'});
 
     expect(
       await refusal(
@@ -777,8 +779,8 @@ describe('project details', () => {
       ),
     ).toStrictEqual({code: 'BAD_REQUEST', cause: new BlankFactLabelError()});
     expect(
-      await refusal(api.projects.tags.addTag({projectId, name: 'db'})),
-    ).toStrictEqual({code: 'CONFLICT', cause: new TagNameTakenError('db')});
+      await refusal(api.projects.labels.addLabel({projectId, name: 'db'})),
+    ).toStrictEqual({code: 'CONFLICT', cause: new LabelNameTakenError('db')});
     expect(
       (
         await refusal(
@@ -844,13 +846,13 @@ describe('tasks', () => {
         g.description,
       ]),
     ).toEqual([['Talk to the agent', 'Over ACP']]);
-    const dbTag = await api.projects.tags.addTag({projectId, name: 'db'});
+    const dbLabel = await api.projects.labels.addLabel({projectId, name: 'db'});
     const item = await api.tasks.workItems.addWorkItem({
       taskId,
       title: 'Schema',
       milestone: 1,
       goals: [1],
-      tagIds: [dbTag.id],
+      labelIds: [dbLabel.id],
     });
     await api.tasks.questions.answerQuestion({
       taskId,
@@ -899,9 +901,9 @@ describe('tasks', () => {
       (await api.tasks.workItems.listWorkItems({taskId})).map(w => [
         w.number,
         w.status,
-        w.tagIds,
+        w.labelIds,
       ]),
-    ).toEqual([[1, 'todo', [dbTag.id]]]);
+    ).toEqual([[1, 'todo', [dbLabel.id]]]);
     expect(
       (await activity(taskId, ['moved', 'archived'])).map(e => [
         e.author,
@@ -1771,17 +1773,17 @@ describe('a project’s changes', () => {
     await api.sessions.sendMessage({sessionId: chat.id, text: 'hello'});
     // The tools the chat's agent was given, run as it would run them.
     const tools = agent.started.at(-1)?.options.tools ?? [];
-    const addTag = tools.find(t => t.name === 'add_tag');
+    const addLabel = tools.find(t => t.name === 'add_label');
     const stream = await api.projects.watchChanges();
     const heard = (async () => {
       for await (const id of stream) return id;
     })();
 
-    await addTag?.run(addTag.input.parse({name: 'api'}));
+    await addLabel?.run(addLabel.input.parse({name: 'api'}));
 
     expect(await heard).toBe(projectId);
     expect(
-      (await api.projects.tags.listTags({projectId})).map(t => t.name),
+      (await api.projects.labels.listLabels({projectId})).map(t => t.name),
     ).toEqual(['api']);
   });
 });
@@ -2012,7 +2014,7 @@ describe('workflows', () => {
       ['condition', 'task_is', ['other']],
       ['condition', 'work_items_done', ['yes', 'no']],
       ['condition', 'test_cases_pass', ['yes', 'no']],
-      ['condition', 'has_tag', ['yes', 'no']],
+      ['condition', 'has_label', ['yes', 'no']],
       ['condition', 'touches_files', ['yes', 'no']],
       ['condition', 'column_has_room', ['yes', 'no']],
       ['action', 'send', ['out']],
@@ -2695,9 +2697,9 @@ describe('sessions', () => {
       'get_project_details',
       'set_fact',
       'remove_fact',
-      'add_tag',
-      'rename_tag',
-      'remove_tag',
+      'add_label',
+      'rename_label',
+      'remove_label',
       'add_env',
       'read_env',
       'update_env',

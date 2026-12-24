@@ -15,8 +15,8 @@ describe('firstSentence', () => {
       'Fix service.ts and v1.2.3 now.',
     );
     expect(
-      firstSentence('Use a tag (e.g. auth) or two, i.e. few. Then stop.'),
-    ).toBe('Use a tag (e.g. auth) or two, i.e. few.');
+      firstSentence('Use a label (e.g. auth) or two, i.e. few. Then stop.'),
+    ).toBe('Use a label (e.g. auth) or two, i.e. few.');
   });
 
   it('is the first line without one', () => {

@@ -4,9 +4,9 @@ import {nextProject, removalWords, workingAgents, workingNote} from './removal';
 const LINKHQ = {name: 'LinkHQ', path: 'W:\\work\\linkhq'};
 
 describe('removalWords', () => {
-  it('says its tasks go with their worktrees and changes, and so do its chats, facts and tags', () => {
+  it('says its tasks go with their worktrees and changes, and so do its chats, facts and labels', () => {
     expect(removalWords(LINKHQ, 4)).toEqual({
-      goes: 'tukod forgets LinkHQ: its 4 tasks go, with their worktrees and any changes still in them, and so do its chats, facts and tags.',
+      goes: 'tukod forgets LinkHQ: its 4 tasks go, with their worktrees and any changes still in them, and so do its chats, facts and labels.',
       stays:
         'The repo stays as it is: W:\\work\\linkhq, its files, commits and branches.',
     });
@@ -14,19 +14,19 @@ describe('removalWords', () => {
 
   it('says one task in the singular', () => {
     expect(removalWords(LINKHQ, 1).goes).toBe(
-      'tukod forgets LinkHQ: its 1 task goes, with its worktrees and any changes still in them, and so do its chats, facts and tags.',
+      'tukod forgets LinkHQ: its 1 task goes, with its worktrees and any changes still in them, and so do its chats, facts and labels.',
     );
   });
 
   it('says no tasks go when it has none', () => {
     expect(removalWords(LINKHQ, 0).goes).toBe(
-      'tukod forgets LinkHQ: its chats, facts and tags go.',
+      'tukod forgets LinkHQ: its chats, facts and labels go.',
     );
   });
 
   it('leaves the count out until its tasks are read', () => {
     expect(removalWords(LINKHQ, undefined).goes).toBe(
-      'tukod forgets LinkHQ: its tasks go, with their worktrees and any changes still in them, and so do its chats, facts and tags.',
+      'tukod forgets LinkHQ: its tasks go, with their worktrees and any changes still in them, and so do its chats, facts and labels.',
     );
   });
 });

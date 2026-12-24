@@ -51,7 +51,7 @@ export function useRemoveFact(projectId: string) {
 }
 
 /** What a fact editor saves. */
-export type FactDraft = Pick<Fact, 'key' | 'label' | 'value' | 'tagIds'>;
+export type FactDraft = Pick<Fact, 'key' | 'label' | 'value' | 'labelIds'>;
 
 /**
  * Saves a fact. Under a new key, it is set there and the one under its old

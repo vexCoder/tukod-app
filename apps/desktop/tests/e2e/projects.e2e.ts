@@ -110,32 +110,32 @@ async function openPage(page: Page, name: string): Promise<void> {
 }
 
 /**
- * Adds a fact, maybe with a tag: from the empty page's button for the first,
+ * Adds a fact, maybe with a label: from the empty page's button for the first,
  * then from the row that ends Rules. The key typed says its section.
  */
 async function addFact(
   page: Page,
-  fact: {label: string; key: string; value: string; tag?: string},
+  fact: {name: string; key: string; value: string; label?: string},
 ): Promise<void> {
   await page
     .getByRole('button', {name: /^Add (fact|rule)$/})
     .first()
     .click();
-  await page.getByLabel('Label').fill(fact.label);
+  await page.getByLabel('Name', {exact: true}).fill(fact.name);
   await page.getByLabel('Key').fill(fact.key);
   await page.getByLabel('Value').fill(fact.value);
-  if (fact.tag) {
-    await page.getByRole('button', {name: 'Add a tag'}).click();
-    await page.getByRole('option', {name: fact.tag}).click();
-    await page.getByLabel('Label').click();
+  if (fact.label) {
+    await page.getByRole('button', {name: 'Add a label'}).click();
+    await page.getByRole('option', {name: fact.label}).click();
+    await page.getByLabel('Name', {exact: true}).click();
   }
   await page.getByRole('button', {name: 'Add', exact: true}).click();
-  await expect(page.getByLabel('Label')).toBeHidden();
+  await expect(page.getByLabel('Name', {exact: true})).toBeHidden();
 }
 
-/** Adds a tag from the row that ends the Tags page's list. */
-async function addTag(page: Page, name: string): Promise<void> {
-  await page.getByRole('button', {name: 'Add tag'}).click();
+/** Adds a label from the row that ends the Labels page's list. */
+async function addLabel(page: Page, name: string): Promise<void> {
+  await page.getByRole('button', {name: 'Add label'}).click();
   await page.getByRole('textbox', {name: 'Name'}).fill(name);
   await page.getByRole('button', {name: 'Add', exact: true}).click();
 }
@@ -218,25 +218,25 @@ test('says why a folder in no repo cannot be added', async () => {
   ).toBeDisabled();
 });
 
-test("keeps a project's facts, rules among them, and tags, through a restart", async () => {
+test("keeps a project's facts, rules among them, and labels, through a restart", async () => {
   const folder = repo('linkhq');
   let page = await launch();
   await addRepo(page, folder);
 
-  await openPage(page, 'Tags');
-  await addTag(page, 'db');
+  await openPage(page, 'Labels');
+  await addLabel(page, 'db');
   await expect(page.getByRole('textbox', {name: 'Name'})).toBeHidden();
   await openPage(page, 'Facts');
   await addFact(page, {
-    label: 'Never call Xero',
+    name: 'Never call Xero',
     key: 'rule.no-xero',
     value: 'It is production',
   });
   await addFact(page, {
-    label: 'libs/infra-db/',
+    name: 'libs/infra-db/',
     key: 'folder.infra-db',
     value: 'the database',
-    tag: 'db',
+    label: 'db',
   });
 
   const shows = async (screen: Page) => {
@@ -252,32 +252,32 @@ test("keeps a project's facts, rules among them, and tags, through a restart", a
   page = await launch();
   await openPage(page, 'Facts');
   await shows(page);
-  await openPage(page, 'Tags');
+  await openPage(page, 'Labels');
   await expect(
     page.getByRole('main').getByRole('button', {name: 'db', exact: true}),
   ).toBeVisible();
   await expect(page.getByLabel('1 fact', {exact: true})).toBeVisible();
 });
 
-test('says why a tag is refused, and takes a removed tag off its facts', async () => {
+test('says why a label is refused, and takes a removed label off its facts', async () => {
   const folder = repo('linkhq');
   const page = await launch();
   await addRepo(page, folder);
-  await openPage(page, 'Tags');
-  await addTag(page, 'db');
+  await openPage(page, 'Labels');
+  await addLabel(page, 'db');
   await expect(page.getByRole('textbox', {name: 'Name'})).toBeHidden();
   await openPage(page, 'Facts');
   await addFact(page, {
-    label: 'libs/infra-db/',
+    name: 'libs/infra-db/',
     key: 'folder.infra-db',
     value: 'the database',
-    tag: 'db',
+    label: 'db',
   });
 
-  await openPage(page, 'Tags');
-  await addTag(page, 'db');
+  await openPage(page, 'Labels');
+  await addLabel(page, 'db');
   await expect(page.getByRole('alert')).toHaveText(
-    'The project already has a tag "db".',
+    'The project already has a label "db".',
   );
   await page.getByRole('button', {name: 'Cancel'}).click();
 
@@ -288,7 +288,7 @@ test('says why a tag is refused, and takes a removed tag off its facts', async (
   await page.getByRole('button', {name: 'Remove db'}).click();
   await page
     .getByRole('alertdialog', {name: 'Remove db?'})
-    .getByRole('button', {name: 'Remove tag'})
+    .getByRole('button', {name: 'Remove label'})
     .click();
   await expect(db).toBeHidden();
   await expect(page.getByRole('alertdialog')).toBeHidden();

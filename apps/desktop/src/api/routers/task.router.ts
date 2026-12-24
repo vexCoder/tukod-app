@@ -12,13 +12,13 @@ const number = z.number().int().min(1);
 const byNumber = z.object({taskId: z.string(), number});
 
 /**
- * A work item's links: the task's parts by number, the project's tags by id.
+ * A work item's links: the task's parts by number, the project's labels by id.
  * Its questions are the ones its agent asks, linked as it asks them.
  */
 const links = {
   milestone: number.nullable().optional(),
   goals: z.array(number).optional(),
-  tagIds: z.array(z.string()).optional(),
+  labelIds: z.array(z.string()).optional(),
 };
 
 /** What a task is for, and every place it changes. */
@@ -36,6 +36,8 @@ const plan = {
     )
     .optional(),
   leftOut: z.string().optional(),
+  /** The tasks that must be done first, by id. */
+  needs: z.array(z.string()).optional(),
 };
 
 /** The env a task has, and its versions of the project's files: `null` for Default. */
@@ -58,6 +60,10 @@ export const taskRouter = router({
   getTask: procedure
     .input(byId)
     .query(({ctx, input}) => ctx.taskService.getTask(input.id)),
+  /** What it needs done first, what waits for it, and what it has to do with. */
+  listLinks: procedure
+    .input(byId)
+    .query(({ctx, input}) => ctx.taskLinkService.linksOf(input.id)),
   createTask: procedure
     .input(
       z.object({

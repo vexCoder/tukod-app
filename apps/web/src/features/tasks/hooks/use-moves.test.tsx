@@ -70,6 +70,25 @@ describe('useMoves', () => {
     ]);
   });
 
+  it('says what it still needs when it starts anyway', async () => {
+    await open(async (b, {projectId, taskId}) => {
+      const {id} = await b.api.tasks.createTask({
+        projectId,
+        title: 'Find accounts',
+        type: 'feat',
+      });
+      b.needs.set(taskId, [id]);
+    });
+
+    await press('To In progress');
+
+    await expect.element(page.getByText('In In progress')).toBeVisible();
+    await expect
+      .element(said('toast'))
+      .toHaveTextContent('TUK-1 needs TUK-2 done first, and it isn’t yet.');
+    await expect.element(said('refused')).toBeEmptyDOMElement();
+  });
+
   it('moves it to a done column like any other, asking nothing', async () => {
     const {backend, taskId, column} = await open((b, seeded) =>
       addItem(b, seeded, 'Users table', {status: 'done'}),

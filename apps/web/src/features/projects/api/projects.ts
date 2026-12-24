@@ -85,7 +85,7 @@ export function usePickFile() {
 
 /**
  * Removes a project: its tasks, with their folders, its chats, facts and
- * tags go; its repo stays. Its caches are left to whoever moves away from it.
+ * labels go; its repo stays. Its caches are left to whoever moves away from it.
  */
 export function useRemoveProject() {
   const trpc = useTRPC();

@@ -18,8 +18,9 @@ import {
   RunningSessionService,
   SessionService,
   sessionScopes,
-  TagService,
+  LabelService,
   TaskFilesService,
+  TaskLinkService,
   TaskService,
   TestCaseService,
   ProjectEvents,
@@ -51,7 +52,7 @@ import {
   type QuestionRepository,
   type SessionEventRepository,
   type SessionRepository,
-  type TagRepository,
+  type LabelRepository,
   type TaskRepository,
   type TestCaseRepository,
   type WireRepository,
@@ -98,7 +99,7 @@ export interface Cradle extends ApiContext {
   envRepository: EnvRepository;
   projectFileRepository: ProjectFileRepository;
   fileVersionRepository: FileVersionRepository;
-  tagRepository: TagRepository;
+  labelRepository: LabelRepository;
   workflowRepository: WorkflowRepository;
   columnRepository: ColumnRepository;
   workflowAgentRepository: WorkflowAgentRepository;
@@ -199,12 +200,12 @@ export async function createAppContainer({
     factRepository: asFunction(
       ({database}: Cradle) => database.facts,
     ).singleton(),
-    tagRepository: asFunction(
-      ({database}: Cradle) => database.tags,
+    labelRepository: asFunction(
+      ({database}: Cradle) => database.labels,
     ).singleton(),
     projectService: asClass(ProjectService).singleton(),
     factService: asClass(FactService).singleton(),
-    tagService: asClass(TagService).singleton(),
+    labelService: asClass(LabelService).singleton(),
 
     // Envs and files
     envRepository: asFunction(
@@ -258,6 +259,7 @@ export async function createAppContainer({
       ({database}: Cradle) => database.testCases,
     ).singleton(),
     worktreeService: asClass(WorktreeService).singleton(),
+    taskLinkService: asClass(TaskLinkService).singleton(),
     taskService: asClass(TaskService)
       .singleton()
       .inject(() => lazily('graphRunner')),

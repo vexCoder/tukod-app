@@ -10,7 +10,7 @@ import {TaskHead} from './TaskHead';
 /** The head of the task as the cache keeps it, as its page shows it. */
 function Head({taskId}: {taskId: string}) {
   const {data: task} = useTask(taskId);
-  return task ? <TaskHead task={task} /> : null;
+  return task ? <TaskHead task={task} onBoard={{needs: []}} /> : null;
 }
 
 const PLACE = {
@@ -199,6 +199,7 @@ describe('TaskHead', () => {
           },
         ],
         leftOut: 'The API tokens',
+        needs: [],
       },
     ]);
     await expect

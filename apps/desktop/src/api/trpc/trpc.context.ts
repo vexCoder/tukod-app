@@ -13,8 +13,9 @@ import type {
   QuestionService,
   RunningSessionService,
   SessionService,
-  TagService,
+  LabelService,
   TaskFilesService,
+  TaskLinkService,
   TaskService,
   TestCaseService,
   WorkflowEvents,
@@ -71,7 +72,8 @@ export interface ApiContext {
   projectService: ProjectService;
   projectEvents: ProjectEvents;
   factService: FactService;
-  tagService: TagService;
+  labelService: LabelService;
+  taskLinkService: TaskLinkService;
   envService: EnvService;
   projectFileService: ProjectFileService;
   taskFilesService: TaskFilesService;

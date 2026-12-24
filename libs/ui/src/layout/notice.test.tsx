@@ -9,7 +9,7 @@ const FAILED = '#e5534b';
 
 describe('noticeLines', () => {
   it('makes one line of a single message, and keeps several as they are', () => {
-    expect(noticeLines('The tag is in use')).toEqual(['The tag is in use']);
+    expect(noticeLines('The label is in use')).toEqual(['The label is in use']);
     expect(noticeLines(['W1 didn’t start', 'W2 didn’t start'])).toEqual([
       'W1 didn’t start',
       'W2 didn’t start',

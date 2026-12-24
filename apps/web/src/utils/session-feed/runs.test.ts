@@ -30,17 +30,17 @@ const end = (id: string, stopped: boolean): ActivityItem => ({
 
 describe('runsOf', () => {
   it('makes calls to the same tool, one after another, one line that counts them', () => {
-    const tags = [1, 2, 3].map(n => call(`t${n}`, 'tukod: add_tag'));
+    const labels = [1, 2, 3].map(n => call(`t${n}`, 'tukod: add_label'));
     const facts = [4, 5].map(n => call(`t${n}`, 'tukod: set_fact'));
 
-    expect(runsOf([...tags, ...facts])).toEqual([
+    expect(runsOf([...labels, ...facts])).toEqual([
       {
         kind: 'run',
         id: 'run-t1',
         icon: 'tool',
-        words: {verb: '', target: 'tukod: add_tag'},
+        words: {verb: '', target: 'tukod: add_label'},
         count: 3,
-        calls: tags,
+        calls: labels,
         running: false,
         at: AT,
       },
@@ -59,16 +59,16 @@ describe('runsOf', () => {
 
   it('leaves a lone call, and calls to other tools, as they are', () => {
     const read = call('t1', 'a.ts');
-    const tag = call('t2', 'tukod: add_tag');
+    const label = call('t2', 'tukod: add_label');
     const other = call('t3', 'b.ts');
 
-    expect(runsOf([read, tag, other])).toEqual([read, tag, other]);
+    expect(runsOf([read, label, other])).toEqual([read, label, other]);
   });
 
   it('shows a failed call on its own, after the run it broke, which counts only those that worked', () => {
-    const one = call('t1', 'tukod: add_tag');
-    const broke = call('t2', 'tukod: add_tag', 'failed');
-    const two = call('t3', 'tukod: add_tag');
+    const one = call('t1', 'tukod: add_label');
+    const broke = call('t2', 'tukod: add_label', 'failed');
+    const two = call('t3', 'tukod: add_label');
 
     expect(runsOf([one, broke, two])).toEqual([
       expect.objectContaining({kind: 'run', calls: [one, two]}),
@@ -78,8 +78,8 @@ describe('runsOf', () => {
 
   it('is running while one of its calls still runs', () => {
     const lines = runsOf([
-      call('t1', 'tukod: add_tag'),
-      call('t2', 'tukod: add_tag', 'running'),
+      call('t1', 'tukod: add_label'),
+      call('t2', 'tukod: add_label', 'running'),
     ]);
 
     expect(lines).toEqual([expect.objectContaining({running: true})]);
@@ -108,8 +108,8 @@ const tool = (
 const own = (id: string, name: string, words: CallWords, second = 0) =>
   tool(id, {tool: 'other', icon: 'tool', words, own: name}, second);
 
-const tag = (id: string, name: string) =>
-  own(id, 'add_tag', {verb: 'Added tag', target: name});
+const label = (id: string, name: string) =>
+  own(id, 'add_label', {verb: 'Added label', target: name});
 
 const thought = (id: string): ActivityItem => ({
   kind: 'thought',
@@ -128,14 +128,14 @@ const plan = (id: string): ActivityItem => ({
 
 describe('runsOf, of tukod’s own tools', () => {
   it('counts what they did in words', () => {
-    const tags = ['auth', 'db'].map((name, at) => tag(`t${at}`, name));
+    const labels = ['auth', 'db'].map((name, at) => label(`t${at}`, name));
 
-    expect(runsOf(tags)).toEqual([
+    expect(runsOf(labels)).toEqual([
       expect.objectContaining({
         kind: 'run',
-        words: {verb: 'Added 2 tags'},
+        words: {verb: 'Added 2 labels'},
         count: null,
-        calls: tags,
+        calls: labels,
       }),
     ]);
   });
@@ -262,13 +262,15 @@ describe('linesOf', () => {
   });
 
   it('says one tool of tukod’s again and again in its own words, with no fold around it', () => {
-    const tags = Array.from({length: 14}, (_, at) => tag(`t${at}`, `n${at}`));
+    const labels = Array.from({length: 14}, (_, at) =>
+      label(`t${at}`, `n${at}`),
+    );
 
-    expect(linesOf(tags)).toEqual([
-      expect.objectContaining({kind: 'run', words: {verb: 'Added 14 tags'}}),
+    expect(linesOf(labels)).toEqual([
+      expect.objectContaining({kind: 'run', words: {verb: 'Added 14 labels'}}),
     ]);
     // Among others, it is one line in the fold.
-    expect(linesOf([tool('a'), ...tags])).toEqual([
+    expect(linesOf([tool('a'), ...labels])).toEqual([
       expect.objectContaining({
         kind: 'fold',
         summary: 'Ran 1 command, used 14 tools',
@@ -276,7 +278,7 @@ describe('linesOf', () => {
           tool('a'),
           expect.objectContaining({
             kind: 'run',
-            words: {verb: 'Added 14 tags'},
+            words: {verb: 'Added 14 labels'},
           }),
         ],
       }),
@@ -387,8 +389,8 @@ describe('newestFirst', () => {
   it('turns what each opens to around too', () => {
     const [fold] = newestFirst(
       linesOf([
-        tag('a', 'one'),
-        tag('b', 'two'),
+        label('a', 'one'),
+        label('b', 'two'),
         tool('c', {}, 2),
         tool('d', {tool: 'read'}, 3),
       ]),
@@ -407,15 +409,15 @@ describe('newestFirst', () => {
 
 describe('shownFeed', () => {
   it('leaves out a turn that ended as it should, keeping one that was stopped', () => {
-    const tag = call('t1', 'tukod: add_tag');
+    const label = call('t1', 'tukod: add_label');
     const feed: FeedItem[] = [
-      {kind: 'activity', id: 'a1', items: [tag, end('e1', false)]},
+      {kind: 'activity', id: 'a1', items: [label, end('e1', false)]},
       {kind: 'activity', id: 'a2', items: [end('e2', false)]},
       {kind: 'activity', id: 'a3', items: [end('e3', true)]},
     ];
 
     expect(shownFeed(feed)).toEqual([
-      {kind: 'activity', id: 'a1', items: [tag]},
+      {kind: 'activity', id: 'a1', items: [label]},
       {kind: 'activity', id: 'a3', items: [end('e3', true)]},
     ]);
   });

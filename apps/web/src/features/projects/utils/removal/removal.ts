@@ -8,10 +8,10 @@ export function removalWords(
   tasks: number | undefined,
 ): {goes: string; stays: string} {
   const {name, path} = project;
-  const rest = 'so do its chats, facts and tags';
+  const rest = 'so do its chats, facts and labels';
   const goes =
     tasks === 0
-      ? `tukod forgets ${name}: its chats, facts and tags go.`
+      ? `tukod forgets ${name}: its chats, facts and labels go.`
       : tasks === 1
         ? `tukod forgets ${name}: its 1 task goes, with its worktrees and any changes still in them, and ${rest}.`
         : `tukod forgets ${name}: its ${tasks === undefined ? '' : `${tasks} `}tasks go, with their worktrees and any changes still in them, and ${rest}.`;

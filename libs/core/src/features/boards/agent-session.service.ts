@@ -24,7 +24,8 @@ import {
   type TaskTextServices,
   testCaseText,
 } from '../tasks/task.tools';
-import type {TaskService, TaskState} from '../tasks/task.service';
+import type {TaskService} from '../tasks/task.service';
+import type {TaskState} from '../tasks/task-state';
 import {NoWorktreeError, TaskNotFoundError} from '../tasks/task.errors';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
 import {AgentNotFoundError} from '../workflows/workflow.errors';
@@ -89,7 +90,8 @@ export class AgentSessionService {
     workItemService,
     workflowService,
     testCaseService,
-    tagService,
+    labelService,
+    taskLinkService,
   }: AgentSessionServiceDeps) {
     this.projectService = projectService;
     this.taskService = taskService;
@@ -104,7 +106,8 @@ export class AgentSessionService {
       workItemService,
       workflowService,
       testCaseService,
-      tagService,
+      labelService,
+      taskLinkService,
     };
   }
 

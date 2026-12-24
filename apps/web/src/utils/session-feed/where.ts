@@ -20,7 +20,9 @@ const PAGES: Record<string, string> = {
   "the list of the project's tasks": 'Tasks',
   "the project's overview": 'Overview',
   "the project's facts": 'Facts',
-  "the project's tags": 'Tags',
+  "the project's labels": 'Labels',
+  // As messages from before labels were called that still say it.
+  "the project's tags": 'Labels',
   "the project's folders": 'Folders',
 };
 

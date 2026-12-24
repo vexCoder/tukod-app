@@ -32,7 +32,7 @@ export const CONDITION_TYPES = [
   'task_is',
   'work_items_done',
   'test_cases_pass',
-  'has_tag',
+  'has_label',
   'touches_files',
   'column_has_room',
 ] as const;
@@ -205,11 +205,11 @@ export const NODE_TYPES: Readonly<Record<NodeType, NodeTypeInfo>> = {
     "Its work items' test cases are marked passed: all of them, or at least some.",
     {atLeast: null},
   ),
-  has_tag: condition(
-    'has_tag',
-    'Has tag?',
-    'One of its work items has one of these tags.',
-    {tags: []},
+  has_label: condition(
+    'has_label',
+    'Has label?',
+    'One of its work items has one of these labels.',
+    {labels: []},
   ),
   touches_files: condition(
     'touches_files',

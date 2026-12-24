@@ -49,13 +49,13 @@ CREATE TABLE `project_envs` (
 	CONSTRAINT `fk_project_envs_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
-CREATE TABLE `fact_tags` (
+CREATE TABLE `fact_labels` (
 	`fact_id` text NOT NULL,
-	`tag_id` text NOT NULL,
+	`label_id` text NOT NULL,
 	`position` integer NOT NULL,
-	CONSTRAINT `fact_tags_pk` PRIMARY KEY(`fact_id`, `tag_id`),
-	CONSTRAINT `fk_fact_tags_fact_id_facts_id_fk` FOREIGN KEY (`fact_id`) REFERENCES `facts`(`id`) ON DELETE CASCADE,
-	CONSTRAINT `fk_fact_tags_tag_id_tags_id_fk` FOREIGN KEY (`tag_id`) REFERENCES `tags`(`id`) ON DELETE CASCADE
+	CONSTRAINT `fact_labels_pk` PRIMARY KEY(`fact_id`, `label_id`),
+	CONSTRAINT `fk_fact_labels_fact_id_facts_id_fk` FOREIGN KEY (`fact_id`) REFERENCES `facts`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_fact_labels_label_id_labels_id_fk` FOREIGN KEY (`label_id`) REFERENCES `labels`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
 CREATE TABLE `facts` (
@@ -89,6 +89,15 @@ CREATE TABLE `goals` (
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_goals_task_id_tasks_id_fk` FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
+CREATE TABLE `labels` (
+	`id` text PRIMARY KEY,
+	`project_id` text NOT NULL,
+	`name` text NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_labels_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
 CREATE TABLE `milestones` (
@@ -178,13 +187,13 @@ CREATE TABLE `sessions` (
 	CONSTRAINT `fk_sessions_agent_id_workflow_agents_id_fk` FOREIGN KEY (`agent_id`) REFERENCES `workflow_agents`(`id`) ON DELETE SET NULL
 );
 --> statement-breakpoint
-CREATE TABLE `tags` (
-	`id` text PRIMARY KEY,
-	`project_id` text NOT NULL,
-	`name` text NOT NULL,
-	`created_at` integer NOT NULL,
-	`updated_at` integer NOT NULL,
-	CONSTRAINT `fk_tags_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
+CREATE TABLE `task_needs` (
+	`task_id` text NOT NULL,
+	`needs_id` text NOT NULL,
+	`position` integer NOT NULL,
+	CONSTRAINT `task_needs_pk` PRIMARY KEY(`task_id`, `needs_id`),
+	CONSTRAINT `fk_task_needs_task_id_tasks_id_fk` FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_task_needs_needs_id_tasks_id_fk` FOREIGN KEY (`needs_id`) REFERENCES `tasks`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
 CREATE TABLE `tasks` (
@@ -251,13 +260,13 @@ CREATE TABLE `work_item_goals` (
 	CONSTRAINT `fk_work_item_goals_goal_id_goals_id_fk` FOREIGN KEY (`goal_id`) REFERENCES `goals`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
-CREATE TABLE `work_item_tags` (
+CREATE TABLE `work_item_labels` (
 	`work_item_id` text NOT NULL,
-	`tag_id` text NOT NULL,
+	`label_id` text NOT NULL,
 	`position` integer NOT NULL,
-	CONSTRAINT `work_item_tags_pk` PRIMARY KEY(`work_item_id`, `tag_id`),
-	CONSTRAINT `fk_work_item_tags_work_item_id_work_items_id_fk` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE CASCADE,
-	CONSTRAINT `fk_work_item_tags_tag_id_tags_id_fk` FOREIGN KEY (`tag_id`) REFERENCES `tags`(`id`) ON DELETE CASCADE
+	CONSTRAINT `work_item_labels_pk` PRIMARY KEY(`work_item_id`, `label_id`),
+	CONSTRAINT `fk_work_item_labels_work_item_id_work_items_id_fk` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_work_item_labels_label_id_labels_id_fk` FOREIGN KEY (`label_id`) REFERENCES `labels`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
 CREATE TABLE `work_items` (
@@ -318,6 +327,7 @@ CREATE UNIQUE INDEX `facts_project_key` ON `facts` (`project_id`,`key`);--> stat
 CREATE INDEX `facts_project_position` ON `facts` (`project_id`,`position`);--> statement-breakpoint
 CREATE UNIQUE INDEX `project_file_versions_name` ON `project_file_versions` (`file_id`,`name`);--> statement-breakpoint
 CREATE UNIQUE INDEX `goals_task_number` ON `goals` (`task_id`,`number`);--> statement-breakpoint
+CREATE UNIQUE INDEX `labels_project_name` ON `labels` (`project_id`,`name`);--> statement-breakpoint
 CREATE UNIQUE INDEX `milestones_task_number` ON `milestones` (`task_id`,`number`);--> statement-breakpoint
 CREATE UNIQUE INDEX `project_files_path` ON `project_files` (`project_id`,`path`);--> statement-breakpoint
 CREATE UNIQUE INDEX `projects_path` ON `projects` (`path`);--> statement-breakpoint
@@ -328,7 +338,7 @@ CREATE INDEX `session_events_work_item` ON `session_events` (`work_item_id`,`cre
 CREATE INDEX `sessions_project` ON `sessions` (`project_id`,`created_at`);--> statement-breakpoint
 CREATE INDEX `sessions_task` ON `sessions` (`task_id`,`created_at`);--> statement-breakpoint
 CREATE INDEX `sessions_agent` ON `sessions` (`agent_id`,`task_id`);--> statement-breakpoint
-CREATE UNIQUE INDEX `tags_project_name` ON `tags` (`project_id`,`name`);--> statement-breakpoint
+CREATE INDEX `task_needs_needs` ON `task_needs` (`needs_id`);--> statement-breakpoint
 CREATE UNIQUE INDEX `tasks_project_number` ON `tasks` (`project_id`,`number`);--> statement-breakpoint
 CREATE INDEX `tasks_project` ON `tasks` (`project_id`,`created_at`);--> statement-breakpoint
 CREATE INDEX `tasks_column` ON `tasks` (`column_id`);--> statement-breakpoint

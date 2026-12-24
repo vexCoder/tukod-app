@@ -13,16 +13,15 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
-  useId,
-  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
-import MentionDeck, {type Mention, mentionId} from '../../bits/MentionDeck';
+import type {Mention} from '../../bits/MentionDeck';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import type {ChatStatus} from '../marks/Status';
-import {matching, mentionAt, withMention} from './mention';
+import {useTaskMentions} from '../marks/TaskTags';
+import {useNaming} from './use-naming';
 
 export interface ComposerFile {
   id: string;
@@ -63,7 +62,10 @@ export interface ComposerProps {
    * Left out, it takes none and has no picture button.
    */
   onAddFiles?: (files: File[]) => void;
-  /** Who can be named with an `@`: typing one lists them. */
+  /**
+   * Who can be named with an `@`: typing one lists them, as a `#` lists the
+   * tasks around it that can be tagged.
+   */
   mentions?: readonly Mention[];
   /** In a box with your avatar, as under a work item's comments. */
   boxed?: boolean;
@@ -143,27 +145,17 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const deck = useId();
-  /** Where the caret is, while the box has the focus. */
-  const [caret, setCaret] = useState<number | null>(null);
-  /** The `@` whose list was closed, or whose name was picked. */
-  const [settled, setSettled] = useState<number | null>(null);
-  const [lit, setLit] = useState(0);
-  /** Where the caret goes once the picked name is in the box. */
-  const next = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    if (next.current === null) return;
-    field.current?.setSelectionRange(next.current, next.current);
-    next.current = null;
-  }, [value]);
-
-  const begun =
-    mentions.length === 0 || caret === null ? null : mentionAt(value, caret);
-  const named =
-    begun === null || begun.from === settled
-      ? []
-      : matching(mentions, begun.term);
-  const active = Math.min(lit, named.length - 1);
+  const tasks = useTaskMentions();
+  const naming = useNaming({
+    field,
+    value,
+    onValueChange,
+    lists: [
+      {sign: '@', label: 'Agents to ask', of: mentions},
+      {sign: '#', label: 'Tasks to tag', of: tasks},
+    ],
+    deckClassName: 'absolute bottom-[calc(100%+4px)] left-0',
+  });
   // Pictures alone can be sent, with nothing typed.
   const typed = value.trim() !== '' || files.length > 0;
   const action = actionOf(status, typed, interrupts, onStop !== undefined);
@@ -195,52 +187,8 @@ export function Composer({
     return send(action === 'now');
   }
 
-  /** Follows the caret as it moves; another `@`, or none, lists anew. */
-  function follow(text: string, at: number | null): void {
-    setCaret(at);
-    const now = at === null ? null : mentionAt(text, at);
-    if (now?.from !== begun?.from || now?.term !== begun?.term) setLit(0);
-    if (now === null) setSettled(null);
-  }
-
-  function pick({name}: Mention): void {
-    if (begun === null) return;
-    const said = withMention(value, begun, name);
-    next.current = said.caret;
-    setSettled(begun.from);
-    setCaret(said.caret);
-    onValueChange(said.text);
-  }
-
-  /** The keys the list takes while it is open. Whether this was one. */
-  function deckKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
-    if (named.length === 0 || event.nativeEvent.isComposing) return false;
-    switch (event.key) {
-      case 'ArrowDown':
-        setLit((active + 1) % named.length);
-        break;
-      case 'ArrowUp':
-        setLit((active - 1 + named.length) % named.length);
-        break;
-      case 'Enter':
-      case 'Tab':
-        if (event.shiftKey) return false;
-        pick(named[active]!);
-        break;
-      case 'Escape':
-        // Only the list closes, not what the box is in.
-        event.stopPropagation();
-        setSettled(begun!.from);
-        break;
-      default:
-        return false;
-    }
-    event.preventDefault();
-    return true;
-  }
-
   function keydown(event: KeyboardEvent<HTMLTextAreaElement>): void {
-    if (deckKey(event)) return;
+    if (naming.onKeyDown(event)) return;
     if (event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
     // One that couldn't be sent stays in the box; whoever sends it says why.
@@ -280,24 +228,10 @@ export function Composer({
         className,
       )}
     >
-      {named.length > 0 && (
-        <MentionDeck
-          id={deck}
-          mentions={named}
-          active={active}
-          onActive={setLit}
-          onPick={pick}
-          className="absolute bottom-[calc(100%+4px)] left-0"
-        />
-      )}
+      {naming.deck}
       <div
         // The caret moving in the box reaches here from it.
-        onSelect={() => {
-          const at = field.current;
-          if (at && document.activeElement === at) {
-            follow(at.value, at.selectionStart);
-          }
-        }}
+        onSelect={naming.onSelect}
         className="flex flex-col gap-12 pt-12 pr-12 pb-8 pl-14"
       >
         {where}
@@ -341,19 +275,12 @@ export function Composer({
         <Textarea
           ref={field}
           aria-label="Message"
-          aria-autocomplete={mentions.length > 0 ? 'list' : undefined}
-          aria-controls={named.length > 0 ? deck : undefined}
-          aria-activedescendant={
-            named.length > 0 ? mentionId(deck, active) : undefined
-          }
+          {...naming.aria}
           rows={1}
           placeholder={placeholder}
           value={value}
-          onValueChange={typed => {
-            follow(typed, field.current?.selectionStart ?? null);
-            onValueChange(typed);
-          }}
-          onBlur={() => setCaret(null)}
+          onValueChange={naming.onType}
+          onBlur={naming.onBlur}
           onKeyDown={keydown}
           onPaste={event => {
             const found = picturesIn(event.clipboardData.files);

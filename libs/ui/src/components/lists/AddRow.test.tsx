@@ -13,27 +13,27 @@ const FAINT = '#5a5b61';
 const SECONDARY = '#c6c7cc';
 const HOVER = '#ffffff0f';
 
-/** A list of one tag, ending in its add row. */
-function Tags() {
+/** A list of one label, ending in its add row. */
+function Labels() {
   return (
     <div className="w-600">
       <ListRow
-        icon={<Icon icon={Tag} label="tag" />}
+        icon={<Icon icon={Tag} label="label" />}
         title="billing"
         onOpen={() => {}}
       />
-      <AddRow label="Add tag" onAdd={() => {}} />
+      <AddRow label="Add label" onAdd={() => {}} />
     </div>
   );
 }
 
 describe('AddRow', () => {
   it('is an item like the rows: 38 high, its + where their icons are and its words where their titles start', async () => {
-    await render(<Tags />);
+    await render(<Labels />);
 
-    const add = page.getByRole('button', {name: 'Add tag'}).element();
+    const add = page.getByRole('button', {name: 'Add label'}).element();
     const plus = add.querySelector('svg')!;
-    const icon = page.getByRole('img', {name: 'tag'}).element();
+    const icon = page.getByRole('img', {name: 'label'}).element();
     const row = icon.parentElement!;
     expect(box(add).height).toBe(38);
     expect(box(add).width).toBe(600);
@@ -41,7 +41,7 @@ describe('AddRow', () => {
     // The 12 plus sits centred where the rows' 14 icons do.
     expect(box(plus).left - box(icon).left).toBe(1);
     expect(box(plus).top - box(add).top).toBe(box(icon).top - box(row).top + 1);
-    expect(box(byText('Add tag')).left).toBe(box(byText('billing')).left);
+    expect(box(byText('Add label')).left).toBe(box(byText('billing')).left);
   });
 
   it('lines up with the rows under a group’s band, 40 in', async () => {
@@ -58,9 +58,9 @@ describe('AddRow', () => {
   });
 
   it('is faint, and lights up like a row while hovered', async () => {
-    await render(<Tags />);
-    const add = page.getByRole('button', {name: 'Add tag'});
-    const words = byText('Add tag');
+    await render(<Labels />);
+    const add = page.getByRole('button', {name: 'Add label'});
+    const words = byText('Add label');
 
     await userEvent.unhover(add);
     expect(styleOf(words).color).toBe(rgb(FAINT));

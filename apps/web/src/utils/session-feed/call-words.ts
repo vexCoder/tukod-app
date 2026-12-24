@@ -31,7 +31,7 @@ export type CallIcon =
   | 'tool';
 
 export interface CallWords {
-  /** How it begins, quiet, like `Read` or `Added tag`. */
+  /** How it begins, quiet, like `Read` or `Added label`. */
   verb: string;
   /** What it did it to, known by a key or a number: TUK-12, W3. */
   ref?: string;

@@ -24,7 +24,7 @@ import type {
   SessionEvent,
   SessionStatus,
   SessionUpdate,
-  Tag,
+  Label,
   Task,
   TaskStatus,
   TestCase,
@@ -569,10 +569,10 @@ export const NODE_TYPES: NodeTypeInfo[] = [
     {atLeast: null},
   ),
   condition(
-    'has_tag',
-    'Has tag?',
-    'One of its work items has one of these tags.',
-    {tags: []},
+    'has_label',
+    'Has label?',
+    'One of its work items has one of these labels.',
+    {labels: []},
   ),
   condition(
     'touches_files',
@@ -759,7 +759,14 @@ export class FakeBackend {
   readonly repos: Array<{root: string; branches: string[]}> = [];
   readonly projects: Project[] = [];
   readonly facts: Fact[] = [];
-  readonly tags: Tag[] = [];
+  readonly labels: Label[] = [];
+  /** What each task needs done first, by id. */
+  readonly needs = new Map<string, readonly string[]>();
+  /** What tukod found each task has to do with, by id, and why. */
+  readonly related = new Map<
+    string,
+    ReadonlyArray<{id: string; why: string}>
+  >();
   /** The envs added, with what is in each. */
   readonly envs: Array<Env & {files: EnvFile[]}> = [];
   /** Each project's own .env files, by its id. Set by a test. */
@@ -1048,7 +1055,7 @@ export class FakeBackend {
     for (const emit of Array.from(this.workflowWatchers)) emit(workflowId);
   }
 
-  /** Says an agent's tools changed the project's facts or tags. */
+  /** Says an agent's tools changed the project's facts or labels. */
   detailsChanged(projectId: string): void {
     // A copy, so a watcher that stops while it is told doesn't change who hears.
     for (const emit of Array.from(this.projectWatchers)) emit(projectId);
@@ -1408,7 +1415,7 @@ export class FakeBackend {
             return this.facts
               .filter(f => f.projectId === projectId)
               .sort((a, b) => a.position - b.position)
-              .map(f => ({...f, tagIds: [...f.tagIds]}));
+              .map(f => ({...f, labelIds: [...f.labelIds]}));
           }),
           setFact: call('projects.facts.setFact', ({projectId, ...given}) => {
             if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(given.key)) {
@@ -1422,19 +1429,19 @@ export class FakeBackend {
               value: given.value.trim(),
             };
             this.project(projectId);
-            if (input.label === '') throw new Error('A fact needs a label.');
+            if (input.label === '') throw new Error('A fact needs a name.');
             const old = this.facts.find(
               f => f.projectId === projectId && f.key === input.key,
             );
-            const tagIds = [...(input.tagIds ?? [])];
+            const labelIds = [...(input.labelIds ?? [])];
             if (old) {
               Object.assign(old, {
                 label: input.label,
                 value: input.value,
-                tagIds,
+                labelIds,
                 updatedAt: new Date(),
               });
-              return {...old, tagIds: [...old.tagIds]};
+              return {...old, labelIds: [...old.labelIds]};
             }
             const fact: Fact = {
               id: this.id('fact'),
@@ -1442,7 +1449,7 @@ export class FakeBackend {
               key: input.key,
               label: input.label,
               value: input.value,
-              tagIds,
+              labelIds,
               position:
                 Math.max(
                   0,
@@ -1453,7 +1460,7 @@ export class FakeBackend {
               ...this.stamps(),
             };
             this.facts.push(fact);
-            return {...fact, tagIds: [...fact.tagIds]};
+            return {...fact, labelIds: [...fact.labelIds]};
           }),
           removeFact: call('projects.facts.removeFact', ({projectId, key}) => {
             const at = this.facts.findIndex(
@@ -1463,40 +1470,40 @@ export class FakeBackend {
             this.facts.splice(at, 1);
           }),
         },
-        tags: {
-          listTags: call('projects.tags.listTags', ({projectId}) => {
+        labels: {
+          listLabels: call('projects.labels.listLabels', ({projectId}) => {
             this.project(projectId);
-            return this.tags
+            return this.labels
               .filter(t => t.projectId === projectId)
               .map(t => ({...t}));
           }),
-          addTag: call('projects.tags.addTag', ({projectId, name}) => {
+          addLabel: call('projects.labels.addLabel', ({projectId, name}) => {
             this.project(projectId);
-            const tag: Tag = {
-              id: this.id('tag'),
+            const label: Label = {
+              id: this.id('label'),
               projectId,
-              name: this.tagName(projectId, name),
+              name: this.labelName(projectId, name),
               ...this.stamps(),
             };
-            this.tags.push(tag);
-            return {...tag};
+            this.labels.push(label);
+            return {...label};
           }),
-          renameTag: call('projects.tags.renameTag', ({id, name}) => {
-            const tag = this.tag(id);
-            tag.name = this.tagName(tag.projectId, name, id);
-            tag.updatedAt = new Date();
+          renameLabel: call('projects.labels.renameLabel', ({id, name}) => {
+            const label = this.label(id);
+            label.name = this.labelName(label.projectId, name, id);
+            label.updatedAt = new Date();
           }),
-          removeTag: call('projects.tags.removeTag', ({id}) => {
-            this.tag(id);
-            this.tags.splice(
-              this.tags.findIndex(t => t.id === id),
+          removeLabel: call('projects.labels.removeLabel', ({id}) => {
+            this.label(id);
+            this.labels.splice(
+              this.labels.findIndex(t => t.id === id),
               1,
             );
             for (const fact of this.facts) {
-              fact.tagIds = fact.tagIds.filter(t => t !== id);
+              fact.labelIds = fact.labelIds.filter(t => t !== id);
             }
             for (const item of this.workItems) {
-              item.tagIds = item.tagIds.filter(t => t !== id);
+              item.labelIds = item.labelIds.filter(t => t !== id);
             }
           }),
         },
@@ -1875,6 +1882,25 @@ export class FakeBackend {
           const task = this.tasks.find(t => t.id === id);
           return task ? this.stateOf(task) : null;
         }),
+        listLinks: call('tasks.listLinks', ({id}) => {
+          this.task(id);
+          const linked = (taskId: string) =>
+            this.tasks
+              .filter(t => t.id === taskId)
+              .map(t => {
+                const {key, title, status, columnId} = this.stateOf(t);
+                return {id: taskId, key, title, status, columnId};
+              });
+          return {
+            needs: (this.needs.get(id) ?? []).flatMap(linked),
+            waitedBy: this.tasks
+              .filter(t => this.needs.get(t.id)?.includes(id))
+              .flatMap(t => linked(t.id)),
+            related: (this.related.get(id) ?? []).flatMap(({id: other, why}) =>
+              linked(other).map(task => ({...task, why})),
+            ),
+          };
+        }),
         createTask: call('tasks.createTask', ({projectId, ...input}) => {
           const title = input.title.trim();
           if (title === '') throw new Error('A task needs a title.');
@@ -1921,11 +1947,20 @@ export class FakeBackend {
           this.pick(task, input);
           if (task.envId === null) task.envBy = null;
           this.tasks.push(task);
+          if (input.needs) this.needs.set(task.id, input.needs);
           this.boardChanged(task.id);
           return this.stateOf(task);
         }),
-        updateTask: call('tasks.updateTask', ({id, ...edit}) => {
+        updateTask: call('tasks.updateTask', ({id, needs, ...edit}) => {
           const task = this.task(id);
+          for (const other of needs ?? []) {
+            if (this.needs.get(other)?.includes(id)) {
+              throw new Error(
+                `${this.stateOf(this.task(other)).key} waits for this task already, so this one can't wait for it.`,
+              );
+            }
+          }
+          if (needs) this.needs.set(id, needs);
           if (edit.title !== undefined) {
             if (edit.title.trim() === '')
               throw new Error('A task needs a title.');
@@ -2186,7 +2221,7 @@ export class FakeBackend {
                 request: null,
                 milestoneId: this.milestoneId(taskId, input.milestone),
                 goalIds: this.goalIds(taskId, input.goals),
-                tagIds: input.tagIds ?? [],
+                labelIds: input.labelIds ?? [],
                 outcome: null,
                 ...this.stamps(),
               };
@@ -2211,7 +2246,7 @@ export class FakeBackend {
               }
               if (edit.goals !== undefined)
                 item.goalIds = this.goalIds(taskId, edit.goals);
-              if (edit.tagIds !== undefined) item.tagIds = edit.tagIds;
+              if (edit.labelIds !== undefined) item.labelIds = edit.labelIds;
               item.updatedAt = new Date();
               this.boardChanged(taskId);
             },
@@ -2943,21 +2978,21 @@ export class FakeBackend {
     }
   }
 
-  private tag(id: string): Tag {
-    const tag = this.tags.find(t => t.id === id);
-    if (!tag) throw new Error(`There is no tag "${id}".`);
-    return tag;
+  private label(id: string): Label {
+    const label = this.labels.find(t => t.id === id);
+    if (!label) throw new Error(`There is no label "${id}".`);
+    return label;
   }
 
-  private tagName(projectId: string, name: string, self?: string): string {
+  private labelName(projectId: string, name: string, self?: string): string {
     const trimmed = name.trim();
-    if (trimmed === '') throw new Error('A tag needs a name.');
+    if (trimmed === '') throw new Error('A label needs a name.');
     if (
-      this.tags.some(
+      this.labels.some(
         t => t.projectId === projectId && t.name === trimmed && t.id !== self,
       )
     ) {
-      throw new Error(`The project already has a tag "${trimmed}".`);
+      throw new Error(`The project already has a label "${trimmed}".`);
     }
     return trimmed;
   }
@@ -3238,6 +3273,7 @@ export class FakeBackend {
       attention: open ? this.attentionOf(task, sessions) : null,
       state: open ? this.doing(task, sessions) : 'idle',
       agents: this.agentsOf(task, sessions),
+      needs: [...(this.needs.get(task.id) ?? [])],
     };
   }
 
@@ -3608,7 +3644,7 @@ export class FakeBackend {
       request: null,
       milestoneId: null,
       goalIds: [],
-      tagIds: [],
+      labelIds: [],
       outcome: null,
       ...this.stamps(),
     });

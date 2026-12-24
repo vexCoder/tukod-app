@@ -5,6 +5,7 @@
 // `@/api/tasks`; its board is in `./board`.
 import {
   useMutation,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query';
@@ -17,6 +18,12 @@ type TaskRef = Pick<Task, 'id' | 'projectId'>;
 export function useTask(taskId: string) {
   const trpc = useTRPC();
   return useSuspenseQuery(trpc.tasks.getTask.queryOptions({id: taskId}));
+}
+
+/** What the task has to do with the others. */
+export function useTaskLinks(taskId: string) {
+  const trpc = useTRPC();
+  return useQuery(trpc.tasks.listLinks.queryOptions({id: taskId}));
 }
 
 export function useCreateTask() {
@@ -66,6 +73,9 @@ export function useRefreshTask(task: TaskRef) {
       }),
       queryClient.invalidateQueries({
         queryKey: trpc.tasks.getTask.queryKey({id: task.id}),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: trpc.tasks.listLinks.pathKey(),
       }),
     ]);
 }
@@ -135,7 +145,7 @@ export function useUpdateTask(task: TaskRef) {
   const refresh = useRefreshTask(task);
   return useMutation(
     trpc.tasks.updateTask.mutationOptions({
-      onSuccess: (_, {id, ...edit}) => {
+      onSuccess: (_, {id, needs: _needs, ...edit}) => {
         queryClient.setQueryData(trpc.tasks.getTask.queryKey({id}), old =>
           old
             ? {

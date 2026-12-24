@@ -3,6 +3,7 @@ import {
   Icon,
   MoreMenu,
   ScopeFields,
+  TaggedText,
   type ScopePlace,
   Segmented,
   TextField,
@@ -13,10 +14,12 @@ import {useEffect, useState} from 'react';
 import {useUpdateTask} from '../../api/tasks';
 import {lockedBy} from '../../hooks/read-only';
 import {useTaskActions} from '../../hooks/use-task-actions';
-import {messageOf, type Task, type TaskType} from '@/lib/api';
+import {type BoardTask, messageOf, type Task, type TaskType} from '@/lib/api';
 import {useTaskEditor} from '@/stores/task-editor';
 import {TASK_TYPES} from '../../utils/board/filters';
 import {InPlace} from './parts';
+import {TaskLinks} from './TaskLinks';
+import {TaskPicker} from './TaskPicker';
 
 const TYPE_OPTIONS = TASK_TYPES.map(type => ({value: type, label: type}));
 
@@ -26,7 +29,13 @@ const TYPE_OPTIONS = TASK_TYPES.map(type => ({value: type, label: type}));
  * Delete task…; once cancelled, Restore task in place of the first two; once
  * archived, only Delete task….
  */
-export function TaskHead({task}: {task: Task}) {
+export function TaskHead({
+  task,
+  onBoard,
+}: {
+  task: Task;
+  onBoard: Pick<BoardTask, 'needs'>;
+}) {
   // Edit task, from its card's or its row's menu.
   const asked = useTaskEditor(s => s.taskId === task.id);
   const answered = useTaskEditor(s => s.done);
@@ -57,7 +66,11 @@ export function TaskHead({task}: {task: Task}) {
       </div>
       <InPlace state={editing ? 'editing' : 'reading'} className="gap-10">
         {editing ? (
-          <TaskEditor task={task} onDone={() => setEditing(false)} />
+          <TaskEditor
+            task={task}
+            onBoard={onBoard}
+            onDone={() => setEditing(false)}
+          />
         ) : (
           <>
             <div className="flex items-center gap-10">
@@ -73,9 +86,10 @@ export function TaskHead({task}: {task: Task}) {
             </div>
             {task.overview && (
               <p className="text-body leading-22 whitespace-pre-wrap text-fg-soft select-text">
-                {task.overview}
+                <TaggedText text={task.overview} />
               </p>
             )}
+            <TaskLinks task={task} />
           </>
         )}
       </InPlace>
@@ -84,14 +98,23 @@ export function TaskHead({task}: {task: Task}) {
   );
 }
 
-/** The task's title, type, overview and scope, opened to edit. */
-function TaskEditor({task, onDone}: {task: Task; onDone: () => void}) {
+/** The task's title, type, overview, scope and what it needs first, opened to edit. */
+function TaskEditor({
+  task,
+  onBoard,
+  onDone,
+}: {
+  task: Task;
+  onBoard: Pick<BoardTask, 'needs'>;
+  onDone: () => void;
+}) {
   const update = useUpdateTask(task);
   const [title, setTitle] = useState(task.title);
   const [type, setType] = useState<TaskType>(task.type);
   const [overview, setOverview] = useState(task.overview);
   const [scope, setScope] = useState<ScopePlace[]>(task.scope);
   const [leftOut, setLeftOut] = useState(task.leftOut);
+  const [needs, setNeeds] = useState(onBoard.needs);
   const [refusal, setRefusal] = useState<string | null>(null);
   return (
     <EditPanel
@@ -107,6 +130,7 @@ function TaskEditor({task, onDone}: {task: Task; onDone: () => void}) {
             overview: overview.trim(),
             scope,
             leftOut: leftOut.trim(),
+            needs,
           })
           .then(onDone, (error: unknown) => setRefusal(messageOf(error)))
       }
@@ -133,6 +157,7 @@ function TaskEditor({task, onDone}: {task: Task; onDone: () => void}) {
         onValueChange={setOverview}
         placeholder="What it’s for, why, and the main idea of how"
         multiline
+        tags
       />
       <ScopeFields places={scope} onPlacesChange={setScope} />
       <TextField
@@ -141,6 +166,7 @@ function TaskEditor({task, onDone}: {task: Task; onDone: () => void}) {
         onValueChange={setLeftOut}
         placeholder="What it doesn’t do"
       />
+      <TaskPicker task={task} value={needs} onValueChange={setNeeds} />
     </EditPanel>
   );
 }

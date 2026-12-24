@@ -94,7 +94,7 @@ export type ActivityItem =
       diff?: {added: number; removed: number};
       /** What it does, in the agent's own words. */
       says?: string;
-      /** The tool of tukod's it calls, like `add_tag`. */
+      /** The tool of tukod's it calls, like `add_label`. */
       own?: string;
       /** The files it reads or edits. */
       files?: string[];

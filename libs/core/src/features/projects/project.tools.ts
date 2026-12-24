@@ -3,37 +3,37 @@ import {z} from 'zod';
 import type {FactService} from './fact.service';
 import type {ProjectEvents} from './project-events';
 import type {ProjectService} from './project.service';
-import {TagNotFoundError} from './tag.errors';
-import type {TagService} from './tag.service';
+import {LabelNotFoundError} from './label.errors';
+import type {LabelService} from './label.service';
 
 /** What the project's tools work through. */
 export interface ProjectToolServices {
   projectService: ProjectService;
   factService: FactService;
-  tagService: TagService;
+  labelService: LabelService;
   projectEvents: ProjectEvents;
 }
 
-/** The ids of the project's tags with these names. */
-async function tagIds(
+/** The ids of the project's labels with these names. */
+async function labelIds(
   services: ProjectToolServices,
   projectId: string,
   names: string[],
 ): Promise<string[]> {
-  const tags = await services.tagService.listTags(projectId);
+  const labels = await services.labelService.listLabels(projectId);
   return names.map(name => {
-    const tag = tags.find(t => t.name === name);
-    if (!tag) throw new TagNotFoundError(name);
-    return tag.id;
+    const label = labels.find(t => t.name === name);
+    if (!label) throw new LabelNotFoundError(name);
+    return label.id;
   });
 }
 
-async function tagId(
+async function labelId(
   services: ProjectToolServices,
   projectId: string,
   name: string,
 ): Promise<string> {
-  const [id] = await tagIds(services, projectId, [name]);
+  const [id] = await labelIds(services, projectId, [name]);
   return id as string;
 }
 
@@ -52,7 +52,7 @@ export function projectTools(
     defineTool({
       name: 'get_project_details',
       description:
-        "The project's facts, rules and tags as they are now. The ones you were given at the start may have changed since.",
+        "The project's facts, rules and labels as they are now. The ones you were given at the start may have changed since.",
       input: z.object({}),
       run: () => services.projectService.describeProject(projectId),
     }),
@@ -72,18 +72,18 @@ export function projectTools(
           .describe(
             'The fact in full. For a rule, the rule and then why; for a command, what it does and when to run it, like what must be running first, with any other command in backticks.',
           ),
-        tags: z
+        labels: z
           .array(z.string())
           .optional()
-          .describe("Names of the project's tags this fact is about."),
+          .describe("Names of the project's labels this fact is about."),
       }),
-      run: async ({key, label, value, tags = []}) =>
+      run: async ({key, label, value, labels = []}) =>
         changed(
           services.factService.setFact(projectId, {
             key,
             label,
             value,
-            tagIds: await tagIds(services, projectId, tags),
+            labelIds: await labelIds(services, projectId, labels),
           }),
         ),
     }),
@@ -94,31 +94,33 @@ export function projectTools(
       run: ({key}) => changed(services.factService.removeFact(projectId, key)),
     }),
     defineTool({
-      name: 'add_tag',
+      name: 'add_label',
       description:
-        'Adds a tag, a name for a part of the project that facts and work can be about.',
+        'Adds a label, a name for a part of the project that facts and work can be about.',
       input: z.object({name: z.string()}),
-      run: ({name}) => changed(services.tagService.addTag(projectId, name)),
+      run: ({name}) => changed(services.labelService.addLabel(projectId, name)),
     }),
     defineTool({
-      name: 'rename_tag',
-      description: 'Renames a tag. Facts keep it.',
+      name: 'rename_label',
+      description: 'Renames a label. Facts keep it.',
       input: z.object({name: z.string(), newName: z.string()}),
       run: async ({name, newName}) =>
         changed(
-          services.tagService.renameTag(
-            await tagId(services, projectId, name),
+          services.labelService.renameLabel(
+            await labelId(services, projectId, name),
             newName,
           ),
         ),
     }),
     defineTool({
-      name: 'remove_tag',
-      description: 'Removes a tag, and takes it off every fact.',
+      name: 'remove_label',
+      description: 'Removes a label, and takes it off every fact.',
       input: z.object({name: z.string()}),
       run: async ({name}) =>
         changed(
-          services.tagService.removeTag(await tagId(services, projectId, name)),
+          services.labelService.removeLabel(
+            await labelId(services, projectId, name),
+          ),
         ),
     }),
   ];

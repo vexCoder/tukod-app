@@ -25,6 +25,8 @@ import {
   NoBaseBranchError,
   TaskNotFoundError,
 } from './task.errors';
+import type {TaskLinkService} from './task-link.service';
+import {keyOf, type TaskState, taskStates} from './task-state';
 import type {WorktreeService} from './worktree.service';
 
 export interface TaskServiceDeps {
@@ -33,30 +35,13 @@ export interface TaskServiceDeps {
   workflowService: WorkflowService;
   worktreeService: WorktreeService;
   taskFilesService: Pick<TaskFilesService, 'picksFor'>;
+  taskLinkService: Pick<TaskLinkService, 'checkNeeds' | 'setNeeds'>;
   graphRunner: GraphRunner;
   sessionService: Pick<SessionService, 'checkHeld'>;
   boardEvents: BoardEvents;
   git: Git;
   locks: Locks;
 }
-
-/**
- * Where a task is, by the kind of column it's in: not started is planning,
- * started is in progress, and done is done; or it is cancelled, or archived.
- */
-export type TaskStatus =
-  | 'planning'
-  | 'in_progress'
-  | 'done'
-  | 'archived'
-  | 'cancelled';
-
-/** A task as it is saved, named by its key, and where it is. */
-export type TaskState = TaskRecord & {
-  /** The project's key and the task's number, like TUK-12. */
-  key: string;
-  status: TaskStatus;
-};
 
 /** A task's key: the project's key, a dash, and the task's number. */
 const KEY = /^([A-Z][A-Z0-9]*)-([1-9][0-9]*)$/;
@@ -79,6 +64,8 @@ export interface TaskInput {
   /** Every place it changes: they replace the ones it has. */
   scope?: readonly ScopeRowInput[];
   leftOut?: string;
+  /** The tasks that must be done first, by id: they replace the ones it has. */
+  needs?: readonly string[];
 }
 
 export interface NewTaskInput extends TaskInput, TaskFilesInput {
@@ -104,6 +91,10 @@ export class TaskService {
   private readonly workflowService: WorkflowService;
   private readonly worktreeService: WorktreeService;
   private readonly taskFilesService: Pick<TaskFilesService, 'picksFor'>;
+  private readonly taskLinkService: Pick<
+    TaskLinkService,
+    'checkNeeds' | 'setNeeds'
+  >;
   private readonly graphRunner: GraphRunner;
   private readonly sessionService: Pick<SessionService, 'checkHeld'>;
   private readonly boardEvents: BoardEvents;
@@ -116,6 +107,7 @@ export class TaskService {
     workflowService,
     worktreeService,
     taskFilesService,
+    taskLinkService,
     graphRunner,
     sessionService,
     boardEvents,
@@ -127,6 +119,7 @@ export class TaskService {
     this.workflowService = workflowService;
     this.worktreeService = worktreeService;
     this.taskFilesService = taskFilesService;
+    this.taskLinkService = taskLinkService;
     this.graphRunner = graphRunner;
     this.sessionService = sessionService;
     this.boardEvents = boardEvents;
@@ -153,6 +146,8 @@ export class TaskService {
     if (!branches.includes(from)) {
       throw new NoBaseBranchError(from);
     }
+    const needs = input.needs ?? [];
+    await this.taskLinkService.checkNeeds(projectId, null, needs);
     const picks = await this.taskFilesService.picksFor(projectId, input, by);
     const task = await this.taskRepository.createTask({
       projectId,
@@ -173,6 +168,7 @@ export class TaskService {
       throw error;
     }
     await this.taskRepository.updateTask(task.id, {worktreePath});
+    if (needs.length > 0) await this.taskLinkService.setNeeds(task.id, needs);
     this.boardEvents.changed(task.id);
     await this.graphRunner.fire(task.id, 'task_created', {});
     // A chain of On task created may have moved it.
@@ -221,7 +217,7 @@ export class TaskService {
     return this.statesOf(projectId, tasks);
   }
 
-  /** Changes what is given. A title can't be made blank. */
+  /** Changes what is given. A title can't be made blank, nor two tasks wait for each other. */
   async updateTask(id: string, edit: TaskEdit): Promise<void> {
     const changes = {
       ...(edit.title !== undefined && {title: taskTitle(edit.title)}),
@@ -230,6 +226,10 @@ export class TaskService {
       ...(edit.leftOut !== undefined && {leftOut: edit.leftOut.trim()}),
       ...(edit.type !== undefined && {type: edit.type}),
     };
+    // First, as they can be refused: then nothing is changed.
+    if (edit.needs !== undefined) {
+      await this.taskLinkService.setNeeds(id, edit.needs);
+    }
     if (!(await this.taskRepository.updateTask(id, changes))) {
       throw new TaskNotFoundError(id);
     }
@@ -332,24 +332,19 @@ export class TaskService {
   }
 
   /** The project's tasks with their keys, and where each one is. */
-  private async statesOf(
+  private statesOf(
     projectId: string,
     tasks: TaskRecord[],
   ): Promise<TaskState[]> {
-    const project = await this.projectRepository.getProject(projectId);
-    if (project === null) throw new ProjectNotFoundError(projectId);
-    const columns = await this.workflowService.columnsOf(projectId);
-    const category = new Map(columns.map(c => [c.id, c.category]));
-    return tasks.map(task => ({
-      ...task,
-      key: keyOf(project.key, task),
-      status: statusOf(task, category.get(task.columnId ?? '') ?? 'unstarted'),
-    }));
+    return taskStates(
+      {
+        projectRepository: this.projectRepository,
+        workflowService: this.workflowService,
+      },
+      projectId,
+      tasks,
+    );
   }
-}
-
-function keyOf(projectKey: string, task: TaskRecord): string {
-  return `${projectKey}-${task.number}`;
 }
 
 /** A task is archived or deleted once, however many times it's asked for. */
@@ -379,14 +374,4 @@ function taskTitle(title: string): string {
   const trimmed = title.trim();
   if (trimmed === '') throw new BlankTaskTitleError();
   return trimmed;
-}
-
-function statusOf(
-  task: TaskRecord,
-  category: ColumnRecord['category'],
-): TaskStatus {
-  if (task.archivedAt !== null) return 'archived';
-  if (task.cancelledAt !== null) return 'cancelled';
-  if (category === 'done') return 'done';
-  return category === 'started' ? 'in_progress' : 'planning';
 }

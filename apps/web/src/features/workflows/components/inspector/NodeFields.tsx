@@ -114,15 +114,15 @@ export function NodeFields(props: NodeFieldsProps) {
           onConfig={onConfig}
         />
       );
-    case 'has_tag':
+    case 'has_label':
       return (
         <WordField
           key={node.id}
-          label="Tags"
-          value={textsIn(config, 'tags').join(', ')}
+          label="Labels"
+          value={textsIn(config, 'labels').join(', ')}
           placeholder="auth, database"
           hint="Commas between them. Yes when it has any of these."
-          onCommit={value => set('tags')(partsOf(value, ','))}
+          onCommit={value => set('labels')(partsOf(value, ','))}
         />
       );
     case 'touches_files':

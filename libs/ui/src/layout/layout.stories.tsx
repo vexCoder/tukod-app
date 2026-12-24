@@ -36,7 +36,7 @@ import {Sidebar} from './Sidebar';
 
 function Frame({chatOpen: startOpen}: {chatOpen: boolean}) {
   const [chatOpen, setChatOpen] = useState(startOpen);
-  const [tags, setTags] = useState(['api', 'auth']);
+  const [labels, setLabels] = useState(['api', 'auth']);
   const [chatId, setChatId] = useState('c3');
   const windowCells = (
     <>
@@ -108,13 +108,13 @@ function Frame({chatOpen: startOpen}: {chatOpen: boolean}) {
           }
         >
           <Filter
-            label="Tags"
+            label="Labels"
             options={['api', 'auth', 'db', 'ui'].map(t => ({
               value: t,
               label: t,
             }))}
-            value={tags}
-            onValueChange={setTags}
+            value={labels}
+            onValueChange={setLabels}
           />
           <Filter
             label="Columns"

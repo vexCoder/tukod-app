@@ -5,7 +5,7 @@ import type {
   ProjectRepository,
   QuestionRepository,
   SessionRecord,
-  TagRepository,
+  LabelRepository,
   TaskChanges,
   TaskRecord,
   TaskRepository,
@@ -44,7 +44,7 @@ export interface GraphRunnerDeps {
   taskRepository: TaskRepository;
   workItemRepository: WorkItemRepository;
   testCaseRepository: TestCaseRepository;
-  tagRepository: TagRepository;
+  labelRepository: LabelRepository;
   questionRepository: QuestionRepository;
   taskService: TaskService;
   workflowService: WorkflowService;
@@ -156,7 +156,7 @@ export class GraphRunner {
   private readonly taskRepository: TaskRepository;
   private readonly workItemRepository: WorkItemRepository;
   private readonly testCaseRepository: TestCaseRepository;
-  private readonly tagRepository: TagRepository;
+  private readonly labelRepository: LabelRepository;
   private readonly questionRepository: QuestionRepository;
   private readonly taskService: TaskService;
   private readonly workflowService: WorkflowService;
@@ -186,7 +186,7 @@ export class GraphRunner {
     taskRepository,
     workItemRepository,
     testCaseRepository,
-    tagRepository,
+    labelRepository,
     questionRepository,
     taskService,
     workflowService,
@@ -201,7 +201,7 @@ export class GraphRunner {
     this.taskRepository = taskRepository;
     this.workItemRepository = workItemRepository;
     this.testCaseRepository = testCaseRepository;
-    this.tagRepository = tagRepository;
+    this.labelRepository = labelRepository;
     this.questionRepository = questionRepository;
     this.taskService = taskService;
     this.workflowService = workflowService;
@@ -943,7 +943,7 @@ export class GraphRunner {
       case 'agent_is':
       case 'work_items_done':
       case 'test_cases_pass':
-      case 'has_tag':
+      case 'has_label':
       case 'touches_files':
       case 'column_has_room':
         return (await this.condition(run, node)) ? 'yes' : 'no';
@@ -1001,12 +1001,16 @@ export class GraphRunner {
           typeof config.atLeast === 'number' ? config.atLeast : cases.length;
         return passed >= atLeast;
       }
-      case 'has_tag': {
-        const wanted = list(config.tags).map(tag => tag.trim().toLowerCase());
-        const tagIds = new Set((await items()).flatMap(item => item.tagIds));
-        for (const tagId of tagIds) {
-          const tag = await this.tagRepository.getTag(tagId);
-          if (tag && wanted.includes(tag.name.toLowerCase())) return true;
+      case 'has_label': {
+        const wanted = list(config.labels).map(label =>
+          label.trim().toLowerCase(),
+        );
+        const labelIds = new Set(
+          (await items()).flatMap(item => item.labelIds),
+        );
+        for (const labelId of labelIds) {
+          const label = await this.labelRepository.getLabel(labelId);
+          if (label && wanted.includes(label.name.toLowerCase())) return true;
         }
         return false;
       }

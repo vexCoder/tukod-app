@@ -91,14 +91,14 @@ async function fourQuestions(backend: FakeBackend, {id: taskId}: Task) {
 }
 
 describe('Questions', () => {
-  it('lists them by number, the open and the answered', async () => {
+  it('lists the open ones first, then the answered, each by number', async () => {
     await openQuestions(fourQuestions);
 
     await expect.element(section().getByText('Q4')).toBeVisible();
     expect(names()).toEqual([
-      'Q1 Where do tokens live?',
       'Q2 Which scopes do we ask for?',
       'Q3 What is the menu item called?',
+      'Q1 Where do tokens live?',
       'Q4 Which OAuth library?',
     ]);
   });
@@ -270,8 +270,8 @@ describe('Questions', () => {
     await expect
       .poll(names)
       .toEqual([
-        'Q1 Where do tokens live?',
         'Q2 Which scopes do we ask for?',
+        'Q1 Where do tokens live?',
         'Q3 What is the menu item called?',
         'Q4 Which OAuth library?',
       ]);

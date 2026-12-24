@@ -25,7 +25,7 @@ import {useEnvs, useFiles} from '@/api/files';
 import {useProject, useProjectChanges} from '@/api/projects';
 import {useTasks} from '@/api/tasks';
 import {useFacts} from '@/features/projects/api/facts';
-import {useTags} from '@/features/projects/api/tags';
+import {useLabels} from '@/features/projects/api/labels';
 import {useBoard, useWatchBoard} from '@/features/tasks/api/board';
 import {lockedBy} from '@/features/tasks/hooks/read-only';
 import {useTaskActions} from '@/features/tasks/hooks/use-task-actions';
@@ -39,7 +39,7 @@ import {changedFiles} from './changed-files';
 const PAGES = [
   {page: 'overview', label: 'Overview', icon: NotebookText},
   {page: 'facts', label: 'Facts', icon: List},
-  {page: 'tags', label: 'Tags', icon: Tag},
+  {page: 'labels', label: 'Labels', icon: Tag},
   {page: 'folders', label: 'Folders', icon: Folder},
   {page: 'env', label: 'Env', icon: KeyRound},
   {page: 'files', label: 'Files', icon: Files},
@@ -58,7 +58,7 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
   const {data: tasks} = useTasks(projectId);
   const {data: board} = useBoard(projectId);
   const {data: facts} = useFacts(projectId);
-  const {data: tags} = useTags(projectId);
+  const {data: labels} = useLabels(projectId);
   const {data: envs} = useEnvs(projectId);
   const {data: files} = useFiles(projectId);
   useProjectChanges(projectId);
@@ -77,7 +77,7 @@ export function ProjectSidebar({projectId}: {projectId: string}) {
   const counts = {
     overview: 0,
     facts: facts.length,
-    tags: tags.length,
+    labels: labels.length,
     // Its repo, then its other folders.
     folders: 1 + project.folders.length,
     // Default, then the ones added.

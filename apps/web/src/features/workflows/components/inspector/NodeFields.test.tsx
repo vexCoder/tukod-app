@@ -231,11 +231,11 @@ describe('NodeFields', () => {
     expect(onConfig.mock.calls).toEqual([[{atLeast: 2}], [{atLeast: null}]]);
   });
 
-  it('saves the tags typed with commas between once they changed and are left, and nothing when they didn’t', async () => {
+  it('saves the labels typed with commas between once they changed and are left, and nothing when they didn’t', async () => {
     const onConfig = await fieldsOf(
-      node('n', 'has_tag', {tags: ['auth', 'api']}),
+      node('n', 'has_label', {labels: ['auth', 'api']}),
     );
-    const field = page.getByRole('textbox', {name: 'Tags'});
+    const field = page.getByRole('textbox', {name: 'Labels'});
 
     await expect.element(field).toHaveValue('auth, api');
     await field.click();
@@ -243,7 +243,7 @@ describe('NodeFields', () => {
     await field.fill('  db ,, auth, ');
     await userEvent.tab();
 
-    expect(onConfig.mock.calls).toEqual([[{tags: ['db', 'auth']}]]);
+    expect(onConfig.mock.calls).toEqual([[{labels: ['db', 'auth']}]]);
   });
 
   it('saves the files a node touches, one path a line, once they are left', async () => {

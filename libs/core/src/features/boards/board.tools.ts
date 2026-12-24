@@ -2,7 +2,9 @@ import {defineTool, type AgentTool} from '@tukod/infra-agent';
 import type {ColumnRecord, WorkflowNodeRecord} from '@tukod/infra-db';
 import {z} from 'zod';
 import {TaskNotFoundError} from '../tasks/task.errors';
-import type {TaskService, TaskState} from '../tasks/task.service';
+import type {TaskService} from '../tasks/task.service';
+import type {TaskLinkService} from '../tasks/task-link.service';
+import type {TaskState} from '../tasks/task-state';
 import {isNodeType, NODE_TYPES, portsOf} from '../workflows/node-types';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
 import type {BoardService, BoardTask, WouldLose} from './board.service';
@@ -13,6 +15,7 @@ export interface BoardToolServices {
   taskService: TaskService;
   workflowService: WorkflowService;
   boardService: BoardService;
+  taskLinkService: Pick<TaskLinkService, 'linksOf'>;
 }
 
 const taskKey = z.string().describe("The task's key, like TUK-12.");
@@ -23,7 +26,12 @@ const taskKey = z.string().describe("The task's key, like TUK-12.");
  * touch the project's own tasks.
  */
 export function boardTools(
-  {taskService, workflowService, boardService}: BoardToolServices,
+  {
+    taskService,
+    workflowService,
+    boardService,
+    taskLinkService,
+  }: BoardToolServices,
   projectId: string,
 ): AgentTool[] {
   const ownTask = async (key: string): Promise<TaskState> => {
@@ -56,7 +64,21 @@ export function boardTools(
         const found = await ownTask(task);
         const result = await boardService.moveTask(found.id, to);
         const columns = await workflowService.columnsOf(projectId);
-        return movedText(found.key, result, columns);
+        const {needs} = await taskLinkService.linksOf(found.id);
+        const first = needs.filter(
+          ({status}) => status === 'planning' || status === 'in_progress',
+        );
+        const starts =
+          found.status === 'planning' &&
+          columns.find(c => c.id === result.columnId)?.category === 'started';
+        return [
+          movedText(found.key, result, columns),
+          ...(result.moved && starts && first.length > 0
+            ? [
+                `Tell the person it needs ${first.map(({key}) => key).join(' and ')} done first, and ${first.length === 1 ? "that isn't" : "those aren't"} yet.`,
+              ]
+            : []),
+        ].join(' ');
       },
     }),
     defineTool({
@@ -266,8 +288,8 @@ function nodeText(board: Workflow, node: WorkflowNodeRecord): string {
       return `${named} ${each(c.states, String)}`;
     case 'test_cases_pass':
       return `${named} ${typeof c.atLeast === 'number' ? `at least ${c.atLeast}` : 'all'}`;
-    case 'has_tag':
-      return `${named} ${each(c.tags, String)}`;
+    case 'has_label':
+      return `${named} ${each(c.labels, String)}`;
     case 'touches_files':
       return `${named} ${each(c.patterns, String)}`;
     case 'column_has_room':

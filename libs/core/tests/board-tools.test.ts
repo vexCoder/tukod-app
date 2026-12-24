@@ -222,7 +222,7 @@ describe("a project's board tools", () => {
       })
     ).id;
     const moved = await add('task_moved');
-    const tagged = await add('has_tag', {tags: ['db', 'schema']});
+    const labelled = await add('has_label', {labels: ['db', 'schema']});
     const files = await add('touches_files', {patterns: ['src/db/**']});
     const send = await add('send', {agentId: review, text: 'Look at it'});
     const next = await add('move', {
@@ -230,12 +230,12 @@ describe("a project's board tools", () => {
       target: 'number',
       number: 3,
     });
-    await wire(moved, 'out', tagged);
-    await wire(tagged, 'no', files);
-    await wire(tagged, 'yes', send);
+    await wire(moved, 'out', labelled);
+    await wire(labelled, 'no', files);
+    await wire(labelled, 'yes', send);
     await wire(files, 'yes', send);
     await wire(send, 'out', next);
-    await wire(next, 'out', tagged);
+    await wire(next, 'out', labelled);
 
     expect(await call('get_board', {})).toBe(
       [
@@ -250,14 +250,14 @@ describe("a project's board tools", () => {
         '',
         '## Workflow',
         '- On task moved',
-        '  → Has tag? db or schema',
+        '  → Has label? db or schema',
         '    yes → Send to Reviewer: "Look at it"',
         '      → Move task 3 to "To do"',
-        '        → Has tag? db or schema (above)',
+        '        → Has label? db or schema (above)',
         '    no → Touches files? src/db/**',
         '      yes → Send to Reviewer: "Look at it"',
         '        → Move task 3 to "To do"',
-        '          → Has tag? db or schema (above)',
+        '          → Has label? db or schema (above)',
       ].join('\n'),
     );
   });
@@ -286,7 +286,7 @@ describe("a project's board tools", () => {
     await chain(
       ['session_finished', {agentId: build}],
       ['agent_is', {agentIds: [build]}],
-      ['has_tag'],
+      ['has_label'],
       ['touches_files'],
       ['task_is', {states: ['paused', 'idle']}],
       ['work_items_done'],
@@ -317,7 +317,7 @@ describe("a project's board tools", () => {
         '  → Block: "Not yet."',
         '- On agent finished: Build',
         '  → From agent? Build',
-        '  → Has tag? ?',
+        '  → Has label? ?',
         '  → Touches files? ?',
         '  → Which status? paused or idle',
         '  → Work items done?',
@@ -397,6 +397,28 @@ describe("a project's board tools", () => {
     await until(async () => expect(await columnOf(task)).toBe('Review'));
     expect(await items(task)).toEqual(['done']);
     expect(await prompts(task)).toEqual(['Do the work items of TUK-1.']);
+  });
+
+  it('say what a task needs first when it starts anyway, until that is done', async () => {
+    const {id, done} = await ownWorkflow('Two steps');
+    await services.workflowService.addColumn(id, {name: 'Doing'});
+    const [first, second] = [await taskWith('One'), await taskWith('Two')];
+    const third = await taskWith('Three');
+    await services.taskService.updateTask(third, {needs: [first, second]});
+
+    expect(await call('move_task', {task: 'TUK-3', to: 'Doing'})).toBe(
+      'TUK-3 is in "Doing" now. Tell the person it needs TUK-1 and TUK-2 done first, and those aren\'t yet.',
+    );
+    await services.boardService.moveTask(third, 'To do');
+    await services.boardService.moveTask(first, done);
+    expect(await call('move_task', {task: 'TUK-3', to: 'Doing'})).toBe(
+      'TUK-3 is in "Doing" now. Tell the person it needs TUK-2 done first, and that isn\'t yet.',
+    );
+    await services.boardService.moveTask(third, 'To do');
+    await services.boardService.moveTask(second, done);
+    expect(await call('move_task', {task: 'TUK-3', to: 'Doing'})).toBe(
+      'TUK-3 is in "Doing" now.',
+    );
   });
 
   it('archive a task whose folder would lose something only when told to anyway', async () => {

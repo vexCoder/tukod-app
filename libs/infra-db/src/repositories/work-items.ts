@@ -3,21 +3,22 @@ import {and, asc, eq, inArray, max} from 'drizzle-orm';
 import type {Db} from '../adapters/sqlite/connection';
 import type {
   NewWorkItem,
+  TaskLabel,
   WorkItemChanges,
   WorkItemRecord,
   WorkItemRepository,
 } from '../types';
 import type {RepositoryContext} from './context';
 
-type WorkItemRow = Omit<WorkItemRecord, 'goalIds' | 'tagIds'>;
-type Links = Partial<Pick<WorkItemRecord, 'goalIds' | 'tagIds'>>;
+type WorkItemRow = Omit<WorkItemRecord, 'goalIds' | 'labelIds'>;
+type Links = Partial<Pick<WorkItemRecord, 'goalIds' | 'labelIds'>>;
 
 export class DrizzleWorkItemRepository implements WorkItemRepository {
   constructor(private readonly ctx: RepositoryContext) {}
 
   createWorkItem(item: NewWorkItem): Promise<WorkItemRecord> {
     const {workItems} = this.ctx.tables;
-    const {goalIds, tagIds, ...fields} = item;
+    const {goalIds, labelIds, ...fields} = item;
     // Numbered and linked in the same transaction: all of it lands, or none.
     return this.ctx.transaction(async db => {
       const [last] = await db
@@ -36,9 +37,22 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
         updatedAt: now,
       };
       await db.insert(workItems).values(row);
-      await this.writeLinks(db, row.id, {goalIds, tagIds});
-      return {...row, goalIds, tagIds};
+      await this.writeLinks(db, row.id, {goalIds, labelIds});
+      return {...row, goalIds, labelIds};
     });
+  }
+
+  listTaskLabelsByProject(projectId: string): Promise<TaskLabel[]> {
+    const {tasks, workItemLabels, workItems} = this.ctx.tables;
+    return this.ctx.db
+      .selectDistinct({
+        taskId: workItems.taskId,
+        labelId: workItemLabels.labelId,
+      })
+      .from(workItemLabels)
+      .innerJoin(workItems, eq(workItems.id, workItemLabels.workItemId))
+      .innerJoin(tasks, eq(tasks.id, workItems.taskId))
+      .where(eq(tasks.projectId, projectId));
   }
 
   async getWorkItem(id: string): Promise<WorkItemRecord | null> {
@@ -78,7 +92,7 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
 
   updateWorkItem(id: string, changes: WorkItemChanges): Promise<boolean> {
     const {workItems} = this.ctx.tables;
-    const {goalIds, tagIds, ...fields} = changes;
+    const {goalIds, labelIds, ...fields} = changes;
     return this.ctx.transaction(async db => {
       const updated = await db
         .update(workItems)
@@ -86,7 +100,7 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
         .where(eq(workItems.id, id))
         .returning({id: workItems.id});
       if (updated.length === 0) return false;
-      await this.writeLinks(db, id, {goalIds, tagIds});
+      await this.writeLinks(db, id, {goalIds, labelIds});
       return true;
     });
   }
@@ -107,9 +121,9 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
   private async writeLinks(
     db: Db,
     workItemId: string,
-    {goalIds, tagIds}: Links,
+    {goalIds, labelIds}: Links,
   ): Promise<void> {
-    const {workItemGoals, workItemTags} = this.ctx.tables;
+    const {workItemGoals, workItemLabels} = this.ctx.tables;
     if (goalIds) {
       await db
         .delete(workItemGoals)
@@ -122,16 +136,18 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
           );
       }
     }
-    if (tagIds) {
+    if (labelIds) {
       await db
-        .delete(workItemTags)
-        .where(eq(workItemTags.workItemId, workItemId));
-      if (tagIds.length > 0) {
-        await db
-          .insert(workItemTags)
-          .values(
-            tagIds.map((tagId, position) => ({workItemId, tagId, position})),
-          );
+        .delete(workItemLabels)
+        .where(eq(workItemLabels.workItemId, workItemId));
+      if (labelIds.length > 0) {
+        await db.insert(workItemLabels).values(
+          labelIds.map((labelId, position) => ({
+            workItemId,
+            labelId,
+            position,
+          })),
+        );
       }
     }
   }
@@ -141,22 +157,22 @@ export class DrizzleWorkItemRepository implements WorkItemRepository {
     rows: WorkItemRow[],
   ): Promise<WorkItemRecord[]> {
     if (rows.length === 0) return [];
-    const {workItemGoals, workItemTags} = this.ctx.tables;
+    const {workItemGoals, workItemLabels} = this.ctx.tables;
     const ids = rows.map(row => row.id);
     const goals = await db
       .select()
       .from(workItemGoals)
       .where(inArray(workItemGoals.workItemId, ids))
       .orderBy(asc(workItemGoals.position));
-    const tags = await db
+    const labels = await db
       .select()
-      .from(workItemTags)
-      .where(inArray(workItemTags.workItemId, ids))
-      .orderBy(asc(workItemTags.position));
+      .from(workItemLabels)
+      .where(inArray(workItemLabels.workItemId, ids))
+      .orderBy(asc(workItemLabels.position));
     return rows.map(row => ({
       ...row,
       goalIds: goals.filter(l => l.workItemId === row.id).map(l => l.goalId),
-      tagIds: tags.filter(l => l.workItemId === row.id).map(l => l.tagId),
+      labelIds: labels.filter(l => l.workItemId === row.id).map(l => l.labelId),
     }));
   }
 }

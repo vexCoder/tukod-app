@@ -27,7 +27,8 @@ import type {
   StatusListener,
 } from '../sessions/session.service';
 import {TaskNotFoundError} from '../tasks/task.errors';
-import type {TaskService, TaskState} from '../tasks/task.service';
+import type {TaskService} from '../tasks/task.service';
+import type {TaskState} from '../tasks/task-state';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
 import type {WorkItemService} from '../tasks/work-item.service';
 import type {WorktreeService} from '../tasks/worktree.service';
@@ -163,7 +164,7 @@ const item = (
   request: null,
   milestoneId: null,
   goalIds: [],
-  tagIds: [],
+  labelIds: [],
   outcome: null,
   ...stamped,
   ...changes,
@@ -258,7 +259,7 @@ const fact = (key: string): FactRecord => ({
   key,
   label: key,
   value: 'Agents may.',
-  tagIds: [],
+  labelIds: [],
   position: 1,
   ...stamped,
 });
@@ -322,6 +323,13 @@ function setup({
       .mockResolvedValue(true),
   };
   const taskRepository = {
+    // t1 needs t3 first, and t2 needs t1.
+    listNeedsByProject: vi
+      .fn<TaskRepository['listNeedsByProject']>()
+      .mockResolvedValue([
+        {taskId: 't1', needsId: 't3'},
+        {taskId: 't2', needsId: 't1'},
+      ]),
     updateTask: vi
       .fn<TaskRepository['updateTask']>()
       .mockImplementation((id, changes) => {
@@ -668,6 +676,7 @@ describe('a card', () => {
         {...stoppedAgent('build', 'Build'), why: 'finished'},
         {...stoppedAgent('reviewer', 'Reviewer'), why: 'finished'},
       ],
+      needs: ['t3'],
     } satisfies BoardTask);
   });
 
@@ -1743,7 +1752,7 @@ describe('requestChanges', () => {
           description: long,
           milestoneId: null,
           goalIds: [],
-          tagIds: [],
+          labelIds: [],
         },
       ],
     ]);

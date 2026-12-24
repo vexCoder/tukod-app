@@ -8,7 +8,7 @@ import {ChatDock} from './ChatDock';
 
 const composer = () => page.getByRole('textbox', {name: 'Message'});
 const log = (name: string) => page.getByRole('log', {name});
-/** The fact the composer is about to ask about, as its tag says it; the page never shows. */
+/** The fact the composer is about to ask about, as its label says it; the page never shows. */
 const where = () =>
   page.getByRole('button', {name: "Don't ask about it"}).elements()[0]
     ?.parentElement?.textContent ?? null;
@@ -264,7 +264,7 @@ describe('ChatDock', () => {
       .toEqual(["the fact rule.never-call-xero on the project's overview"]);
   });
 
-  it('drops the fact, not where you are, with the where-tag’s ×', async () => {
+  it('drops the fact, not where you are, with the fact chip’s ×', async () => {
     const {backend, projectId} = await mountDock(twoChats);
     useChatDock.getState().ask(projectId, 'rule.never-call-xero');
     await expect.poll(where).toBe('rule.never-call-xero');
@@ -362,7 +362,7 @@ describe('ChatDock', () => {
     await expect
       .element(dialog)
       .toHaveTextContent(
-        'Delete this chat?“Fix the script” goes, with all its messages: what you asked, Claude Code’s replies and the tools it ran.What it changed stays: files in the repo, its commits and branches, and the facts and tags it wrote.It can’t be undone.Keep itEscDelete chatEnter',
+        'Delete this chat?“Fix the script” goes, with all its messages: what you asked, Claude Code’s replies and the tools it ran.What it changed stays: files in the repo, its commits and branches, and the facts and labels it wrote.It can’t be undone.Keep itEscDelete chatEnter',
       );
     await dialog.getByRole('button', {name: 'Delete chat'}).click();
 
@@ -445,7 +445,7 @@ describe('ChatDock', () => {
     await expect
       .element(page.getByRole('alertdialog', {name: 'Delete this chat?'}))
       .toHaveTextContent(
-        'Delete this chat?“Review notes” goes, with all its messages: what you asked, Claude Code’s replies and the tools it ran.What it changed stays: files in the repo, its commits and branches, and the facts and tags it wrote.It can’t be undone.Keep itEscDelete chatEnter',
+        'Delete this chat?“Review notes” goes, with all its messages: what you asked, Claude Code’s replies and the tools it ran.What it changed stays: files in the repo, its commits and branches, and the facts and labels it wrote.It can’t be undone.Keep itEscDelete chatEnter',
       );
     await page.getByRole('button', {name: 'Delete chat'}).click();
 

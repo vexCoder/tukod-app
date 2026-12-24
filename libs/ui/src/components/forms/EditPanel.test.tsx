@@ -3,7 +3,7 @@ import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
-import {TagPicker} from '../marks/TagPicker';
+import {LabelPicker} from '../marks/LabelPicker';
 import {EditPanel, TitleInput} from './EditPanel';
 
 // The accent is Mono (design/tukod.figcraft, DS — Theme).
@@ -12,19 +12,19 @@ const EDGE = '#1e1f23';
 const FAILED = '#e5534b';
 
 describe('EditPanel', () => {
-  it('closes only a tag list with Esc, keeping the edit open', async () => {
+  it('closes only a label list with Esc, keeping the edit open', async () => {
     const onCancel = vi.fn<() => void>();
     await render(
       <EditPanel onConfirm={() => {}} onCancel={onCancel}>
-        <TagPicker
-          tags={[{id: 't1', label: 'db'}]}
+        <LabelPicker
+          labels={[{id: 't1', label: 'db'}]}
           value={[]}
           onValueChange={() => {}}
         />
       </EditPanel>,
     );
 
-    await page.getByRole('button', {name: 'Add a tag'}).click();
+    await page.getByRole('button', {name: 'Add a label'}).click();
     await expect.element(page.getByRole('option', {name: 'db'})).toBeVisible();
     await userEvent.keyboard('{Escape}');
 

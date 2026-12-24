@@ -106,19 +106,19 @@ describe('the workflow editor', () => {
   it('adds a node dragged from the palette where it is let go, on the grid, and picks it', async () => {
     const {backend} = await openEditor();
 
-    await drag(palette().getByRole('button', {name: 'Has tag?'}), pane(), {
+    await drag(palette().getByRole('button', {name: 'Has label?'}), pane(), {
       targetPosition: {x: 900, y: 700},
     });
 
-    await expect.element(inspector('Has tag?')).toBeVisible();
+    await expect.element(inspector('Has label?')).toBeVisible();
     const [added] = inputsOf(backend, 'workflows.nodes.addNode') as Array<{
       type: string;
       x: number;
       y: number;
     }>;
-    expect(added!.type).toBe('has_tag');
+    expect(added!.type).toBe('has_label');
     expect([added!.x % 12, added!.y % 12]).toEqual([0, 0]);
-    await expect.element(node('Has tag? no tag yet')).toBeVisible();
+    await expect.element(node('Has label? no label yet')).toBeVisible();
   });
 
   it('adds a node from + Node, in the middle of the view', async () => {

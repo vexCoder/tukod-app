@@ -2,7 +2,7 @@ import type {Meta, StoryObj} from '@storybook/react-vite';
 import {useState} from 'react';
 import {Filter, type FilterOption} from './Filter';
 
-const TAGS: FilterOption[] = [
+const LABELS: FilterOption[] = [
   {value: 't1', label: 'api', count: 2},
   {value: 't2', label: 'auth', count: 1},
   {value: 't3', label: 'db', count: 2},
@@ -13,8 +13,8 @@ function Kept({start}: {start: string[]}) {
   const [value, setValue] = useState(start);
   return (
     <Filter
-      label="Tags"
-      options={TAGS}
+      label="Labels"
+      options={LABELS}
       value={value}
       onValueChange={setValue}
     />

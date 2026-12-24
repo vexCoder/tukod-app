@@ -717,11 +717,11 @@ export function problemsOf(whole: Workflow): WorkflowProblem[] {
         nodeId: node.id,
       });
     }
-    if (type === 'has_tag' && none('tags', something)) {
+    if (type === 'has_label' && none('labels', something)) {
       add({
         level: 'error',
-        message: `${label} has no tag.`,
-        fix: 'Name the tag.',
+        message: `${label} has no label.`,
+        fix: 'Name the label.',
         nodeId: node.id,
       });
     }

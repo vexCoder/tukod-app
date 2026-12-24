@@ -1,5 +1,5 @@
-// A project's tags through the query cache: the list, the work items they
-// are on, and each change, which every list holding a tag shows at once.
+// A project's labels through the query cache: the list, the work items they
+// are on, and each change, which every list holding a label shows at once.
 import {
   useMutation,
   useQueryClient,
@@ -9,12 +9,12 @@ import {
 import {useTasks} from '@/api/tasks';
 import type {WorkItem} from '@/lib/api';
 import {useTRPC} from '@/lib/trpc';
-import {withoutTag} from '../utils/tags/usage';
+import {withoutLabel} from '../utils/labels/usage';
 
-export function useTags(projectId: string) {
+export function useLabels(projectId: string) {
   const trpc = useTRPC();
   return useSuspenseQuery(
-    trpc.projects.tags.listTags.queryOptions({projectId}),
+    trpc.projects.labels.listLabels.queryOptions({projectId}),
   );
 }
 
@@ -30,54 +30,54 @@ export function useProjectWorkItems(projectId: string): WorkItem[] {
   });
 }
 
-export function useAddTag(projectId: string) {
+export function useAddLabel(projectId: string) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   return useMutation(
-    trpc.projects.tags.addTag.mutationOptions({
-      onSuccess: tag =>
+    trpc.projects.labels.addLabel.mutationOptions({
+      onSuccess: label =>
         queryClient.setQueryData(
-          trpc.projects.tags.listTags.queryKey({projectId}),
-          old => (old ? [...old, tag] : [tag]),
+          trpc.projects.labels.listLabels.queryKey({projectId}),
+          old => (old ? [...old, label] : [label]),
         ),
     }),
   );
 }
 
-export function useRenameTag(projectId: string) {
+export function useRenameLabel(projectId: string) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   return useMutation(
-    trpc.projects.tags.renameTag.mutationOptions({
+    trpc.projects.labels.renameLabel.mutationOptions({
       onSuccess: (_, {id, name}) =>
         queryClient.setQueryData(
-          trpc.projects.tags.listTags.queryKey({projectId}),
+          trpc.projects.labels.listLabels.queryKey({projectId}),
           old => old?.map(t => (t.id === id ? {...t, name: name.trim()} : t)),
         ),
     }),
   );
 }
 
-/** Removes the tag, and takes it off the facts and work items the cache holds. */
-export function useRemoveTag(projectId: string) {
+/** Removes the label, and takes it off the facts and work items the cache holds. */
+export function useRemoveLabel(projectId: string) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   return useMutation(
-    trpc.projects.tags.removeTag.mutationOptions({
+    trpc.projects.labels.removeLabel.mutationOptions({
       onSuccess: (_, {id}) => {
-        const untag = <T extends {tagIds: string[]}>(item: T) =>
-          withoutTag(item, id);
+        const unlabel = <T extends {labelIds: string[]}>(item: T) =>
+          withoutLabel(item, id);
         queryClient.setQueryData(
-          trpc.projects.tags.listTags.queryKey({projectId}),
+          trpc.projects.labels.listLabels.queryKey({projectId}),
           old => old?.filter(t => t.id !== id),
         );
         queryClient.setQueryData(
           trpc.projects.facts.listFacts.queryKey({projectId}),
-          old => old?.map(untag),
+          old => old?.map(unlabel),
         );
         queryClient.setQueriesData<WorkItem[]>(
           {queryKey: trpc.tasks.workItems.listWorkItems.pathKey()},
-          old => old?.map(untag),
+          old => old?.map(unlabel),
         );
       },
     }),

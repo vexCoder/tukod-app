@@ -26,7 +26,7 @@ const fact = (key: string): Fact => ({
   key,
   label: key,
   value: '',
-  tagIds: [],
+  labelIds: [],
   position: 1,
   createdAt: new Date(0),
   updatedAt: new Date(0),
@@ -204,10 +204,10 @@ describe('refusedField', () => {
         '"Bad Key" is not a fact key. Use lower-case words, digits and hyphens, joined by dots, like glance.language.',
       ),
     ).toBe('key');
-    expect(refusedField('A fact needs a label.')).toBe('label');
+    expect(refusedField('A fact needs a name.')).toBe('label');
   });
 
   it('is no field for any other refusal', () => {
-    expect(refusedField('There is no tag "tag-9".')).toBeNull();
+    expect(refusedField('There is no label "label-9".')).toBeNull();
   });
 });

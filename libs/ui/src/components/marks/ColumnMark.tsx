@@ -42,12 +42,14 @@ const FILL: Record<ColumnColor, string> = {
   pink: 'bg-hue-pink',
 };
 
+const SIDE = {6: 'size-6', 8: 'size-8', 16: 'size-16'};
+
 export interface ColumnMarkProps {
   color: ColumnColor;
   /** Beside the mark, like the column's name. Without one, the mark is named by its colour. */
   children?: ReactNode;
-  /** The square's side: 8, or 16 for a swatch. */
-  size?: 8 | 16;
+  /** The square's side: 8, 6 in a line of text, or 16 for a swatch. */
+  size?: 6 | 8 | 16;
   /** Only a look, like a swatch inside a button already named by its colour. */
   decorative?: boolean;
   className?: string;
@@ -66,7 +68,7 @@ export function ColumnMark({
     <span
       data-color={color}
       className={cn(
-        size === 8 ? 'size-8' : 'size-16',
+        SIDE[size],
         'shrink-0 transition-colors duration-180',
         FILL[color],
       )}

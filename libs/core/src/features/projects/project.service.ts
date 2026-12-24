@@ -4,7 +4,7 @@ import type {
   FactRecord,
   ProjectRecord,
   ProjectRepository,
-  TagRecord,
+  LabelRecord,
 } from '@tukod/infra-db';
 import type {Git} from '@tukod/infra-git';
 import {boardTools} from '../boards/board.tools';
@@ -30,16 +30,16 @@ import {projectTools} from './project.tools';
 import type {EnvService} from '../files/env.service';
 import type {ProjectFileService} from '../files/project-file.service';
 import {projectFilesTools} from '../files/project-files.tools';
-import type {TagService} from './tag.service';
+import type {LabelService} from './label.service';
 
 export interface ProjectServiceDeps extends Omit<
   TaskToolServices,
-  'tagService'
+  'labelService'
 > {
   projectRepository: ProjectRepository;
   git: Git;
   factService: FactService;
-  tagService: TagService;
+  labelService: LabelService;
   envService: EnvService;
   projectFileService: ProjectFileService;
   sessionService: SessionService;
@@ -85,7 +85,7 @@ export class ProjectService {
   private readonly projectRepository: ProjectRepository;
   private readonly git: Git;
   private readonly factService: FactService;
-  private readonly tagService: TagService;
+  private readonly labelService: LabelService;
   private readonly envService: EnvService;
   private readonly projectFileService: ProjectFileService;
   private readonly sessionService: SessionService;
@@ -100,7 +100,8 @@ export class ProjectService {
     projectRepository,
     git,
     factService,
-    tagService,
+    labelService,
+    taskLinkService,
     envService,
     projectFileService,
     taskService,
@@ -126,7 +127,7 @@ export class ProjectService {
     this.sessionService = sessionService;
     this.git = git;
     this.factService = factService;
-    this.tagService = tagService;
+    this.labelService = labelService;
     this.envService = envService;
     this.projectFileService = projectFileService;
     this.taskToolServices = {
@@ -139,7 +140,8 @@ export class ProjectService {
       testCaseService,
       boardService,
       taskFilesService,
-      tagService,
+      labelService,
+      taskLinkService,
     };
   }
 
@@ -269,7 +271,7 @@ export class ProjectService {
 
   /**
    * The project's details as text for an agent: its rules first, then its
-   * other facts by section, and its tags.
+   * other facts by section, and its labels.
    */
   async describeProject(projectId: string): Promise<string> {
     const project = await this.projectRepository.getProject(projectId);
@@ -277,7 +279,7 @@ export class ProjectService {
     return detailsText({
       project,
       facts: await this.factService.listFacts(projectId),
-      tags: await this.tagService.listTags(projectId),
+      labels: await this.labelService.listLabels(projectId),
     });
   }
 
@@ -297,7 +299,7 @@ export class ProjectService {
     const parts = detailsParts({
       project,
       facts,
-      tags: await this.tagService.listTags(projectId),
+      labels: await this.labelService.listLabels(projectId),
     });
     return {
       project: [...parts.header, '', ...parts.facts].join('\n'),
@@ -352,7 +354,7 @@ export class ProjectService {
           {
             projectService: this,
             factService: this.factService,
-            tagService: this.tagService,
+            labelService: this.labelService,
             projectEvents: this.projectEvents,
           },
           projectId,
@@ -447,13 +449,13 @@ const sectionOf = (key: string) => key.split('.')[0] ?? key;
 
 /**
  * The project's details as text for an agent: the rules every agent must
- * follow first, then the other facts by section, then the tags. Facts keep
+ * follow first, then the other facts by section, then the labels. Facts keep
  * their order.
  */
 function detailsText(details: {
   project: ProjectRecord;
   facts: FactRecord[];
-  tags: TagRecord[];
+  labels: LabelRecord[];
 }): string {
   const {header, rules, facts} = detailsParts(details);
   return [...header, '', '## Rules', ...rules, '', ...facts].join('\n');
@@ -461,20 +463,20 @@ function detailsText(details: {
 
 /**
  * The project's details in parts: its name and folders, its rules, and its
- * other facts by section with its tags.
+ * other facts by section with its labels.
  */
 function detailsParts({
   project,
   facts,
-  tags,
+  labels,
 }: {
   project: ProjectRecord;
   facts: FactRecord[];
-  tags: TagRecord[];
+  labels: LabelRecord[];
 }): {header: string[]; rules: string[]; facts: string[]} {
-  const tagName = new Map(tags.map(tag => [tag.id, tag.name]));
-  const tagged = (fact: FactRecord) => {
-    const names = fact.tagIds.flatMap(id => tagName.get(id) ?? []);
+  const labelName = new Map(labels.map(label => [label.id, label.name]));
+  const labelled = (fact: FactRecord) => {
+    const names = fact.labelIds.flatMap(id => labelName.get(id) ?? []);
     return names.length > 0 ? ` [${names.join(', ')}]` : '';
   };
   const header = [
@@ -493,14 +495,14 @@ function detailsParts({
   // A rule's label is its short name; its value says it in full, then why.
   for (const rule of ruleFacts) {
     const said = rule.value ? `: ${rule.value}` : '';
-    rules.push(`- ${rule.label}${said}${tagged(rule)} (key: ${rule.key})`);
+    rules.push(`- ${rule.label}${said}${labelled(rule)} (key: ${rule.key})`);
   }
 
   const sections = new Map<string, string[]>();
   for (const fact of facts) {
     const section = sectionOf(fact.key);
     if (section === 'rule') continue;
-    const line = `- ${fact.label}: ${fact.value}${tagged(fact)} (key: ${fact.key})`;
+    const line = `- ${fact.label}: ${fact.value}${labelled(fact)} (key: ${fact.key})`;
     sections.set(section, [...(sections.get(section) ?? []), line]);
   }
   const rest = ['## Facts'];
@@ -508,7 +510,9 @@ function detailsParts({
   for (const [section, sectionLines] of sections) {
     rest.push(`### ${section}`, ...sectionLines);
   }
-  rest.push('', '## Tags');
-  rest.push(tags.length === 0 ? 'None yet.' : tags.map(t => t.name).join(', '));
+  rest.push('', '## Labels');
+  rest.push(
+    labels.length === 0 ? 'None yet.' : labels.map(t => t.name).join(', '),
+  );
   return {header, rules, facts: rest};
 }

@@ -11,8 +11,8 @@ import type {
   QuestionRepository,
   SessionEventRecord,
   SessionRecord,
-  TagRecord,
-  TagRepository,
+  LabelRecord,
+  LabelRepository,
   TaskRecord,
   TaskRepository,
   TestCaseRecord,
@@ -181,7 +181,7 @@ const item = (
   request: null,
   milestoneId: null,
   goalIds: [],
-  tagIds: [],
+  labelIds: [],
   outcome: null,
   ...stamped,
   ...changes,
@@ -257,7 +257,7 @@ const testCase = (
   ...stamped,
 });
 
-const tag = (id: string, name: string): TagRecord => ({
+const label = (id: string, name: string): LabelRecord => ({
   id,
   projectId: 'p1',
   name,
@@ -306,7 +306,7 @@ interface World {
   sessions?: SessionState[];
   questions?: QuestionRecord[];
   testCases?: TestCaseRecord[];
-  tags?: TagRecord[];
+  labels?: LabelRecord[];
   /** The files the task's changes touch; without them they can't be read. */
   files?: string[];
   /** The project has no workflow. */
@@ -346,7 +346,7 @@ function setup({
   sessions = [],
   questions = [],
   testCases = [],
-  tags = [],
+  labels = [],
   files,
   noBoard = false,
 }: World = {}) {
@@ -579,11 +579,11 @@ function setup({
         Promise.resolve(testCases.filter(t => t.workItemId === id)),
       ),
   };
-  const tagRepository = {
-    getTag: vi
-      .fn<TagRepository['getTag']>()
+  const labelRepository = {
+    getLabel: vi
+      .fn<LabelRepository['getLabel']>()
       .mockImplementation(id =>
-        Promise.resolve(tags.find(t => t.id === id) ?? null),
+        Promise.resolve(labels.find(t => t.id === id) ?? null),
       ),
   };
   const questionRepository = {
@@ -757,7 +757,7 @@ function setup({
     taskRepository: taskRepository as unknown as TaskRepository,
     workItemRepository: workItemRepository as unknown as WorkItemRepository,
     testCaseRepository: testCaseRepository as unknown as TestCaseRepository,
-    tagRepository: tagRepository as unknown as TagRepository,
+    labelRepository: labelRepository as unknown as LabelRepository,
     questionRepository: questionRepository as unknown as QuestionRepository,
     taskService: taskService as unknown as TaskService,
     workflowService: workflowService as unknown as WorkflowService,
@@ -1463,12 +1463,12 @@ describe('conditions', () => {
     ).toEqual(['yes']);
   });
 
-  it('Has tag: one of its work items has one of them, by its name, whatever its case', async () => {
+  it('Has label: one of its work items has one of them, by its name, whatever its case', async () => {
     const world: World = {
-      items: [item(1, {tagIds: ['ui']}), item(2, {tagIds: ['ui', 'db']})],
-      tags: [tag('ui', 'UI'), tag('db', 'Database')],
+      items: [item(1, {labelIds: ['ui']}), item(2, {labelIds: ['ui', 'db']})],
+      labels: [label('ui', 'UI'), label('db', 'Database')],
     };
-    const has = (...tags: string[]) => node('c', 'has_tag', {tags});
+    const has = (...labels: string[]) => node('c', 'has_label', {labels});
 
     expect(await decide(has('database'), {}, world)).toEqual(['yes']);
     expect(await decide(has(' DATABASE '), {}, world)).toEqual(['yes']);
@@ -1476,7 +1476,7 @@ describe('conditions', () => {
     expect(await decide(has('auth', 'Database'), {}, world)).toEqual(['yes']);
     expect(await decide(has('auth', 'api'), {}, world)).toEqual(['no']);
     expect(await decide(has(), {}, world)).toEqual(['no']);
-    expect(await decide(has('database'), {}, {tags: world.tags})).toEqual([
+    expect(await decide(has('database'), {}, {labels: world.labels})).toEqual([
       'no',
     ]);
   });

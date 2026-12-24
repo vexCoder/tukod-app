@@ -3,8 +3,8 @@ import type {
   GoalRepository,
   MilestoneRecord,
   MilestoneRepository,
-  TagRecord,
-  TagRepository,
+  LabelRecord,
+  LabelRepository,
   TaskRecord,
   TaskRepository,
   WorkItemRecord,
@@ -12,7 +12,7 @@ import type {
 } from '@tukod/infra-db';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import type {BoardEvents} from '../boards/board-events';
-import {TagNotFoundError} from '../projects/tag.errors';
+import {LabelNotFoundError} from '../projects/label.errors';
 import {GoalNotFoundError} from './goal.errors';
 import {MilestoneNotFoundError} from './milestone.errors';
 import {TaskNotFoundError} from './task.errors';
@@ -70,7 +70,7 @@ const goals: GoalRecord[] = [1, 2].map(number => ({
   ...stamped,
 }));
 
-const tags: TagRecord[] = [
+const labels: LabelRecord[] = [
   {id: 'db', projectId: 'p1', name: 'db', ...stamped},
   {id: 'ui', projectId: 'p1', name: 'ui', ...stamped},
   {id: 'theirs', projectId: 'p2', name: 'db', ...stamped},
@@ -145,11 +145,11 @@ function setup() {
       .fn<GoalRepository['getGoalByNumber']>()
       .mockImplementation(byNumber(goals)),
   };
-  const tagRepository = {
-    getTag: vi
-      .fn<TagRepository['getTag']>()
+  const labelRepository = {
+    getLabel: vi
+      .fn<LabelRepository['getLabel']>()
       .mockImplementation(id =>
-        Promise.resolve(tags.find(t => t.id === id) ?? null),
+        Promise.resolve(labels.find(t => t.id === id) ?? null),
       ),
   };
   const boardEvents = {changed: vi.fn<BoardEvents['changed']>()};
@@ -159,7 +159,7 @@ function setup() {
     workItemRepository: workItemRepository as unknown as WorkItemRepository,
     milestoneRepository: milestoneRepository as unknown as MilestoneRepository,
     goalRepository: goalRepository as unknown as GoalRepository,
-    tagRepository: tagRepository as unknown as TagRepository,
+    labelRepository: labelRepository as unknown as LabelRepository,
     boardEvents: boardEvents as unknown as BoardEvents,
   });
   return {
@@ -188,7 +188,7 @@ describe('addWorkItem', () => {
       description: ' The tables ',
       milestone: 1,
       goals: [2, 1, 2],
-      tagIds: ['ui', 'db', 'ui'],
+      labelIds: ['ui', 'db', 'ui'],
     });
 
     expect(workItemRepository.createWorkItem).toHaveBeenCalledWith({
@@ -197,7 +197,7 @@ describe('addWorkItem', () => {
       description: 'The tables',
       milestoneId: 'm1',
       goalIds: ['g2', 'g1'],
-      tagIds: ['ui', 'db'],
+      labelIds: ['ui', 'db'],
     });
     expect(item).toEqual({
       id: 'w1',
@@ -209,7 +209,7 @@ describe('addWorkItem', () => {
       request: null,
       milestoneId: 'm1',
       goalIds: ['g2', 'g1'],
-      tagIds: ['ui', 'db'],
+      labelIds: ['ui', 'db'],
       outcome: null,
       ...stamped,
     });
@@ -226,7 +226,7 @@ describe('addWorkItem', () => {
       description: '',
       milestoneId: null,
       goalIds: [],
-      tagIds: [],
+      labelIds: [],
     });
   });
 
@@ -247,8 +247,8 @@ describe('addWorkItem', () => {
     await expect(add({title: 'x', goals: [1, 3]})).rejects.toStrictEqual(
       new GoalNotFoundError(3),
     );
-    await expect(add({title: 'x', tagIds: ['theirs']})).rejects.toStrictEqual(
-      new TagNotFoundError('theirs'),
+    await expect(add({title: 'x', labelIds: ['theirs']})).rejects.toStrictEqual(
+      new LabelNotFoundError('theirs'),
     );
     expect(workItemRepository.createWorkItem).not.toHaveBeenCalled();
   });
@@ -330,14 +330,14 @@ describe('updateWorkItem', () => {
       description: ' Two tables ',
       milestone: null,
       goals: [],
-      tagIds: ['db'],
+      labelIds: ['db'],
     });
 
     expect(workItemRepository.updateWorkItem).toHaveBeenCalledWith('w1', {
       description: 'Two tables',
       milestoneId: null,
       goalIds: [],
-      tagIds: ['db'],
+      labelIds: ['db'],
     });
   });
 

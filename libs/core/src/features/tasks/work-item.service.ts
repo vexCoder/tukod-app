@@ -1,7 +1,7 @@
 import type {
   GoalRepository,
   MilestoneRepository,
-  TagRepository,
+  LabelRepository,
   TaskRecord,
   TaskRepository,
   WorkItemChanges,
@@ -9,7 +9,7 @@ import type {
   WorkItemRepository,
 } from '@tukod/infra-db';
 import type {BoardEvents} from '../boards/board-events';
-import {TagNotFoundError} from '../projects/tag.errors';
+import {LabelNotFoundError} from '../projects/label.errors';
 import {GoalNotFoundError} from './goal.errors';
 import {MilestoneNotFoundError} from './milestone.errors';
 import {TaskNotFoundError} from './task.errors';
@@ -24,7 +24,7 @@ export interface WorkItemServiceDeps {
   workItemRepository: WorkItemRepository;
   milestoneRepository: MilestoneRepository;
   goalRepository: GoalRepository;
-  tagRepository: TagRepository;
+  labelRepository: LabelRepository;
   boardEvents: BoardEvents;
 }
 
@@ -35,8 +35,8 @@ export interface WorkItemInput {
   milestone?: number | null;
   /** The task's goals it serves, by number. */
   goals?: number[];
-  /** The project's tags it is about. */
-  tagIds?: string[];
+  /** The project's labels it is about. */
+  labelIds?: string[];
 }
 
 /** What is given changes; links given replace the ones it had. */
@@ -53,7 +53,7 @@ export class WorkItemService {
   private readonly workItemRepository: WorkItemRepository;
   private readonly milestoneRepository: MilestoneRepository;
   private readonly goalRepository: GoalRepository;
-  private readonly tagRepository: TagRepository;
+  private readonly labelRepository: LabelRepository;
   private readonly boardEvents: BoardEvents;
 
   constructor({
@@ -61,14 +61,14 @@ export class WorkItemService {
     workItemRepository,
     milestoneRepository,
     goalRepository,
-    tagRepository,
+    labelRepository,
     boardEvents,
   }: WorkItemServiceDeps) {
     this.taskRepository = taskRepository;
     this.workItemRepository = workItemRepository;
     this.milestoneRepository = milestoneRepository;
     this.goalRepository = goalRepository;
-    this.tagRepository = tagRepository;
+    this.labelRepository = labelRepository;
     this.boardEvents = boardEvents;
   }
 
@@ -101,7 +101,7 @@ export class WorkItemService {
       description: input.description?.trim() ?? '',
       milestoneId: links.milestoneId ?? null,
       goalIds: links.goalIds ?? [],
-      tagIds: links.tagIds ?? [],
+      labelIds: links.labelIds ?? [],
     });
     this.boardEvents.changed(taskId);
     return item;
@@ -155,8 +155,8 @@ export class WorkItemService {
   private async links(
     task: TaskRecord,
     input: WorkItemEdit,
-  ): Promise<Pick<WorkItemChanges, 'milestoneId' | 'goalIds' | 'tagIds'>> {
-    const links: Pick<WorkItemChanges, 'milestoneId' | 'goalIds' | 'tagIds'> =
+  ): Promise<Pick<WorkItemChanges, 'milestoneId' | 'goalIds' | 'labelIds'>> {
+    const links: Pick<WorkItemChanges, 'milestoneId' | 'goalIds' | 'labelIds'> =
       {};
     if (input.milestone !== undefined) {
       links.milestoneId = null;
@@ -179,12 +179,12 @@ export class WorkItemService {
         links.goalIds.push(goal.id);
       }
     }
-    if (input.tagIds !== undefined) {
-      links.tagIds = unique(input.tagIds);
-      for (const tagId of links.tagIds) {
-        const tag = await this.tagRepository.getTag(tagId);
-        if (tag?.projectId !== task.projectId) {
-          throw new TagNotFoundError(tagId);
+    if (input.labelIds !== undefined) {
+      links.labelIds = unique(input.labelIds);
+      for (const labelId of links.labelIds) {
+        const label = await this.labelRepository.getLabel(labelId);
+        if (label?.projectId !== task.projectId) {
+          throw new LabelNotFoundError(labelId);
         }
       }
     }

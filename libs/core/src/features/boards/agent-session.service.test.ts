@@ -19,14 +19,16 @@ import {ProjectNotFoundError} from '../projects/project.errors';
 import type {CodingAgentService} from '../agents/coding-agent.service';
 import type {TaskFilesService} from '../files/task-files.service';
 import type {ProjectService} from '../projects/project.service';
-import type {TagService} from '../projects/tag.service';
+import type {LabelService} from '../projects/label.service';
 import type {SessionService, SessionState} from '../sessions/session.service';
 import type {GoalService} from '../tasks/goal.service';
 import type {MilestoneService} from '../tasks/milestone.service';
 import type {QuestionService} from '../tasks/question.service';
 import {NoWorktreeError, TaskNotFoundError} from '../tasks/task.errors';
 import {describeTask, type TaskTextServices} from '../tasks/task.tools';
-import type {TaskService, TaskState} from '../tasks/task.service';
+import type {TaskLinkService} from '../tasks/task-link.service';
+import type {TaskService} from '../tasks/task.service';
+import type {TaskState} from '../tasks/task-state';
 import type {TestCaseService} from '../tasks/test-case.service';
 import {WorkItemNotFoundError} from '../tasks/work-item.errors';
 import type {WorkItemService} from '../tasks/work-item.service';
@@ -203,7 +205,7 @@ const item = (
   request: null,
   milestoneId: null,
   goalIds: [],
-  tagIds: [],
+  labelIds: [],
   outcome: null,
   ...stamped,
   ...changes,
@@ -440,8 +442,13 @@ function setup({
           Promise.resolve(testCases.filter(t => t.workItemId === `w${number}`)),
         ),
     },
-    tagService: {
-      listTags: vi.fn<TagService['listTags']>().mockResolvedValue([]),
+    taskLinkService: {
+      linksOf: vi
+        .fn<TaskLinkService['linksOf']>()
+        .mockResolvedValue({needs: [], waitedBy: [], related: []}),
+    },
+    labelService: {
+      listLabels: vi.fn<LabelService['listLabels']>().mockResolvedValue([]),
     },
   };
   // AgentSessionService only uses these methods, so only those are mocked.
@@ -461,7 +468,8 @@ function setup({
     workItemService: textServices.workItemService as unknown as WorkItemService,
     workflowService: textServices.workflowService as unknown as WorkflowService,
     testCaseService: textServices.testCaseService as unknown as TestCaseService,
-    tagService: textServices.tagService as unknown as TagService,
+    labelService: textServices.labelService as unknown as LabelService,
+    taskLinkService: textServices.taskLinkService,
   });
   return {
     service,

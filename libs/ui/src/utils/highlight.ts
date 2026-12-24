@@ -182,7 +182,7 @@ const ROLES: Record<string, CodeRole> = {
   keyword: 'key',
   literal: 'key',
   name: 'key',
-  'selector-tag': 'key',
+  'selector-label': 'key',
   string: 'string',
   regexp: 'string',
   char: 'string',

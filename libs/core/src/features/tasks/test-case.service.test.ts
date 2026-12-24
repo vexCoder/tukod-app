@@ -227,7 +227,7 @@ describe('TestCaseService', () => {
     ]);
   });
 
-  it("logs a result in its task's story once it is saved, tagged with the work item", async () => {
+  it("logs a result in its task's story once it is saved, labelled with the work item", async () => {
     const {service, sessionService, testCaseRepository} = setup();
 
     await service.setTestResult('t1', 1, 2, {

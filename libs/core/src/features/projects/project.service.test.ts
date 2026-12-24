@@ -3,7 +3,7 @@ import type {
   FactRecord,
   ProjectRecord,
   ProjectRepository,
-  TagRecord,
+  LabelRecord,
 } from '@tukod/infra-db';
 import type {Git} from '@tukod/infra-git';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vite-plus/test';
@@ -18,8 +18,9 @@ import {
   UnknownBaseBranchError,
 } from './project.errors';
 import type {FactService} from './fact.service';
+import type {TaskLinkService} from '../tasks/task-link.service';
 import {ProjectService} from './project.service';
-import type {TagService} from './tag.service';
+import type {LabelService} from './label.service';
 import type {BoardEvents} from '../boards/board-events';
 import type {BoardService} from '../boards/board.service';
 import type {WorkflowEvents} from '../workflows/workflow-events';
@@ -43,7 +44,7 @@ import type {WorkflowService} from '../workflows/workflow.service';
 const now = new Date(Date.UTC(2026, 10, 28, 10, 0));
 
 /** Mocks that answer the way the real git, repository and services do. */
-function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
+function setup(facts: FactRecord[] = [], labels: LabelRecord[] = []) {
   const git = {
     getRepoRoot: vi.fn<Git['getRepoRoot']>().mockResolvedValue(null),
     listBranches: vi.fn<Git['listBranches']>().mockResolvedValue([]),
@@ -90,8 +91,8 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
   const factService = {
     listFacts: vi.fn<FactService['listFacts']>().mockResolvedValue(facts),
   };
-  const tagService = {
-    listTags: vi.fn<TagService['listTags']>().mockResolvedValue(tags),
+  const labelService = {
+    listLabels: vi.fn<LabelService['listLabels']>().mockResolvedValue(labels),
   };
   // No project has tasks until a test says so.
   const taskService = {
@@ -123,7 +124,7 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     git: git as unknown as Git,
     projectRepository: projectRepository as unknown as ProjectRepository,
     factService: factService as unknown as FactService,
-    tagService: tagService as unknown as TagService,
+    labelService: labelService as unknown as LabelService,
     taskService: taskService as unknown as TaskService,
     sessionService: sessionService as unknown as SessionService,
     // Only the session's task tools use these, and nothing here runs them.
@@ -133,6 +134,7 @@ function setup(facts: FactRecord[] = [], tags: TagRecord[] = []) {
     workItemService: {} as WorkItemService,
     workflowService: workflowService as unknown as WorkflowService,
     testCaseService: {} as TestCaseService,
+    taskLinkService: {} as TaskLinkService,
     boardService: {} as BoardService,
     taskFilesService: {} as TaskFilesService,
     envService: {} as EnvService,
@@ -649,14 +651,14 @@ const fact = (
   key: string,
   label: string,
   value: string,
-  tagIds: string[] = [],
+  labelIds: string[] = [],
 ): FactRecord => ({
   id: `f${++position}`,
   projectId: 'p1',
   key,
   label,
   value,
-  tagIds,
+  labelIds,
   position,
   createdAt: new Date(0),
   updatedAt: new Date(0),
@@ -672,7 +674,7 @@ const tukodFacts: FactRecord[] = [
   fact('folder.ui', 'ui/', 'the UI', ['gone']),
 ];
 
-const tukodTags: TagRecord[] = [
+const tukodLabels: LabelRecord[] = [
   {
     id: 't1',
     projectId: 'p1',
@@ -683,10 +685,10 @@ const tukodTags: TagRecord[] = [
 ];
 
 describe('describeProject', () => {
-  it('lists rules first, then the other facts by section, then tags, leaving out tags that are gone', async () => {
+  it('lists rules first, then the other facts by section, then labels, leaving out labels that are gone', async () => {
     const {service, projectRepository, factService} = setup(
       tukodFacts,
-      tukodTags,
+      tukodLabels,
     );
     projectRepository.getProject.mockResolvedValue(tukod);
 
@@ -711,7 +713,7 @@ describe('describeProject', () => {
         '- libs/infra-db/: the database [db] (key: folder.infra-db)',
         '- ui/: the UI (key: folder.ui)',
         '',
-        '## Tags',
+        '## Labels',
         'db',
       ].join('\n'),
     );
@@ -734,7 +736,7 @@ describe('describeProject', () => {
         '## Facts',
         'None yet.',
         '',
-        '## Tags',
+        '## Labels',
         'None yet.',
       ].join('\n'),
     );
@@ -752,7 +754,7 @@ describe('describeProject', () => {
   });
 
   it('gives the project and its rules apart, for the blocks an agent is told, and each rule on its own by its key', async () => {
-    const {service, projectRepository} = setup(tukodFacts, tukodTags);
+    const {service, projectRepository} = setup(tukodFacts, tukodLabels);
     projectRepository.getProject.mockResolvedValue(tukod);
 
     expect(await service.describeProjectParts('p1')).toEqual({
@@ -771,7 +773,7 @@ describe('describeProject', () => {
         '- libs/infra-db/: the database [db] (key: folder.infra-db)',
         '- ui/: the UI (key: folder.ui)',
         '',
-        '## Tags',
+        '## Labels',
         'db',
       ].join('\n'),
       rules: [
@@ -796,7 +798,7 @@ describe('describeProject', () => {
 
 describe('sessionOptions', () => {
   it("runs in the project's folder, told what tukod tells every chat first and its details last", async () => {
-    const {service, projectRepository} = setup(tukodFacts, tukodTags);
+    const {service, projectRepository} = setup(tukodFacts, tukodLabels);
     projectRepository.getProject.mockResolvedValue(tukod);
 
     const options = await service.sessionOptions('p1');
@@ -841,9 +843,9 @@ describe('sessionOptions', () => {
       'get_project_details',
       'set_fact',
       'remove_fact',
-      'add_tag',
-      'rename_tag',
-      'remove_tag',
+      'add_label',
+      'rename_label',
+      'remove_label',
       'add_env',
       'read_env',
       'update_env',

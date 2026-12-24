@@ -10,20 +10,22 @@ beforeEach(async () => {
 });
 
 type Seeded = Awaited<ReturnType<typeof seedTask>> & {
-  tag: Record<string, string>;
+  label: Record<string, string>;
 };
 
 /**
  * TUK-1, Google auth, in progress, with W3, Google OAuth client, being done
- * as the design shows it: its milestone, goals, tags and test cases. W1 and
+ * as the design shows it: its milestone, goals, labels and test cases. W1 and
  * W2 are done, and W4 is to do.
  */
 async function seedGoogleAuth(b: FakeBackend): Promise<Seeded> {
   const at = await seedTask(b);
   const {projectId, taskId} = at;
-  const seeded: Seeded = {...at, tag: {}};
+  const seeded: Seeded = {...at, label: {}};
   for (const name of ['api', 'auth', 'db']) {
-    seeded.tag[name] = (await b.api.projects.tags.addTag({projectId, name})).id;
+    seeded.label[name] = (
+      await b.api.projects.labels.addLabel({projectId, name})
+    ).id;
   }
   await b.api.tasks.milestones.addMilestone({
     taskId,
@@ -47,7 +49,7 @@ async function seedGoogleAuth(b: FakeBackend): Promise<Seeded> {
     ...inFirst,
     description:
       'Add a Google OAuth client to infra-auth: build the consent URL, swap the code for tokens, and refresh them when they expire. Tokens never reach the logs.',
-    tagIds: [seeded.tag['api']!, seeded.tag['auth']!],
+    labelIds: [seeded.label['api']!, seeded.label['auth']!],
     goals: [1, 2],
   });
   await addItem(b, at, 'Callback route and state check', inFirst);
@@ -186,7 +188,7 @@ describe('a work item’s page', () => {
         .getByRole('region')
         .elements()
         .map(r => r.getAttribute('aria-label')),
-    ).toEqual(['Status', 'Milestone', 'Goals', 'Tags']);
+    ).toEqual(['Status', 'Milestone', 'Goals', 'Labels']);
     expect(page.getByRole('region', {name: 'Activity'}).elements()).toEqual([]);
     expect(page.getByRole('textbox', {name: 'Message'}).elements()).toEqual([]);
     expect(
@@ -194,7 +196,7 @@ describe('a work item’s page', () => {
     ).toEqual([]);
   });
 
-  it('shows its milestone, goals and tags', async () => {
+  it('shows its milestone, goals and labels', async () => {
     await openItem(3);
 
     await expect
@@ -207,8 +209,8 @@ describe('a work item’s page', () => {
       .toHaveTextContent(
         'GoalsG1People sign in with GoogleThrough the Google consent screenG2Sessions survive a restartTokens live in the OS keychain and refresh on their own',
       );
-    await expect.element(property('Tags').getByText('api')).toBeVisible();
-    await expect.element(property('Tags').getByText('auth')).toBeVisible();
+    await expect.element(property('Labels').getByText('api')).toBeVisible();
+    await expect.element(property('Labels').getByText('auth')).toBeVisible();
   });
 
   it('says when it is in no milestone and serves no goal', async () => {
@@ -388,21 +390,25 @@ describe('editing it', () => {
       .toHaveValue('Renamed');
   });
 
-  it('adds a tag to it', async () => {
-    const {backend, taskId, tag} = await openItem(3);
+  it('adds a label to it', async () => {
+    const {backend, taskId, label} = await openItem(3);
 
-    await property('Tags').getByRole('button', {name: 'Add a tag'}).click();
+    await property('Labels').getByRole('button', {name: 'Add a label'}).click();
     await page.getByRole('option', {name: 'db'}).click();
 
     await expect
       .poll(() => callsTo(backend, 'tasks.workItems.updateWorkItem'))
       .toEqual([
-        {taskId, number: 3, tagIds: [tag['api'], tag['auth'], tag['db']]},
+        {
+          taskId,
+          number: 3,
+          labelIds: [label['api'], label['auth'], label['db']],
+        },
       ]);
-    expect(backend.workItems.find(i => i.number === 3)?.tagIds).toEqual([
-      tag['api'],
-      tag['auth'],
-      tag['db'],
+    expect(backend.workItems.find(i => i.number === 3)?.labelIds).toEqual([
+      label['api'],
+      label['auth'],
+      label['db'],
     ]);
   });
 
@@ -465,7 +471,12 @@ describe('its archived task', () => {
       .toHaveTextContent(
         'Archived a moment ago.You can read it, not change it.Delete task…',
       );
-    for (const name of ['Edit', 'Remove W1', 'Add a test case', 'Add a tag']) {
+    for (const name of [
+      'Edit',
+      'Remove W1',
+      'Add a test case',
+      'Add a label',
+    ]) {
       await expect
         .element(page.getByRole('button', {name, exact: true}))
         .not.toBeInTheDocument();

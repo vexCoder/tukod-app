@@ -11,6 +11,7 @@ import {TASKS_PAGES} from '@/stores/places';
 import {useCreateTask} from '../../api/tasks';
 import {nextKey} from '../../utils/board/board';
 import {TASK_TYPES} from '../../utils/board/filters';
+import {TaskTags} from '../TaskTags';
 import {DEFAULT, pickable, versionOptions} from '../../utils/files/picks';
 
 const TYPES = TASK_TYPES.map(type => ({value: type, label: type}));
@@ -37,12 +38,14 @@ export function NewTaskDialog() {
   if (shown === undefined) return null;
   return (
     <Suspense fallback={null}>
-      <NewTaskForm
-        key={shown.times}
-        projectId={shown.projectId}
-        open={projectId !== null}
-        onClose={close}
-      />
+      <TaskTags projectId={shown.projectId}>
+        <NewTaskForm
+          key={shown.times}
+          projectId={shown.projectId}
+          open={projectId !== null}
+          onClose={close}
+        />
+      </TaskTags>
     </Suspense>
   );
 }
@@ -149,6 +152,7 @@ function NewTaskForm({
         placeholder="What it’s for, why, and the main idea of how"
         hint="Optional."
         multiline
+        tags
       />
       {/* Only once there is more than the project's own to pick from. */}
       {envs.length > 0 && (

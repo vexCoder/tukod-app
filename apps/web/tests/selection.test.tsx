@@ -38,7 +38,7 @@ async function openAt(
       key: 'glance.orm',
       label: 'ORM',
       value: 'Drizzle on SQLite',
-      tagIds: [],
+      labelIds: [],
     });
     await more(b, seeded);
     return path(seeded);

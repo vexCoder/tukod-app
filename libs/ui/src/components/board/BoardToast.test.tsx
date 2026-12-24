@@ -50,6 +50,17 @@ describe('BoardToast', () => {
     expect([style.paddingTop, style.paddingLeft]).toEqual(['8px', '12px']);
   });
 
+  it('marks one that did move in amber, not as refused', async () => {
+    await render(
+      <Shown
+        toast={{id: 'e1', text: 'W4 needs W3 done first.', moved: true}}
+      />,
+    );
+
+    const mark = page.getByRole('status').element().querySelector('svg');
+    expect(styleOf(mark!).color).toBe(rgb('#e4b64b'));
+  });
+
   it('goes once its time is up', async () => {
     const onClose = vi.fn<() => void>();
     await render(<Shown toast={REFUSED} duration={300} onClose={onClose} />);

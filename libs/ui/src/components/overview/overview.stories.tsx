@@ -36,8 +36,16 @@ export const Stack: Story = {
         <OverviewValue label="Language" value="TypeScript, strict, ESM" />
       </OverviewRow>
       <OverviewRow icon={AppWindow} label="Framework">
-        <OverviewValue label="Framework" value="React 19" tags={['frontend']} />
-        <OverviewValue label="Framework" value="Electron" tags={['desktop']} />
+        <OverviewValue
+          label="Framework"
+          value="React 19"
+          labels={['frontend']}
+        />
+        <OverviewValue
+          label="Framework"
+          value="Electron"
+          labels={['desktop']}
+        />
       </OverviewRow>
       <OverviewRow icon={Database} label="Database">
         <OverviewValue label="Database" value="SQLite" onEdit={() => {}} />
@@ -74,7 +82,7 @@ export const Rules: Story = {
       <OverviewItem
         icon={ScrollText}
         label="Never call Xero"
-        tags={['api']}
+        labels={['api']}
         value="It is production: there is no sandbox, and a call there moves real money."
         onAsk={() => {}}
         onEdit={() => {}}
@@ -120,7 +128,7 @@ export const Folders: Story = {
                   id: 'apps/desktop/src/api/routers',
                   name: 'src/api/routers/',
                   note: 'the routes the UI calls',
-                  tags: ['api'],
+                  labels: ['api'],
                 },
                 {
                   id: 'apps/desktop/tests/e2e',
@@ -133,7 +141,7 @@ export const Folders: Story = {
               id: 'apps/web',
               name: 'web/',
               note: 'the screens and their routes',
-              tags: ['ui'],
+              labels: ['ui'],
             },
           ],
         },
@@ -150,13 +158,13 @@ export const Folders: Story = {
               id: 'libs/infra-agent',
               name: 'infra-agent/',
               note: 'agents over ACP',
-              tags: ['api'],
+              labels: ['api'],
             },
             {
               id: 'libs/infra-db',
               name: 'infra-db/',
               note: 'the database',
-              tags: ['db'],
+              labels: ['db'],
               children: [
                 {
                   id: 'libs/infra-db/migrations',

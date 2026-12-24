@@ -147,7 +147,7 @@ function ProjectEditor({project, about, onDone}: ProjectEditorProps) {
             key: ABOUT_KEY,
             label: about?.label ?? ABOUT_LABEL,
             value: said,
-            tagIds: about?.tagIds ?? [],
+            labelIds: about?.labelIds ?? [],
           });
         }
       } catch (e) {

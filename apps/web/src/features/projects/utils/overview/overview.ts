@@ -153,7 +153,7 @@ export interface FolderEntry {
   path: string;
   /** What it is for. */
   note: string;
-  tags: readonly string[];
+  labels: readonly string[];
 }
 
 /** A path with forward slashes, no `./` or slashes at its ends, and the repo's root taken off. */
@@ -197,7 +197,7 @@ export function folderTree(
     id: string;
     name: string;
     note?: string;
-    tags?: readonly string[];
+    labels?: readonly string[];
     children: Node[];
   };
   const nodes = new Map<string, Node>(
@@ -207,7 +207,7 @@ export function folderTree(
         id: item.key,
         name: '',
         ...(item.note.trim() ? {note: item.note.trim()} : {}),
-        ...(item.tags.length > 0 && {tags: item.tags}),
+        ...(item.labels.length > 0 && {labels: item.labels}),
         children: [],
       },
     ]),

@@ -16,7 +16,7 @@ import {
   answerText,
   NoBaseBranchError,
   ProjectNotFoundError,
-  TagNotFoundError,
+  LabelNotFoundError,
   TaskNotFoundError,
 } from '../src/index';
 import {git, makeRepo, type TestRepo} from './repo';
@@ -159,7 +159,7 @@ describe('a task', () => {
     });
     await questionService.askQuestion(task.id, {
       text: 'Which tables?',
-      options: [{label: 'facts'}, {label: 'tags'}, {label: 'tasks'}],
+      options: [{label: 'facts'}, {label: 'labels'}, {label: 'tasks'}],
       multiple: true,
     });
     const milestone = await milestoneService.addMilestone(task.id, 'Backend');
@@ -274,8 +274,8 @@ describe('a task', () => {
     expect(await taskService.getTaskByKey(projectId, 'tuk-1')).toBeNull();
   });
 
-  it("only links a work item to its own task's plan and its project's tags", async () => {
-    const {taskService, goalService, workItemService, tagService} = services;
+  it("only links a work item to its own task's plan and its project's labels", async () => {
+    const {taskService, goalService, workItemService, labelService} = services;
     const other = await otherProject();
     const mine = await taskService.createTask(projectId, {
       type: 'feat',
@@ -286,23 +286,26 @@ describe('a task', () => {
       title: 'Theirs',
     });
     await goalService.addGoal(theirs.id, 'Their goal');
-    const theirTag = await tagService.addTag(other.id, 'db');
-    const myTag = await tagService.addTag(projectId, 'db');
+    const theirLabel = await labelService.addLabel(other.id, 'db');
+    const myLabel = await labelService.addLabel(projectId, 'db');
 
     await expect(
       workItemService.addWorkItem(mine.id, {title: 'x', goals: [1]}),
     ).rejects.toThrow('The task has no goal G1.');
     await expect(
-      workItemService.addWorkItem(mine.id, {title: 'x', tagIds: [theirTag.id]}),
-    ).rejects.toStrictEqual(new TagNotFoundError(theirTag.id));
+      workItemService.addWorkItem(mine.id, {
+        title: 'x',
+        labelIds: [theirLabel.id],
+      }),
+    ).rejects.toStrictEqual(new LabelNotFoundError(theirLabel.id));
 
     const item = await workItemService.addWorkItem(mine.id, {
       title: 'x',
-      tagIds: [myTag.id],
+      labelIds: [myLabel.id],
     });
-    expect(item.tagIds).toEqual([myTag.id]);
-    await tagService.removeTag(myTag.id);
-    expect((await workItemService.listWorkItems(mine.id))[0]?.tagIds).toEqual(
+    expect(item.labelIds).toEqual([myLabel.id]);
+    await labelService.removeLabel(myLabel.id);
+    expect((await workItemService.listWorkItems(mine.id))[0]?.labelIds).toEqual(
       [],
     );
   });

@@ -115,6 +115,6 @@ describe('wiresLeft', () => {
   });
 
   it('keeps every wire of a node that is no switch', () => {
-    expect(wiresLeft(node('n', 'has_tag'), wired)).toEqual(wired.wires);
+    expect(wiresLeft(node('n', 'has_label'), wired)).toEqual(wired.wires);
   });
 });

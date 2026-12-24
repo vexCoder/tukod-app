@@ -251,7 +251,7 @@ export function describeDatabaseContract(
 
       it('takes everything of the project with it when deleted', async () => {
         const {project, task, board} = await newTask();
-        const tag = await db.tags.createTag({
+        const label = await db.labels.createLabel({
           projectId: project.id,
           name: 'db',
         });
@@ -260,13 +260,13 @@ export function describeDatabaseContract(
           key: 'rule.no-xero',
           label: 'Never call Xero',
           value: "It's production",
-          tagIds: [tag.id],
+          labelIds: [label.id],
         });
 
         await db.projects.deleteProject(project.id);
 
         expect(await db.facts.listFactsByProject(project.id)).toEqual([]);
-        expect(await db.tags.getTag(tag.id)).toBeNull();
+        expect(await db.labels.getLabel(label.id)).toBeNull();
         // Its workflow isn't its own: other projects may be on it.
         expect(await db.workflows.getWorkflow(board.id)).not.toBeNull();
         expect(await db.tasks.getTask(task.id)).toBeNull();
@@ -274,12 +274,16 @@ export function describeDatabaseContract(
     });
 
     describe('facts', () => {
-      const fact = (projectId: string, key: string, tagIds: string[] = []) => ({
+      const fact = (
+        projectId: string,
+        key: string,
+        labelIds: string[] = [],
+      ) => ({
         projectId,
         key,
         label: key,
         value: `${key} value`,
-        tagIds,
+        labelIds,
       });
 
       it('adds each fact at the end of its project, and lists them in order', async () => {
@@ -291,7 +295,7 @@ export function describeDatabaseContract(
           key: 'summary',
           label: 'Summary',
           value: 'Wraps agents',
-          tagIds: [],
+          labelIds: [],
         });
         await db.facts.upsertFact(fact(other.id, 'summary'));
         const rule = await db.facts.upsertFact(fact(app.id, 'rule.no-xero'));
@@ -302,7 +306,7 @@ export function describeDatabaseContract(
           key: 'summary',
           label: 'Summary',
           value: 'Wraps agents',
-          tagIds: [],
+          labelIds: [],
           position: 1,
           createdAt: t(0),
           updatedAt: t(0),
@@ -343,22 +347,25 @@ export function describeDatabaseContract(
         ]);
       });
 
-      it('keeps its tags in the order given, and replaces them with the fact', async () => {
+      it('keeps its labels in the order given, and replaces them with the fact', async () => {
         const app = await newProject('app');
-        const ui = await db.tags.createTag({projectId: app.id, name: 'ui'});
-        const dbTag = await db.tags.createTag({projectId: app.id, name: 'db'});
+        const ui = await db.labels.createLabel({projectId: app.id, name: 'ui'});
+        const dbLabel = await db.labels.createLabel({
+          projectId: app.id,
+          name: 'db',
+        });
 
         await db.facts.upsertFact(
-          fact(app.id, 'folder.web', [ui.id, dbTag.id]),
+          fact(app.id, 'folder.web', [ui.id, dbLabel.id]),
         );
         expect(
-          (await db.facts.getFactByKey(app.id, 'folder.web'))?.tagIds,
-        ).toEqual([ui.id, dbTag.id]);
+          (await db.facts.getFactByKey(app.id, 'folder.web'))?.labelIds,
+        ).toEqual([ui.id, dbLabel.id]);
 
-        await db.facts.upsertFact(fact(app.id, 'folder.web', [dbTag.id]));
+        await db.facts.upsertFact(fact(app.id, 'folder.web', [dbLabel.id]));
         expect(
-          (await db.facts.getFactByKey(app.id, 'folder.web'))?.tagIds,
-        ).toEqual([dbTag.id]);
+          (await db.facts.getFactByKey(app.id, 'folder.web'))?.labelIds,
+        ).toEqual([dbLabel.id]);
       });
 
       it('writes each change whole, so changes at once all land', async () => {
@@ -375,17 +382,20 @@ export function describeDatabaseContract(
         ).toEqual([1, 2, 3, 4, 5]);
       });
 
-      it('deletes a fact, with its tag links, and keeps the tags', async () => {
+      it('deletes a fact, with its label links, and keeps the labels', async () => {
         const app = await newProject('app');
-        const dbTag = await db.tags.createTag({projectId: app.id, name: 'db'});
+        const dbLabel = await db.labels.createLabel({
+          projectId: app.id,
+          name: 'db',
+        });
         const {id} = await db.facts.upsertFact(
-          fact(app.id, 'summary', [dbTag.id]),
+          fact(app.id, 'summary', [dbLabel.id]),
         );
 
         expect(await db.facts.deleteFact(id)).toBe(true);
         expect(await db.facts.listFactsByProject(app.id)).toEqual([]);
         expect(await db.facts.deleteFact(id)).toBe(false);
-        expect(await db.tags.listTagsByProject(app.id)).toEqual([dbTag]);
+        expect(await db.labels.listLabelsByProject(app.id)).toEqual([dbLabel]);
       });
 
       it('refuses a fact for a project that does not exist', async () => {
@@ -395,77 +405,81 @@ export function describeDatabaseContract(
       });
     });
 
-    describe('tags', () => {
-      it('creates a tag and finds it by id or by name', async () => {
+    describe('labels', () => {
+      it('creates a label and finds it by id or by name', async () => {
         const app = await newProject('app');
 
-        const tag = await db.tags.createTag({
+        const label = await db.labels.createLabel({
           projectId: app.id,
           name: 'db',
         });
 
-        expect(tag).toEqual({
-          id: tag.id,
+        expect(label).toEqual({
+          id: label.id,
           projectId: app.id,
           name: 'db',
           createdAt: t(0),
           updatedAt: t(0),
         });
-        expect(await db.tags.getTag(tag.id)).toEqual(tag);
-        expect(await db.tags.getTagByName(app.id, 'db')).toEqual(tag);
-        expect(await db.tags.getTagByName(app.id, 'ui')).toBeNull();
-        expect(await db.tags.getTag('nope')).toBeNull();
+        expect(await db.labels.getLabel(label.id)).toEqual(label);
+        expect(await db.labels.getLabelByName(app.id, 'db')).toEqual(label);
+        expect(await db.labels.getLabelByName(app.id, 'ui')).toBeNull();
+        expect(await db.labels.getLabel('nope')).toBeNull();
       });
 
-      it("lists a project's tags by name, ignoring case", async () => {
+      it("lists a project's labels by name, ignoring case", async () => {
         const app = await newProject('app');
         const other = await newProject('other');
-        await db.tags.createTag({projectId: app.id, name: 'UI'});
-        await db.tags.createTag({projectId: app.id, name: 'db'});
-        await db.tags.createTag({projectId: other.id, name: 'api'});
+        await db.labels.createLabel({projectId: app.id, name: 'UI'});
+        await db.labels.createLabel({projectId: app.id, name: 'db'});
+        await db.labels.createLabel({projectId: other.id, name: 'api'});
 
         expect(
-          (await db.tags.listTagsByProject(app.id)).map(tag => tag.name),
+          (await db.labels.listLabelsByProject(app.id)).map(
+            label => label.name,
+          ),
         ).toEqual(['db', 'UI']);
       });
 
       it('refuses a name its project already has, but not one another project has', async () => {
         const app = await newProject('app');
         const other = await newProject('other');
-        await db.tags.createTag({projectId: app.id, name: 'db'});
+        await db.labels.createLabel({projectId: app.id, name: 'db'});
 
         await expect(
-          db.tags.createTag({projectId: app.id, name: 'db'}),
+          db.labels.createLabel({projectId: app.id, name: 'db'}),
         ).rejects.toBeInstanceOf(Error);
         await expect(
-          db.tags.createTag({projectId: other.id, name: 'db'}),
+          db.labels.createLabel({projectId: other.id, name: 'db'}),
         ).resolves.toMatchObject({name: 'db'});
       });
 
-      it('renames a tag, and stamps when', async () => {
+      it('renames a label, and stamps when', async () => {
         const app = await newProject('app');
-        const tag = await db.tags.createTag({
+        const label = await db.labels.createLabel({
           projectId: app.id,
           name: 'db',
         });
         clockAt(3);
 
-        expect(await db.tags.updateTag(tag.id, {name: 'database'})).toBe(true);
-        expect(await db.tags.getTag(tag.id)).toMatchObject({
+        expect(await db.labels.updateLabel(label.id, {name: 'database'})).toBe(
+          true,
+        );
+        expect(await db.labels.getLabel(label.id)).toMatchObject({
           name: 'database',
           createdAt: t(0),
           updatedAt: t(3),
         });
-        expect(await db.tags.updateTag('nope', {name: 'x'})).toBe(false);
+        expect(await db.labels.updateLabel('nope', {name: 'x'})).toBe(false);
       });
 
-      it('takes a deleted tag off every fact and work item that has it', async () => {
+      it('takes a deleted label off every fact and work item that has it', async () => {
         const {project, task} = await newTask();
-        const dbTag = await db.tags.createTag({
+        const dbLabel = await db.labels.createLabel({
           projectId: project.id,
           name: 'db',
         });
-        const uiTag = await db.tags.createTag({
+        const uiLabel = await db.labels.createLabel({
           projectId: project.id,
           name: 'ui',
         });
@@ -474,7 +488,7 @@ export function describeDatabaseContract(
           key: 'folder.web',
           label: 'web/',
           value: 'x',
-          tagIds: [dbTag.id, uiTag.id],
+          labelIds: [dbLabel.id, uiLabel.id],
         });
         const item = await db.workItems.createWorkItem({
           taskId: task.id,
@@ -482,19 +496,19 @@ export function describeDatabaseContract(
           description: '',
           milestoneId: null,
           goalIds: [],
-          tagIds: [uiTag.id, dbTag.id],
+          labelIds: [uiLabel.id, dbLabel.id],
         });
 
-        expect(await db.tags.deleteTag(dbTag.id)).toBe(true);
+        expect(await db.labels.deleteLabel(dbLabel.id)).toBe(true);
 
         expect(
-          (await db.facts.getFactByKey(project.id, 'folder.web'))?.tagIds,
-        ).toEqual([uiTag.id]);
-        expect((await db.workItems.getWorkItem(item.id))?.tagIds).toEqual([
-          uiTag.id,
+          (await db.facts.getFactByKey(project.id, 'folder.web'))?.labelIds,
+        ).toEqual([uiLabel.id]);
+        expect((await db.workItems.getWorkItem(item.id))?.labelIds).toEqual([
+          uiLabel.id,
         ]);
-        expect(await db.tags.getTag(dbTag.id)).toBeNull();
-        expect(await db.tags.deleteTag(dbTag.id)).toBe(false);
+        expect(await db.labels.getLabel(dbLabel.id)).toBeNull();
+        expect(await db.labels.deleteLabel(dbLabel.id)).toBe(false);
       });
     });
 
@@ -1300,7 +1314,7 @@ export function describeDatabaseContract(
           description: '',
           milestoneId: null,
           goalIds: [],
-          tagIds: [],
+          labelIds: [],
         });
       };
 
@@ -1593,7 +1607,7 @@ export function describeDatabaseContract(
           description: '',
           milestoneId: milestone.id,
           goalIds: [goal.id],
-          tagIds: [],
+          labelIds: [],
         });
 
         expect(await db.tasks.deleteTask(task.id)).toBe(true);
@@ -1604,6 +1618,46 @@ export function describeDatabaseContract(
         expect(await db.goals.getGoal(goal.id)).toBeNull();
         expect(await db.workItems.getWorkItem(item.id)).toBeNull();
         expect(await db.tasks.deleteTask(task.id)).toBe(false);
+      });
+
+      it('keeps what each task needs first, in the order given, until it is changed or one is deleted', async () => {
+        const {task: one, columns} = await newTask('One');
+        const project = {id: one.projectId};
+        const add = (title: string) =>
+          db.tasks.createTask({
+            projectId: project.id,
+            title,
+            overview: '',
+            scope: [],
+            leftOut: '',
+            type: 'feat',
+            fromBranch: 'dev',
+            columnId: columns[0]?.id as string,
+          });
+        const [two, three] = [await add('Two'), await add('Three')];
+        const {task: theirs} = await newTask('Theirs');
+        const {task: also} = await newTask('Also');
+        await db.tasks.setNeeds(theirs.id, [also.id]);
+        await db.tasks.setNeeds(three.id, [two.id, one.id]);
+        await db.tasks.setNeeds(two.id, [one.id]);
+
+        expect(await db.tasks.listNeedsByProject(project.id)).toEqual([
+          {taskId: two.id, needsId: one.id},
+          {taskId: three.id, needsId: two.id},
+          {taskId: three.id, needsId: one.id},
+        ]);
+
+        await db.tasks.setNeeds(three.id, [one.id, two.id]);
+        await db.tasks.setNeeds(two.id, []);
+        expect(await db.tasks.listNeedsByProject(project.id)).toEqual([
+          {taskId: three.id, needsId: one.id},
+          {taskId: three.id, needsId: two.id},
+        ]);
+
+        await db.tasks.deleteTask(one.id);
+        expect(await db.tasks.listNeedsByProject(project.id)).toEqual([
+          {taskId: three.id, needsId: two.id},
+        ]);
       });
     });
 
@@ -1722,7 +1776,7 @@ export function describeDatabaseContract(
           description: '',
           milestoneId: null,
           goalIds: [],
-          tagIds: [],
+          labelIds: [],
         });
         const asking = await db.sessions.createSession({
           projectId: project.id,
@@ -1811,7 +1865,7 @@ export function describeDatabaseContract(
             description: '',
             milestoneId: null,
             goalIds: [],
-            tagIds: [],
+            labelIds: [],
           });
         const linked = await itemNamed('Schema');
         const asking = await db.sessions.createSession({
@@ -1902,7 +1956,7 @@ export function describeDatabaseContract(
           description: '',
           milestoneId: milestone.id,
           goalIds: [],
-          tagIds: [],
+          labelIds: [],
         });
 
         expect(await db.milestones.deleteMilestone(milestone.id)).toBe(true);
@@ -1967,7 +2021,7 @@ export function describeDatabaseContract(
           description: '',
           milestoneId: null,
           goalIds: [goal.id],
-          tagIds: [],
+          labelIds: [],
         });
 
         expect(await db.goals.deleteGoal(goal.id)).toBe(true);
@@ -1978,7 +2032,7 @@ export function describeDatabaseContract(
     });
 
     describe('work items', () => {
-      /** A task with a goal, a question, a milestone and two tags to link to. */
+      /** A task with a goal, a question, a milestone and two labels to link to. */
       const planned = async () => {
         const {project, task} = await newTask();
         const goals = [
@@ -1998,9 +2052,9 @@ export function describeDatabaseContract(
           title: 'Backend',
           description: '',
         });
-        const tags = [
-          await db.tags.createTag({projectId: project.id, name: 'db'}),
-          await db.tags.createTag({projectId: project.id, name: 'ui'}),
+        const labels = [
+          await db.labels.createLabel({projectId: project.id, name: 'db'}),
+          await db.labels.createLabel({projectId: project.id, name: 'ui'}),
         ];
         const item = (title: string) => ({
           taskId: task.id,
@@ -2008,19 +2062,19 @@ export function describeDatabaseContract(
           description: `${title} it`,
           milestoneId: null,
           goalIds: [],
-          tagIds: [],
+          labelIds: [],
         });
-        return {task, goals, milestone, tags, item};
+        return {task, goals, milestone, labels, item};
       };
 
       it('numbers work items per task, with their links in the order given', async () => {
-        const {task, goals, milestone, tags, item} = await planned();
+        const {task, goals, milestone, labels, item} = await planned();
 
         const first = await db.workItems.createWorkItem({
           ...item('Schema'),
           milestoneId: milestone.id,
           goalIds: [goals[1]?.id as string, goals[0]?.id as string],
-          tagIds: [tags[1]?.id as string, tags[0]?.id as string],
+          labelIds: [labels[1]?.id as string, labels[0]?.id as string],
         });
         const second = await db.workItems.createWorkItem(item('Service'));
 
@@ -2034,7 +2088,7 @@ export function describeDatabaseContract(
           request: null,
           milestoneId: milestone.id,
           goalIds: [goals[1]?.id, goals[0]?.id],
-          tagIds: [tags[1]?.id, tags[0]?.id],
+          labelIds: [labels[1]?.id, labels[0]?.id],
           outcome: null,
           createdAt: t(0),
           updatedAt: t(0),
@@ -2053,12 +2107,31 @@ export function describeDatabaseContract(
         expect(await db.workItems.getWorkItem('nope')).toBeNull();
       });
 
+      it("lists the labels a project's tasks have on any work item, each once a task", async () => {
+        const {task, labels, item} = await planned();
+        const [one, two] = labels.map(label => label.id) as [string, string];
+        await db.workItems.createWorkItem({...item('A'), labelIds: [one, two]});
+        await db.workItems.createWorkItem({...item('B'), labelIds: [one]});
+
+        const found = await db.workItems.listTaskLabelsByProject(
+          task.projectId,
+        );
+        expect(found).toHaveLength(2);
+        expect(found).toEqual(
+          expect.arrayContaining([
+            {taskId: task.id, labelId: one},
+            {taskId: task.id, labelId: two},
+          ]),
+        );
+        expect(await db.workItems.listTaskLabelsByProject('nope')).toEqual([]);
+      });
+
       it('changes a work item, replacing only the links given', async () => {
-        const {goals, tags, item} = await planned();
+        const {goals, labels, item} = await planned();
         const created = await db.workItems.createWorkItem({
           ...item('Schema'),
           goalIds: [goals[0]?.id as string],
-          tagIds: [tags[0]?.id as string],
+          labelIds: [labels[0]?.id as string],
         });
         clockAt(6);
 
@@ -2068,7 +2141,7 @@ export function describeDatabaseContract(
             request: 'Name them in the plural.',
             outcome: 'Added the tables.',
             goalIds: [goals[1]?.id as string, goals[0]?.id as string],
-            tagIds: [],
+            labelIds: [],
           }),
         ).toBe(true);
 
@@ -2078,7 +2151,7 @@ export function describeDatabaseContract(
           request: 'Name them in the plural.',
           outcome: 'Added the tables.',
           goalIds: [goals[1]?.id, goals[0]?.id],
-          tagIds: [],
+          labelIds: [],
           updatedAt: t(6),
         });
         expect(await db.workItems.updateWorkItem('nope', {title: 'x'})).toBe(
@@ -2128,11 +2201,11 @@ export function describeDatabaseContract(
       });
 
       it('deletes a work item, and keeps what it linked to', async () => {
-        const {task, goals, tags, item} = await planned();
+        const {task, goals, labels, item} = await planned();
         const {id} = await db.workItems.createWorkItem({
           ...item('Schema'),
           goalIds: [goals[0]?.id as string],
-          tagIds: [tags[0]?.id as string],
+          labelIds: [labels[0]?.id as string],
         });
 
         expect(await db.workItems.deleteWorkItem(id)).toBe(true);
@@ -2509,7 +2582,7 @@ export function describeDatabaseContract(
             description: '',
             milestoneId: null,
             goalIds: [],
-            tagIds: [],
+            labelIds: [],
           });
         const item = await make('Schema');
         const other = await make('API');

@@ -9,7 +9,7 @@ import {
   projectTools,
   taskTools,
   workflowTools,
-  TagNotFoundError,
+  LabelNotFoundError,
 } from '../src/index';
 
 let db: Database;
@@ -24,14 +24,14 @@ function call(name: string, input: Record<string, unknown>): Promise<unknown> {
   return tool.run(tool.input.parse(input));
 }
 
-/** The project's facts as key, label, value and tag names. */
+/** The project's facts as key, label, value and label names. */
 async function factsOf(id: string) {
-  const tags = await services.tagService.listTags(id);
+  const labels = await services.labelService.listLabels(id);
   return (await services.factService.listFacts(id)).map(f => [
     f.key,
     f.label,
     f.value,
-    f.tagIds.map(tagId => tags.find(t => t.id === tagId)?.name),
+    f.labelIds.map(labelId => labels.find(t => t.id === labelId)?.name),
   ]);
 }
 
@@ -52,47 +52,47 @@ afterEach(async () => {
 });
 
 describe("a project's tools", () => {
-  it('tell whoever watches the project once a fact or a tag changed, and not when nothing did', async () => {
+  it('tell whoever watches the project once a fact or a label changed, and not when nothing did', async () => {
     const told: string[] = [];
     services.projectEvents.watch(id => told.push(id));
 
     await call('get_project_details', {});
     expect(told).toEqual([]);
-    await call('add_tag', {name: 'api'});
+    await call('add_label', {name: 'api'});
     await call('set_fact', {
       key: 'people.will',
       label: 'Will',
       value: 'Product owner',
-      tags: ['api'],
+      labels: ['api'],
     });
-    await call('rename_tag', {name: 'api', newName: 'http'});
+    await call('rename_label', {name: 'api', newName: 'http'});
     await call('remove_fact', {key: 'people.will'});
-    await call('remove_tag', {name: 'http'});
+    await call('remove_label', {name: 'http'});
     expect(told).toEqual(Array(5).fill(projectId));
 
-    await call('remove_tag', {name: 'http'}).catch(() => {});
+    await call('remove_label', {name: 'http'}).catch(() => {});
     expect(told).toHaveLength(5);
   });
 
-  it('are the details tool, the fact tools and the tag tools', () => {
+  it('are the details tool, the fact tools and the label tools', () => {
     expect(tools.map(t => t.name)).toEqual([
       'get_project_details',
       'set_fact',
       'remove_fact',
-      'add_tag',
-      'rename_tag',
-      'remove_tag',
+      'add_label',
+      'rename_label',
+      'remove_label',
     ]);
   });
 
-  it('set facts with tags by name, and remove them', async () => {
-    await call('add_tag', {name: 'db'});
-    await call('add_tag', {name: 'ui'});
+  it('set facts with labels by name, and remove them', async () => {
+    await call('add_label', {name: 'db'});
+    await call('add_label', {name: 'ui'});
     await call('set_fact', {
       key: 'folder.infra-db',
       label: 'libs/infra-db/',
       value: 'the database',
-      tags: ['ui', 'db'],
+      labels: ['ui', 'db'],
     });
 
     expect(await factsOf(projectId)).toEqual([
@@ -123,26 +123,26 @@ describe("a project's tools", () => {
     ]);
   });
 
-  it('refuse a tag the project does not have', async () => {
+  it('refuse a label the project does not have', async () => {
     await expect(
       call('set_fact', {
         key: 'summary',
         label: 'Summary',
         value: 'x',
-        tags: ['ui'],
+        labels: ['ui'],
       }),
-    ).rejects.toStrictEqual(new TagNotFoundError('ui'));
+    ).rejects.toStrictEqual(new LabelNotFoundError('ui'));
     expect(await factsOf(projectId)).toEqual([]);
   });
 
-  it('add, rename and remove tags by name', async () => {
-    await call('add_tag', {name: 'db'});
-    await call('rename_tag', {name: 'db', newName: 'database'});
-    await call('add_tag', {name: 'ui'});
-    await call('remove_tag', {name: 'ui'});
+  it('add, rename and remove labels by name', async () => {
+    await call('add_label', {name: 'db'});
+    await call('rename_label', {name: 'db', newName: 'database'});
+    await call('add_label', {name: 'ui'});
+    await call('remove_label', {name: 'ui'});
 
     expect(
-      (await services.tagService.listTags(projectId)).map(t => t.name),
+      (await services.labelService.listLabels(projectId)).map(t => t.name),
     ).toEqual(['database']);
   });
 

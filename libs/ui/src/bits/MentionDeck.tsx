@@ -7,10 +7,12 @@ import {Icon} from '../components/base/Icon';
 import {cn} from '../utils/cn';
 import {GLIDE, prefersReducedMotion} from '../utils/motion';
 
-/** One who can be named in a message. */
+/** An agent or a task that can be named in a message. */
 export interface Mention {
   id: string;
   name: string;
+  /** A task's key, like TUK-9, before its title: it is what names it. */
+  key?: string;
   /** Before the name, like the logo of what it runs on. */
   icon?: ReactNode;
   /** Faint, at the end, like `Running`. */
@@ -20,6 +22,8 @@ export interface Mention {
 export interface MentionDeckProps {
   /** The list's own id, for what is typed in to point at it. */
   id: string;
+  /** What is listed, like `Agents to ask`. */
+  label?: string;
   mentions: readonly Mention[];
   /** The one Enter picks, by its place. */
   active: number;
@@ -34,6 +38,7 @@ export const mentionId = (deck: string, at: number) => `${deck}-${at}`;
 /** Whom an `@` could name, over where it is typed: arrows or the pointer light one. */
 export default function MentionDeck({
   id,
+  label = 'Agents to ask',
   mentions,
   active,
   onActive,
@@ -53,7 +58,7 @@ export default function MentionDeck({
       ref={list}
       id={id}
       role="listbox"
-      aria-label="Agents to ask"
+      aria-label={label}
       // The message keeps the focus.
       onMouseDown={event => event.preventDefault()}
       className={cn(
@@ -82,6 +87,11 @@ export default function MentionDeck({
             />
           )}
           {mention.icon}
+          {mention.key && (
+            <span className="w-48 shrink-0 font-mono text-small text-faint">
+              {mention.key}
+            </span>
+          )}
           <span className="min-w-0 truncate">{mention.name}</span>
           <span className="flex-1" />
           {mention.note && (

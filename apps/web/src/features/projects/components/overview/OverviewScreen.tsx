@@ -15,10 +15,10 @@ import {NotebookText} from 'lucide-react';
 import {useState} from 'react';
 import {useProject} from '@/api/projects';
 import {ScreenBar} from '@/components/layout/bar-slots';
-import {type Fact, messageOf, type Project, type Tag} from '@/lib/api';
+import {type Fact, messageOf, type Project, type Label} from '@/lib/api';
 import {useChatDock} from '@/stores/chat-dock';
 import {useFacts, useRemoveFact} from '../../api/facts';
-import {useTags} from '../../api/tags';
+import {useLabels} from '../../api/labels';
 import {groupFacts, type Section} from '../../utils/facts/sections';
 import {
   ABOUT_KEY,
@@ -36,7 +36,7 @@ import {ProjectHead} from './ProjectHead';
 export function OverviewScreen({projectId}: {projectId: string}) {
   const {data: project} = useProject(projectId);
   const {data: facts} = useFacts(projectId);
-  const {data: tags} = useTags(projectId);
+  const {data: labels} = useLabels(projectId);
   return (
     <>
       <ScreenBar>
@@ -59,7 +59,7 @@ export function OverviewScreen({projectId}: {projectId: string}) {
             </EmptyState>
           </EmptyLayout>
         ) : (
-          <Overview project={project} facts={facts} tags={tags} />
+          <Overview project={project} facts={facts} labels={labels} />
         ))}
     </>
   );
@@ -68,10 +68,10 @@ export function OverviewScreen({projectId}: {projectId: string}) {
 interface OverviewProps {
   project: Project;
   facts: Fact[];
-  tags: Tag[];
+  labels: Label[];
 }
 
-function Overview({project, facts, tags}: OverviewProps) {
+function Overview({project, facts, labels}: OverviewProps) {
   const remove = useRemoveFact(project.id);
   const askChat = useChatDock(s => s.ask);
   /** The fact open in its editor, by id, or the section a new one is being added to. */
@@ -80,8 +80,10 @@ function Overview({project, facts, tags}: OverviewProps) {
   );
   const [error, setError] = useState<string | null>(null);
   const about = facts.find(fact => fact.key === ABOUT_KEY);
-  const tagNames = (fact: Fact) =>
-    fact.tagIds.flatMap(id => tags.find(tag => tag.id === id)?.name ?? []);
+  const labelNames = (fact: Fact) =>
+    fact.labelIds.flatMap(
+      id => labels.find(label => label.id === id)?.name ?? [],
+    );
   const groups = groupFacts(facts.filter(fact => fact.key !== ABOUT_KEY));
   const adding = (section: Section) =>
     open !== null && 'adding' in open && open.adding === section.id;
@@ -101,7 +103,7 @@ function Overview({project, facts, tags}: OverviewProps) {
       section={section.id}
       fact={fact}
       facts={facts}
-      tags={tags}
+      labels={labels}
       onDone={() => setOpen(null)}
     />
   );
@@ -111,7 +113,7 @@ function Overview({project, facts, tags}: OverviewProps) {
     open !== null && 'fact' in open && open.fact === fact.id;
   /** What a fact offers while it is hovered. */
   const actionsOf = (fact: Fact) => ({
-    // Drops the fact into the composer as its where-tag, with React Bits'
+    // Drops the fact into the composer as its fact chip, with React Bits'
     // Click Spark.
     onAsk: () => askChat(project.id, fact.key),
     onEdit: () => setOpen({fact: fact.id}),
@@ -137,7 +139,7 @@ function Overview({project, facts, tags}: OverviewProps) {
             <FolderTree
               root={project.path}
               facts={inSection}
-              tagNames={tagNames}
+              labelNames={labelNames}
             />
             {adding(section) && editor(section)}
           </OverviewSection>
@@ -165,7 +167,7 @@ function Overview({project, facts, tags}: OverviewProps) {
                                 <OverviewValue
                                   label={label}
                                   value={fact.value.trim()}
-                                  tags={tagNames(fact)}
+                                  labels={labelNames(fact)}
                                   {...actionsOf(fact)}
                                 />
                               )}
@@ -183,7 +185,7 @@ function Overview({project, facts, tags}: OverviewProps) {
                         <OverviewItem
                           icon={factIcon(fact)}
                           {...overviewItem(fact)}
-                          tags={tagNames(fact)}
+                          labels={labelNames(fact)}
                           {...actionsOf(fact)}
                         />
                       )}
@@ -202,17 +204,17 @@ interface FolderTreeProps {
   /** The repo's folder, taken off the folders' paths. */
   root: string;
   facts: Fact[];
-  tagNames: (fact: Fact) => string[];
+  labelNames: (fact: Fact) => string[];
 }
 
 /** The folder facts as the repo's tree, open all the way down. */
-function FolderTree({root, facts, tagNames}: FolderTreeProps) {
+function FolderTree({root, facts, labelNames}: FolderTreeProps) {
   const nodes = folderTree(
     facts.map(fact => ({
       key: fact.key,
       path: fact.label,
       note: fact.value,
-      tags: tagNames(fact),
+      labels: labelNames(fact),
     })),
     root,
   );

@@ -49,7 +49,7 @@ export async function addItem(
   more: {
     description?: string;
     status?: WorkItem['status'];
-    tagIds?: string[];
+    labelIds?: string[];
     milestone?: number;
     goals?: number[];
   } = {},
@@ -60,7 +60,7 @@ export async function addItem(
     description: more.description ?? '',
     ...(more.milestone !== undefined && {milestone: more.milestone}),
     goals: more.goals ?? [],
-    tagIds: more.tagIds ?? [],
+    labelIds: more.labelIds ?? [],
   });
   if (more.status) {
     b.changeWorkItem(seeded.taskId, item.number, {status: more.status});

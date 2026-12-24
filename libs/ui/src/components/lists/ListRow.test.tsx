@@ -254,23 +254,23 @@ describe('RowMeta with nothing to say', () => {
 });
 
 describe('RowMeta’s number', () => {
-  it('ticks to its new count, as a tag’s counts do when something is tagged', async () => {
-    function Tagging() {
+  it('ticks to its new count, as a label’s counts do when something is labelled', async () => {
+    function Labelling() {
       const [facts, setFacts] = useState(1);
       return (
         <div>
           <button type="button" onClick={() => setFacts(8)}>
-            Tag
+            LabelChip
           </button>
           <RowMeta label="facts">{facts}</RowMeta>
         </div>
       );
     }
-    await render(<Tagging />);
+    await render(<Labelling />);
     const shown = () => page.getByLabelText(/facts$/).element().textContent;
 
     expect(shown()).toBe('1');
-    await page.getByRole('button', {name: 'Tag'}).click();
+    await page.getByRole('button', {name: 'LabelChip'}).click();
     const seen = new Set<string>();
     const start = performance.now();
     while (performance.now() - start < 800) {

@@ -4,7 +4,7 @@ import {focusBack} from './focus';
 /** A trigger, a popup with an input in it, and an input outside both. */
 function setUp() {
   document.body.innerHTML = `
-    <button id="trigger">Tags</button>
+    <button id="trigger">Labels</button>
     <div id="popup"><input id="inside" /></div>
     <input id="outside" />`;
   const get = (id: string) => document.getElementById(id) as HTMLElement;

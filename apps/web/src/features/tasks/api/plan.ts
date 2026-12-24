@@ -34,10 +34,10 @@ export function useWorkItems(taskId: string) {
   );
 }
 
-export function useTags(projectId: string) {
+export function useLabels(projectId: string) {
   const trpc = useTRPC();
   return useSuspenseQuery(
-    trpc.projects.tags.listTags.queryOptions({projectId}),
+    trpc.projects.labels.listLabels.queryOptions({projectId}),
   );
 }
 
@@ -277,7 +277,7 @@ export function useAddWorkItem(task: TaskRef) {
 }
 
 /**
- * Its title and description, trimmed, its tags, and its milestone and
+ * Its title and description, trimmed, its labels, and its milestone and
  * goals, named by number, as the ids the plan has for them.
  */
 export function useUpdateWorkItem(task: TaskRef) {
@@ -310,7 +310,7 @@ export function useUpdateWorkItem(task: TaskRef) {
                   ...(edit.description !== undefined && {
                     description: edit.description.trim(),
                   }),
-                  ...(edit.tagIds !== undefined && {tagIds: edit.tagIds}),
+                  ...(edit.labelIds !== undefined && {labelIds: edit.labelIds}),
                   ...(edit.milestone !== undefined && {
                     milestoneId: milestoneId(edit.milestone),
                   }),

@@ -151,6 +151,6 @@ export function newFactKey(
 /** Which of a fact editor's fields a refusal is about, by its words. */
 export function refusedField(message: string): 'key' | 'label' | null {
   if (/fact key/i.test(message)) return 'key';
-  if (/label/i.test(message)) return 'label';
+  if (/fact needs a name/i.test(message)) return 'label';
   return null;
 }

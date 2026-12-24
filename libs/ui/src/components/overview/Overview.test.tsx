@@ -28,7 +28,7 @@ function lowestOpacity(find: () => Element, ms = 400): Promise<number> {
 }
 
 describe('OverviewSection and OverviewItem', () => {
-  it('head a section with its count and +, its items with what they say and their tags', async () => {
+  it('head a section with its count and +, its items with what they say and their labels', async () => {
     const onAdd = vi.fn<() => void>();
     await render(
       <OverviewSection title="Rules" count={1} onAdd={onAdd}>
@@ -36,7 +36,7 @@ describe('OverviewSection and OverviewItem', () => {
           icon={ScrollText}
           label="No Xero calls"
           value="It is production: there is no sandbox."
-          tags={['api']}
+          labels={['api']}
         />
       </OverviewSection>,
     );
@@ -115,7 +115,7 @@ describe('OverviewSection and OverviewItem', () => {
         <OverviewItem
           icon={ScrollText}
           label="Don’t modify shared auth: use the onboarding two-trip connect pattern instead"
-          tags={['xero', 'backend']}
+          labels={['xero', 'backend']}
           onAsk={onAsk}
           onEdit={onEdit}
           onRemove={onRemove}
@@ -148,13 +148,17 @@ describe('OverviewRow and OverviewValue', () => {
   const row = (width: number) => (
     <div style={{width}}>
       <OverviewRow icon={Layers} label="Framework">
-        <OverviewValue label="Framework" value="Angular 20.3" tags={['web']} />
+        <OverviewValue
+          label="Framework"
+          value="Angular 20.3"
+          labels={['web']}
+        />
         <OverviewValue label="Framework" value="NestJS 10" />
       </OverviewRow>
     </div>
   );
 
-  it('shows a label once, fainter, with its values down beside it, each with its own tags after it', async () => {
+  it('shows a label once, fainter, with its values down beside it, each with its own labels after it', async () => {
     await render(row(600));
 
     const [label, first, second] = [
@@ -238,7 +242,7 @@ describe('FileTree', () => {
       name: 'apps/',
       children: [
         {id: 'apps/desktop', name: 'desktop/', note: 'the Electron app'},
-        {id: 'apps/web', name: 'web/', note: 'the screens', tags: ['ui']},
+        {id: 'apps/web', name: 'web/', note: 'the screens', labels: ['ui']},
       ],
     },
     {id: 'libs', name: 'libs/'},
@@ -262,7 +266,7 @@ describe('FileTree', () => {
       .not.toBeInTheDocument();
   });
 
-  it('fits a narrow page: names and notes give way, tags keep their width, nothing scrolls sideways', async () => {
+  it('fits a narrow page: names and notes give way, labels keep their width, nothing scrolls sideways', async () => {
     await render(
       <div style={{width: 360, overflow: 'auto'}} data-testid="page">
         <FileTree
@@ -272,7 +276,7 @@ describe('FileTree', () => {
               id: 'backends',
               name: 'backends/',
               note: 'link-hq-be (main API: hq, capacity, practice, engagements, dashboards, admin)',
-              tags: ['backend'],
+              labels: ['backend'],
             },
           ]}
         />
@@ -284,8 +288,8 @@ describe('FileTree', () => {
       .element(page.getByText('backend', {exact: true}))
       .toBeVisible();
     expect(area.scrollWidth).toBe(area.clientWidth);
-    const tag = page.getByText('backend', {exact: true}).element();
-    expect(tag.getBoundingClientRect().right).toBeLessThanOrEqual(
+    const label = page.getByText('backend', {exact: true}).element();
+    expect(label.getBoundingClientRect().right).toBeLessThanOrEqual(
       area.getBoundingClientRect().right,
     );
   });

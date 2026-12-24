@@ -1478,13 +1478,13 @@ describe('problemsOf', () => {
     ]);
   });
 
-  it("needs a Has tag?'s tag and a Touches files?'s files, one that isn't blank", () => {
+  it("needs a Has label?'s label and a Touches files?'s files, one that isn't blank", () => {
     expect(
       problemsOf(
         withNodes(
-          node('tag', 'condition', 'has_tag', {tags: []}),
-          node('tag-blank', 'condition', 'has_tag', {tags: [' ']}),
-          node('tag-one', 'condition', 'has_tag', {tags: ['', 'ui']}),
+          node('label', 'condition', 'has_label', {labels: []}),
+          node('label-blank', 'condition', 'has_label', {labels: [' ']}),
+          node('label-one', 'condition', 'has_label', {labels: ['', 'ui']}),
           node('files', 'condition', 'touches_files', {patterns: []}),
           node('files-blank', 'condition', 'touches_files', {patterns: ['']}),
           node('files-one', 'condition', 'touches_files', {
@@ -1493,8 +1493,8 @@ describe('problemsOf', () => {
         ),
       ),
     ).toEqual([
-      ...['tag', 'tag-blank'].map(id =>
-        problem('error', 'Has tag? has no tag.', 'Name the tag.', id),
+      ...['label', 'label-blank'].map(id =>
+        problem('error', 'Has label? has no label.', 'Name the label.', id),
       ),
       ...['files', 'files-blank'].map(id =>
         problem(
