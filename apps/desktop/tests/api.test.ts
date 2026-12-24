@@ -1256,7 +1256,11 @@ describe('tasks', () => {
   it("takes comments, with pictures, for the task's first agent while none has worked on it, and says who that is", async () => {
     const {projectId, task} = await taskIn(repo('linkhq'));
     const taskId = task.id;
-    const shot = {mimeType: 'image/png' as const, data: 'iVBORw0KGgo='};
+    const shot = {
+      mimeType: 'image/png' as const,
+      data: 'iVBORw0KGgo=',
+      name: 'shot.png',
+    };
 
     expect(await api.tasks.board.answererOf({taskId})).toBe('Build');
     await api.tasks.board.commentOnTask({
@@ -2611,7 +2615,11 @@ describe('sessions', () => {
 
   it("sends pictures with a message, and refuses what isn't a picture, or pictures to an agent that can't see them", async () => {
     const {session} = await sessionOf(repo('linkhq'));
-    const shot = {mimeType: 'image/png' as const, data: 'iVBORw0KGgo='};
+    const shot = {
+      mimeType: 'image/png' as const,
+      data: 'iVBORw0KGgo=',
+      name: 'shot.png',
+    };
 
     await api.sessions.sendMessage({
       sessionId: session.id,

@@ -107,7 +107,6 @@ export function useFileDraft(
           shown: {
             id,
             name: file.name,
-            size: sizeOf(file.size),
             ...(kind !== undefined && {kind}),
           },
           isPicture,

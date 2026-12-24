@@ -368,10 +368,7 @@ test('shows a picture attached in the chat, which the app lets load, and keeps a
     ),
   });
 
-  const preview = chat
-    .getByRole('listitem')
-    .filter({hasText: 'dot.png'})
-    .locator('img');
+  const preview = chat.getByRole('img', {name: 'dot.png'});
   await expect(preview).toBeVisible();
   // Loaded, not blocked: a blocked picture has no size of its own.
   await expect
@@ -391,9 +388,9 @@ test('shows a picture attached in the chat, which the app lets load, and keeps a
   await chat.getByLabel('Message').dispatchEvent('drop', {
     dataTransfer: dropped,
   });
-  await expect(
-    chat.getByRole('listitem').filter({hasText: 'my clients.csv'}),
-  ).toContainText('14 B · csv');
+  await expect(chat.getByRole('group', {name: 'my clients.csv'})).toHaveText(
+    'csv',
+  );
   const sent = join(dir, 'data', 'sent-files');
   await expect
     .poll(() =>

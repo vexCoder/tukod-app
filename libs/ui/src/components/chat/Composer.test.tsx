@@ -113,12 +113,12 @@ describe('Composer', () => {
         status={'working' as ChatStatus}
         onSend={() => {}}
         onStop={() => {}}
-        files={[{id: 'f1', name: 'callback.log', size: '18 KB', kind: 'log'}]}
+        files={[{id: 'f1', name: 'callback.log', kind: 'log'}]}
         onRemoveFile={onRemoveFile}
       />,
     );
 
-    await expect.element(page.getByText('18 KB · log')).toBeVisible();
+    await expect.element(page.getByText('log', {exact: true})).toBeVisible();
     await page.getByRole('button', {name: 'Remove callback.log'}).click();
     expect(onRemoveFile).toHaveBeenCalledWith('f1');
   });
@@ -179,7 +179,7 @@ describe('Composer', () => {
         onSend={onSend}
         onStop={() => {}}
         onAddFiles={() => {}}
-        files={[{id: 'p1', name: 'shot.png', size: '3 KB', kind: 'png'}]}
+        files={[{id: 'p1', name: 'shot.png', kind: 'png'}]}
       />,
     );
 

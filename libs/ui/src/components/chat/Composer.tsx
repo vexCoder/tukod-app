@@ -6,7 +6,6 @@ import {
   type LucideIcon,
   Paperclip,
   Square,
-  X,
 } from 'lucide-react';
 import {
   type DragEvent,
@@ -20,7 +19,7 @@ import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import type {ChatStatus} from '../marks/Status';
 import {useTaskMentions} from '../marks/TaskTags';
-import {FILE_TILE, FileFace, type ShownFile} from './Files';
+import {type ShownFile, WaitingFiles} from './Files';
 import {useNaming} from './use-naming';
 
 export interface ComposerProps {
@@ -140,7 +139,7 @@ export function Composer({
     ],
     deckClassName: 'absolute bottom-[calc(100%+4px)] left-0',
   });
-  // Pictures alone can be sent, with nothing typed.
+  // Files alone can be sent, with nothing typed.
   const typed = value.trim() !== '' || files.length > 0;
   const action = actionOf(status, typed, interrupts, onStop !== undefined);
   const mode = interrupts ? 'interrupts' : 'queues';
@@ -220,22 +219,7 @@ export function Composer({
       >
         {where}
         {files.length > 0 && (
-          <ul aria-label="Files" className="flex flex-wrap gap-6">
-            {files.map(file => (
-              <li key={file.id} className={FILE_TILE}>
-                <FileFace file={file} />
-                {onRemoveFile && (
-                  <Button
-                    aria-label={`Remove ${file.name}`}
-                    onClick={() => onRemoveFile(file.id)}
-                    className="inline-flex cursor-default text-faint outline-none hover:text-muted focus-visible:text-fg"
-                  >
-                    <Icon icon={X} size={12} />
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
+          <WaitingFiles files={files} onRemove={onRemoveFile} />
         )}
         <Textarea
           ref={field}

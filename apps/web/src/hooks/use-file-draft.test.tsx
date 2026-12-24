@@ -8,7 +8,7 @@ import {useFileDraft} from './use-file-draft';
 const png = (name: string) =>
   new File([new Uint8Array([1, 2, 3])], name, {type: 'image/png'});
 const csv = (name: string) => new File(['a,b'], name, {type: 'text/csv'});
-const PICTURE = {mimeType: 'image/png', data: 'AQID'};
+const PICTURE = {mimeType: 'image/png', data: 'AQID', name: 'one.png'};
 
 let draft!: ReturnType<typeof useFileDraft>;
 let refused: string[] = [];
@@ -23,9 +23,7 @@ function Draft() {
       <ul aria-label="Waiting">
         {draft.files.map(f => (
           <li key={f.id}>
-            {[f.name, f.size, f.kind, f.preview && 'seen']
-              .filter(Boolean)
-              .join(' · ')}
+            {[f.name, f.kind, f.preview && 'seen'].filter(Boolean).join(' · ')}
           </li>
         ))}
       </ul>
@@ -56,11 +54,7 @@ describe('useFileDraft', () => {
     draft.add([png('one.png'), csv('clients.csv'), new File([], 'LICENSE')]);
     await expect
       .poll(waiting)
-      .toEqual([
-        'one.png · 3 B · png · seen',
-        'clients.csv · 3 B · csv',
-        'LICENSE · 0 B',
-      ]);
+      .toEqual(['one.png · png · seen', 'clients.csv · csv', 'LICENSE']);
 
     const sent = await draft.ready();
     expect(sent.images).toEqual([PICTURE]);
@@ -83,7 +77,7 @@ describe('useFileDraft', () => {
     await expect.poll(waiting).toHaveLength(2);
 
     draft.remove(draft.files[0]!.id);
-    await expect.poll(waiting).toEqual(['two.csv · 3 B · csv']);
+    await expect.poll(waiting).toEqual(['two.csv · csv']);
     await expect
       .poll(() => backend.sentFiles.map(f => f.name))
       .toEqual(['two.csv']);
@@ -119,7 +113,7 @@ describe('useFileDraft', () => {
 
     draft.add([film, folder, csv('ok.csv')]);
 
-    await expect.poll(waiting).toEqual(['ok.csv · 3 B · csv']);
+    await expect.poll(waiting).toEqual(['ok.csv · csv']);
     expect((await draft.ready()).files.map(f => f.name)).toEqual(['ok.csv']);
     expect(refused).toEqual([
       'film.mp4 is 212 MB. A file can be up to 50 MB.',

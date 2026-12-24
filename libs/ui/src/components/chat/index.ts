@@ -45,7 +45,6 @@ export {Message, type MessageProps} from './Message';
 export {markdownText} from './markdown-text';
 export {NewAbove, type NewAboveProps} from './NewAbove';
 export {detailOf, HeldOpen, Part} from './Part';
-export {Pictures, type PicturesProps} from './Pictures';
 export {QueuedMessage, type QueuedMessageProps} from './QueuedMessage';
 export {SearchBar, type SearchBarProps} from './SearchBar';
 export {Thread, ThreadRow, type ThreadRowProps} from './Thread';

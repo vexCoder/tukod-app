@@ -184,20 +184,24 @@ describe('ChatDock', () => {
           cancelable: true,
         }),
       );
-    await expect.element(page.getByText('shot.png')).toBeVisible();
+    await expect
+      .element(page.getByRole('button', {name: 'Remove shot.png'}))
+      .toBeVisible();
     await say('What is wrong here?');
 
-    await expect.element(page.getByText('shot.png')).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('button', {name: 'Remove shot.png'}))
+      .not.toBeInTheDocument();
     await expect
       .poll(() => sent(backend))
       .toEqual([
         expect.objectContaining({
           text: 'What is wrong here?',
-          images: [{mimeType: 'image/png', data: dot}],
+          images: [{mimeType: 'image/png', data: dot, name: 'shot.png'}],
         }),
       ]);
     await expect
-      .element(log('Review notes').getByRole('img', {name: 'Picture 1'}))
+      .element(log('Review notes').getByRole('img', {name: 'shot.png'}))
       .toBeVisible();
   });
 

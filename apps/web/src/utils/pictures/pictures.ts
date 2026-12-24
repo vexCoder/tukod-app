@@ -9,6 +9,8 @@ export type PictureKind = (typeof KINDS)[number];
 export interface Picture {
   mimeType: PictureKind;
   data: string;
+  /** Its file's name. Older ones went without. */
+  name?: string;
 }
 
 const isKind = (type: unknown): type is PictureKind =>
@@ -26,7 +28,12 @@ export const goesAsPicture = (file: File): boolean =>
 
 /** Reads a picture an agent can be shown. */
 export async function readPicture(file: File): Promise<Picture> {
-  return {mimeType: file.type as PictureKind, data: await base64Of(file)};
+  return {
+    mimeType: file.type as PictureKind,
+    data: await base64Of(file),
+    // A long one is cut, as only its start is ever shown.
+    ...(file.name !== '' && {name: file.name.slice(0, 255)}),
+  };
 }
 
 /** The pictures a prompt or comment event says it carried. */

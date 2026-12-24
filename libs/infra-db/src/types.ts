@@ -767,7 +767,11 @@ export interface HeldSend {
   agentId: string;
   text: string;
   /** Pictures it sends with the text, in base64. */
-  images?: Array<{mimeType: string; data: string}>;
+  images?: Array<{
+    mimeType: string;
+    data: string;
+    name?: string | undefined;
+  }>;
   /** Files it sends with the text, by where they are. */
   files?: Array<{name: string; path: string; size: number}>;
   /** The workflow's event that led to it, like `comment_added`. */

@@ -8,13 +8,17 @@ const DOT =
 const plan = {name: 'plan.pdf', path: 'C:\\sent\\plan.pdf', size: 1_258_291};
 
 describe('Attached', () => {
-  it('shows the pictures and the files, and one clicked in its folder, saying when it is gone', async () => {
+  it('shows the pictures and the files in one row, and a file clicked in its folder, saying when it is gone', async () => {
     const {backend} = await renderComponent(b => {
       b.sentFiles = [plan];
       return {
         ui: (
           <Attached
-            images={[{mimeType: 'image/png', data: DOT}]}
+            images={[
+              {mimeType: 'image/png', data: DOT, name: 'login.png'},
+              // Sent before pictures kept their names.
+              {mimeType: 'image/png', data: DOT},
+            ]}
             files={[plan]}
           />
         ),
@@ -22,9 +26,12 @@ describe('Attached', () => {
     });
 
     await expect
-      .element(page.getByRole('img', {name: 'Picture 1'}))
+      .element(page.getByRole('img', {name: 'login.png'}))
       .toBeVisible();
-    await expect.element(page.getByText('1.2 MB · pdf')).toBeVisible();
+    await expect
+      .element(page.getByRole('img', {name: 'Picture 2'}))
+      .toBeVisible();
+    await expect.element(page.getByText('pdf', {exact: true})).toBeVisible();
     const file = page.getByRole('button', {
       name: 'Show plan.pdf in its folder',
     });

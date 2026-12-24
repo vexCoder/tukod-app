@@ -29,6 +29,7 @@ export const images = z
         .min(1)
         .max(14_000_000)
         .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+      name: z.string().max(255).optional(),
     }),
   )
   .max(MOST_IMAGES)

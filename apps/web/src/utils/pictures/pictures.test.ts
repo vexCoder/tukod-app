@@ -8,7 +8,7 @@ import {
 } from './pictures';
 
 describe('readPicture', () => {
-  it('reads a PNG, JPEG, GIF or WebP as its type and its bytes in base64', async () => {
+  it('reads a PNG, JPEG, GIF or WebP as its type, its bytes in base64 and its name', async () => {
     const file = new File([new Uint8Array([1, 2, 3])], 'shot.png', {
       type: 'image/png',
     });
@@ -16,7 +16,16 @@ describe('readPicture', () => {
     expect(await readPicture(file)).toEqual({
       mimeType: 'image/png',
       data: 'AQID',
+      name: 'shot.png',
     });
+  });
+
+  it('goes without a name it has none of, and cuts a long one', async () => {
+    const named = async (name: string) =>
+      (await readPicture(new File(['x'], name, {type: 'image/png'}))).name;
+
+    expect(await named('')).toBeUndefined();
+    expect(await named('a'.repeat(300))).toBe('a'.repeat(255));
   });
 });
 
@@ -37,7 +46,7 @@ describe('goesAsPicture', () => {
 
 describe('picturesOf', () => {
   it('reads the pictures an event says it carried, leaving out anything else', () => {
-    const shot = {mimeType: 'image/png', data: 'AQID'};
+    const shot = {mimeType: 'image/png', data: 'AQID', name: 'shot.png'};
 
     expect(
       picturesOf({text: 'hi', images: [shot, {mimeType: 'image/png'}, 'x']}),

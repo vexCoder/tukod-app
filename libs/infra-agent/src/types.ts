@@ -251,6 +251,8 @@ export interface PromptOptions {
 export interface PromptImage {
   mimeType: string;
   data: string;
+  /** Its file's name, for the person: the agent isn't told it. */
+  name?: string | undefined;
 }
 
 /** A file on the computer that goes with a prompt, for the agent to read. */

@@ -919,18 +919,20 @@ describe('TaskActivity', () => {
       .element(activity().getByRole('alert'))
       .toHaveTextContent('film.mp4 is 212 MB. A file can be up to 50 MB.');
     drop(shot, plan);
-    await expect.element(activity().getByText('shot.png')).toBeVisible();
+    await expect
+      .element(activity().getByRole('button', {name: 'Remove shot.png'}))
+      .toBeVisible();
     await expect.element(activity().getByRole('alert')).not.toBeInTheDocument();
     await activity().getByRole('button', {name: 'Send'}).click();
 
     await expect
-      .element(activity().getByText('shot.png'))
+      .element(activity().getByRole('button', {name: 'Remove shot.png'}))
       .not.toBeInTheDocument();
     expect(callsTo(backend, 'tasks.board.commentOnTask')).toEqual([
       {
         taskId,
         text: '',
-        images: [{mimeType: 'image/png', data: DOT}],
+        images: [{mimeType: 'image/png', data: DOT, name: 'shot.png'}],
         files: [backend.sentFiles[0]!.path],
       },
     ]);
@@ -941,7 +943,7 @@ describe('TaskActivity', () => {
       .poll(() => backend.shownInFolder)
       .toEqual([backend.sentFiles[0]!.path]);
     await expect
-      .element(thread().getByRole('img', {name: 'Picture 1'}))
+      .element(thread().getByRole('img', {name: 'shot.png'}))
       .toBeVisible();
     await expect.element(activity().getByRole('alert')).not.toBeInTheDocument();
   });

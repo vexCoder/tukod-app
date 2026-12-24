@@ -160,7 +160,9 @@ interface SentMessage {
   text: string;
   whenBusy?: 'queue' | 'interrupt' | undefined;
   view?: string | undefined;
-  images?: Array<{mimeType: string; data: string}> | undefined;
+  images?:
+    | Array<{mimeType: string; data: string; name?: string | undefined}>
+    | undefined;
   /** Where they are, as `sentFiles.keep` said. */
   files?: string[] | undefined;
   id?: string | undefined;

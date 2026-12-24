@@ -9,13 +9,15 @@ function Scrolled({
   width = 1000,
   height = 200,
   onCard,
+  anywhere,
 }: {
   width?: number;
   height?: number;
   onCard?: () => void;
+  anywhere?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useSidewaysScroll(ref);
+  useSidewaysScroll(ref, {...(anywhere !== undefined && {anywhere})});
   return (
     <div
       ref={ref}
@@ -85,6 +87,12 @@ describe('useSidewaysScroll', () => {
     };
 
     expect(taken({})).toBe(true);
+    // At an end, what is around it scrolls on.
+    area().scrollLeft = 0;
+    expect(taken({deltaY: -40})).toBe(false);
+    area().scrollLeft = 600;
+    expect(taken({})).toBe(false);
+    expect(taken({deltaY: -40})).toBe(true);
     // Sideways already, by Shift or a touchpad, and Ctrl's zoom: the browser's.
     expect(taken({shiftKey: true})).toBe(false);
     expect(taken({deltaX: 5})).toBe(false);
@@ -116,5 +124,29 @@ describe('useSidewaysScroll', () => {
     expect(at()).toEqual([0, 0]);
     await card.click();
     expect(onCard).toHaveBeenCalledOnce();
+  });
+
+  it('pulls by a card too when asked to, without clicking it, though a press that stays put does', async () => {
+    const onCard = vi.fn<() => void>();
+    const {rerender} = await render(<Scrolled anywhere onCard={onCard} />);
+    const card = page.getByRole('button', {name: 'Card'}).element();
+
+    drag(card, [-150, 0]);
+    // As the browser does when it is let go over what was pressed.
+    (card as HTMLElement).click();
+    expect(at()).toEqual([150, 0]);
+    expect(onCard).not.toHaveBeenCalled();
+
+    await new Promise(done => setTimeout(done, 20));
+    drag(card, [-2, 0]);
+    (card as HTMLElement).click();
+    expect(at()).toEqual([150, 0]);
+    expect(onCard).toHaveBeenCalledOnce();
+
+    // With nowhere to go there is no pull, so an unsteady click counts.
+    await rerender(<Scrolled anywhere width={300} onCard={onCard} />);
+    drag(card, [-20, 0]);
+    (card as HTMLElement).click();
+    expect(onCard).toHaveBeenCalledTimes(2);
   });
 });
