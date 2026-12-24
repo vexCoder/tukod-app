@@ -1507,6 +1507,55 @@ describe('tasks', () => {
     expect(await shown()).toEqual([['LIN-1', 3, null]]);
   });
 
+  it('holds back what was sent before a chat asked, until its questions are dealt with', async () => {
+    const {projectId, task} = await taskIn(repo('linkhq'));
+    const chat = await api.sessions.getProjectSession({projectId});
+    const heard: string[] = [];
+    let ask!: () => void;
+    const typed = new Promise<void>(resolve => {
+      ask = resolve;
+    });
+    agent.work = async (text, {tools = []}) => {
+      heard.push(text);
+      if (text !== 'Plan it') return;
+      await typed;
+      const tool = tools.find(t => t.name === 'ask_question') as AgentTool;
+      await tool.run(tool.input.parse({task: 'LIN-1', text: 'Which table?'}));
+    };
+    const planned = api.sessions.sendMessage({
+      sessionId: chat.id,
+      text: 'Plan it',
+    });
+    await until(async () => expect(heard).toEqual(['Plan it']));
+    const later = api.sessions.sendMessage({
+      sessionId: chat.id,
+      text: 'Then start it',
+    });
+    ask();
+    await planned;
+
+    await until(async () =>
+      expect(await api.sessions.getProjectSession({projectId})).toMatchObject({
+        status: 'idle',
+        queued: [{text: 'Then start it', held: true}],
+      }),
+    );
+    expect(heard).toHaveLength(1);
+    await api.tasks.questions.answerQuestion({
+      taskId: task.id,
+      number: 1,
+      answer: {text: 'facts'},
+      together: true,
+    });
+
+    expect(await later).toBe('end_turn');
+    expect(heard).toEqual([
+      'Plan it',
+      'The person answered Q1, "Which table?": facts',
+      'Then start it',
+    ]);
+  });
+
   it("names tasks by their project's key", async () => {
     const {id: projectId} = await api.projects.addProject({
       folder: repo('linkhq'),

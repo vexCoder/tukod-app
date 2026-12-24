@@ -14,6 +14,7 @@ import type {Locks} from '../boards/locks';
 import {EnvNotFoundError} from '../files/files.errors';
 import type {TaskFilesService} from '../files/task-files.service';
 import {ProjectNotFoundError} from '../projects/project.errors';
+import type {SessionService} from '../sessions/session.service';
 import type {WorkflowService} from '../workflows/workflow.service';
 import {
   BlankTaskTitleError,
@@ -184,6 +185,7 @@ function setup(
     endAgents: vi.fn<GraphRunner['endAgents']>().mockResolvedValue(),
     archived: vi.fn<GraphRunner['archived']>().mockResolvedValue(),
   };
+  const sessionService = {checkHeld: vi.fn<SessionService['checkHeld']>()};
   const boardEvents = {changed: vi.fn<BoardEvents['changed']>()};
   const git = {
     listBranches: vi.fn<Git['listBranches']>().mockResolvedValue(branches),
@@ -201,6 +203,7 @@ function setup(
     worktreeService: worktreeService as unknown as WorktreeService,
     taskFilesService,
     graphRunner: graphRunner as unknown as GraphRunner,
+    sessionService,
     boardEvents: boardEvents as unknown as BoardEvents,
     git: git as unknown as Git,
     locks: locks as unknown as Locks,
@@ -212,6 +215,7 @@ function setup(
     worktreeService,
     taskFilesService,
     graphRunner,
+    sessionService,
     boardEvents,
     git,
     locks,
@@ -665,6 +669,23 @@ describe('cancel, restore and remove', () => {
     expect(graphRunner.halt).not.toHaveBeenCalled();
     expect(taskRepository.updateTask).not.toHaveBeenCalled();
     expect(boardEvents.changed).not.toHaveBeenCalled();
+  });
+
+  it('lets go what waited for its questions once it is cancelled, archived or deleted', async () => {
+    const {service, taskRepository, sessionService} = setup([
+      task('t1'),
+      task('t2'),
+      task('t3'),
+    ]);
+
+    await service.cancelTask('t1');
+    expect(firstCall(taskRepository.updateTask)).toBeLessThan(
+      firstCall(sessionService.checkHeld),
+    );
+    await service.archiveTask('t2');
+    await service.deleteTask('t3');
+
+    expect(sessionService.checkHeld.mock.calls).toEqual([[], [], []]);
   });
 
   it("restores a cancelled task to the board's first column", async () => {

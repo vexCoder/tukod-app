@@ -467,6 +467,15 @@ export class SessionService {
     this.agentHost.findLiveSession(sessionId)?.removeQueued(promptId);
   }
 
+  /** Looks again at whether the session's held prompts still have to wait, or with none given, every session's. */
+  checkHeld(sessionId?: string): void {
+    const lives =
+      sessionId === undefined
+        ? this.agentHost.liveSessions()
+        : [this.agentHost.findLiveSession(sessionId)];
+    for (const live of lives) live?.checkHeld();
+  }
+
   /** Stops every session's turn, and drops everything queued. */
   async stopAll(): Promise<void> {
     await Promise.all(this.agentHost.liveSessions().map(live => live.stop()));

@@ -687,6 +687,101 @@ describe('queueing and interrupting', () => {
     expect(await first).toBe('end_turn');
   });
 
+  it('holds one that still has to wait once the turn is over, saying so, and sends it when a check finds it need not', async () => {
+    const {live, agent, events} = setup();
+    let holds = true;
+    const waits = vi.fn<(sentAt: Date) => Promise<boolean>>(() =>
+      Promise.resolve(holds),
+    );
+    const said = () =>
+      events
+        .filter(e => e.type === 'prompt')
+        .map(e => (e.data as {text: string}).text);
+    const first = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    const held = live.send('later', {id: 'm1', waits});
+    const [queued] = live.status.queued;
+    expect(queued).not.toHaveProperty('held');
+
+    agent.sessions[0]?.finish();
+    await first;
+    await vi.waitFor(() =>
+      expect(live.status).toEqual({
+        status: 'idle',
+        queued: [{...queued, held: true}],
+      }),
+    );
+    expect(waits.mock.calls).toEqual([[queued?.at]]);
+
+    // What is sent meanwhile goes before it.
+    expect(await live.send('answers')).toBe('end_turn');
+    live.checkHeld();
+    await vi.waitFor(() => expect(waits).toHaveBeenCalledTimes(2));
+    expect(said()).toEqual(['wait', 'answers']);
+    holds = false;
+    live.checkHeld();
+
+    expect(await held).toBe('end_turn');
+    expect(said()).toEqual(['wait', 'answers', 'later']);
+    expect(live.status).toEqual({status: 'idle', queued: []});
+  });
+
+  it('never holds one sent while the agent is idle, or to interrupt it', async () => {
+    const {live, events} = setup();
+    const waits = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
+
+    expect(await live.send('hello', {waits})).toBe('end_turn');
+    const turn = live.send('wait');
+    await vi.waitFor(() => expect(events.at(-1)?.data).toEqual({text: 'wait'}));
+    expect(await live.send('now', {waits, whenBusy: 'interrupt'})).toBe(
+      'end_turn',
+    );
+
+    expect(await turn).toBe('cancelled');
+    expect(waits).not.toHaveBeenCalled();
+  });
+
+  it('sends one that is held now, or drops it, when told to', async () => {
+    const {live, agent, events} = setup();
+    const waits = () => Promise.resolve(true);
+    const first = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    const [one, two] = [
+      live.send('one', {id: 'm1', waits}),
+      live.send('two', {id: 'm2', waits}),
+    ];
+    agent.sessions[0]?.finish();
+    await first;
+    await vi.waitFor(() =>
+      expect(live.status.queued.map(q => q.held)).toEqual([true, true]),
+    );
+
+    await live.sendQueuedNow('m2');
+    expect(await two).toBe('end_turn');
+    live.removeQueued('m1');
+
+    expect(await one).toBe('cancelled');
+    expect(
+      events
+        .filter(e => e.type === 'prompt')
+        .map(e => (e.data as {text: string}).text),
+    ).toEqual(['wait', 'two']);
+    expect(live.status).toEqual({status: 'idle', queued: []});
+  });
+
+  it('sends one all the same when what it waits for can’t be told', async () => {
+    const {live, agent} = setup();
+    const first = live.send('wait');
+    await vi.waitFor(() => expect(agent.sessions).toHaveLength(1));
+    const second = live.send('later', {
+      waits: () => Promise.reject(new Error('The disk is gone.')),
+    });
+    agent.sessions[0]?.finish();
+    await first;
+
+    expect(await second).toBe('end_turn');
+  });
+
   it('sends an interrupt at once when the agent is not working', async () => {
     const {live} = setup();
 

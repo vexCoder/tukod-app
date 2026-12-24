@@ -234,6 +234,7 @@ function setup() {
         sent.push([sessionId, text, options]);
         return Promise.resolve('end_turn');
       }),
+    checkHeld: vi.fn<SessionService['checkHeld']>(),
     // Like the real one: the session and what it is doing, or refused.
     getSession: vi.fn<SessionService['getSession']>().mockImplementation(id => {
       const found = sessions.find(s => s.id === id);
@@ -1183,6 +1184,52 @@ describe('answers in the chat that asked', () => {
     expect(sent.map(([, text]) => text)).toEqual([
       'The person answered Q1, "Where?": Here',
     ]);
+  });
+});
+
+describe('what the person sent before a chat asked', () => {
+  const CHAT = {sessionId: 'chat', workItemId: null};
+  const SENT = new Date(1000);
+
+  /** Asked of t1 by `sessionId` this long after the epoch. */
+  async function askedAt(ms: number, sessionId = 'chat', skipped = false) {
+    const all = setup();
+    await all.service.askQuestion('t1', {text: 'Where?'}, {...CHAT, sessionId});
+    Object.assign(all.questions()[0]!, {createdAt: new Date(ms)});
+    if (skipped) await all.service.skipQuestion('t1', 1);
+    return all.service.asksSince(sessionId, SENT);
+  }
+
+  it('waits for what the chat asked since, until it is answered or skipped, not for what it asked before', async () => {
+    expect(await askedAt(2000)).toBe(true);
+    expect(await askedAt(500)).toBe(false);
+    expect(await askedAt(2000, 'chat', true)).toBe(false);
+  });
+
+  it("never waits for a task's own agent", async () => {
+    expect(await askedAt(2000, 'build')).toBe(false);
+  });
+
+  it('is looked at again after each answer, skip or removal, once the answers are on their way', async () => {
+    const {service, sessionService} = setup();
+    for (const text of ['Where?', 'When?', 'Who?']) {
+      await service.askQuestion('t1', {text}, CHAT);
+    }
+
+    await service.skipQuestion('t1', 1);
+    await service.removeQuestion('t1', 2, 'chat');
+    expect(sessionService.send).not.toHaveBeenCalled();
+    await service.answerQuestion('t1', 3, {text: 'Me'}, {together: true});
+
+    expect(sessionService.checkHeld.mock.calls).toEqual([
+      ['chat'],
+      ['chat'],
+      ['chat'],
+    ]);
+    expect(sessionService.send).toHaveBeenCalledOnce();
+    expect(sessionService.send.mock.invocationCallOrder[0]).toBeLessThan(
+      sessionService.checkHeld.mock.invocationCallOrder[2]!,
+    );
   });
 });
 

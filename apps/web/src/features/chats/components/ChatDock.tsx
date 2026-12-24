@@ -270,9 +270,10 @@ function DockedChat({projectId}: {projectId: string | null}) {
               }
             />
           </HeldOpen>
-          {feed.queued.map(({id, text: words, images, answers}) => (
+          {feed.queued.map(({id, text: words, images, answers, held}) => (
             <QueuedMessage
               key={id}
+              held={held ?? false}
               onSendNow={() =>
                 sendQueuedNow
                   .mutateAsync({sessionId: chat.id, messageId: id})

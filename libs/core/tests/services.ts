@@ -188,6 +188,7 @@ export function servicesFor(
     worktreeService,
     taskFilesService,
     graphRunner: lazy.graphRunner,
+    sessionService,
     boardEvents,
     git,
     locks,

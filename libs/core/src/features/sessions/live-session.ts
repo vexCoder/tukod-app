@@ -104,6 +104,8 @@ export interface QueuedPrompt {
   answers?: SentAnswer[];
   /** When it was sent. */
   at: Date;
+  /** It waits for more than the turn: what `waits` said it does. */
+  held?: true;
 }
 
 /** What a watcher hears, in the order it happened. */
@@ -183,6 +185,13 @@ export interface SendOptions {
    * the sender knows it again in either.
    */
   id?: string;
+  /**
+   * Whether it still has to wait once the turn it was queued behind is over,
+   * like for what the agent asked in that turn. Asked when its turn comes,
+   * with when it was sent, and again at each `checkHeld`; what is sent
+   * meanwhile goes before it. Never asked for one that goes at once.
+   */
+  waits?: (sentAt: Date) => Promise<boolean>;
 }
 
 /** Why a turn failed: what a `failed` event in the log says. */
@@ -213,6 +222,10 @@ type Queued =
       logCause: boolean;
       note: SendOptions['note'];
       answers: SentAnswer[] | undefined;
+      /** Whether it still has to wait. Left out once nothing can hold it. */
+      waits?: SendOptions['waits'];
+      /** The check it was last found to wait at. */
+      heldAt?: number;
       resolve: (stopReason: StopReason) => void;
       reject: (error: unknown) => void;
     }
@@ -261,6 +274,8 @@ export class LiveSession {
   private readingContext = false;
   private closing = false;
   private readonly queue: Queued[] = [];
+  /** Counts the times what is held was to be looked at again. */
+  private checks = 0;
   /** Permission questions waiting for a person, by tool call. */
   private readonly asks = new Map<
     string,
@@ -351,6 +366,7 @@ export class LiveSession {
                 images: item.images,
                 ...(item.answers !== undefined && {answers: item.answers}),
                 at: item.at,
+                ...(item.heldAt !== undefined && {held: true as const}),
               },
             ]
           : [],
@@ -375,6 +391,7 @@ export class LiveSession {
       answers,
       images = [],
       id,
+      waits,
     }: SendOptions = {},
   ): Promise<StopReason> {
     // It joins the queue at once, so prompts and stops keep the order they
@@ -395,6 +412,10 @@ export class LiveSession {
         logCause: cause !== undefined,
         note,
         answers,
+        // One that goes at once answers to what is there now.
+        ...(waits !== undefined &&
+          whenBusy === 'queue' &&
+          this.turnRunning && {waits}),
         resolve,
         reject,
       };
@@ -437,14 +458,24 @@ export class LiveSession {
 
   /**
    * Stops the agent's turn, and gives it the queued prompt with this id next;
-   * the others stay queued. One already sent is left alone.
+   * the others stay queued. It waits for nothing else anymore. One already
+   * sent is left alone.
    */
   async sendQueuedNow(id: string): Promise<void> {
     const item = this.takeQueued(id);
     if (!item) return;
+    delete item.waits;
+    delete item.heldAt;
     this.queue.unshift(item);
     this.publishStatus();
-    await this.stopTurn();
+    if (this.turnRunning) await this.stopTurn();
+    else void this.drain();
+  }
+
+  /** Looks again at whether each prompt that is held still has to wait. */
+  checkHeld(): void {
+    this.checks++;
+    void this.drain();
   }
 
   /** Drops the queued prompt with this id: it ends `cancelled`. One already sent is left alone. */
@@ -584,6 +615,13 @@ export class LiveSession {
     return item?.kind === 'prompt' ? item : null;
   }
 
+  /** The first in the queue that isn't held since the last check. */
+  private nextUp(): Queued | undefined {
+    return this.queue.find(
+      item => item.kind !== 'prompt' || item.heldAt !== this.checks,
+    );
+  }
+
   /** Runs the queued prompts one turn at a time. */
   private async drain(): Promise<void> {
     if (this.turnRunning) {
@@ -591,7 +629,19 @@ export class LiveSession {
       return;
     }
     this.turnRunning = true;
-    for (let next = this.queue.shift(); next; next = this.queue.shift()) {
+    for (let next = this.nextUp(); next; next = this.nextUp()) {
+      if (next.kind === 'prompt' && next.waits) {
+        const {checks} = this;
+        const asked = next.waits;
+        const waits = await asked(next.at).catch(() => false);
+        // Dropped, or to be sent now, while it was asked.
+        if (!this.queue.includes(next)) continue;
+        if (waits && next.waits === asked) {
+          next.heldAt = checks;
+          continue;
+        }
+      }
+      this.queue.splice(this.queue.indexOf(next), 1);
       this.prompted = false;
       this.stopWanted = false;
       this.readingContext = next.kind === 'context';
@@ -940,9 +990,9 @@ export function sentPrompt(data: unknown): SentPrompt {
   };
 }
 
-/** What is queued, as its ids in order, to tell whether it changed. */
+/** What is queued, as its ids in order and which are held, to tell whether it changed. */
 function idsOf({queued}: StatusUpdate): string {
-  return queued.map(prompt => prompt.id).join('\0');
+  return queued.map(({id, held}) => (held ? `${id}\0held` : id)).join('\0');
 }
 
 /** The context the latest prompt among `events` carried. `null` if none did. */

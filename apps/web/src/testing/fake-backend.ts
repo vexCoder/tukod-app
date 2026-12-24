@@ -190,6 +190,8 @@ function isNews(question: Question): boolean {
 interface WaitingMessage {
   message: Chat['queued'][number];
   input: SentMessage;
+  /** It goes next whatever the chat asked: sent now, or the answers themselves. */
+  free: boolean;
   settle: (ended: 'end_turn' | 'cancelled') => void;
 }
 
@@ -1788,8 +1790,10 @@ export class FakeBackend {
             const found = this.takeWaiting(sessionId, messageId);
             if (!found) return;
             const rest = this.waiting.get(sessionId) ?? [];
-            this.waiting.set(sessionId, [found, ...rest]);
-            this.endTurn(sessionId);
+            this.waiting.set(sessionId, [{...found, free: true}, ...rest]);
+            if (this.statusOf(sessionId).status === 'idle') {
+              this.next(sessionId);
+            } else this.endTurn(sessionId);
           },
         ),
         removeQueued: call(
@@ -3933,8 +3937,15 @@ export class FakeBackend {
     return question;
   }
 
-  /** Tells a chat its answers once none of its questions waits. */
+  /** Tells a chat its answers once none of its questions waits, then lets go what waited for that. */
   private tellTogether(sessionId: string | null): void {
+    this.tellNews(sessionId);
+    if (sessionId !== null && this.statusOf(sessionId).status === 'idle') {
+      this.next(sessionId);
+    }
+  }
+
+  private tellNews(sessionId: string | null): void {
     const asked = this.questions.filter(
       q => q.sessionId !== null && q.sessionId === sessionId,
     );
@@ -3981,11 +3992,12 @@ export class FakeBackend {
       };
       const waiting = this.waiting.get(sessionId) ?? [];
       const now = input.whenBusy === 'interrupt';
+      const free = now || answers !== undefined;
       this.waiting.set(
         sessionId,
         now
-          ? [{message, input, settle}, ...waiting]
-          : [...waiting, {message, input, settle}],
+          ? [{message, input, free, settle}, ...waiting]
+          : [...waiting, {message, input, free, settle}],
       );
       if (now) this.endTurn(sessionId);
       else this.setStatus(sessionId, status);
@@ -4027,10 +4039,28 @@ export class FakeBackend {
     return 'end_turn';
   }
 
-  /** Goes on with the message that waits next, or with nothing. */
+  /** Goes on with the first message nothing holds, or with nothing. */
   private next(sessionId: string): void {
-    const [first, ...rest] = this.waiting.get(sessionId) ?? [];
-    this.waiting.set(sessionId, rest);
+    const waiting = this.waiting.get(sessionId) ?? [];
+    // As the real one: sent before the chat asked, it waits for the answers.
+    const held = ({free, message}: WaitingMessage) =>
+      !free &&
+      this.questions.some(
+        q =>
+          q.sessionId === sessionId &&
+          q.answeredAt === null &&
+          q.skippedAt === null &&
+          q.createdAt >= message.at,
+      );
+    const first = waiting.find(w => !held(w));
+    this.waiting.set(
+      sessionId,
+      waiting
+        .filter(w => w !== first)
+        .map(w =>
+          held(w) ? {...w, message: {...w.message, held: true as const}} : w,
+        ),
+    );
     if (first) void this.turn(first.input).then(first.settle);
     else this.setStatus(sessionId, 'idle');
   }

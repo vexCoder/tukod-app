@@ -17,6 +17,7 @@ import type {
   TaskFilesService,
 } from '../files/task-files.service';
 import {ProjectNotFoundError} from '../projects/project.errors';
+import type {SessionService} from '../sessions/session.service';
 import type {WorkflowService} from '../workflows/workflow.service';
 import {
   BlankTaskTitleError,
@@ -32,6 +33,7 @@ export interface TaskServiceDeps {
   worktreeService: WorktreeService;
   taskFilesService: Pick<TaskFilesService, 'picksFor'>;
   graphRunner: GraphRunner;
+  sessionService: Pick<SessionService, 'checkHeld'>;
   boardEvents: BoardEvents;
   git: Git;
   locks: Locks;
@@ -100,6 +102,7 @@ export class TaskService {
   private readonly worktreeService: WorktreeService;
   private readonly taskFilesService: Pick<TaskFilesService, 'picksFor'>;
   private readonly graphRunner: GraphRunner;
+  private readonly sessionService: Pick<SessionService, 'checkHeld'>;
   private readonly boardEvents: BoardEvents;
   private readonly git: Git;
   private readonly locks: Locks;
@@ -111,6 +114,7 @@ export class TaskService {
     worktreeService,
     taskFilesService,
     graphRunner,
+    sessionService,
     boardEvents,
     git,
     locks,
@@ -121,6 +125,7 @@ export class TaskService {
     this.worktreeService = worktreeService;
     this.taskFilesService = taskFilesService;
     this.graphRunner = graphRunner;
+    this.sessionService = sessionService;
     this.boardEvents = boardEvents;
     this.git = git;
     this.locks = locks;
@@ -236,6 +241,7 @@ export class TaskService {
     await this.graphRunner.halt(id);
     await this.taskRepository.updateTask(id, {cancelledAt: new Date()});
     this.boardEvents.changed(id);
+    this.over();
   }
 
   /** Takes up a cancelled task again, from the board's first column. */
@@ -300,11 +306,17 @@ export class TaskService {
           });
         }
         this.boardEvents.changed(id);
+        this.over();
       } catch (error) {
         await say(cleaningError(error));
         throw error;
       }
     });
+  }
+
+  /** A chat's questions on a task that is over wait for no one: what waited for them goes on. */
+  private over(): void {
+    this.sessionService.checkHeld();
   }
 
   private async project(id: string): Promise<ProjectRecord> {

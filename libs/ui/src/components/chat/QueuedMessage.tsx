@@ -4,6 +4,8 @@ import {IconButton} from '../actions/IconButton';
 import {Avatar} from '../marks/Avatar';
 
 export interface QueuedMessageProps {
+  /** It waits for you to answer what the agent asked, not only for its turn to end. */
+  held?: boolean;
   /** What was said. */
   children: ReactNode;
   /** Stops the agent's turn, and sends this one next. */
@@ -13,10 +15,11 @@ export interface QueuedMessageProps {
 }
 
 /**
- * A message of yours that waits for the agent's turn to end, under the
- * conversation: outlined and fainter than one it has, until it is sent.
+ * A message of yours that waits for the agent's turn to end, or for your
+ * answers, under the conversation: outlined and fainter than one it has, until it is sent.
  */
 export function QueuedMessage({
+  held = false,
   children,
   onSendNow,
   onRemove,
@@ -32,7 +35,9 @@ export function QueuedMessage({
           <span className="shrink-0 text-body font-semibold text-muted">
             You
           </span>
-          <span className="shrink-0 text-small text-faint">· queued</span>
+          <span className="min-w-0 truncate text-small text-faint">
+            {held ? '· waits for your answers' : '· queued'}
+          </span>
           <span className="w-12 flex-1" />
           <IconButton
             icon={ArrowUp}

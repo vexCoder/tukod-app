@@ -26,6 +26,20 @@ describe('QueuedMessage', () => {
     expect(colorOf('Waiting')).not.toBe(colorOf('Sent'));
   });
 
+  it('says it waits for your answers when it is held for them', async () => {
+    await render(
+      <QueuedMessage held onSendNow={() => {}} onRemove={() => {}}>
+        Waiting
+      </QueuedMessage>,
+    );
+
+    const queued = page.getByRole('article', {name: 'You, queued'});
+    await expect
+      .element(queued.getByText('· waits for your answers'))
+      .toBeVisible();
+    await expect.element(queued.getByText('· queued')).not.toBeInTheDocument();
+  });
+
   it('has only an icon to send it now, named by its tooltip', async () => {
     await render(
       <QueuedMessage onSendNow={() => {}} onRemove={() => {}}>

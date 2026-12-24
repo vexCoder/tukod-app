@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vite-plus/test';
+import {describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {withProject} from '@/testing/render-app';
@@ -624,6 +624,43 @@ describe('the questions a chat asked', () => {
     await expect
       .element(card().getByRole('alert'))
       .toHaveTextContent('The task has no question Q1.');
+  });
+
+  it('hold back what you sent before they came up, until the last is answered', async () => {
+    const {backend} = await mountDock(asking);
+    backend.agentHolds(chatId);
+    await say('One moment');
+    await say('Then add sign-out');
+    await expect.element(page.getByText('· queued')).toBeVisible();
+    backend.agentAsks(chatId, taskId, {text: 'And the button?'});
+
+    backend.release(chatId);
+
+    await expect
+      .element(page.getByText('· waits for your answers'))
+      .toBeVisible();
+    const said = () =>
+      prompts(backend).map(e => (e.data as {text: string}).text);
+    expect(said()).toEqual(['Google auth', 'One moment']);
+    const {questions} = backend.api.tasks;
+    for (const number of [1, 2, 3]) {
+      await questions.skipQuestion({taskId, number});
+    }
+    expect(said()).toHaveLength(2);
+    await questions.answerQuestion({
+      taskId,
+      number: 4,
+      answer: {text: 'Blue'},
+      together: true,
+    });
+
+    // The answers first, then what waited for them.
+    await vi.waitFor(() => expect(said()).toHaveLength(4));
+    expect(said()[2]).toContain('The person answered Q4: Blue');
+    expect(said()[3]).toBe('Then add sign-out');
+    await expect
+      .element(page.getByText('· waits for your answers'))
+      .not.toBeInTheDocument();
   });
 
   it('shows answers that wait for the turn to end as answers, not as what the agent reads', async () => {

@@ -251,7 +251,7 @@ export class QuestionService {
           });
         }
       }
-      await this.tellTogether(question.sessionId);
+      await this.settled(question.sessionId);
     }
     await this.graphRunner.questionsSettled(taskId);
     return answered;
@@ -269,7 +269,7 @@ export class QuestionService {
     });
     this.boardEvents.changed(taskId);
     if (question.sessionId !== null) {
-      await this.tellTogether(question.sessionId);
+      await this.settled(question.sessionId);
     }
   }
 
@@ -332,6 +332,18 @@ export class QuestionService {
   }
 
   /**
+   * Whether a chat still waits for the person to answer or skip what it
+   * asked since `sentAt`: a message of theirs sent before that knew nothing
+   * of the questions, so it waits until they are dealt with.
+   */
+  async asksSince(sessionId: string, sentAt: Date): Promise<boolean> {
+    const asked = await this.askedByChat(sessionId);
+    return asked.some(
+      ({question}) => waits(question) && question.createdAt >= sentAt,
+    );
+  }
+
+  /**
    * Removes the question. An agent waiting on its answer is paused, and told
    * there is none once the person says to go on; one still at work is told at
    * once. One that removes its own just goes on.
@@ -352,9 +364,15 @@ export class QuestionService {
       );
     }
     if (question.sessionId !== null) {
-      await this.tellTogether(question.sessionId);
+      await this.settled(question.sessionId);
     }
     await this.graphRunner.questionsSettled(taskId);
+  }
+
+  /** Tells the chat what came of its questions, then lets go what waited for that. */
+  private async settled(sessionId: string): Promise<void> {
+    await this.tellTogether(sessionId);
+    this.sessionService.checkHeld(sessionId);
   }
 
   /**

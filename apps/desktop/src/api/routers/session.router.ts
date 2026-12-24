@@ -62,7 +62,8 @@ export const sessionRouter = router({
    * the agent is told before the text when it changed. `id` is the
    * sender's own, which the queue and then the log keep. While questions a
    * chat asked wait, it is told which: `question` is the one in front of the
-   * person.
+   * person. One queued before the chat asked waits until they are answered or
+   * skipped.
    */
   sendMessage: procedure
     .input(
@@ -82,6 +83,7 @@ export const sessionRouter = router({
       ctx.sessionService.send(sessionId, text, {
         ...options,
         note: () => ctx.questionService.messageNote(sessionId, question),
+        waits: sentAt => ctx.questionService.asksSince(sessionId, sentAt),
       }),
     ),
   /**
