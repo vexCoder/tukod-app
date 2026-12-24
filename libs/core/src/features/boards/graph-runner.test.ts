@@ -75,8 +75,9 @@ const task = (
   projectId: 'p1',
   number,
   title: `Task ${number}`,
-  goal: '',
-  scope: '',
+  overview: '',
+  scope: [],
+  leftOut: '',
   type: 'feat',
   cancelledAt: null,
   worktreePath: `/wt/TUK-${number}`,
@@ -3214,7 +3215,7 @@ describe('turns', () => {
   it("what is held back leaves out what had changed since last time: that is out of date once it's told again", async () => {
     const {runner, endTurn, taskNow, sentTexts} = setup({
       ...world,
-      note: 'Changed since last time:\n- Goal: Sessions',
+      note: 'Changed since last time:\n- Overview: Sessions',
     });
     runner.listen();
     await runner.fire('t1', 'task_created', {});
@@ -4212,7 +4213,7 @@ describe('recovering after tukod was closed', () => {
   });
 
   it('keeps what an agent was told without what had changed since last time', async () => {
-    const note = 'Changed since last time:\n- Goal: Sessions';
+    const note = 'Changed since last time:\n- Overview: Sessions';
     const {runner, taskNow} = setup({
       ...cutOff,
       past: [

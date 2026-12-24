@@ -16,8 +16,8 @@ import {DEFAULT, pickable, versionOptions} from '../../utils/files/picks';
 const TYPES = TASK_TYPES.map(type => ({value: type, label: type}));
 
 /**
- * A new task for the project the dialogs' store names: its title, type,
- * goal and scope. Opens from the sidebar's + and the board's New task.
+ * A new task for the project the dialogs' store names: its title, type and
+ * overview. Opens from the sidebar's + and the board's New task.
  */
 export function NewTaskDialog() {
   const projectId = useDialogs(s => s.newTaskFor);
@@ -50,8 +50,7 @@ export function NewTaskDialog() {
 interface Draft {
   title: string;
   type: TaskType;
-  goal: string;
-  scope: string;
+  overview: string;
   /** `null` for Default. */
   envId: string | null;
   /** The version of each file that isn't Default, by the file's id. */
@@ -77,8 +76,7 @@ function NewTaskForm({
   const [draft, setDraft] = useState<Draft>(() => ({
     title: '',
     type: 'feat',
-    goal: '',
-    scope: '',
+    overview: '',
     envId: null,
     versions: {},
   }));
@@ -87,15 +85,13 @@ function NewTaskForm({
 
   async function confirm(): Promise<void> {
     setError(null);
-    const goal = draft.goal.trim();
-    const scope = draft.scope.trim();
+    const overview = draft.overview.trim();
     try {
       const task = await create.mutateAsync({
         projectId,
         title: draft.title,
         type: draft.type,
-        ...(goal !== '' && {goal}),
-        ...(scope !== '' && {scope}),
+        ...(overview !== '' && {overview}),
         ...(draft.envId !== null && {envId: draft.envId}),
         ...(Object.keys(draft.versions).length > 0 && {
           files: Object.entries(draft.versions).map(([fileId, versionId]) => ({
@@ -147,17 +143,12 @@ function NewTaskForm({
         onValueChange={type => edit({type})}
       />
       <TextField
-        label="Goal"
-        value={draft.goal}
-        onValueChange={goal => edit({goal})}
-        hint="Optional: what is true once it’s done."
-      />
-      <TextField
-        label="Scope"
-        value={draft.scope}
-        onValueChange={scope => edit({scope})}
-        placeholder="What’s in it, and what isn’t"
+        label="Overview"
+        value={draft.overview}
+        onValueChange={overview => edit({overview})}
+        placeholder="What it’s for, why, and the main idea of how"
         hint="Optional."
+        multiline
       />
       {/* Only once there is more than the project's own to pick from. */}
       {envs.length > 0 && (

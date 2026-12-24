@@ -99,8 +99,17 @@ export function describeDatabaseContract(
       const task = await db.tasks.createTask({
         projectId: project.id,
         title,
-        goal: 'Talk to the agent',
-        scope: 'No UI',
+        overview: 'Talk to the agent',
+        scope: [
+          {
+            scope: 'api',
+            module: 'auth/',
+            changes: 'Adds sessions',
+            impact: 'low',
+            notes: '',
+          },
+        ],
+        leftOut: 'No UI',
         type: 'feat',
         columnId: columns[0]?.id as string,
       });
@@ -1368,8 +1377,17 @@ export function describeDatabaseContract(
         const task = await db.tasks.createTask({
           projectId: app.id,
           title: 'Sessions',
-          goal: 'Talk to the agent',
-          scope: 'No UI',
+          overview: 'Talk to the agent',
+          scope: [
+            {
+              scope: 'api',
+              module: 'auth/',
+              changes: 'Adds sessions',
+              impact: 'low',
+              notes: '',
+            },
+          ],
+          leftOut: 'No UI',
           type: 'feat',
           fromBranch: 'dev',
         });
@@ -1379,8 +1397,17 @@ export function describeDatabaseContract(
           projectId: app.id,
           number: 1,
           title: 'Sessions',
-          goal: 'Talk to the agent',
-          scope: 'No UI',
+          overview: 'Talk to the agent',
+          scope: [
+            {
+              scope: 'api',
+              module: 'auth/',
+              changes: 'Adds sessions',
+              impact: 'low',
+              notes: '',
+            },
+          ],
+          leftOut: 'No UI',
           type: 'feat',
           fromBranch: 'dev',
           cancelledAt: null,
@@ -1410,8 +1437,9 @@ export function describeDatabaseContract(
           db.tasks.createTask({
             projectId,
             title,
-            goal: '',
-            scope: '',
+            overview: '',
+            scope: [],
+            leftOut: '',
             type: 'fix',
           });
 
@@ -1435,8 +1463,9 @@ export function describeDatabaseContract(
           db.tasks.createTask({
             projectId,
             title,
-            goal: '',
-            scope: '',
+            overview: '',
+            scope: [],
+            leftOut: '',
             type: 'fix',
           });
         const titles = ['one', 'two', 'three', 'four', 'five', 'six'];
@@ -1457,14 +1486,14 @@ export function describeDatabaseContract(
 
         expect(
           await db.tasks.updateTask(task.id, {
-            goal: 'Talk to any agent',
+            overview: 'Talk to any agent',
             type: 'refactor',
             cancelledAt: t(4),
           }),
         ).toBe(true);
         expect(await db.tasks.getTask(task.id)).toEqual({
           ...task,
-          goal: 'Talk to any agent',
+          overview: 'Talk to any agent',
           type: 'refactor',
           cancelledAt: t(4),
           updatedAt: t(4),
@@ -1738,8 +1767,9 @@ export function describeDatabaseContract(
           projectId: project.id,
           type: 'feat',
           title: 'Another',
-          goal: '',
-          scope: '',
+          overview: '',
+          scope: [],
+          leftOut: '',
         });
         const asking = await db.sessions.createSession({
           projectId: project.id,
@@ -2305,8 +2335,9 @@ export function describeDatabaseContract(
         const second = await db.tasks.createTask({
           projectId: project.id,
           title: 'Second',
-          goal: '',
-          scope: '',
+          overview: '',
+          scope: [],
+          leftOut: '',
           type: 'fix',
           columnId: columns[0]?.id as string,
         });
@@ -2339,7 +2370,7 @@ export function describeDatabaseContract(
 
         // What it was told is kept with it.
         expect(own.told).toBeNull();
-        const told = {'task.goal': 'Goal: Ship it'};
+        const told = {'task.overview': 'Overview: Ship it'};
         await db.sessions.updateSession(own.id, {told});
         expect((await db.sessions.getSession(own.id))?.told).toEqual(told);
 

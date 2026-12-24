@@ -17,19 +17,15 @@ import {lockedBy, ReadOnly} from '../../hooks/read-only';
 import {useSessionFeeds} from '../../hooks/use-session-feeds';
 import type {QuestionUp} from '../../utils/task/questions';
 import {TaskBanner} from '../TaskBanner';
-import {Goals} from './Goals';
-import {Milestones} from './Milestones';
 import {Refusal} from './parts';
-import {Questions} from './Questions';
-import {TaskTestCases} from './TaskTestCases';
 import {TaskActivity} from './TaskActivity';
 import {TaskHead} from './TaskHead';
+import {TaskPlan} from './TaskPlan';
 import {TaskProperties} from './TaskProperties';
 
 /**
- * A task's page: what it is, what waits on the person, its goals, its test
- * cases, its milestones with their work items, and everything said and done in it, with
- * a box to comment; beside it, where it is and who works on it. A cancelled
+ * A task's page: what it is, its plan part by part under tabs, and
+ * everything said and done in it, with a box to comment; beside it, where it is and who works on it. A cancelled
  * or archived task can only be read, under its banner.
  */
 export function TaskScreen({
@@ -88,15 +84,13 @@ function TaskPage({
       >
         <TaskHead task={task} />
         {locked === null && <HeldBack task={onBoard} />}
-        <Questions
+        <TaskPlan
+          key={task.id}
           task={task}
-          sessions={onBoard.sessions}
+          onBoard={onBoard}
           agents={board?.agents ?? []}
           onGoTo={({id}) => setUp({id, goTo: true})}
         />
-        <Goals taskId={task.id} />
-        <TaskTestCases task={task} />
-        <Milestones task={task} waits={onBoard.attention !== null} />
         <TaskActivity
           task={onBoard}
           agents={board?.agents ?? []}

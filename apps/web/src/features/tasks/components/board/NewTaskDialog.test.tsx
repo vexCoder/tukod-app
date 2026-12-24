@@ -123,13 +123,12 @@ describe('NewTaskDialog', () => {
     await expect.element(addTask()).toBeEnabled();
   });
 
-  it('leaves out a goal and scope of only spaces', async () => {
+  it('leaves out an overview of only spaces', async () => {
     const {backend, projectId} = await mountDialog();
     useDialogs.getState().openNewTask(projectId);
 
     await title().fill('Google auth');
-    await dialog().getByLabelText('Goal').fill('  ');
-    await dialog().getByLabelText('Scope').fill(' ');
+    await dialog().getByLabelText('Overview').fill('  ');
     await addTask().click();
 
     await expect.element(dialog()).not.toBeInTheDocument();
@@ -139,15 +138,14 @@ describe('NewTaskDialog', () => {
     expect(useDialogs.getState().newTaskFor).toBeNull();
   });
 
-  it('makes a task of the type picked, its goal and scope trimmed, asking for no workflow', async () => {
+  it('makes a task of the type picked, its overview trimmed, asking for no workflow', async () => {
     const {backend, projectId} = await mountDialog();
     useDialogs.getState().openNewTask(projectId);
 
     await title().fill('Sign-out');
     expect(dialog().getByRole('combobox').elements()).toEqual([]);
     await dialog().getByRole('radio', {name: 'fix'}).click();
-    await dialog().getByLabelText('Goal').fill(' People can sign out ');
-    await dialog().getByLabelText('Scope').fill(' Not the web app ');
+    await dialog().getByLabelText('Overview').fill(' People can sign out ');
     await addTask().click();
 
     await expect.element(dialog()).not.toBeInTheDocument();
@@ -156,8 +154,7 @@ describe('NewTaskDialog', () => {
         projectId,
         title: 'Sign-out',
         type: 'fix',
-        goal: 'People can sign out',
-        scope: 'Not the web app',
+        overview: 'People can sign out',
       },
     ]);
   });

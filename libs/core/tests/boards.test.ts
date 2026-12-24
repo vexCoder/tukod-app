@@ -176,6 +176,59 @@ describe('the env of a task', () => {
   });
 });
 
+describe('the scope of a task', () => {
+  it('is filled in by its agent, with a test case for what could break, and read back in get_task', async () => {
+    const id = await taskWith('Table');
+    await services.taskService.updateTask(id, {overview: 'People sign in.'});
+    let read: unknown;
+    agent.work = doing(id, async (_, options) => {
+      await use(options, 'update_task', {
+        scope: [
+          {scope: 'web', module: 'sign-in/', changes: 'A form', impact: 'low'},
+          {
+            scope: 'api',
+            module: 'users.ts',
+            changes: 'A new column',
+            impact: 'high',
+            notes: 'Every sign-in reads it.',
+          },
+        ],
+        left_out: 'Other sign-ins',
+      });
+      expect(
+        await use(options, 'add_test_case', {
+          text: 'An old account signs in',
+          expected: 'It still can',
+        }),
+      ).toBe('Added T1 to W1.');
+      read = await use(options, 'get_task', {});
+    });
+
+    await move(id, 'In progress');
+    await until(async () => expect((await card(id)).column).toBe('Review'));
+
+    expect(await services.taskService.getTask(id)).toMatchObject({
+      overview: 'People sign in.',
+      scope: [
+        {module: 'users.ts', impact: 'high', notes: 'Every sign-in reads it.'},
+        {module: 'sign-in/', impact: 'low', notes: ''},
+      ],
+      leftOut: 'Other sign-ins',
+    });
+    expect(read).toContain(
+      [
+        '## Scope',
+        '- api, users.ts: A new column. Impact: High. Every sign-in reads it.',
+        '- web, sign-in/: A form. Impact: Low.',
+        'Left out: Other sign-ins',
+      ].join('\n'),
+    );
+    expect(read).toContain(
+      'T1: An old account signs in Expected: It still can [untested]',
+    );
+  });
+});
+
 describe('starting a task', () => {
   it('has Build do its work items when it moves to In progress, then waits in Review', async () => {
     const id = await taskWith('Table', 'Login', 'Tests');

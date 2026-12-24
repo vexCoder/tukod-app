@@ -7,16 +7,6 @@ export function inOrder(questions: readonly Question[]): Question[] {
   return [...questions].sort((a, b) => a.number - b.number);
 }
 
-/** What the Questions head says, like `1 open · 2 answered`. Nothing when there are none. */
-export function questionsMeta(questions: readonly Question[]): string {
-  const open = questions.filter(q => q.answeredAt === null).length;
-  const answered = questions.length - open;
-  return [
-    ...(open > 0 ? [`${open} open`] : []),
-    ...(answered > 0 ? [`${answered} answered`] : []),
-  ].join(' · ');
-}
-
 /** The number the next question, goal, milestone or work item gets. */
 export function nextNumber(numbered: ReadonlyArray<{number: number}>): number {
   return Math.max(0, ...numbered.map(n => n.number)) + 1;

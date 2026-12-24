@@ -54,8 +54,9 @@ const task: TaskState = {
   projectId: 'p1',
   number: 12,
   title: 'Sessions',
-  goal: '',
-  scope: '',
+  overview: '',
+  scope: [],
+  leftOut: '',
   type: 'feat',
   cancelledAt: null,
   worktreePath: '/wt/TUK-12',
@@ -541,8 +542,7 @@ describe('send', () => {
           column: 'The task is in "In progress" now.',
           'rule.xero': 'The rule Xero: never call it',
           'task.title': 'Title: Sessions',
-          'task.goal': 'Goal: Not set.',
-          'task.scope': 'Scope: Not set.',
+          'task.overview': 'Overview: Not set.',
           W1: 'W1: Item 1',
         },
       ],
@@ -560,7 +560,7 @@ describe('send', () => {
     await service.send(task, build, 'First.', {});
     await service.send(task, build, 'Second.', {});
     taskChanges.columnId = 'review';
-    taskChanges.goal = 'Keep them';
+    taskChanges.overview = 'Keep them';
     rules['rule.tests'] = 'The rule Tests: run them';
     delete rules['rule.xero'];
     const options = {source: {from: 'Workflow'}};
@@ -571,7 +571,7 @@ describe('send', () => {
       'Changed since last time:',
       '- The task is in "Review" now.',
       '- The rule Tests: run them',
-      '- Goal: Keep them',
+      '- Overview: Keep them',
       '- No longer so: The rule Xero: never call it',
     ].join('\n');
     expect(sessionService.send.mock.calls).toEqual([
@@ -606,7 +606,7 @@ describe('send', () => {
       const one = agent('build', 'Build', {instructions});
       await service.send(task, one, 'First.', {});
       taskChanges.columnId = 'review';
-      taskChanges.goal = 'Keep them';
+      taskChanges.overview = 'Keep them';
       rules['rule.tests'] = 'The rule Tests: run them';
       await service.send(task, one, 'Second.', {});
       return sessionService.send.mock.lastCall?.[2];
@@ -619,7 +619,7 @@ describe('send', () => {
       noted('- The task is in "Review" now.'),
     );
     expect(await saidWith('{task}')).toEqual(
-      noted('- The task is in "Review" now.', '- Goal: Keep them'),
+      noted('- The task is in "Review" now.', '- Overview: Keep them'),
     );
     expect(await saidWith('{rules}')).toEqual(
       noted('- The rule Tests: run them'),
@@ -631,7 +631,9 @@ describe('send', () => {
   it("notes nothing to one that hasn't started yet, or when what it was told isn't known", async () => {
     const notStarted = setup({
       sessions: [
-        session('s-build', 'build', {told: {'task.goal': 'Goal: Older'}}),
+        session('s-build', 'build', {
+          told: {'task.overview': 'Overview: Older'},
+        }),
       ],
     });
     const notKnown = setup({
@@ -646,7 +648,7 @@ describe('send', () => {
       ]);
       // The next message can say what changed since this one.
       expect(sessionService.keepTold.mock.calls[0]?.[1]).toMatchObject({
-        'task.goal': 'Goal: Not set.',
+        'task.overview': 'Overview: Not set.',
       });
     }
   });
@@ -897,12 +899,14 @@ describe('sessionOptions', () => {
 
     expect(tools?.map(t => t.name)).toEqual([
       'get_task',
+      'update_task',
       'list_envs',
       'use_env',
       'get_work_item',
       'add_work_item',
       'start_work_item',
       'finish_work_item',
+      'add_test_case',
       'set_test_result',
       'ask_question',
       'answer_question',

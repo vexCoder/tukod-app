@@ -25,11 +25,10 @@ const shape = (groups: ReturnType<typeof groupByMilestone>) =>
   groups.map(g => ({
     milestone: g.milestone?.number ?? null,
     items: g.items.map(i => i.number),
-    done: g.done,
   }));
 
 describe('groupByMilestone', () => {
-  it('puts each milestone’s work items under it, by number, and counts the done ones', () => {
+  it('puts each milestone’s work items under it, by number', () => {
     const groups = groupByMilestone(
       [milestone(2), milestone(1)],
       [
@@ -42,8 +41,8 @@ describe('groupByMilestone', () => {
     );
 
     expect(shape(groups)).toEqual([
-      {milestone: 1, items: [1, 2, 3], done: {count: 2, of: 3}},
-      {milestone: 2, items: [5, 6], done: {count: 0, of: 2}},
+      {milestone: 1, items: [1, 2, 3]},
+      {milestone: 2, items: [5, 6]},
     ]);
   });
 
@@ -54,14 +53,14 @@ describe('groupByMilestone', () => {
     );
 
     expect(shape(groups)).toEqual([
-      {milestone: 1, items: [1], done: {count: 0, of: 1}},
-      {milestone: null, items: [2, 4], done: {count: 1, of: 2}},
+      {milestone: 1, items: [1]},
+      {milestone: null, items: [2, 4]},
     ]);
   });
 
   it('keeps a milestone with no work items, and has no group for none when every one has a milestone', () => {
     expect(shape(groupByMilestone([milestone(1)], []))).toEqual([
-      {milestone: 1, items: [], done: {count: 0, of: 0}},
+      {milestone: 1, items: []},
     ]);
   });
 });

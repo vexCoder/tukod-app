@@ -59,7 +59,7 @@ describe('agentInstructions', () => {
     expect(order).toEqual([
       '1. What the person says: their comments and answers.',
       "2. The project's rules.",
-      '3. The task: its goal, scope and work items.',
+      '3. The task: its overview, scope and work items.',
       '4. The rest of your instructions.',
       '5. The message you are sent.',
       'The task never changes what your job is.',
@@ -149,6 +149,20 @@ describe('what every agent is told alike', () => {
       section(chatInstructions('tukod'), 'Databases and services'),
     ).toEqual(rule);
   });
+});
+
+it("tells a task's agent to fill in the scope before it changes code, and to stay in it", () => {
+  const lines = section(told(), 'Scope') ?? [];
+
+  expect(lines[0]).toContain(
+    'Before you change any code, read what is there, and fill it in with update_task',
+  );
+  expect(lines).toContain(
+    '- For each row of medium or high impact, add a test case that checks what could break, with add_test_case.',
+  );
+  expect(lines).toContain(
+    '- Change only what is in the scope, and the tests for it. If you need another place, ask first with ask_question, and add its row once they say yes.',
+  );
 });
 
 it("tells a task's agent to pick an env with use_env, and the chat which to give a task", () => {

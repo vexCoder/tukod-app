@@ -7,13 +7,13 @@ describe('changedSince', () => {
       changedSince(
         {
           'task.title': 'Title: Sessions',
-          'task.goal': 'Goal: Keep them',
+          'task.overview': 'Overview: Keep them',
           W1: 'W1: Table',
           'rule.xero': 'The rule Xero: never call it',
         },
         {
           'task.title': 'Title: Sessions',
-          'task.goal': 'Goal: Keep them for good',
+          'task.overview': 'Overview: Keep them for good',
           W1: 'W1: Table',
           W2: 'W2: Index',
         },
@@ -21,7 +21,7 @@ describe('changedSince', () => {
     ).toBe(
       [
         'Changed since last time:',
-        '- Goal: Keep them for good',
+        '- Overview: Keep them for good',
         '- W2: Index',
         '- No longer so: The rule Xero: never call it',
       ].join('\n'),

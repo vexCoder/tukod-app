@@ -62,7 +62,7 @@ describe('TestCaseRow', () => {
     );
   });
 
-  it('mutes what it checks until it is tested, its note muted when it didn’t fail', async () => {
+  it('says it isn’t tested yet by its mark, its note muted when it didn’t fail', async () => {
     await render(
       <TestCaseRow
         number={4}
@@ -76,9 +76,6 @@ describe('TestCaseRow', () => {
       .element(page.getByRole('img', {name: 'Not tested yet'}))
       .toBeVisible();
     expect(styleOf(mark()).color).toBe(rgb(FAINT));
-    expect(
-      styleOf(page.getByText('Retries once on a 5xx').element()).color,
-    ).toBe(rgb(MUTED));
     expect(
       styleOf(
         page.getByText('Not run yet: no network in the sandbox').element(),

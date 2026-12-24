@@ -8,6 +8,7 @@ import {CircleX, type LucideIcon, Square, SquareCheck} from 'lucide-react';
 import {type ComponentProps, type ReactNode, useState} from 'react';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
+import {MARK_COLUMN, NUMBER_COLUMN, UNDER_WORDS} from '../plan/columns';
 
 /** How a test case went, by the backend's names. */
 export type TestCaseStatus = 'passed' | 'failed' | 'untested';
@@ -86,29 +87,26 @@ export function TestCaseRow({
   const changed = recorded > 0;
   const line = (
     <>
-      <Icon
-        key={recorded}
-        icon={mark.icon}
-        label={mark.label}
-        className={cn(
-          mark.tone,
-          changed &&
-            'transition-transform duration-80 motion-safe:starting:scale-80',
-          changed && status === 'failed' && 'motion-safe:animate-shake',
-        )}
-      />
-      <span className="font-mono text-small text-faint">T{number}</span>
+      <span className={MARK_COLUMN}>
+        <Icon
+          key={recorded}
+          icon={mark.icon}
+          label={mark.label}
+          className={cn(
+            mark.tone,
+            changed &&
+              'transition-transform duration-80 motion-safe:starting:scale-80',
+            changed && status === 'failed' && 'motion-safe:animate-shake',
+          )}
+        />
+      </span>
+      <span className={cn(NUMBER_COLUMN, 'text-faint')}>T{number}</span>
       {/* Cut only once what should happen has given all its room. */}
-      <span
-        className={cn(
-          'truncate text-body group-data-open:whitespace-normal',
-          status === 'untested' ? 'text-muted' : 'text-fg',
-        )}
-      >
+      <span className="truncate text-body text-fg group-data-open:whitespace-normal">
         {text}
       </span>
       {expected && (
-        <span className="min-w-0 shrink-9999 truncate text-small text-faint group-data-open:hidden">
+        <span className="min-w-0 shrink-9999 truncate pl-8 text-small text-faint group-data-open:hidden">
           · {expected}
         </span>
       )}
@@ -117,7 +115,8 @@ export function TestCaseRow({
   const said = note && (
     <p
       className={cn(
-        'pl-20 font-mono text-small',
+        UNDER_WORDS,
+        'font-mono text-small',
         status === 'failed' ? 'text-failed' : 'text-muted',
       )}
     >
@@ -127,7 +126,7 @@ export function TestCaseRow({
   if (!opens) {
     return (
       <div className={cn('flex flex-col gap-4 py-4 select-text', className)}>
-        <div className="flex min-w-0 items-center gap-8">
+        <div className="flex min-w-0 items-center">
           {line}
           {tag && <span className="flex-1" />}
           {tag}
@@ -138,8 +137,8 @@ export function TestCaseRow({
   }
   return (
     <Collapsible className={cn('flex flex-col py-4', className)}>
-      <div className="flex min-w-0 items-center gap-8 hover:bg-hover">
-        <CollapsibleTrigger className="group flex min-w-0 flex-1 cursor-default items-center gap-8 text-left outline-none focus-visible:outline-1 focus-visible:outline-accent-ink">
+      <div className="flex min-w-0 items-center gap-20 hover:bg-hover">
+        <CollapsibleTrigger className="group flex min-w-0 flex-1 cursor-default items-center text-left outline-none focus-visible:outline-1 focus-visible:outline-accent-ink">
           {line}
         </CollapsibleTrigger>
         {tag}
@@ -147,7 +146,9 @@ export function TestCaseRow({
       <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
         <div className="flex flex-col gap-4 pt-4 select-text">
           {expected && (
-            <p className="pl-20 text-small text-muted">Expected: {expected}</p>
+            <p className={cn(UNDER_WORDS, 'text-small text-muted')}>
+              Expected: {expected}
+            </p>
           )}
           {status !== 'failed' && said}
         </div>

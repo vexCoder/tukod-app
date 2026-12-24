@@ -92,14 +92,10 @@ const shown = (name: string) =>
     .opacity === '1';
 
 describe('Milestones', () => {
-  it('says nothing in its head when nothing is planned, and offers the first work item, in no milestone', async () => {
+  it('offers the first work item, in no milestone, when nothing is planned', async () => {
     await openMilestones();
 
-    expect(
-      section('Work items').getByRole('heading', {name: 'Work items'}).element()
-        .parentElement!.textContent,
-    ).toBe('Work items');
-    expect(groups()).toEqual(['No milestone']);
+    expect(groups()).toEqual([]);
     expect(shown('Add work item')).toBe(true);
     await page.getByRole('button', {name: 'Add work item'}).click();
     await expect
@@ -111,14 +107,6 @@ describe('Milestones', () => {
       .toHaveTextContent('No milestone');
   });
 
-  it('says how many of its work items are done in its head', async () => {
-    await openMilestones(planned);
-
-    await expect
-      .element(section('Work items').getByText('1 of 4 done'))
-      .toBeVisible();
-  });
-
   it('shows Add milestone only while the section is hovered', async () => {
     await openMilestones(planned);
 
@@ -127,7 +115,7 @@ describe('Milestones', () => {
     await expect.poll(() => shown('Add milestone')).toBe(true);
   });
 
-  it('lists each milestone by number with its work items and how many are done, then those in none', async () => {
+  it('lists each milestone by number with its work items, then those in none', async () => {
     const {backend, queryClient, task} = await openMilestones(planned);
     const trpc = createTrpc(createApi(fakeLink(backend.api)), queryClient);
     queryClient.setQueryData(
@@ -145,13 +133,18 @@ describe('Milestones', () => {
       'No milestone',
     ]);
     const m1 = section('M1 Sign-in works');
-    await expect.element(m1.getByText('1 of 2 done')).toBeVisible();
     await expect
       .element(m1.getByText('The OAuth client and its callback'))
       .toBeVisible();
-    expect(rowSays('Users table')).toEqual(['Done', 'W1Users table']);
-    expect(rowSays('OAuth client')).toEqual(['Being done', 'W2OAuth client']);
-    expect(rowSays('Store tokens')).toEqual(['To do', 'W3Store tokens']);
+    expect(rowSays('Users table')).toEqual(['Done', 'W1Users tableno tests']);
+    expect(rowSays('OAuth client')).toEqual([
+      'Being done',
+      'W2OAuth clientno tests',
+    ]);
+    expect(rowSays('Store tokens')).toEqual([
+      'To do',
+      'W3Store tokensno tests',
+    ]);
     await expect
       .element(section('No milestone').getByRole('link', {name: 'Spike'}))
       .toBeVisible();
@@ -220,9 +213,6 @@ describe('Milestones', () => {
     });
 
     expect(groups()).toEqual(['M1 Sign-in works']);
-    await expect
-      .element(section('M1 Sign-in works').getByText('0 of 0 done'))
-      .toBeVisible();
   });
 
   it('opens a work item’s page from its row', async () => {
@@ -258,9 +248,7 @@ describe('Milestones', () => {
       expect(callsTo(backend, 'tasks.milestones.addMilestone')).toEqual([
         {taskId: task.id, title: 'Sign-out everywhere', description: ''},
       ]);
-      await expect
-        .element(section('M3 Sign-out everywhere').getByText('0 of 0 done'))
-        .toBeVisible();
+      await expect.element(section('M3 Sign-out everywhere')).toBeVisible();
     });
 
     it('adds nothing on Cancel, and says why an add is refused', async () => {
@@ -424,8 +412,9 @@ describe('Milestones', () => {
     it('adds one in no milestone from there', async () => {
       await openMilestones(planned);
 
-      await section('No milestone')
+      await section('Work items')
         .getByRole('button', {name: 'Add work item'})
+        .last()
         .click();
 
       await expect
@@ -437,20 +426,17 @@ describe('Milestones', () => {
         .toHaveTextContent('No milestone');
     });
 
-    it('shows Add work item only while its milestone is hovered', async () => {
+    it('shows Add work item only while its milestone’s head is hovered', async () => {
       await openMilestones(planned);
-      const add = () =>
-        section('M2 Tokens are kept')
-          .getByRole('button', {name: 'Add work item'})
-          .element().parentElement!;
-      const isShown = () => getComputedStyle(add()).opacity === '1';
+      const isShown = () =>
+        getComputedStyle(
+          section('M2 Tokens are kept')
+            .getByRole('button', {name: 'Add work item'})
+            .element().parentElement!,
+        ).opacity === '1';
 
       expect(isShown()).toBe(false);
-      // Not while another milestone is.
-      await page.getByRole('link', {name: 'Users table'}).hover();
-      await new Promise(resolve => setTimeout(resolve, 200));
-      expect(isShown()).toBe(false);
-      await page.getByRole('link', {name: 'Store tokens'}).hover();
+      await page.getByRole('heading', {name: 'Tokens are kept'}).hover();
       await expect.poll(isShown).toBe(true);
     });
 

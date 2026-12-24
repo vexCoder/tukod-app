@@ -203,7 +203,7 @@ async function taskIn(folder: string) {
     type: 'feat',
     projectId,
     title: ' Sessions ',
-    goal: 'Talk to the agent',
+    overview: 'Talk to the agent',
   });
   return {projectId, task};
 }
@@ -803,7 +803,7 @@ describe('tasks', () => {
       type: 'feat',
       projectId,
       title: ' Sessions ',
-      goal: 'Talk to the agent',
+      overview: 'Talk to the agent',
     });
     const taskId = task.id;
     const board = await api.tasks.board.getBoard({projectId});
@@ -1015,12 +1015,14 @@ describe('tasks', () => {
     expect(agent.started[0]?.options.systemPrompt?.text).toContain(own);
     expect(agent.started[0]?.options.tools?.map(t => t.name)).toEqual([
       'get_task',
+      'update_task',
       'list_envs',
       'use_env',
       'get_work_item',
       'add_work_item',
       'start_work_item',
       'finish_work_item',
+      'add_test_case',
       'set_test_result',
       'ask_question',
       'answer_question',

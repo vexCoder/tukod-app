@@ -1,48 +1,67 @@
-// The plan's small parts, shared by its sections: the way to add to a
-// section, why something was refused, and a swap in place. A section itself
-// is an OverviewSection, its + shown only while it is hovered.
+// The plan's small parts, shared by its sections: a section, the way to add
+// to it, why something was refused, and a swap in place.
 import {cn, DURATION, EASE_OUT, Icon, TextAction} from '@tukod/ui';
 import {CircleX} from 'lucide-react';
 import {motion} from 'motion/react';
 import {type ReactNode, useState} from 'react';
 import {useReadOnly} from '../../hooks/read-only';
 
-// Whole class names, so Tailwind finds them.
-const REVEAL = {
-  section:
-    'opacity-0 transition-opacity duration-120 group-focus-within/section:opacity-100 group-hover/section:opacity-100',
-  milestone:
-    'opacity-0 transition-opacity duration-120 group-focus-within/milestone:opacity-100 group-hover/milestone:opacity-100',
-};
+/** One of the plan's parts, under its tab. */
+export function PlanSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={title} className="group/section flex flex-col">
+      {children}
+    </section>
+  );
+}
+
+/** What an empty part of the plan says. */
+export function NothingYet({children}: {children: string}) {
+  return <p className="py-4 text-body text-faint">{children}</p>;
+}
 
 export interface AddActionProps {
   children: string;
   onClick: () => unknown;
-  /**
-   * What it shows with while hovered or focused: its section (an
-   * OverviewSection's `group/section`), or the milestone it adds to
-   * (`group/milestone`).
-   */
-  within?: keyof typeof REVEAL;
-  /** Shown at all times, as in an empty section. */
-  always?: boolean;
-  className?: string;
 }
 
-/** Adds to a section or a milestone, like `Add goal`, showing while it is hovered. */
-export function AddAction({
+/** Adds to a section, like `Add goal`. */
+export function AddAction({children, onClick}: AddActionProps) {
+  return (
+    <TextAction kind="add" onClick={onClick}>
+      {children}
+    </TextAction>
+  );
+}
+
+/**
+ * The ways to add to a section, under what it holds: always there while it
+ * is empty; after that, only while the section is hovered or focused, in the
+ * room under it, so nothing is left blank.
+ */
+export function AddActions({
+  always = false,
   children,
-  onClick,
-  within = 'section',
-  always,
-  className,
-}: AddActionProps) {
+}: {
+  always?: boolean;
+  children: ReactNode;
+}) {
   if (useReadOnly()) return null;
   return (
-    <div className={cn('flex', !always && REVEAL[within], className)}>
-      <TextAction kind="add" onClick={onClick}>
-        {children}
-      </TextAction>
+    <div
+      className={cn(
+        'flex h-28 items-center gap-20',
+        !always &&
+          '-mb-28 opacity-0 transition-opacity duration-120 group-focus-within/section:opacity-100 group-hover/section:opacity-100',
+      )}
+    >
+      {children}
     </div>
   );
 }

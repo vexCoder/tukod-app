@@ -1,4 +1,4 @@
-import {type BoardTask, TASK_TYPES} from '@tukod/core';
+import {type BoardTask, IMPACTS, TASK_TYPES} from '@tukod/core';
 import {z} from 'zod';
 import {images} from '../trpc/inputs';
 import {listen} from '../trpc/listen';
@@ -19,6 +19,23 @@ const links = {
   milestone: number.nullable().optional(),
   goals: z.array(number).optional(),
   tagIds: z.array(z.string()).optional(),
+};
+
+/** What a task is for, and every place it changes. */
+const plan = {
+  overview: z.string().optional(),
+  scope: z
+    .array(
+      z.object({
+        scope: z.string(),
+        module: z.string(),
+        changes: z.string(),
+        impact: z.enum(IMPACTS),
+        notes: z.string(),
+      }),
+    )
+    .optional(),
+  leftOut: z.string().optional(),
 };
 
 /** The env a task has, and its versions of the project's files: `null` for Default. */
@@ -48,8 +65,7 @@ export const taskRouter = router({
         title: z.string(),
         /** What kind of change it is: feat, fix, chore, docs, refactor or test. */
         type: z.enum(TASK_TYPES),
-        goal: z.string().optional(),
-        scope: z.string().optional(),
+        ...plan,
         /** The branch its worktree starts from; the project's usual one without. */
         from: z.string().optional(),
         ...taskFiles,
@@ -64,8 +80,7 @@ export const taskRouter = router({
         id: z.string(),
         title: z.string().optional(),
         type: z.enum(TASK_TYPES).optional(),
-        goal: z.string().optional(),
-        scope: z.string().optional(),
+        ...plan,
       }),
     )
     .mutation(({ctx, input: {id, ...edit}}) =>

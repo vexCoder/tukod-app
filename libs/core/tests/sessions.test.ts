@@ -191,8 +191,9 @@ describe("a project's chats", () => {
     const task = await db.tasks.createTask({
       projectId,
       title: 'Sessions',
-      goal: '',
-      scope: '',
+      overview: '',
+      scope: [],
+      leftOut: '',
       type: 'feat',
     });
     const {agents} = await workflow();
@@ -226,15 +227,17 @@ describe("a task's sessions", () => {
     const task = await db.tasks.createTask({
       projectId,
       title: 'Sessions',
-      goal: '',
-      scope: '',
+      overview: '',
+      scope: [],
+      leftOut: '',
       type: 'feat',
     });
     const other = await db.tasks.createTask({
       projectId,
       title: 'Another',
-      goal: '',
-      scope: '',
+      overview: '',
+      scope: [],
+      leftOut: '',
       type: 'feat',
     });
     const {agents} = await workflow();
@@ -407,8 +410,9 @@ describe('send', () => {
     const task = await db.tasks.createTask({
       projectId,
       title: 'Sessions',
-      goal: '',
-      scope: '',
+      overview: '',
+      scope: [],
+      leftOut: '',
       type: 'feat',
     });
     const item = await db.workItems.createWorkItem({

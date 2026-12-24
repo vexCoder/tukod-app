@@ -82,13 +82,13 @@ const WORDS: Readonly<Record<string, Words>> = {
   },
   create_task: {
     icon: 'add',
-    wrote: ['goal', 'scope'],
+    wrote: ['overview', 'goal', 'scope', 'left_out'],
     one: named('Created', 'task', 'title'),
     many: count('Created', 'tasks'),
   },
   update_task: {
     icon: 'change',
-    wrote: ['title', 'goal', 'scope'],
+    wrote: ['title', 'overview', 'goal', 'scope', 'left_out'],
     one: task('Changed'),
     many: count('Changed', 'tasks'),
     again: true,
@@ -472,6 +472,22 @@ export function ownWordsFor(
     : {verb: many(calls.length)};
 }
 
+/** Rows an agent gave, like a task's scope, as a Markdown table. */
+function tableOf(rows: readonly unknown[]): string {
+  const given = rows.filter(
+    (row): row is Input => typeof row === 'object' && row !== null,
+  );
+  const names = [...new Set(given.flatMap(Object.keys))];
+  if (names.length === 0) return '';
+  const line = (cells: string[]) =>
+    `| ${cells.map(cell => cell.replaceAll('|', '\\|').replaceAll('\n', ' ')).join(' | ')} |`;
+  return [
+    line(names.map(name => `${name.charAt(0).toUpperCase()}${name.slice(1)}`)),
+    line(names.map(() => '---')),
+    ...given.map(row => line(names.map(name => at(row, name)))),
+  ].join('\n');
+}
+
 /**
  * What a call that worked opens to, as Markdown: what it read, or what the
  * agent wrote with it. Empty when its line says it all, as its answer then
@@ -481,14 +497,20 @@ export function ownDetail(tool: string, input: Input, gave: string): string {
   const {reads, wrote = []} = wordsOf(tool);
   if (reads) return gave;
   const parts = wrote.flatMap(path => {
-    const said = path
+    const given = path
       .split('.')
       .reduce<unknown>(
         (value, key) => (value as Input | null | undefined)?.[key],
         input,
       );
+    const said = Array.isArray(given) ? tableOf(given) : given;
     return typeof said === 'string' && said.trim() !== ''
-      ? [{name: path.split('.').at(-1)!, said: said.trim()}]
+      ? [
+          {
+            name: path.split('.').at(-1)!.replaceAll('_', ' '),
+            said: said.trim(),
+          },
+        ]
       : [];
   });
   const [only] = parts;

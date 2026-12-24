@@ -2,7 +2,6 @@ import {
   AnsweredQuestion,
   AskQuestion,
   OpenQuestion,
-  OverviewSection,
   SlideIn,
   SlideList,
   WaitingQuestion,
@@ -24,13 +23,13 @@ import {formOf, givenOf} from '@/utils/questions/questions';
 import {useAnswerQuestion, useAskQuestion, useQuestions} from '../../api/plan';
 import {useReadOnly} from '../../hooks/read-only';
 import {agentOf} from '../../utils/task/properties';
+import {AddAction, AddActions, NothingYet, PlanSection} from './parts';
 import {
   answerOf,
   type Asker,
   askerOf,
   inOrder,
   nextNumber,
-  questionsMeta,
 } from '../../utils/task/questions';
 
 type NamedAgents = ReadonlyArray<Pick<WorkflowAgent, 'id' | 'name'>>;
@@ -65,18 +64,13 @@ export function Questions({
     setRefusal(null);
   };
   return (
-    <OverviewSection
-      title="Questions"
-      count={questionsMeta(questions)}
-      onAdd={readOnly ? undefined : () => setAsking(true)}
-      addOnHover
-    >
+    <PlanSection title="Questions">
+      {questions.length === 0 && readOnly && (
+        <NothingYet>No questions.</NothingYet>
+      )}
       <SlideList>
         {inOrder(questions).map(question => (
-          <SlideIn
-            key={question.id}
-            className="not-last:mb-6 flex flex-col gap-6"
-          >
+          <SlideIn key={question.id} className="flex flex-col gap-6">
             <QuestionItem
               task={task}
               question={question}
@@ -86,6 +80,15 @@ export function Questions({
             />
           </SlideIn>
         ))}
+        {!asking && (
+          <SlideIn key="ask">
+            <AddActions always={questions.length === 0}>
+              <AddAction onClick={() => setAsking(true)}>
+                Ask a question
+              </AddAction>
+            </AddActions>
+          </SlideIn>
+        )}
         {asking && (
           <SlideIn key="asking" className="flex flex-col gap-6">
             <AskQuestion
@@ -101,7 +104,7 @@ export function Questions({
           </SlideIn>
         )}
       </SlideList>
-    </OverviewSection>
+    </PlanSection>
   );
 }
 
@@ -179,7 +182,7 @@ function QuestionItem({
         })}
       error={refusal}
       disabled={readOnly}
-      className="bg-raised"
+      inPlan
     />
   );
 }

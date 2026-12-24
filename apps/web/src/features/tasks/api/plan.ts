@@ -381,7 +381,7 @@ export function useTaskTestCases(
   });
 }
 
-/** How many of a work item's test cases passed, once they are in. `undefined` with none. */
+/** How many of a work item's test cases passed, once they are in. */
 export function useTestCount(
   taskId: string,
   number: number,
@@ -390,7 +390,7 @@ export function useTestCount(
   const {data} = useQuery(
     trpc.tasks.testCases.listTestCases.queryOptions({taskId, number}),
   );
-  if (data === undefined || data.length === 0) return undefined;
+  if (data === undefined) return undefined;
   return {
     passed: data.filter(t => t.status === 'passed').length,
     total: data.length,

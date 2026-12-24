@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "b4bbb07e-653b-46ee-b005-676fd73eeb2d",
+  "id": "096603ea-dbda-461f-86ca-81fcfdabc3d6",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
@@ -1346,7 +1346,7 @@
     },
     {
       "table": "tasks",
-      "name": "goal",
+      "name": "overview",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -1357,6 +1357,16 @@
     {
       "table": "tasks",
       "name": "scope",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "tasks",
+      "name": "left_out",
       "type": "text",
       "notNull": true,
       "autoincrement": false,

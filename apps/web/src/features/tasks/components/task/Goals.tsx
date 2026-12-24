@@ -1,11 +1,4 @@
-import {
-  EditPanel,
-  GoalItem,
-  OverviewSection,
-  SlideIn,
-  SlideList,
-  TextField,
-} from '@tukod/ui';
+import {EditPanel, GoalItem, SlideIn, SlideList, TextField} from '@tukod/ui';
 import {useState} from 'react';
 import {type Goal, messageOf} from '@/lib/api';
 import {
@@ -16,7 +9,14 @@ import {
 } from '../../api/plan';
 import {nextNumber} from '../../utils/task/questions';
 import {useReadOnly} from '../../hooks/read-only';
-import {AddAction, InPlace, Refusal} from './parts';
+import {
+  AddAction,
+  AddActions,
+  InPlace,
+  NothingYet,
+  PlanSection,
+  Refusal,
+} from './parts';
 
 /** What is true once the task is done: its goals, each edited in place. */
 export function Goals({taskId}: {taskId: string}) {
@@ -25,12 +25,8 @@ export function Goals({taskId}: {taskId: string}) {
   const [adding, setAdding] = useState(false);
   const byNumber = [...goals].sort((a, b) => a.number - b.number);
   return (
-    <OverviewSection
-      title="Goals"
-      count={goals.length > 0 ? String(goals.length) : undefined}
-      onAdd={readOnly ? undefined : () => setAdding(true)}
-      addOnHover
-    >
+    <PlanSection title="Goals">
+      {goals.length === 0 && readOnly && <NothingYet>No goals.</NothingYet>}
       <SlideList>
         {byNumber.map(goal => (
           <SlideIn key={goal.id}>
@@ -47,16 +43,13 @@ export function Goals({taskId}: {taskId: string}) {
           </SlideIn>
         ) : (
           <SlideIn key="add">
-            <AddAction
-              always={goals.length === 0}
-              onClick={() => setAdding(true)}
-            >
-              Add goal
-            </AddAction>
+            <AddActions always={goals.length === 0}>
+              <AddAction onClick={() => setAdding(true)}>Add goal</AddAction>
+            </AddActions>
           </SlideIn>
         )}
       </SlideList>
-    </OverviewSection>
+    </PlanSection>
   );
 }
 

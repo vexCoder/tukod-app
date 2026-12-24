@@ -145,8 +145,18 @@ describe("a project's task tools", () => {
     await call('create_task', {
       type: 'feat',
       title: 'Sessions',
-      goal: 'Talk to the agent',
-      scope: 'No UI',
+      overview: 'Talk to the agent',
+      scope: [
+        {scope: 'web', module: 'chat/', changes: 'Shows it', impact: 'low'},
+        {
+          scope: 'api',
+          module: 'db/schema.ts',
+          changes: 'Adds sessions',
+          impact: 'high',
+          notes: 'Every query reads it.',
+        },
+      ],
+      left_out: 'The terminal',
     });
     await services.tagService.addTag(projectId, 'db');
 
@@ -219,8 +229,12 @@ describe("a project's task tools", () => {
         'Type: feat',
         'Status: planning, in the column "To do"',
         `Folder: ${join(repo.worktreeRoot, 'TUK', 'TUK-1')}`,
-        'Goal: Talk to the agent',
-        'Scope: No UI',
+        'Overview: Talk to the agent',
+        '',
+        '## Scope',
+        '- api, db/schema.ts: Adds sessions. Impact: High. Every query reads it.',
+        '- web, chat/: Shows it. Impact: Low.',
+        'Left out: The terminal',
         '',
         '## Questions',
         '- Q1: Which table?',
@@ -260,8 +274,10 @@ describe("a project's task tools", () => {
         'Type: feat',
         'Status: planning, in the column "To do"',
         `Folder: ${join(repo.worktreeRoot, 'TUK', 'TUK-1')}`,
-        'Goal: Not set.',
-        'Scope: Not set.',
+        'Overview: Not set.',
+        '',
+        '## Scope',
+        'None yet.',
         '',
         '## Questions',
         'None yet.',
@@ -288,7 +304,7 @@ describe("a project's task tools", () => {
 
     await call('update_task', {
       task: 'TUK-1',
-      scope: 'Backend only',
+      left_out: 'The web app',
       type: 'refactor',
     });
     await call('update_work_item', {task: 'TUK-1', number: 1, goals: [2, 1]});
@@ -308,7 +324,7 @@ describe("a project's task tools", () => {
     await call('remove_question', {task: 'TUK-1', number: 1});
 
     const task = await taskOf('TUK-1');
-    expect(task).toMatchObject({scope: 'Backend only', type: 'refactor'});
+    expect(task).toMatchObject({leftOut: 'The web app', type: 'refactor'});
     const items = await services.workItemService.listWorkItems(task.id);
     const goals = await services.goalService.listGoals(task.id);
     expect(items.map(w => [w.title, w.goalIds])).toEqual([

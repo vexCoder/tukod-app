@@ -36,7 +36,7 @@ async function seedBoard(b: FakeBackend): Promise<Seeded> {
 
   await b.api.tasks.updateTask({
     id: first.taskId,
-    goal: 'People sign in with Google.\nAnd stay signed in.',
+    overview: 'People sign in with Google.\nAnd stay signed in.',
   });
   await addItem(b, first, 'Users table', {status: 'done'});
   await addItem(b, first, 'Google OAuth client');
@@ -136,7 +136,7 @@ describe('the project’s board', () => {
     expect(cardsIn('Done')).toEqual([PLAIN]);
   });
 
-  it('shows on a card how many work items are done, its tests, its type and its goal’s first line', async () => {
+  it('shows on a card how many work items are done, its tests, its type and its overview’s first line', async () => {
     await openBoard();
     const auth = card(AUTH);
 
@@ -703,9 +703,8 @@ describe('the New task dialog', () => {
     await newTask().getByLabelText('Title').fill('Sign out from every device');
     await newTask().getByRole('radio', {name: 'fix'}).click();
     await newTask()
-      .getByLabelText('Goal')
+      .getByLabelText('Overview')
       .fill('  People can end every session they have, from any device. ');
-    await newTask().getByLabelText('Scope').fill('Web sessions only');
     await newTask().getByRole('button', {name: 'Add task'}).click();
 
     await expect.element(newTask()).not.toBeInTheDocument();
@@ -714,8 +713,7 @@ describe('the New task dialog', () => {
         projectId,
         title: 'Sign out from every device',
         type: 'fix',
-        goal: 'People can end every session they have, from any device.',
-        scope: 'Web sessions only',
+        overview: 'People can end every session they have, from any device.',
       },
     ]);
     expect(history.location.pathname).toBe(`/projects/${projectId}/tasks`);

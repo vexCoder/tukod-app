@@ -26,6 +26,7 @@ import {
   questionNumber,
   recordAnswer,
 } from './question.tools';
+import {planShape, scopeText} from './scope';
 import type {TestCaseService} from './test-case.service';
 import {TaskNotFoundError} from './task.errors';
 import {TASK_TYPES, type TaskService, type TaskState} from './task.service';
@@ -138,7 +139,7 @@ export function taskTools(
     defineTool({
       name: 'list_tasks',
       description:
-        "The project's tasks, oldest first, with where each one is. A task is a dev plan: its goal, scope, questions, milestones, goals and work items.",
+        "The project's tasks, oldest first, with where each one is. A task is a dev plan: its overview, scope, questions, milestones, goals and work items.",
       input: z.object({}),
       run: async () => {
         const tasks = await taskService.listTasks(projectId);
@@ -151,19 +152,18 @@ export function taskTools(
     defineTool({
       name: 'get_task',
       description:
-        'A task as it is now: its goal, scope, questions and their answers, milestones, goals, and work items with their test cases.',
+        'A task as it is now: its overview, scope, questions and their answers, milestones, goals, and work items with their test cases.',
       input: z.object({task: taskKey}),
       run: async ({task}) => describeTask(services, await ownTask(task)),
     }),
     defineTool({
       name: 'create_task',
       description:
-        'Starts a task: a dev plan for one piece of work on the project. Its goal says what is true once it is done; its scope what it covers, and what it leaves out. It starts in the first column of the board, and nothing is done on it until it is moved on.',
+        'Starts a task: a dev plan for one piece of work on the project. Its overview says what it is for; its scope every place it changes. It starts in the first column of the board, and nothing is done on it until it is moved on.',
       input: z.object({
         title: z.string(),
         type: taskType,
-        goal: z.string().optional(),
-        scope: z.string().optional(),
+        ...planShape,
         from: z
           .string()
           .optional()
@@ -173,10 +173,14 @@ export function taskTools(
         ...taskFilesShape,
       }),
       run: async input => {
-        const {env, files, ...plan} = input;
+        const {env, files, left_out: leftOut, ...plan} = input;
         const task = await taskService.createTask(
           projectId,
-          {...plan, ...(await taskFilesService.idsOf(projectId, {env, files}))},
+          {
+            ...plan,
+            leftOut,
+            ...(await taskFilesService.idsOf(projectId, {env, files})),
+          },
           {kind: 'chat'},
         );
         return `Created ${task.key}.`;
@@ -185,19 +189,18 @@ export function taskTools(
     defineTool({
       name: 'update_task',
       description:
-        "Changes a task's title, type, goal or scope, or the env and files its folder has. What isn't given stays.",
+        "Changes a task's title, type, overview, scope or what it leaves out, or the env and files its folder has. What isn't given stays.",
       input: z.object({
         task: taskKey,
         title: z.string().optional(),
         type: taskType.optional(),
-        goal: z.string().optional(),
-        scope: z.string().optional(),
+        ...planShape,
         ...taskFilesShape,
       }),
-      run: async ({task, env, files, ...edit}) => {
+      run: async ({task, env, files, left_out: leftOut, ...edit}) => {
         const found = await ownTask(task);
         const picked = await taskFilesService.idsOf(projectId, {env, files});
-        await taskService.updateTask(found.id, edit);
+        await taskService.updateTask(found.id, {...edit, leftOut});
         await taskFilesService.setFiles(found.id, picked, {kind: 'chat'});
       },
     }),
@@ -466,8 +469,11 @@ export function taskText({
     `Type: ${task.type}`,
     `Status: ${task.status}${column ? `, in the column "${column.name}"` : ''}`,
     `Folder: ${task.worktreePath ?? 'none: it was removed when the task was archived.'}`,
-    `Goal: ${task.goal || 'Not set.'}`,
-    `Scope: ${task.scope || 'Not set.'}`,
+    `Overview: ${task.overview || 'Not set.'}`,
+    '',
+    '## Scope',
+    ...none(task.scope.map(row => `- ${scopeText(row)}`)),
+    ...(task.leftOut ? [`Left out: ${task.leftOut}`] : []),
     '',
     '## Questions',
     ...none(
@@ -543,8 +549,9 @@ export async function taskPlan(
   const more = (description: string) => (description ? `. ${description}` : '');
   return Object.fromEntries([
     ['task.title', `Title: ${task.title}`],
-    ['task.goal', `Goal: ${task.goal || 'Not set.'}`],
-    ['task.scope', `Scope: ${task.scope || 'Not set.'}`],
+    ['task.overview', `Overview: ${task.overview || 'Not set.'}`],
+    ...scopeParts(task.scope),
+    ...(task.leftOut ? [['task.leftOut', `Left out: ${task.leftOut}`]] : []),
     ...questions.flatMap(q => [
       [`Q${q.number}`, `Q${q.number}: ${q.text}`],
       ...(q.answeredAt === null
@@ -579,6 +586,20 @@ export async function taskPlan(
       ];
     }),
   ]);
+}
+
+/** Each place the task changes under where it is, which is what it is known by. */
+function scopeParts(rows: TaskState['scope']): Array<[string, string]> {
+  const times = new Map<string, number>();
+  return rows.map(row => {
+    const place = `${row.scope}/${row.module}`;
+    const nth = (times.get(place) ?? 0) + 1;
+    times.set(place, nth);
+    return [
+      `scope.${place}${nth === 1 ? '' : `.${nth}`}`,
+      `Scope: ${scopeText(row)}`,
+    ];
+  });
 }
 
 /** How far a work item is, in words. */

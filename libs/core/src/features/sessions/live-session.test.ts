@@ -436,7 +436,7 @@ describe('where the person is', () => {
 });
 
 describe('a note after a prompt', () => {
-  const note = 'Changed since last time:\n- Goal: Keep them';
+  const note = 'Changed since last time:\n- Overview: Keep them';
 
   it('is told the agent after the text, and logged as part of it and on its own', async () => {
     const {live, agent, events} = setup();
@@ -527,7 +527,7 @@ describe('sentPrompt', () => {
       source,
       cause,
       images,
-      note: 'Changed since last time:\n- Goal: Keep them',
+      note: 'Changed since last time:\n- Overview: Keep them',
       view: "TUK-3's board",
     });
     await live.send('Thanks');

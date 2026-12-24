@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import {useTask} from '../../api/tasks';
+import type {Task} from '@/lib/api';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {withProject} from '@/testing/render-app';
 import {renderComponent} from '@/testing/render-component';
@@ -12,9 +13,17 @@ function Head({taskId}: {taskId: string}) {
   return task ? <TaskHead task={task} /> : null;
 }
 
-/** TUK-1, a fix, with the goal and scope given, closed as `closed` says. */
+const PLACE = {
+  scope: 'api',
+  module: 'users.ts',
+  changes: 'A new column',
+  impact: 'high' as const,
+  notes: 'Every sign-in reads it',
+};
+
+/** TUK-1, a fix, with the fields given, closed as `closed` says. */
 async function openHead(
-  fields: {goal?: string; scope?: string} = {},
+  fields: Partial<Pick<Task, 'overview' | 'scope' | 'leftOut'>> = {},
   closed: 'archived' | 'cancelled' | null = null,
 ) {
   let taskId = '';
@@ -61,22 +70,16 @@ const updates = (backend: FakeBackend) =>
     .map(call => call.input);
 
 describe('TaskHead', () => {
-  it('shows its key, type and title, and its goal and scope under their names', async () => {
+  it('shows its key, type and title, and its overview', async () => {
     await openHead({
-      goal: 'Every session ends at once',
-      scope: 'Every device.\nNot the API tokens.',
+      overview: 'Every session ends at once.\nOn every device.',
     });
 
     const head = page.getByRole('banner').last();
     await expect.element(head.getByText('TUK-1')).toBeVisible();
     await expect.element(head.getByText('fix', {exact: true})).toBeVisible();
-    await expect.element(head.getByText('Goal')).toBeVisible();
     await expect
-      .element(head.getByText('Every session ends at once'))
-      .toBeVisible();
-    await expect.element(head.getByText('Scope')).toBeVisible();
-    await expect
-      .element(head.getByText('Every device. Not the API tokens.'))
+      .element(head.getByText('Every session ends at once. On every device.'))
       .toBeVisible();
   });
 
@@ -119,15 +122,12 @@ describe('TaskHead', () => {
     expect(head.element().textContent).toBe('TUK-1fixSign out everywhere');
   });
 
-  it('shows no goal or scope when the task has none', async () => {
-    await openHead();
-
-    await expect.element(page.getByText('Goal')).not.toBeInTheDocument();
-    await expect.element(page.getByText('Scope')).not.toBeInTheDocument();
-  });
-
   it('opens in place with what the task has, the title focused', async () => {
-    await openHead({goal: 'Every session ends', scope: 'Every device'});
+    await openHead({
+      overview: 'Every session ends',
+      scope: [PLACE],
+      leftOut: 'The API tokens',
+    });
 
     await editTask();
 
@@ -147,11 +147,17 @@ describe('TaskHead', () => {
       .element(form().getByRole('radio', {name: 'fix'}))
       .toBeChecked();
     await expect
-      .element(form().getByLabelText('Goal'))
+      .element(form().getByLabelText('Overview'))
       .toHaveValue('Every session ends');
     await expect
-      .element(form().getByLabelText('Scope'))
-      .toHaveValue('Every device');
+      .element(form().getByLabelText('Place 1, scope'))
+      .toHaveValue('api');
+    await expect
+      .element(form().getByRole('combobox', {name: 'Place 1, impact'}))
+      .toHaveTextContent('High');
+    await expect
+      .element(form().getByLabelText('Left out'))
+      .toHaveValue('The API tokens');
     expect(
       form()
         .getByRole('radio')
@@ -160,14 +166,20 @@ describe('TaskHead', () => {
     ).toEqual(['feat', 'fix', 'chore', 'docs', 'refactor', 'test']);
   });
 
-  it('saves the title and type, and the goal and scope trimmed, then reads again', async () => {
+  it('saves the title and type, the overview trimmed and the scope, then reads again', async () => {
     const {backend, taskId} = await openHead();
 
     await editTask();
     await form().getByLabelText('Title').fill('Sign out of every device');
     await form().getByRole('radio', {name: 'feat'}).click();
-    await form().getByLabelText('Goal').fill('  No session is left  ');
-    await form().getByLabelText('Scope').fill('\n Desktop and web \n');
+    await form().getByLabelText('Overview').fill('  No session is left  ');
+    await form().getByRole('button', {name: 'Add place'}).click();
+    await form().getByLabelText('Place 1, scope').fill('web');
+    await form().getByLabelText('Place 1, module').fill('session/');
+    await form().getByLabelText('Place 1, changes').fill('Ends them all');
+    await form().getByRole('combobox', {name: 'Place 1, impact'}).click();
+    await page.getByRole('option', {name: 'Medium'}).click();
+    await form().getByLabelText('Left out').fill(' The API tokens ');
     await form().getByRole('button', {name: 'Save'}).click();
 
     await expect.element(form()).not.toBeInTheDocument();
@@ -176,8 +188,17 @@ describe('TaskHead', () => {
         id: taskId,
         title: 'Sign out of every device',
         type: 'feat',
-        goal: 'No session is left',
-        scope: 'Desktop and web',
+        overview: 'No session is left',
+        scope: [
+          {
+            scope: 'web',
+            module: 'session/',
+            changes: 'Ends them all',
+            impact: 'medium',
+            notes: '',
+          },
+        ],
+        leftOut: 'The API tokens',
       },
     ]);
     await expect

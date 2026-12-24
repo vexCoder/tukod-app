@@ -15,6 +15,15 @@ export {
   type WaitingQuestionProps,
 } from './Question';
 export {
+  type Impact,
+  ImpactMark,
+  ScopeFields,
+  type ScopeFieldsProps,
+  type ScopePlace,
+  ScopeTable,
+  type ScopeTableProps,
+} from './ScopeTable';
+export {
   GoalItem,
   type GoalItemProps,
   MilestoneItem,

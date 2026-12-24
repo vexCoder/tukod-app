@@ -86,12 +86,17 @@ describe('a task, from the idea to archived', () => {
     const taskId = backend.tasks[0]!.id;
 
     // Planned: two work items, in the order they are done.
+    await main()
+      .getByRole('tab', {name: /^Work items/})
+      .click();
     await addWorkItem('Exchange the code');
     await addWorkItem('Google button');
-    expect(steps()).toEqual([
-      'To do: W1Exchange the code',
-      'To do: W2Google button',
-    ]);
+    await expect
+      .poll(steps)
+      .toEqual([
+        'To do: W1Exchange the codeno tests',
+        'To do: W2Google buttonno tests',
+      ]);
 
     // Started by dragging its card to In progress.
     await page.getByRole('link', {name: 'Back to Board'}).click();
@@ -111,9 +116,15 @@ describe('a task, from the idea to archived', () => {
 
     // Its page says which work item is being done.
     await card().getByRole('link', {name: 'Google auth'}).click();
+    await main()
+      .getByRole('tab', {name: /^Work items/})
+      .click();
     await expect
       .poll(steps)
-      .toEqual(['Being done: W1Exchange the code', 'To do: W2Google button']);
+      .toEqual([
+        'Being done: W1Exchange the codeno tests',
+        'To do: W2Google buttonno tests',
+      ]);
     await expect
       .element(property('Status'))
       .toHaveTextContent('StatusIn progress· Working');
@@ -144,14 +155,19 @@ describe('a task, from the idea to archived', () => {
     expect(backend.tasks[0]!.columnId).toBe(
       backend.columns.find(c => c.name === 'In progress')!.id,
     );
-    expect(steps()[0]).toBe('Being done: W1Exchange the code');
+    await expect
+      .poll(() => steps()[0])
+      .toBe('Being done: W1Exchange the codeno tests');
 
     // Both are done, one after the other, and the workflow moves it to Review.
     backend.finishItem(taskId, 1);
     backend.startItem(taskId, 2);
     await expect
       .poll(steps)
-      .toEqual(['Done: W1Exchange the code', 'Being done: W2Google button']);
+      .toEqual([
+        'Done: W1Exchange the codeno tests',
+        'Being done: W2Google buttonno tests',
+      ]);
     backend.finishItem(taskId, 2);
     backend.setDiff(taskId, PATCH, {
       files: [
@@ -222,17 +238,23 @@ describe('a task, from the idea to archived', () => {
       },
     ]);
     await page.getByRole('link', {name: 'Back to TUK-1'}).click();
+    await main()
+      .getByRole('tab', {name: /^Work items/})
+      .click();
     await expect
       .poll(steps)
       .toEqual([
-        'To do: W1Exchange the codeChanges asked for',
-        'Done: W2Google button',
+        'To do: W1Exchange the codeChanges asked forno tests',
+        'Done: W2Google buttonno tests',
       ]);
     // Build, told of it where the task is, turns W1 on again.
     backend.startItem(taskId, 1);
     await expect
       .poll(steps)
-      .toEqual(['Being done: W1Exchange the code', 'Done: W2Google button']);
+      .toEqual([
+        'Being done: W1Exchange the codeno tests',
+        'Done: W2Google buttonno tests',
+      ]);
     await expect
       .element(property('Status'))
       .toMatchTextContent(/^StatusReview/);
@@ -249,7 +271,10 @@ describe('a task, from the idea to archived', () => {
     toReview(backend, taskId, build);
     await expect
       .poll(steps)
-      .toEqual(['Done: W1Exchange the code', 'Done: W2Google button']);
+      .toEqual([
+        'Done: W1Exchange the codeno tests',
+        'Done: W2Google buttonno tests',
+      ]);
     await property('Move to').getByRole('button', {name: 'Done'}).click();
     await expect.element(property('Status')).toMatchTextContent(/^StatusDone/);
 

@@ -106,6 +106,9 @@ async function showCancelled() {
 describe('cancelling a task', () => {
   it('cancels it from its page’s menu, which then can only be read, under its banner', async () => {
     const {backend, taskId} = await openTask(taskPage);
+    await main()
+      .getByRole('tab', {name: /^Goals/})
+      .click();
     await expect
       .element(main().getByRole('button', {name: 'Add goal'}))
       .toBeInTheDocument();
@@ -128,6 +131,9 @@ describe('cancelling a task', () => {
       .element(main().getByRole('button', {name: /^Edit /}))
       .not.toBeInTheDocument();
     // Its question can't be answered: nothing can be picked or written.
+    await main()
+      .getByRole('tab', {name: /^Questions/})
+      .click();
     await expect
       .element(main().getByRole('button', {name: 'Every device'}))
       .toBeDisabled();
@@ -174,6 +180,9 @@ describe('cancelling a task', () => {
       cancelled: true,
       asking: true,
     });
+    await main()
+      .getByRole('tab', {name: /^Goals/})
+      .click();
     await expect.element(cancelled()).toHaveTextContent(BANNER);
 
     await cancelled().getByRole('button', {name: 'Restore'}).click();
@@ -284,6 +293,9 @@ describe('a cancelled task’s work item', () => {
 describe('archiving a task', () => {
   it('archives it from its page’s menu: it can only be read there, leaves the board, and is in the list under Archived', async () => {
     const {backend, history, projectId, taskId} = await openTask(taskPage);
+    await main()
+      .getByRole('tab', {name: /^Goals/})
+      .click();
     const going = held();
     backend.cleanHeld = going.promise;
 

@@ -1,9 +1,8 @@
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
-import {OverviewSection as PlanSection} from '@tukod/ui';
 import {render} from 'vitest-browser-react';
 import {ReadOnly} from '../../hooks/read-only';
-import {AddAction, InPlace, Refusal} from './parts';
+import {AddAction, AddActions, InPlace, PlanSection, Refusal} from './parts';
 
 /** Whether the element's wrapper shows: it is there at all times, but faded out. */
 const shown = (element: Element) =>
@@ -23,92 +22,80 @@ function lowestOpacity(find: () => Element, ms = 400): Promise<number> {
   });
 }
 
-describe('AddAction', () => {
+describe('AddActions', () => {
   it('adds when clicked', async () => {
     const onClick = vi.fn<() => void>();
-    await render(<AddAction onClick={onClick}>Add goal</AddAction>);
+    await render(
+      <PlanSection title="Goals">
+        <AddActions always>
+          <AddAction onClick={onClick}>Add goal</AddAction>
+        </AddActions>
+      </PlanSection>,
+    );
 
     await page.getByRole('button', {name: 'Add goal'}).click();
 
-    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onClick).toHaveBeenCalledOnce();
   });
 
-  it('shows nothing on a task that can only be read', async () => {
-    await render(
-      <ReadOnly value="cancelled">
-        <p>People sign in with Google</p>
-        <AddAction always onClick={() => {}}>
-          Add goal
-        </AddAction>
-      </ReadOnly>,
-    );
+  it.each(['cancelled', 'archived'] as const)(
+    'has nothing to add with on a task that is %s',
+    async closed => {
+      await render(
+        <ReadOnly value={closed}>
+          <PlanSection title="Goals">
+            <p>People sign in with Google</p>
+            <AddActions always>
+              <AddAction onClick={() => {}}>Add goal</AddAction>
+            </AddActions>
+          </PlanSection>
+        </ReadOnly>,
+      );
 
-    await expect
-      .element(page.getByText('People sign in with Google'))
-      .toBeVisible();
-    expect(page.getByRole('button').elements()).toEqual([]);
-  });
+      await expect
+        .element(page.getByText('People sign in with Google'))
+        .toBeVisible();
+      expect(page.getByRole('button').elements()).toEqual([]);
+    },
+  );
 
-  it('shows only while its section is hovered', async () => {
+  /** A section with one goal, and the way to add another. */
+  async function open(always?: boolean) {
     await render(
       <PlanSection title="Goals">
-        <p>People sign in with Google</p>
-        <AddAction onClick={() => {}}>Add goal</AddAction>
+        <p style={{height: 28}}>People sign in with Google</p>
+        <AddActions {...(always && {always})}>
+          <AddAction onClick={() => {}}>Add goal</AddAction>
+        </AddActions>
       </PlanSection>,
     );
-    const add = page.getByRole('button', {name: 'Add goal'}).element();
+    return page.getByRole('button', {name: 'Add goal'}).element();
+  }
+  const height = () =>
+    page.getByRole('region', {name: 'Goals'}).element().getBoundingClientRect()
+      .height;
+
+  it('shows only while its section is hovered, taking no room', async () => {
+    const add = await open();
 
     expect(shown(add)).toBe(false);
+    expect(height()).toBe(28);
     await page.getByText('People sign in with Google').hover();
     await expect.poll(() => shown(add)).toBe(true);
+    expect(height()).toBe(28);
   });
 
   it('shows while its section has the focus', async () => {
-    await render(
-      <PlanSection title="Goals">
-        <AddAction onClick={() => {}}>Add goal</AddAction>
-      </PlanSection>,
-    );
-    const add = page.getByRole('button', {name: 'Add goal'});
+    const add = await open();
 
-    add.element().focus();
+    (add as HTMLElement).focus();
 
-    await expect.poll(() => shown(add.element())).toBe(true);
+    await expect.poll(() => shown(add)).toBe(true);
   });
 
   it('shows at all times when asked, as in an empty section', async () => {
-    await render(
-      <PlanSection title="Goals">
-        <AddAction always onClick={() => {}}>
-          Add goal
-        </AddAction>
-      </PlanSection>,
-    );
-
-    expect(shown(page.getByRole('button', {name: 'Add goal'}).element())).toBe(
-      true,
-    );
-  });
-
-  it('shows with its milestone, not its whole section, when within one', async () => {
-    await render(
-      <PlanSection title="Milestones">
-        <p>Sign-in works</p>
-        <div className="group/milestone">
-          <p>Users table</p>
-          <AddAction within="milestone" onClick={() => {}}>
-            Add work item
-          </AddAction>
-        </div>
-      </PlanSection>,
-    );
-    const add = page.getByRole('button', {name: 'Add work item'}).element();
-
-    await page.getByText('Sign-in works').hover();
-    await new Promise(resolve => setTimeout(resolve, 200));
-    expect(shown(add)).toBe(false);
-    await page.getByText('Users table').hover();
-    await expect.poll(() => shown(add)).toBe(true);
+    expect(shown(await open(true))).toBe(true);
+    expect(height()).toBe(56);
   });
 });
 

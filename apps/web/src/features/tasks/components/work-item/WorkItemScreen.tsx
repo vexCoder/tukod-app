@@ -43,6 +43,7 @@ export function WorkItemScreen({
             <Link
               to="/projects/$projectId/tasks/$taskId"
               params={{projectId, taskId}}
+              search={{tab: 'items'}}
             />
           }
         />
@@ -90,6 +91,7 @@ function ItemPage({task, item}: {task: Task; item: WorkItem}) {
           onRemoved={() =>
             navigate({
               to: '/projects/$projectId/tasks/$taskId',
+              search: {tab: 'items'},
               params: {projectId: task.projectId, taskId: task.id},
             })
           }

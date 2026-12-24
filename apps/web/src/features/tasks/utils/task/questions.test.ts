@@ -5,7 +5,6 @@ import {
   askerOf,
   inOrder,
   nextNumber,
-  questionsMeta,
   saidOf,
   stillUp,
   upOf,
@@ -54,26 +53,6 @@ describe('inOrder', () => {
     ];
 
     expect(inOrder(questions).map(q => q.number)).toEqual([1, 2, 3, 4]);
-  });
-});
-
-describe('questionsMeta', () => {
-  it('counts the open and the answered ones', () => {
-    expect(
-      questionsMeta([
-        question({number: 1, answeredAt: at}),
-        question({number: 2}),
-        question({number: 3, answeredAt: at}),
-      ]),
-    ).toBe('1 open · 2 answered');
-  });
-
-  it('leaves out a count of none, and says nothing with no questions', () => {
-    expect(questionsMeta([question({number: 1})])).toBe('1 open');
-    expect(questionsMeta([question({number: 1, answeredAt: at})])).toBe(
-      '1 answered',
-    );
-    expect(questionsMeta([])).toBe('');
   });
 });
 

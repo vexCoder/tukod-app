@@ -1,7 +1,6 @@
 import {Input} from '@ui-sdk/react/input';
 import {Textarea} from '@ui-sdk/react/textarea';
 import {
-  ArrowDown,
   ArrowRight,
   ChevronLeft,
   ChevronRight,
@@ -19,6 +18,7 @@ import {Icon} from '../base/Icon';
 import {Checkbox, PickOption} from '../forms/Choice';
 import {EditPanel, Refusal} from '../forms/EditPanel';
 import {SlideIn, SlideList} from '../lists/SlideList';
+import {MARK_COLUMN, NUMBER_COLUMN, UNDER_WORDS} from './columns';
 
 /** A question's options rise in one after another, 40ms apart. */
 const ONE_BY_ONE =
@@ -78,6 +78,8 @@ export interface OpenQuestionProps {
   error?: string | null;
   /** It can't be answered now, as on a cancelled task. */
   disabled?: boolean;
+  /** Set in the columns of the ticket's plan, with no box around it. */
+  inPlan?: boolean;
   className?: string;
 }
 
@@ -100,6 +102,7 @@ export function OpenQuestion({
   steps,
   error,
   disabled = false,
+  inPlan = false,
   className,
 }: OpenQuestionProps) {
   const [chosen, setChosen] = useState<readonly number[]>(answer?.chosen ?? []);
@@ -142,12 +145,26 @@ export function OpenQuestion({
         event.stopPropagation();
         onKeep();
       }}
-      className={cn('flex flex-col gap-10 px-14 py-12', className)}
+      className={cn(
+        'flex flex-col gap-10',
+        // All but its first line starts where its words do.
+        inPlan ? 'py-4 *:not-first:ml-88' : 'px-14 py-12',
+        className,
+      )}
     >
       {steps && <Steps {...steps} />}
-      <div className="flex items-start gap-6">
-        <Icon icon={CircleHelp} className="mt-3 shrink-0 text-needs-you" />
-        <span className="font-mono text-small leading-20 text-needs-you">
+      <div className={cn('flex items-start', !inPlan && 'gap-6')}>
+        <span
+          className={cn('flex h-20 shrink-0 items-center', inPlan && 'w-24')}
+        >
+          <Icon icon={CircleHelp} className="text-needs-you" />
+        </span>
+        <span
+          className={cn(
+            'font-mono text-small leading-20 text-needs-you',
+            inPlan && 'w-64 shrink-0',
+          )}
+        >
           Q{number}
         </span>
         <span
@@ -310,21 +327,24 @@ export function WaitingQuestion({
   return (
     <article
       aria-label={`Q${number} ${text}`}
-      className={cn('flex items-center gap-8 bg-raised px-14 py-10', className)}
+      className={cn('flex min-h-28 items-center', className)}
     >
-      <Icon icon={CircleHelp} className="shrink-0 text-needs-you" />
-      <span className="font-mono text-small text-needs-you">Q{number}</span>
+      <span className={MARK_COLUMN}>
+        <Icon icon={CircleHelp} className="text-needs-you" />
+      </span>
+      <span className={cn(NUMBER_COLUMN, 'text-needs-you')}>Q{number}</span>
       <span className="min-w-0 flex-1 truncate text-body text-fg select-text">
         {text}
       </span>
-      {note && <span className="shrink-0 text-small text-faint">{note}</span>}
+      {note && (
+        <span className="shrink-0 pl-20 text-small text-faint">{note}</span>
+      )}
       <TextAction
         kind="quiet"
         onClick={onAnswer}
-        className="shrink-0 font-semibold text-fg"
+        className="ml-8 shrink-0 font-semibold text-fg"
       >
         Answer
-        <Icon icon={ArrowDown} size={12} />
       </TextAction>
     </article>
   );
@@ -354,18 +374,21 @@ export function AnsweredQuestion({
   return (
     <article
       aria-label={`Q${number} ${text}`}
-      className={cn(
-        'flex flex-col gap-4 bg-raised px-14 py-10 select-text',
-        className,
-      )}
+      className={cn('flex flex-col select-text', className)}
     >
-      <div className="flex items-center gap-8">
-        <Icon icon={CircleCheck} className="shrink-0 text-done" />
-        <span className="font-mono text-small text-done">Q{number}</span>
+      <div className="flex min-h-28 items-center">
+        <span className={MARK_COLUMN}>
+          <Icon icon={CircleCheck} className="text-done" />
+        </span>
+        <span className={cn(NUMBER_COLUMN, 'text-done')}>Q{number}</span>
         <span title={text} className="truncate text-body text-muted">
           {text}
         </span>
-        <Icon icon={ArrowRight} size={12} className="shrink-0 text-faint" />
+        <Icon
+          icon={ArrowRight}
+          size={12}
+          className="mx-8 shrink-0 text-faint"
+        />
         <span
           title={answer}
           className="max-w-[60%] shrink-0 truncate text-body font-semibold text-fg"
@@ -374,12 +397,20 @@ export function AnsweredQuestion({
         </span>
         <span className="flex-1" />
         {onChange && (
-          <TextAction kind="quiet" onClick={onChange} className="shrink-0">
+          <TextAction
+            kind="quiet"
+            onClick={onChange}
+            className="ml-20 shrink-0"
+          >
             Change
           </TextAction>
         )}
       </div>
-      {words && <p className="pl-20 text-small text-fg-soft">“{words}”</p>}
+      {words && (
+        <p className={cn(UNDER_WORDS, 'pb-4 text-small text-fg-soft')}>
+          “{words}”
+        </p>
+      )}
     </article>
   );
 }

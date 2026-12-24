@@ -1,22 +1,23 @@
 import {Link} from '@tanstack/react-router';
-import {OverviewSection, TestCaseRow, WorkItemTag} from '@tukod/ui';
+import {TestCaseRow, WorkItemTag} from '@tukod/ui';
 import type {Task} from '@/lib/api';
 import {useTaskTestCases} from '../../api/plan';
+import {NothingYet, PlanSection} from './parts';
 
 /**
  * Every test case of the task, in its work items' order, each with the work
  * item it is for: what it checks, opening to what should happen and what its
- * agent said. Nothing while there are none.
+ * agent said.
  */
 export function TaskTestCases({task}: {task: Pick<Task, 'id' | 'projectId'>}) {
   const tests = useTaskTestCases(task.id);
-  if (tests.length === 0) return null;
-  const passed = tests.filter(({test}) => test.status === 'passed').length;
   return (
-    <OverviewSection
-      title="Test cases"
-      count={`${passed} of ${tests.length} passed`}
-    >
+    <PlanSection title="Test cases">
+      {tests.length === 0 && (
+        <NothingYet>
+          None yet. They are added to a work item, on its page.
+        </NothingYet>
+      )}
       <ul className="flex flex-col">
         {tests.map(({item, test}) => (
           <li key={test.id}>
@@ -46,6 +47,6 @@ export function TaskTestCases({task}: {task: Pick<Task, 'id' | 'projectId'>}) {
           </li>
         ))}
       </ul>
-    </OverviewSection>
+    </PlanSection>
   );
 }

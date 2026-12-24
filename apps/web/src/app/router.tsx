@@ -24,6 +24,7 @@ import {
   usePlaces,
 } from '@/stores/places';
 import {AppFrame} from './layout/AppFrame';
+import {type PlanTab, tabOf} from '@/features/tasks/utils/task/tabs';
 import {
   BoardRoute,
   ChangesRoute,
@@ -256,6 +257,10 @@ const taskRoute = createRoute({
   component: Outlet,
 });
 
+/**
+ * The task's page. `tab` is the part of its plan that is open, so going back
+ * to it opens the same one; without it, the page picks.
+ */
 const taskIndexRoute = createRoute({
   getParentRoute: () => taskRoute,
   path: '/',
@@ -274,6 +279,10 @@ const taskIndexRoute = createRoute({
         trpc.tasks.listEvents.queryOptions({id: taskId}),
       ),
     ]),
+  validateSearch: (search: Record<string, unknown>): {tab?: PlanTab} => {
+    const tab = tabOf(search.tab);
+    return tab === undefined ? {} : {tab};
+  },
   component: TaskRoute,
 });
 

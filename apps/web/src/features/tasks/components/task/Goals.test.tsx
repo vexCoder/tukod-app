@@ -62,10 +62,10 @@ const TWO = [
 ];
 
 describe('Goals', () => {
-  it('lists the goals, each with what it means, and how many there are', async () => {
+  it('lists the goals, each with what it means', async () => {
     await openGoals(TWO);
 
-    await expect.element(section().getByText('2', {exact: true})).toBeVisible();
+    await expect.element(section().getByText('G2')).toBeVisible();
     expect(numbers()).toEqual(['G1', 'G2']);
     await expect
       .element(section().getByText('Through its consent screen'))
@@ -92,13 +92,9 @@ describe('Goals', () => {
     expect(numbers()).toEqual(['G1', 'G2']);
   });
 
-  it('shows no count, and Add goal at all times, when there are none', async () => {
+  it('shows Add goal at all times when there are none', async () => {
     await openGoals();
 
-    expect(
-      section().getByRole('heading', {name: 'Goals'}).element().parentElement!
-        .textContent,
-    ).toBe('Goals');
     await expect.poll(addShown).toBe(true);
   });
 
@@ -110,12 +106,12 @@ describe('Goals', () => {
     await expect.poll(addShown).toBe(true);
   });
 
-  it('adds the next goal, after the highest number, from Add goal or the +', async () => {
+  it('adds the next goal, after the highest number', async () => {
     const {backend, taskId} = await openGoals(TWO, (b, id) =>
       b.api.tasks.goals.removeGoal({taskId: id, number: 1}),
     );
 
-    await section().getByRole('button', {name: 'Add to Goals'}).click();
+    await section().getByRole('button', {name: 'Add goal'}).click();
     const form = page.getByRole('form', {name: 'Add G3'});
     await expect.element(form.getByLabelText('Goal')).toHaveFocus();
     await expect
@@ -246,7 +242,6 @@ describe('Goals', () => {
       .element(section().getByText('People sign in with Google'))
       .not.toBeInTheDocument();
     expect(numbers()).toEqual(['G2']);
-    await expect.element(section().getByText('1', {exact: true})).toBeVisible();
     expect(callsTo(backend, 'tasks.goals.removeGoal')).toEqual([
       {taskId, number: 1},
     ]);

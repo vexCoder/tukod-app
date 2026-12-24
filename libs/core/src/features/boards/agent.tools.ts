@@ -12,6 +12,7 @@ import {
   questionNumber,
   recordAnswer,
 } from '../tasks/question.tools';
+import {planShape} from '../tasks/scope';
 import {describeTask, type TaskTextServices} from '../tasks/task.tools';
 import type {AgentSessionService} from './agent-session.service';
 import type {BoardService} from './board.service';
@@ -65,11 +66,20 @@ export function agentTools(
     defineTool({
       name: 'get_task',
       description:
-        'Your task as it is now: its goal, scope, questions and their answers, milestones, goals, and all its work items with their test cases.',
+        'Your task as it is now: its overview, scope, questions and their answers, milestones, goals, and all its work items with their test cases.',
       input: z.object({}),
       run: async () => {
         const found = await taskService.getTask(taskId);
         return found ? describeTask(textServices, found) : 'The task is gone.';
+      },
+    }),
+    defineTool({
+      name: 'update_task',
+      description:
+        "Changes what your task says it is for and what it changes: its overview, its scope and what it leaves out. What isn't given stays. Rewrite what is there rather than adding to its end, and keep what the person wrote.",
+      input: z.object(planShape),
+      run: async ({left_out: leftOut, ...edit}) => {
+        await taskService.updateTask(taskId, {...edit, leftOut});
       },
     }),
     defineTool({
@@ -147,6 +157,26 @@ export function agentTools(
         return asked === null
           ? `W${item.number} is done.`
           : `W${item.number} isn't done yet: this was asked to change in it since you started it. Start it again and do that too.\n${asked}`;
+      },
+    }),
+    defineTool({
+      name: 'add_test_case',
+      description:
+        'Adds a test case to a work item: what to test, and what should happen.',
+      input: z.object({
+        text: z.string().describe('What it tests.'),
+        expected: z.string().describe('What should happen.'),
+        item: number.optional().describe(WHICH),
+      }),
+      run: async ({item, ...input}) => {
+        const which = item ?? (await own());
+        if (which === null) return 'Give the work item by number.';
+        const added = await textServices.testCaseService.addTestCase(
+          taskId,
+          which,
+          input,
+        );
+        return `Added T${added.number} to W${which}.`;
       },
     }),
     defineTool({

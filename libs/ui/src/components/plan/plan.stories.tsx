@@ -4,6 +4,7 @@ import {EditPanel, TitleInput} from '../forms/EditPanel';
 import {Segmented} from '../forms/Segmented';
 import {TextField} from '../forms/TextField';
 import {GoalItem, MilestoneItem, PlanWorkItem} from './PlanItems';
+import {type ScopePlace, ScopeFields, ScopeTable} from './ScopeTable';
 import {
   AnsweredQuestion,
   AskQuestion,
@@ -146,7 +147,6 @@ export const GoalsAndMilestones: Story = {
         number={1}
         title="Sign-in works"
         description="The OAuth client, its callback and the users table"
-        done={{count: 0, of: 3}}
         onEdit={() => {}}
         onRemove={() => {}}
       >
@@ -185,14 +185,47 @@ export const GoalsAndMilestones: Story = {
   ),
 };
 
+const PLACES: ScopePlace[] = [
+  {
+    scope: 'hq-be',
+    module: 'users/user.entity.ts',
+    changes: 'Adds a Google ID',
+    impact: 'high',
+    notes: 'Every sign-in reads this table',
+  },
+  {
+    scope: 'hq-be',
+    module: 'auth/',
+    changes: 'Adds Google sign-in',
+    impact: 'medium',
+    notes: 'Email sign-in shares this code',
+  },
+  {
+    scope: 'hq-fe',
+    module: 'sign-in/',
+    changes: 'Adds the Google button',
+    impact: 'low',
+    notes: '',
+  },
+];
+
+export const Scope: Story = {
+  render: () => (
+    <ScopeTable
+      places={PLACES}
+      leftOut="Other sign-ins, like GitHub or Apple"
+    />
+  ),
+};
+
 export const TaskHeadEditing: Story = {
   render: function Render() {
     const [title, setTitle] = useState('Google auth');
     const [type, setType] = useState('feat');
-    const [goal, setGoal] = useState(
+    const [overview, setOverview] = useState(
       'People sign in with their Google account, and stay signed in across restarts.',
     );
-    const [scope, setScope] = useState('');
+    const [places, setPlaces] = useState<ScopePlace[]>([PLACES[0]!]);
     return (
       <EditPanel
         label="Edit the task"
@@ -219,13 +252,13 @@ export const TaskHeadEditing: Story = {
           value={type}
           onValueChange={setType}
         />
-        <TextField label="Goal" value={goal} onValueChange={setGoal} />
         <TextField
-          label="Scope"
-          value={scope}
-          onValueChange={setScope}
+          label="Overview"
+          value={overview}
+          onValueChange={setOverview}
           multiline
         />
+        <ScopeFields places={places} onPlacesChange={setPlaces} />
       </EditPanel>
     );
   },

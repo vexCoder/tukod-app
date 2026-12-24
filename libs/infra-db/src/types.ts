@@ -451,10 +451,12 @@ export interface TaskRecord extends Timestamps {
   /** Its number in the project: 1, 2, 3, … With the project's key: TUK-12. */
   number: number;
   title: string;
-  /** What is true once it's done. */
-  goal: string;
-  /** What it covers, and what it leaves out. */
-  scope: string;
+  /** What it is for, and the main idea of how it is done. */
+  overview: string;
+  /** Each place it changes, in the order they are shown. */
+  scope: ScopeRow[];
+  /** What it doesn't do, though it could be expected to. */
+  leftOut: string;
   /** What kind of change it is, as in its branch names: feat, fix, … */
   type: TaskType;
   /** When it was dropped. `null` while it isn't. */
@@ -492,9 +494,25 @@ export interface TaskRecord extends Timestamps {
   filePicks: FilePick[];
 }
 
+/** How much could break by a change: only what is new, what works, or a lot. */
+export type Impact = 'low' | 'medium' | 'high';
+
+/** One place a task changes. */
+export interface ScopeRow {
+  /** The app, package or repo it is in, by the name the project uses. */
+  scope: string;
+  /** The folder or file in it. */
+  module: string;
+  /** What will be different there, in a few words. */
+  changes: string;
+  impact: Impact;
+  /** What could break, or what else there is to know. */
+  notes: string;
+}
+
 export type NewTask = Pick<
   TaskRecord,
-  'projectId' | 'title' | 'goal' | 'scope' | 'type'
+  'projectId' | 'title' | 'overview' | 'scope' | 'leftOut' | 'type'
 > &
   Partial<
     Pick<
@@ -520,8 +538,9 @@ export type TaskChanges = Partial<
   Pick<
     TaskRecord,
     | 'title'
-    | 'goal'
+    | 'overview'
     | 'scope'
+    | 'leftOut'
     | 'type'
     | 'cancelledAt'
     | 'worktreePath'

@@ -3,7 +3,6 @@ import {
   ConfirmDialog,
   EditPanel,
   MilestoneItem,
-  OverviewSection,
   PlanWorkItem,
   SlideIn,
   SlideList,
@@ -23,11 +22,17 @@ import {
 import {
   groupByMilestone,
   type MilestoneGroup,
-  workMeta,
 } from '../../utils/task/milestones';
 import {nextNumber} from '../../utils/task/questions';
 import {useReadOnly} from '../../hooks/read-only';
-import {AddAction, InPlace, Refusal} from './parts';
+import {
+  AddAction,
+  AddActions,
+  InPlace,
+  NothingYet,
+  PlanSection,
+  Refusal,
+} from './parts';
 import {WorkItemEditor} from './WorkItemEditor';
 
 /**
@@ -44,36 +49,51 @@ export function Milestones({
 }) {
   const {data: milestones} = useMilestones(task.id);
   const {data: items} = useWorkItems(task.id);
-  const [adding, setAdding] = useState(false);
-  const grouped = groupByMilestone(milestones, items);
-  // With nothing yet, the first work item goes in no milestone.
-  const groups: MilestoneGroup[] =
-    grouped.length > 0
-      ? grouped
-      : [{milestone: null, items: [], done: {count: 0, of: 0}}];
+  const readOnly = useReadOnly();
+  const [adding, setAdding] = useState<'milestone' | 'item' | null>(null);
+  const groups = groupByMilestone(milestones, items);
+  const nothing = groups.length === 0;
   return (
-    <OverviewSection title="Work items" count={workMeta(items)}>
+    <PlanSection title="Work items">
+      {nothing && readOnly && <NothingYet>No work items.</NothingYet>}
       <SlideList>
         {groups.map(group => (
           <SlideIn key={group.milestone?.id ?? 'none'}>
             <MilestoneGroupItem task={task} group={group} waits={waits} />
           </SlideIn>
         ))}
-        {adding ? (
+        {adding === 'item' && (
+          <SlideIn key="adding-item" className="flex flex-col gap-6 py-6">
+            <WorkItemEditor
+              task={task}
+              milestone={null}
+              onDone={() => setAdding(null)}
+            />
+          </SlideIn>
+        )}
+        {adding === 'milestone' && (
           <SlideIn key="adding" className="flex flex-col gap-6">
             <MilestoneEditor
               taskId={task.id}
               number={nextNumber(milestones)}
-              onDone={() => setAdding(false)}
+              onDone={() => setAdding(null)}
             />
           </SlideIn>
-        ) : (
+        )}
+        {adding === null && (
           <SlideIn key="add">
-            <AddAction onClick={() => setAdding(true)}>Add milestone</AddAction>
+            <AddActions always={nothing}>
+              <AddAction onClick={() => setAdding('item')}>
+                Add work item
+              </AddAction>
+              <AddAction onClick={() => setAdding('milestone')}>
+                Add milestone
+              </AddAction>
+            </AddActions>
           </SlideIn>
         )}
       </SlideList>
-    </OverviewSection>
+    </PlanSection>
   );
 }
 
@@ -87,30 +107,37 @@ function MilestoneGroupItem({
   group: MilestoneGroup;
   waits: boolean;
 }) {
-  const {milestone, done} = group;
+  const {milestone} = group;
   const remove = useRemoveMilestone(task.id);
   const readOnly = useReadOnly();
   const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const items = (
-    <WorkItems
-      task={task}
-      items={group.items}
-      milestone={milestone?.number ?? null}
-      waits={waits}
-    />
+    <SlideList>
+      {group.items.map(item => (
+        <SlideIn key={item.id}>
+          <WorkItemRow task={task} item={item} waits={waits} />
+        </SlideIn>
+      ))}
+      {adding && milestone !== null && (
+        <SlideIn key="adding" className="flex flex-col gap-6 py-6">
+          <WorkItemEditor
+            task={task}
+            milestone={milestone.number}
+            onDone={() => setAdding(false)}
+          />
+        </SlideIn>
+      )}
+    </SlideList>
   );
   if (milestone === null) {
-    return (
-      <MilestoneItem number={null} className="group/milestone">
-        {items}
-      </MilestoneItem>
-    );
+    return <MilestoneItem number={null}>{items}</MilestoneItem>;
   }
   return (
     <InPlace state={editing ? 'editing' : 'reading'}>
       {editing ? (
-        <div className="group/milestone flex flex-col pt-4 pb-8">
+        <div className="flex flex-col pb-6">
           <MilestoneEditor
             taskId={task.id}
             milestone={milestone}
@@ -120,14 +147,12 @@ function MilestoneGroupItem({
           {items}
         </div>
       ) : (
-        // Motion: as items are done, MilestoneItem ticks its done count and
-        // fills the line under its head to match (slow).
         <MilestoneItem
           number={milestone.number}
           title={milestone.title}
           description={milestone.description}
-          done={done}
           {...(!readOnly && {
+            onAdd: () => setAdding(true),
             onEdit: () => {
               setRefusal(null);
               setEditing(true);
@@ -137,7 +162,6 @@ function MilestoneGroupItem({
                 .mutateAsync({taskId: task.id, number: milestone.number})
                 .catch((error: unknown) => setRefusal(messageOf(error))),
           })}
-          className="group/milestone"
         >
           {refusal && <Refusal>{refusal}</Refusal>}
           {items}
@@ -194,52 +218,6 @@ function MilestoneEditor({
         placeholder="What it covers, in more words"
       />
     </EditPanel>
-  );
-}
-
-/** A milestone's work items, each edited in place, and adding one to it. */
-function WorkItems({
-  task,
-  items,
-  milestone,
-  waits,
-}: {
-  task: Task;
-  items: WorkItem[];
-  milestone: number | null;
-  waits: boolean;
-}) {
-  const [adding, setAdding] = useState(false);
-  return (
-    <div className="flex flex-col">
-      <SlideList>
-        {items.map(item => (
-          <SlideIn key={item.id}>
-            <WorkItemRow task={task} item={item} waits={waits} />
-          </SlideIn>
-        ))}
-        {adding ? (
-          <SlideIn key="adding" className="flex flex-col gap-6 py-6">
-            <WorkItemEditor
-              task={task}
-              milestone={milestone}
-              onDone={() => setAdding(false)}
-            />
-          </SlideIn>
-        ) : (
-          <SlideIn key="add">
-            <AddAction
-              within="milestone"
-              always={items.length === 0}
-              className="py-4 pl-20"
-              onClick={() => setAdding(true)}
-            >
-              Add work item
-            </AddAction>
-          </SlideIn>
-        )}
-      </SlideList>
-    </div>
   );
 }
 

@@ -128,7 +128,7 @@ export function useCleanTask(task: TaskRef) {
   });
 }
 
-/** Changes a task's title, type, goal or scope. */
+/** Changes a task's title, type, overview or scope. */
 export function useUpdateTask(task: TaskRef) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();

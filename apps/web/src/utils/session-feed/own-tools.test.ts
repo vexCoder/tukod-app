@@ -131,6 +131,35 @@ describe('ownDetail', () => {
     ).toBe('**Title**\n\nOne\n\n**Description**\n\nTwo');
   });
 
+  it('shows a task’s scope as a table', () => {
+    expect(
+      ownDetail(
+        'update_task',
+        {
+          scope: [
+            {scope: 'api', module: 'auth/', changes: 'A | B', impact: 'low'},
+            {scope: 'web', module: 'db/', changes: 'C', impact: 'high'},
+          ],
+          left_out: 'The terminal',
+        },
+        'Done.',
+      ),
+    ).toBe(
+      [
+        '**Scope**',
+        '',
+        '| Scope | Module | Changes | Impact |',
+        '| --- | --- | --- | --- |',
+        '| api | auth/ | A \\| B | low |',
+        '| web | db/ | C | high |',
+        '',
+        '**Left out**',
+        '',
+        'The terminal',
+      ].join('\n'),
+    );
+  });
+
   it('is what it gave when it reads something', () => {
     expect(ownDetail('list_tasks', {}, '- TUK-1: Auth')).toBe('- TUK-1: Auth');
   });

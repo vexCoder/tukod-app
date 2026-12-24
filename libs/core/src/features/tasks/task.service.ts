@@ -19,6 +19,7 @@ import type {
 import {ProjectNotFoundError} from '../projects/project.errors';
 import type {SessionService} from '../sessions/session.service';
 import type {WorkflowService} from '../workflows/workflow.service';
+import {scopeRows, type ScopeRowInput} from './scope';
 import {
   BlankTaskTitleError,
   NoBaseBranchError,
@@ -74,8 +75,10 @@ export interface TaskInput {
   title: string;
   /** What kind of change it is. */
   type: TaskType;
-  goal?: string;
-  scope?: string;
+  overview?: string;
+  /** Every place it changes: they replace the ones it has. */
+  scope?: readonly ScopeRowInput[];
+  leftOut?: string;
 }
 
 export interface NewTaskInput extends TaskInput, TaskFilesInput {
@@ -143,6 +146,7 @@ export class TaskService {
     by: PickedBy = {kind: 'person'},
   ): Promise<TaskState> {
     const title = taskTitle(input.title);
+    const scope = scopeRows(input.scope ?? []);
     const project = await this.project(projectId);
     const branches = await this.git.listBranches(project.path);
     const from = input.from?.trim() || project.baseBranch;
@@ -153,8 +157,9 @@ export class TaskService {
     const task = await this.taskRepository.createTask({
       projectId,
       title,
-      goal: input.goal?.trim() ?? '',
-      scope: input.scope?.trim() ?? '',
+      overview: input.overview?.trim() ?? '',
+      scope,
+      leftOut: input.leftOut?.trim() ?? '',
       type: input.type,
       fromBranch: from,
       columnId: firstColumn(await this.workflowService.columnsOf(projectId)),
@@ -220,8 +225,9 @@ export class TaskService {
   async updateTask(id: string, edit: TaskEdit): Promise<void> {
     const changes = {
       ...(edit.title !== undefined && {title: taskTitle(edit.title)}),
-      ...(edit.goal !== undefined && {goal: edit.goal.trim()}),
-      ...(edit.scope !== undefined && {scope: edit.scope.trim()}),
+      ...(edit.overview !== undefined && {overview: edit.overview.trim()}),
+      ...(edit.scope !== undefined && {scope: scopeRows(edit.scope)}),
+      ...(edit.leftOut !== undefined && {leftOut: edit.leftOut.trim()}),
       ...(edit.type !== undefined && {type: edit.type}),
     };
     if (!(await this.taskRepository.updateTask(id, changes))) {

@@ -1,11 +1,17 @@
 import {Button} from '@ui-sdk/react/button';
-import {Milestone as MilestoneIcon, Pencil, Target, X} from 'lucide-react';
+import {
+  Milestone as MilestoneIcon,
+  Pencil,
+  Plus,
+  Target,
+  X,
+} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 import StatusMark, {type StatusMarkProps} from '../../bits/StatusMark';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import {useEntering} from '../lists/SlideList';
-import {Count} from '../marks/Count';
+import {MARK_COLUMN, NUMBER_COLUMN, UNDER_WORDS} from './columns';
 
 type Render = ComponentProps<typeof Button>['render'];
 
@@ -77,14 +83,20 @@ export function GoalItem({
         className,
       )}
     >
-      <div className="flex items-center gap-8">
-        <Icon icon={Target} className="text-muted" />
-        <span className="font-mono text-small text-faint">G{number}</span>
-        <span className="flex-1 text-body text-fg-soft">{text}</span>
+      <div className="flex items-start">
+        <span className={cn(MARK_COLUMN, 'h-20 items-center')}>
+          <Icon icon={Target} className="text-muted" />
+        </span>
+        <span className={cn(NUMBER_COLUMN, 'leading-20 text-faint')}>
+          G{number}
+        </span>
+        <span className="min-w-0 flex-1 text-body text-fg-soft">{text}</span>
         <RowActions name={`G${number}`} onEdit={onEdit} onRemove={onRemove} />
       </div>
       {description && (
-        <p className="pb-2 pl-40 text-small text-faint">{description}</p>
+        <p className={cn(UNDER_WORDS, 'pb-2 text-small text-faint')}>
+          {description}
+        </p>
       )}
     </div>
   );
@@ -94,14 +106,14 @@ interface NumberedMilestone {
   number: number;
   title: string;
   description?: string;
-  /** How many of its work items are done, of how many. */
-  done: {count: number; of: number};
+  /** Adds a work item to it. */
+  onAdd?: () => unknown;
   onEdit?: () => unknown;
   onRemove?: () => unknown;
 }
 
 interface NoMilestone {
-  /** None: the work items in no milestone, under a muted No milestone. */
+  /** None: the work items in no milestone, with no head. */
   number: null;
 }
 
@@ -113,8 +125,7 @@ export type MilestoneItemProps = (NumberedMilestone | NoMilestone) & {
 
 /**
  * A milestone on the plan: its head, what it covers, and its work items
- * under it. With no number, it holds the work items in none, under a muted
- * No milestone, with no count, line or actions.
+ * under it. With no number, it only holds the work items in none.
  */
 export function MilestoneItem(props: MilestoneItemProps) {
   const {children, className} = props;
@@ -122,47 +133,43 @@ export function MilestoneItem(props: MilestoneItemProps) {
     return (
       <section
         aria-label="No milestone"
-        className={cn('flex flex-col pt-4 pb-8', className)}
+        className={cn('flex flex-col', className)}
       >
-        <h3 className="flex items-center gap-8 py-4 text-body font-semibold text-muted">
-          <Icon icon={MilestoneIcon} className="text-faint" />
-          No milestone
-        </h3>
         {children}
       </section>
     );
   }
-  const {number, title, description, done, onEdit, onRemove} = props;
+  const {number, title, description, onAdd, onEdit, onRemove} = props;
   return (
     <section
       aria-label={`M${number} ${title}`}
-      className={cn('flex flex-col pt-4 pb-8', className)}
+      className={cn('flex flex-col pb-6', className)}
     >
-      <div className="group relative flex items-center gap-8 py-4 hover:bg-hover">
-        <Icon icon={MilestoneIcon} className="text-muted" />
-        <span className="font-mono text-small text-faint">M{number}</span>
-        <h3 className="text-body font-semibold text-fg select-text">{title}</h3>
-        <span className="text-small text-faint">
-          <Count value={done.count} /> of {done.of} done
+      <div className="group flex min-h-28 items-center hover:bg-hover">
+        <span className={MARK_COLUMN}>
+          <Icon icon={MilestoneIcon} className="text-muted" />
         </span>
-        <span className="flex-1" />
-        <RowActions name={`M${number}`} onEdit={onEdit} onRemove={onRemove} />
-        {/* A thin line under the head fills as its work items are done. */}
-        <span
-          aria-hidden
-          className="absolute right-0 bottom-0 left-0 h-1 bg-line"
-        >
-          <span
-            data-done-line
-            className="block h-full origin-left bg-done transition-[scale] duration-260 ease-out"
-            style={{
-              scale: `${done.of === 0 ? 0 : done.count / done.of} 1`,
-            }}
-          />
-        </span>
+        <span className={cn(NUMBER_COLUMN, 'text-faint')}>M{number}</span>
+        <h3 className="min-w-0 flex-1 text-body font-semibold text-fg-soft select-text">
+          {title}
+        </h3>
+        <RowActions name={`M${number}`} onEdit={onEdit} onRemove={onRemove}>
+          {onAdd && (
+            <Button
+              aria-label="Add work item"
+              title="Add work item"
+              onClick={onAdd}
+              className={ACTION}
+            >
+              <Icon icon={Plus} />
+            </Button>
+          )}
+        </RowActions>
       </div>
       {description && (
-        <p className="pb-2 pl-20 text-small text-faint select-text">
+        <p
+          className={cn(UNDER_WORDS, 'pb-4 text-small text-faint select-text')}
+        >
           {description}
         </p>
       )}
@@ -224,10 +231,12 @@ export function SideWorkItem({
     <Button
       render={render}
       title={title}
-      className="flex cursor-default items-center gap-8 text-body outline-none hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent-ink"
+      className="flex cursor-default items-center text-body outline-none hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent-ink"
     >
-      <WorkItemMark status={status} size={14} />
-      <span className="font-mono text-small text-faint">W{number}</span>
+      <WorkItemMark status={status} size={14} className="mr-8" />
+      <span className="min-w-30 shrink-0 pr-8 font-mono text-small text-faint">
+        W{number}
+      </span>
       <span className={cn('min-w-0 flex-1 truncate', SIDE_TITLE[status])}>
         {title}
       </span>
@@ -244,7 +253,7 @@ export interface PlanWorkItemProps {
   waiting?: boolean;
   /** You asked for changes to it, which aren't done yet. */
   changes?: boolean;
-  /** How many of its test cases passed, of how many, shown as `1 of 2 tests`. */
+  /** How many of its test cases passed, of how many, shown as `1 of 2 tests`, or `no tests`. */
   tests?: {passed: number; total: number};
   onEdit?: () => unknown;
   onRemove?: () => unknown;
@@ -276,12 +285,14 @@ export function PlanWorkItem({
   return (
     <div
       className={cn(
-        'group relative flex items-center gap-10 py-6 pl-20 hover:bg-hover',
+        'group relative flex min-h-28 items-center hover:bg-hover',
         className,
       )}
     >
-      <WorkItemMark status={status} />
-      <span className="font-mono text-small text-faint">{name}</span>
+      <span className={MARK_COLUMN}>
+        <WorkItemMark status={status} />
+      </span>
+      <span className={cn(NUMBER_COLUMN, 'text-faint')}>{name}</span>
       <Button
         onClick={onOpen}
         render={render}
@@ -292,20 +303,28 @@ export function PlanWorkItem({
       >
         {title}
       </Button>
-      {(waiting || changes) && (
-        <span className="shrink-0 text-caption text-needs-you">
-          {waiting ? 'Needs you' : 'Changes asked for'}
-        </span>
-      )}
-      {tests && (
-        <span
-          aria-label={`${tests.passed} of ${tests.total} tests passed`}
-          className="shrink-0 font-mono text-caption text-faint"
-        >
-          {`${tests.passed} of ${tests.total} ${tests.total === 1 ? 'test' : 'tests'}`}
-        </span>
-      )}
-      <RowActions name={name} onEdit={onEdit} onRemove={onRemove} />
+      <span className="flex shrink-0 items-center gap-10 pl-20">
+        <RowActions name={name} onEdit={onEdit} onRemove={onRemove} />
+        {(waiting || changes) && (
+          <span className="text-caption text-needs-you">
+            {waiting ? 'Needs you' : 'Changes asked for'}
+          </span>
+        )}
+        {tests && (
+          <span
+            aria-label={
+              tests.total === 0
+                ? undefined
+                : `${tests.passed} of ${tests.total} tests passed`
+            }
+            className="font-mono text-caption text-faint"
+          >
+            {tests.total === 0
+              ? 'no tests'
+              : `${tests.passed} of ${tests.total} ${tests.total === 1 ? 'test' : 'tests'}`}
+          </span>
+        )}
+      </span>
     </div>
   );
 }

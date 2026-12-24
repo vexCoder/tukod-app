@@ -30,8 +30,19 @@ async function openTask(
   return {...mounted, ...seeded};
 }
 
+/** The page with its work items open. */
+async function openItems(...of: Parameters<typeof openTask>) {
+  const opened = await openTask(...of);
+  await tab('Work items').click();
+  return opened;
+}
+
 const task = () => page.getByRole('article', {name: 'TUK-1 Google auth'});
 const section = (name: string) => page.getByRole('region', {name, exact: true});
+const tab = (name: string) =>
+  page
+    .getByRole('tablist', {name: 'The plan'})
+    .getByRole('tab', {name: new RegExp(`^${name}`)});
 const moveTo = (column: string) =>
   section('Move to').getByRole('button', {name: column, exact: true});
 /** Where W1 is, by its mark's name in the checklist. */
@@ -77,17 +88,20 @@ describe('TaskScreen', () => {
     expect(history.location.pathname).toBe(`/projects/${projectId}/tasks`);
   });
 
-  it('shows the task, its questions, goals, work items and activity, with its properties beside them', async () => {
+  it('shows the task, its plan under tabs and its activity, with its properties beside them', async () => {
     await openTask();
 
     await expect
       .element(task().getByRole('heading', {level: 1, name: 'Google auth'}))
       .toBeVisible();
+    await expect
+      .element(task().getByRole('region', {name: 'Scope'}))
+      .toBeVisible();
     expect(
       [...task().element().querySelectorAll(':scope > section')].map(s =>
         s.getAttribute('aria-label'),
       ),
-    ).toEqual(['Questions', 'Goals', 'Work items', 'Activity']);
+    ).toEqual(['Activity']);
     await expect
       .element(page.getByRole('complementary', {name: 'Properties'}))
       .toBeVisible();
@@ -96,8 +110,45 @@ describe('TaskScreen', () => {
     ).toBe('Board');
   });
 
-  it('has no Start: moving it to In progress tells Build, which turns its work items on itself', async () => {
+  it('opens on its questions while one waits, and stays there once it is answered', async () => {
     const {backend, taskId} = await openTask(async (b, seeded) => {
+      await b.api.tasks.questions.askQuestion({
+        taskId: seeded.taskId,
+        text: 'Which library?',
+      });
+    });
+    await expect
+      .element(tab('Questions'))
+      .toHaveAttribute('aria-selected', 'true');
+    await expect.element(tab('Questions')).toHaveTextContent('Questions1 open');
+
+    await backend.api.tasks.questions.answerQuestion({
+      taskId,
+      number: 1,
+      answer: {text: 'Theirs'},
+    });
+
+    await expect.element(tab('Questions')).toHaveTextContent('Questions1');
+    await expect
+      .element(tab('Questions'))
+      .toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('keeps the tab picked in its address, to open it again on the way back', async () => {
+    const {history, projectId, taskId} = await openTask();
+    await expect.element(tab('Scope')).toHaveAttribute('aria-selected', 'true');
+
+    await tab('Goals').click();
+
+    await expect.element(section('Goals')).toBeVisible();
+    expect(history.location.href).toBe(
+      `/projects/${projectId}/tasks/${taskId}?tab=goals`,
+    );
+    expect(history.length).toBe(1);
+  });
+
+  it('has no Start: moving it to In progress tells Build, which turns its work items on itself', async () => {
+    const {backend, taskId} = await openItems(async (b, seeded) => {
       await addItem(b, seeded, 'Users table');
       await addItem(b, seeded, 'OAuth client');
     });
@@ -123,7 +174,7 @@ describe('TaskScreen', () => {
   });
 
   it('keeps itself current as the board tells of changes', async () => {
-    const {backend, projectId, taskId} = await openTask((b, seeded) =>
+    const {backend, projectId, taskId} = await openItems((b, seeded) =>
       addItem(b, seeded, 'Users table').then(() => {}),
     );
     await expect.poll(w1).toBe('To do');
@@ -155,7 +206,7 @@ describe('TaskScreen', () => {
   });
 
   it('marks the work item being done while an agent waits on the person', async () => {
-    await openTask(async (b, seeded) => {
+    await openItems(async (b, seeded) => {
       await addItem(b, seeded, 'Users table');
       await addItem(b, seeded, 'OAuth client');
       const build = b.startItem(seeded.taskId, 1);
@@ -184,7 +235,7 @@ describe('TaskScreen', () => {
   });
 
   it('says an agent stopped only beside that agent, and tells it again on Continue', async () => {
-    const {backend, taskId, buildId} = await openTask(partWay);
+    const {backend, taskId, buildId} = await openItems(partWay);
     const build = section('Agents').getByRole('listitem', {name: 'Build'});
     await expect.element(build).toHaveTextContent('Buildstopped by you');
     await expect.poll(w1).toBe('To do');
@@ -193,7 +244,7 @@ describe('TaskScreen', () => {
       [...task().element().querySelectorAll(':scope > section')].map(s =>
         s.getAttribute('aria-label'),
       ),
-    ).toEqual(['Questions', 'Goals', 'Work items', 'Activity']);
+    ).toEqual(['Activity']);
 
     await build.getByRole('button', {name: 'Continue Build'}).click();
 
@@ -242,6 +293,7 @@ describe('TaskScreen', () => {
         .element(section(closed === 'archived' ? 'Archived' : 'Cancelled'))
         .toBeVisible();
       expect(section('Move to').getByRole('button').elements()).toEqual([]);
+      await tab('Work items').click();
       expect(section('Work items').getByRole('button').elements()).toEqual([]);
       expect(section('Activity').getByRole('textbox').elements()).toEqual([]);
       await expect

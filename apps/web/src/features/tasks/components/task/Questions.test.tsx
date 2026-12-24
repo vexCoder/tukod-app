@@ -91,22 +91,10 @@ async function fourQuestions(backend: FakeBackend, {id: taskId}: Task) {
 }
 
 describe('Questions', () => {
-  it('says nothing in its head when there are none', async () => {
-    await openQuestions();
-
-    expect(
-      section().getByRole('heading', {name: 'Questions'}).element()
-        .parentElement!.textContent,
-    ).toBe('Questions');
-    expect(names()).toEqual([]);
-  });
-
-  it('counts the open and the answered, listing them by number', async () => {
+  it('lists them by number, the open and the answered', async () => {
     await openQuestions(fourQuestions);
 
-    await expect
-      .element(section().getByText('2 open · 2 answered'))
-      .toBeVisible();
+    await expect.element(section().getByText('Q4')).toBeVisible();
     expect(names()).toEqual([
       'Q1 Where do tokens live?',
       'Q2 Which scopes do we ask for?',
@@ -265,9 +253,6 @@ describe('Questions', () => {
           .getByText('plus calendar.readonly'),
       )
       .toBeVisible();
-    await expect
-      .element(section().getByText('1 open · 3 answered'))
-      .toBeVisible();
   });
 
   it('answers with the person’s words alone, from Enter', async () => {
@@ -345,7 +330,7 @@ describe('Questions', () => {
   it('asks the next question from the +, with its options, and lists it open', async () => {
     const {backend, task} = await openQuestions(fourQuestions);
 
-    await section().getByRole('button', {name: 'Add to Questions'}).click();
+    await section().getByRole('button', {name: 'Ask a question'}).click();
     const ask = page.getByRole('form', {name: 'Ask Q5'});
     await ask
       .getByRole('textbox', {name: 'Question'})
@@ -368,15 +353,12 @@ describe('Questions', () => {
     await expect
       .element(page.getByRole('form', {name: 'Q5 Which providers next?'}))
       .toBeVisible();
-    await expect
-      .element(section().getByText('3 open · 2 answered'))
-      .toBeVisible();
   });
 
   it('asks one any of whose options can be picked, once Multiple answers is ticked', async () => {
     const {backend, task} = await openQuestions();
 
-    await section().getByRole('button', {name: 'Add to Questions'}).click();
+    await section().getByRole('button', {name: 'Ask a question'}).click();
     const ask = page.getByRole('form', {name: 'Ask Q1'});
     await ask
       .getByRole('textbox', {name: 'Question'})
@@ -411,7 +393,7 @@ describe('Questions', () => {
   it('says why asking is refused, staying open, and forgets it on Cancel', async () => {
     const {backend, task} = await openQuestions();
 
-    await section().getByRole('button', {name: 'Add to Questions'}).click();
+    await section().getByRole('button', {name: 'Ask a question'}).click();
     await page.getByRole('textbox', {name: 'Question'}).fill('Which port?');
     backend.tasks.splice(0, 1);
     await page.getByRole('button', {name: 'Ask'}).click();
@@ -427,7 +409,7 @@ describe('Questions', () => {
     await expect
       .element(page.getByRole('form', {name: 'Ask Q1'}))
       .not.toBeInTheDocument();
-    await section().getByRole('button', {name: 'Add to Questions'}).click();
+    await section().getByRole('button', {name: 'Ask a question'}).click();
     await expect
       .element(page.getByRole('form', {name: 'Ask Q1'}))
       .toBeVisible();
@@ -437,7 +419,7 @@ describe('Questions', () => {
   it('asks nothing on Esc', async () => {
     const {backend} = await openQuestions();
 
-    await section().getByRole('button', {name: 'Add to Questions'}).click();
+    await section().getByRole('button', {name: 'Ask a question'}).click();
     await page.getByRole('textbox', {name: 'Question'}).fill('Which port?');
     await userEvent.keyboard('{Escape}');
 
@@ -473,7 +455,7 @@ describe('Questions', () => {
       await openQuestions(fourQuestions, locked);
 
       expect(
-        section().getByRole('button', {name: 'Add to Questions'}).elements(),
+        section().getByRole('button', {name: 'Ask a question'}).elements(),
       ).toEqual([]);
     },
   );

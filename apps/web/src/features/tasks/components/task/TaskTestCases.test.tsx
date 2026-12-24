@@ -56,7 +56,7 @@ async function open(more?: (b: FakeBackend, at: Seeded) => Promise<void>) {
 }
 
 describe('TaskTestCases', () => {
-  it('lists every test case in its work items’ order, each with its work item, and how many passed', async () => {
+  it('lists every test case in its work items’ order, each with its work item', async () => {
     await open(async (b, at) => {
       await addTest(b, at, 2, 'Refuses another state', {
         status: 'failed',
@@ -66,7 +66,7 @@ describe('TaskTestCases', () => {
       await addTest(b, at, 1, 'Refreshes a token');
     });
 
-    await expect.element(section().getByText('1 of 3 passed')).toBeVisible();
+    await expect.element(section().getByRole('listitem').first()).toBeVisible();
     expect(
       section()
         .getByRole('listitem')
@@ -116,9 +116,13 @@ describe('TaskTestCases', () => {
       );
   });
 
-  it('shows nothing while no work item has one', async () => {
+  it('says so while no work item has one', async () => {
     await open();
 
-    await expect.element(section()).not.toBeInTheDocument();
+    await expect
+      .element(section())
+      .toHaveTextContent(
+        'None yet. They are added to a work item, on its page.',
+      );
   });
 });

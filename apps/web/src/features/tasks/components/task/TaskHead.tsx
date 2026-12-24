@@ -2,6 +2,8 @@ import {
   EditPanel,
   Icon,
   MoreMenu,
+  ScopeFields,
+  type ScopePlace,
   Segmented,
   TextField,
   TitleInput,
@@ -19,8 +21,8 @@ import {InPlace} from './parts';
 const TYPE_OPTIONS = TASK_TYPES.map(type => ({value: type, label: type}));
 
 /**
- * The task at the top of its page: its key and type, title, goal and scope,
- * edited in place, and its menu: Edit task, Cancel task…, Archive… and
+ * The task at the top of its page: its key and type, title and overview,
+ * edited in place with its scope, and its menu: Edit task, Cancel task…, Archive… and
  * Delete task…; once cancelled, Restore task in place of the first two; once
  * archived, only Delete task….
  */
@@ -69,19 +71,10 @@ export function TaskHead({task}: {task: Task}) {
                 />
               )}
             </div>
-            {task.goal && (
-              <dl className="flex flex-col gap-4">
-                <dt className="text-caption text-faint">Goal</dt>
-                <dd className="text-body text-fg select-text">{task.goal}</dd>
-              </dl>
-            )}
-            {task.scope && (
-              <dl className="flex flex-col gap-4">
-                <dt className="text-caption text-faint">Scope</dt>
-                <dd className="text-body whitespace-pre-wrap text-muted select-text">
-                  {task.scope}
-                </dd>
-              </dl>
+            {task.overview && (
+              <p className="text-body leading-22 whitespace-pre-wrap text-fg-soft select-text">
+                {task.overview}
+              </p>
             )}
           </>
         )}
@@ -91,13 +84,14 @@ export function TaskHead({task}: {task: Task}) {
   );
 }
 
-/** The task's title, type, goal and scope, opened to edit. */
+/** The task's title, type, overview and scope, opened to edit. */
 function TaskEditor({task, onDone}: {task: Task; onDone: () => void}) {
   const update = useUpdateTask(task);
   const [title, setTitle] = useState(task.title);
   const [type, setType] = useState<TaskType>(task.type);
-  const [goal, setGoal] = useState(task.goal);
-  const [scope, setScope] = useState(task.scope);
+  const [overview, setOverview] = useState(task.overview);
+  const [scope, setScope] = useState<ScopePlace[]>(task.scope);
+  const [leftOut, setLeftOut] = useState(task.leftOut);
   const [refusal, setRefusal] = useState<string | null>(null);
   return (
     <EditPanel
@@ -110,8 +104,9 @@ function TaskEditor({task, onDone}: {task: Task; onDone: () => void}) {
             id: task.id,
             title,
             type,
-            goal: goal.trim(),
-            scope: scope.trim(),
+            overview: overview.trim(),
+            scope,
+            leftOut: leftOut.trim(),
           })
           .then(onDone, (error: unknown) => setRefusal(messageOf(error)))
       }
@@ -133,17 +128,18 @@ function TaskEditor({task, onDone}: {task: Task; onDone: () => void}) {
         onValueChange={setType}
       />
       <TextField
-        label="Goal"
-        value={goal}
-        onValueChange={setGoal}
-        placeholder="What is true once it’s done"
-      />
-      <TextField
-        label="Scope"
-        value={scope}
-        onValueChange={setScope}
-        placeholder="What’s in it, and what isn’t"
+        label="Overview"
+        value={overview}
+        onValueChange={setOverview}
+        placeholder="What it’s for, why, and the main idea of how"
         multiline
+      />
+      <ScopeFields places={scope} onPlacesChange={setScope} />
+      <TextField
+        label="Left out"
+        value={leftOut}
+        onValueChange={setLeftOut}
+        placeholder="What it doesn’t do"
       />
     </EditPanel>
   );

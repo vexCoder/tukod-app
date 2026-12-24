@@ -61,10 +61,10 @@ const stuck = async (b: FakeBackend, seeded: Seeded) => {
 const looped = (b: FakeBackend, {taskId}: Seeded) =>
   b.stopLoop(taskId, nodeOf(b, 'send'));
 describe('TaskCard', () => {
-  it('opens the task’s page from its title, with its type and its goal’s first line', async () => {
+  it('opens the task’s page from its title, with its type and its overview’s first line', async () => {
     const {projectId, taskId} = await mountCard((b, seeded) =>
       b.changeTask(seeded.taskId, {
-        goal: 'People sign in with Google\nand stay signed in',
+        overview: 'People sign in with Google\nand stay signed in',
       }),
     );
 

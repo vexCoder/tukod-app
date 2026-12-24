@@ -1,5 +1,5 @@
 // A task's milestones with their work items under them, as its page shows
-// them, and how many of each one's work items are done.
+// them.
 import type {Milestone, WorkItem} from '@/lib/api';
 
 export interface MilestoneGroup {
@@ -7,7 +7,6 @@ export interface MilestoneGroup {
   milestone: Milestone | null;
   /** By number, the order they are done in. */
   items: WorkItem[];
-  done: {count: number; of: number};
 }
 
 /**
@@ -19,30 +18,17 @@ export function groupByMilestone(
   items: readonly WorkItem[],
 ): MilestoneGroup[] {
   const byNumber = [...items].sort((a, b) => a.number - b.number);
-  const group = (
-    milestone: Milestone | null,
-    its: WorkItem[],
-  ): MilestoneGroup => ({
-    milestone,
-    items: its,
-    done: {
-      count: its.filter(i => i.status === 'done').length,
-      of: its.length,
-    },
-  });
   const known = new Set(milestones.map(m => m.id));
   const groups = [...milestones]
     .sort((a, b) => a.number - b.number)
-    .map(m =>
-      group(
-        m,
-        byNumber.filter(i => i.milestoneId === m.id),
-      ),
-    );
+    .map((milestone): MilestoneGroup => ({
+      milestone,
+      items: byNumber.filter(i => i.milestoneId === milestone.id),
+    }));
   const none = byNumber.filter(
     i => i.milestoneId === null || !known.has(i.milestoneId),
   );
-  return none.length > 0 ? [...groups, group(null, none)] : groups;
+  return none.length > 0 ? [...groups, {milestone: null, items: none}] : groups;
 }
 
 /** How many work items show beside the page before the rest are folded away. */
@@ -66,7 +52,7 @@ export function besideItems<Item extends Pick<WorkItem, 'number' | 'status'>>(
   return {shown, more: byNumber.length - shown.length};
 }
 
-/** What the Work items head says, like `3 of 7 done`. Nothing when there are none. */
+/** What the work items beside the page are headed with, like `3 of 7 done`. Nothing when there are none. */
 export function workMeta(items: ReadonlyArray<Pick<WorkItem, 'status'>>) {
   if (items.length === 0) return '';
   const done = items.filter(i => i.status === 'done').length;

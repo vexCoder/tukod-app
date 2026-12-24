@@ -23,8 +23,9 @@ const task: TaskState = {
   projectId: 'p1',
   number: 12,
   title: 'Sessions',
-  goal: '',
-  scope: '',
+  overview: '',
+  scope: [],
+  leftOut: '',
   type: 'feat',
   cancelledAt: null,
   worktreePath: '/wt/TUK-12',
@@ -155,7 +156,27 @@ describe('taskPlan', () => {
   it('is a line for each thing planned, under a key of its own', async () => {
     expect(
       await planOf(
-        {...task, goal: 'Keep them', scope: 'Only chats'},
+        {
+          ...task,
+          overview: 'Keep them',
+          scope: [
+            {
+              scope: 'api',
+              module: 'auth/',
+              changes: 'Adds sessions',
+              impact: 'high',
+              notes: 'Every sign-in reads them',
+            },
+            {
+              scope: 'api',
+              module: 'auth/',
+              changes: 'Drops the old tokens',
+              impact: 'medium',
+              notes: '',
+            },
+          ],
+          leftOut: 'Terminals',
+        },
         {
           questions: [
             question(1),
@@ -225,8 +246,12 @@ describe('taskPlan', () => {
       ),
     ).toEqual({
       'task.title': 'Title: Sessions',
-      'task.goal': 'Goal: Keep them',
-      'task.scope': 'Scope: Only chats',
+      'task.overview': 'Overview: Keep them',
+      'scope.api/auth/':
+        'Scope: api, auth/: Adds sessions. Impact: High. Every sign-in reads them',
+      'scope.api/auth/.2':
+        'Scope: api, auth/: Drops the old tokens. Impact: Medium.',
+      'task.leftOut': 'Left out: Terminals',
       Q1: 'Q1: Question 1?',
       Q2: 'Q2: Question 2?',
       'Q2.answer': 'Answer to Q2: SQLite, for now',
@@ -246,8 +271,7 @@ describe('taskPlan', () => {
   it('says what is not set of a task with nothing planned yet', async () => {
     expect(await planOf(task)).toEqual({
       'task.title': 'Title: Sessions',
-      'task.goal': 'Goal: Not set.',
-      'task.scope': 'Scope: Not set.',
+      'task.overview': 'Overview: Not set.',
     });
   });
 

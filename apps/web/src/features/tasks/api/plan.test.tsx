@@ -177,7 +177,7 @@ describe('useRemoveWorkItem', () => {
 });
 
 describe('useTestCount', () => {
-  it('counts the passed test cases of all the work item has, and says nothing with none', async () => {
+  it('counts the passed test cases of all the work item has', async () => {
     const {backend, result} = await mount(
       ({taskId}) => ({
         first: useTestCount(taskId, 1),
@@ -197,6 +197,6 @@ describe('useTestCount', () => {
       .poll(() => result.current.first)
       .toEqual({passed: 1, total: 3});
     expect(callsTo(backend, 'tasks.testCases.listTestCases')).toHaveLength(2);
-    expect(result.current.second).toBeUndefined();
+    expect(result.current.second).toEqual({passed: 0, total: 0});
   });
 });

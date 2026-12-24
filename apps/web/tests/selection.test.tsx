@@ -27,8 +27,8 @@ async function openAt(
     const {projectId, taskId} = seeded;
     await b.api.tasks.updateTask({
       id: taskId,
-      goal: 'People sign in with Google.',
-      scope: 'Not GitHub.',
+      overview: 'People sign in with Google.',
+      leftOut: 'Not GitHub.',
     });
     await addItem(b, seeded, 'Users table');
     await b.api.tasks.questions.askQuestion({taskId, text: 'Which library?'});
@@ -61,7 +61,16 @@ describe('selecting text in the app', () => {
     );
     await expect.element(main().getByText('Keep it small.')).toBeVisible();
 
-    const all = await selectedAll();
+    let all = await selectedAll();
+    for (const tab of ['Scope', 'Work items']) {
+      await main()
+        .getByRole('tab', {name: new RegExp(`^${tab}`)})
+        .click();
+      await expect
+        .element(main().getByRole('region', {name: tab, exact: true}).first())
+        .toBeVisible();
+      all += await selectedAll();
+    }
 
     for (const words of [
       'TUK-1',
@@ -76,7 +85,7 @@ describe('selecting text in the app', () => {
     }
     for (const label of [
       'Activity',
-      'Goal\n',
+      'Left out',
       'Work items',
       'Overview',
       'Facts',

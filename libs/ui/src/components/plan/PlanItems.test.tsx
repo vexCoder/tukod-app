@@ -1,10 +1,12 @@
-import {useState} from 'react';
 import {describe, expect, it, vi} from 'vite-plus/test';
 import {page} from 'vite-plus/test/browser';
 import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
 import {SlideIn, SlideList} from '../lists/SlideList';
+import {TestCaseRow, WorkItemTag} from '../work-item/TestCaseRow';
 import {GoalItem, MilestoneItem, PlanWorkItem, SideWorkItem} from './PlanItems';
+import {AnsweredQuestion, OpenQuestion, WaitingQuestion} from './Question';
+import {ScopeTable} from './ScopeTable';
 
 /** The lowest opacity the element is seen at over the next `ms`, frame by frame. */
 function lowestOpacity(find: () => Element, ms = 400): Promise<number> {
@@ -56,14 +58,13 @@ describe('GoalItem and MilestoneItem', () => {
     expect(onRemove).toHaveBeenCalledOnce();
   });
 
-  it('show a milestone with how many are done, and its work items', async () => {
+  it('show a milestone with its work items', async () => {
     const onOpen = vi.fn<() => void>();
     await render(
       <MilestoneItem
         number={1}
         title="Sign-in works"
         description="The OAuth client, its callback and the users table"
-        done={{count: 1, of: 2}}
       >
         <PlanWorkItem
           number={1}
@@ -76,43 +77,15 @@ describe('GoalItem and MilestoneItem', () => {
     );
     const milestone = page.getByRole('region', {name: 'M1 Sign-in works'});
 
-    await expect.element(milestone.getByText('1 of 2 done')).toBeVisible();
+    await expect
+      .element(milestone.getByRole('heading', {name: 'Sign-in works'}))
+      .toBeVisible();
     await expect
       .element(milestone.getByRole('img', {name: 'Being done'}))
       .toBeVisible();
     await milestone.getByRole('button', {name: 'Auth settings screen'}).click();
 
     expect(onOpen).toHaveBeenCalledOnce();
-  });
-});
-
-describe('MilestoneItem’s progress', () => {
-  it('ticks its done count, and fills the line under its head to match, in green', async () => {
-    function Finishing() {
-      const [count, setCount] = useState(1);
-      return (
-        <div>
-          <button type="button" onClick={() => setCount(3)}>
-            Finish
-          </button>
-          <MilestoneItem
-            number={1}
-            title="Sign in works"
-            done={{count, of: 4}}
-          />
-        </div>
-      );
-    }
-    await render(<Finishing />);
-    const line = () => document.querySelector<HTMLElement>('[data-done-line]')!;
-
-    await expect.element(page.getByText('1 of 4 done')).toBeVisible();
-    expect(line().style.scale).toBe('0.25 1');
-    expect(styleOf(line()).backgroundColor).toBe(rgb('#4cb782'));
-    await page.getByRole('button', {name: 'Finish'}).click();
-
-    await expect.element(page.getByText('3 of 4 done')).toBeVisible();
-    expect(line().style.scale).toBe('0.75 1');
   });
 });
 
@@ -164,6 +137,21 @@ describe('PlanWorkItem', () => {
     await expect.element(tests).toHaveAccessibleName('1 of 2 tests passed');
     expect(styleOf(tests.element()).fontFamily).toContain('Iosevka');
     expect(styleOf(tests.element()).color).toBe(rgb(FAINT));
+  });
+
+  it('says so when it has no tests', async () => {
+    await render(
+      <PlanWorkItem
+        number={2}
+        title="Users table"
+        tests={{passed: 0, total: 0}}
+        status="todo"
+      />,
+    );
+
+    await expect
+      .element(page.getByText('no tests', {exact: true}))
+      .toBeVisible();
   });
 
   it('mutes its title once it is done', async () => {
@@ -227,7 +215,7 @@ describe('PlanWorkItem', () => {
 });
 
 describe('MilestoneItem, no milestone', () => {
-  it('holds the work items in none, named No milestone, with no number, count or actions', async () => {
+  it('only holds the work items in none, with no head', async () => {
     await render(
       <MilestoneItem number={null}>
         <PlanWorkItem number={0} title="Spike" status="done" />
@@ -235,19 +223,96 @@ describe('MilestoneItem, no milestone', () => {
     );
     const none = page.getByRole('region', {name: 'No milestone'});
 
-    const head = none.getByRole('heading', {level: 3, name: 'No milestone'});
-    await expect.element(head).toBeVisible();
-    expect(styleOf(head.element()).color).toBe(rgb(MUTED));
-    expect(styleOf(head.element()).fontWeight).toBe('600');
-    expect(styleOf(head.element().querySelector('svg')!).color).toBe(
-      rgb(FAINT),
-    );
     await expect
       .element(none.getByRole('button', {name: 'Spike'}))
       .toBeVisible();
-    expect(none.element().textContent).not.toContain(' done');
-    expect(document.querySelector('[data-done-line]')).toBeNull();
-    expect(none.getByRole('button').elements()).toHaveLength(1);
+    expect(none.element().textContent).toBe('W0Spike');
+    expect(none.getByRole('heading').elements()).toEqual([]);
+  });
+});
+
+describe('the plan’s lines', () => {
+  it('start their words in one column, and end at one edge', async () => {
+    await render(
+      <div style={{width: 700}}>
+        <GoalItem number={1} text="A goal" description="What it means" />
+        <MilestoneItem number={1} title="A milestone" description="It covers" />
+        <PlanWorkItem
+          number={12}
+          title="A work item"
+          status="done"
+          tests={{passed: 0, total: 0}}
+          onEdit={() => {}}
+        />
+        <TestCaseRow
+          number={1}
+          text="A test"
+          status="passed"
+          opens
+          tag={<WorkItemTag number={1} render={<a href="#w1" />} />}
+        />
+        <WaitingQuestion number={2} text="A question" onAnswer={() => {}} />
+        <AnsweredQuestion
+          number={1}
+          text="An answered one"
+          answer="Yes"
+          words="For now"
+          onChange={() => {}}
+        />
+        <OpenQuestion
+          number={3}
+          text="An open one"
+          options={[]}
+          onAnswer={() => {}}
+          inPlan
+        />
+        <ScopeTable
+          places={[
+            {
+              scope: 'api',
+              module: 'auth/',
+              changes: 'Sessions',
+              impact: 'low',
+              notes: '',
+            },
+          ]}
+          leftOut="Not this"
+        />
+      </div>,
+    );
+    const box = (words: string) =>
+      page.getByText(words, {exact: true}).element().getBoundingClientRect();
+    const left = page.getByText('G1').element().closest('.group')!;
+    const from = left.getBoundingClientRect().left;
+
+    for (const words of [
+      'A goal',
+      'A milestone',
+      'A work item',
+      'A test',
+      'A question',
+      'An answered one',
+      'An open one',
+      'auth/',
+      'Not this',
+    ]) {
+      expect([words, box(words).left - from]).toEqual([words, 88]);
+    }
+    for (const words of ['G1', 'M1', 'W12', 'T1', 'Q2', 'Q1', 'Q3']) {
+      expect([words, box(words).left - from]).toEqual([words, 24]);
+    }
+    for (const words of ['no tests', 'Answer', 'Change']) {
+      expect([words, Math.round(box(words).right - from)]).toEqual([
+        words,
+        700,
+      ]);
+    }
+    expect(
+      page
+        .getByRole('link', {name: 'W1', exact: true})
+        .element()
+        .getBoundingClientRect().right - from,
+    ).toBe(700);
   });
 });
 

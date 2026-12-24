@@ -26,10 +26,12 @@ export {
 } from './question.service';
 export {
   BlankTaskTitleError,
+  IncompleteScopeRowError,
   NoBaseBranchError,
   NoWorktreeError,
   TaskNotFoundError,
 } from './task.errors';
+export {IMPACTS, type ScopeRowInput} from './scope';
 export {
   type NewTaskInput,
   TASK_TYPES,

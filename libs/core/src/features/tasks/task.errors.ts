@@ -18,6 +18,15 @@ export class BlankTaskTitleError extends Error {
   }
 }
 
+/** A row of its scope doesn't say where it is, or what changes there. */
+export class IncompleteScopeRowError extends Error {
+  override readonly name = 'IncompleteScopeRowError';
+
+  constructor() {
+    super('Each row of the scope needs its scope, its module and its changes.');
+  }
+}
+
 /**
  * The project's base branch isn't there to make a task's worktree from. A
  * new repo has none until its first commit.

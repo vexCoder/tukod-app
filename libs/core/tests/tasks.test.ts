@@ -151,8 +151,11 @@ describe('a task', () => {
     const task = await taskService.createTask(projectId, {
       type: 'feat',
       title: ' Sessions ',
-      goal: ' Talk to the agent ',
-      scope: 'No UI',
+      overview: ' Talk to the agent ',
+      scope: [
+        {scope: 'api', module: 'auth/', changes: 'Sessions', impact: 'low'},
+      ],
+      leftOut: 'No UI',
     });
     await questionService.askQuestion(task.id, {
       text: 'Which tables?',
@@ -171,8 +174,17 @@ describe('a task', () => {
     expect(task).toMatchObject({
       key: 'TUK-1',
       title: 'Sessions',
-      goal: 'Talk to the agent',
-      scope: 'No UI',
+      overview: 'Talk to the agent',
+      scope: [
+        {
+          scope: 'api',
+          module: 'auth/',
+          changes: 'Sessions',
+          impact: 'low',
+          notes: '',
+        },
+      ],
+      leftOut: 'No UI',
       type: 'feat',
       status: 'planning',
       archivedAt: null,

@@ -57,7 +57,7 @@ export function TaskCard({
           key={refused?.id ?? 'card'}
           id={task.key}
           title={task.title}
-          description={task.goal.split('\n')[0] || undefined}
+          description={task.overview.split('\n')[0] || undefined}
           items={itemsDone(task)}
           tests={task.tests.total > 0 ? task.tests : undefined}
           type={task.type}

@@ -71,8 +71,9 @@ const task = (id: string, changes: Partial<TaskRecord> = {}): TaskRecord => ({
   projectId: 'p1',
   number: Number(id.replace(/\D/g, '')) || 9,
   title: id,
-  goal: '',
-  scope: '',
+  overview: '',
+  scope: [],
+  leftOut: '',
   type: 'feat',
   cancelledAt: null,
   worktreePath: null,
@@ -237,21 +238,33 @@ afterEach(() => {
 });
 
 describe('createTask', () => {
-  it("saves the title, goal and scope trimmed, and its type, in the board's first column that hasn't started", async () => {
+  it("saves the title, overview and what it leaves out trimmed, its scope, and its type, in the board's first column that hasn't started", async () => {
     const {service, taskRepository, workflowService} = setup();
 
     const created = await service.createTask('p1', {
       type: 'chore',
       title: ' Sessions ',
-      goal: ' Talk to the agent ',
-      scope: ' No UI ',
+      overview: ' Talk to the agent ',
+      scope: [
+        {scope: ' api ', module: 'auth/', changes: 'Sessions', impact: 'low'},
+      ],
+      leftOut: ' No UI ',
     });
 
     expect(taskRepository.createTask).toHaveBeenCalledWith({
       projectId: 'p1',
       title: 'Sessions',
-      goal: 'Talk to the agent',
-      scope: 'No UI',
+      overview: 'Talk to the agent',
+      scope: [
+        {
+          scope: 'api',
+          module: 'auth/',
+          changes: 'Sessions',
+          impact: 'low',
+          notes: '',
+        },
+      ],
+      leftOut: 'No UI',
       type: 'chore',
       fromBranch: 'dev',
       columnId: 'backlog',
@@ -263,8 +276,17 @@ describe('createTask', () => {
     expect(created).toEqual({
       ...task('t-new', {
         title: 'Sessions',
-        goal: 'Talk to the agent',
-        scope: 'No UI',
+        overview: 'Talk to the agent',
+        scope: [
+          {
+            scope: 'api',
+            module: 'auth/',
+            changes: 'Sessions',
+            impact: 'low',
+            notes: '',
+          },
+        ],
+        leftOut: 'No UI',
         type: 'chore',
         worktreePath: folder,
         createdAt: now,
@@ -458,7 +480,7 @@ describe('createTask', () => {
     expect(boardEvents.changed).not.toHaveBeenCalled();
   });
 
-  it('leaves a goal and scope not given empty', async () => {
+  it('leaves an overview and scope not given empty', async () => {
     const {service, taskRepository} = setup();
 
     await service.createTask('p1', {type: 'feat', title: 'Sessions'});
@@ -466,8 +488,9 @@ describe('createTask', () => {
     expect(taskRepository.createTask).toHaveBeenCalledWith({
       projectId: 'p1',
       title: 'Sessions',
-      goal: '',
-      scope: '',
+      overview: '',
+      scope: [],
+      leftOut: '',
       type: 'feat',
       fromBranch: 'dev',
       columnId: 'backlog',
@@ -600,16 +623,49 @@ describe('updateTask', () => {
   it('changes only what is given, trimmed, and tells the board', async () => {
     const {service, taskRepository, boardEvents} = setup([task('t1')]);
 
-    await service.updateTask('t1', {goal: ' Talk to any agent '});
+    await service.updateTask('t1', {overview: ' Talk to any agent '});
     await service.updateTask('t1', {
       title: ' Agents ',
-      scope: ' No UI ',
+      scope: [
+        {scope: 'api', module: ' auth/ ', changes: 'x', impact: 'low'},
+        {
+          scope: 'web',
+          module: 'db/',
+          changes: 'y',
+          impact: 'high',
+          notes: ' z ',
+        },
+      ],
+      leftOut: ' No UI ',
       type: 'fix',
     });
 
     expect(taskRepository.updateTask.mock.calls).toEqual([
-      ['t1', {goal: 'Talk to any agent'}],
-      ['t1', {title: 'Agents', scope: 'No UI', type: 'fix'}],
+      ['t1', {overview: 'Talk to any agent'}],
+      [
+        't1',
+        {
+          title: 'Agents',
+          scope: [
+            {
+              scope: 'web',
+              module: 'db/',
+              changes: 'y',
+              impact: 'high',
+              notes: 'z',
+            },
+            {
+              scope: 'api',
+              module: 'auth/',
+              changes: 'x',
+              impact: 'low',
+              notes: '',
+            },
+          ],
+          leftOut: 'No UI',
+          type: 'fix',
+        },
+      ],
     ]);
     expect(boardEvents.changed.mock.calls).toEqual([['t1'], ['t1']]);
   });

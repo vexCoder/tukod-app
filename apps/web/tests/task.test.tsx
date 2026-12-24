@@ -9,10 +9,18 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-const GOAL =
+const OVERVIEW =
   'People sign in with their Google account, and stay signed in across restarts.';
-const SCOPE =
-  'The OAuth client, the callback route, token storage and sign-out. Not other providers, and not the calendar sync.';
+const LEFT_OUT = 'Other providers, and the calendar sync';
+const SCOPE = [
+  {
+    scope: 'desktop',
+    module: 'auth/',
+    changes: 'Adds the OAuth client',
+    impact: 'medium' as const,
+    notes: 'Email sign-in shares it',
+  },
+];
 
 /** The task a test's page shows. */
 interface Ids {
@@ -32,8 +40,9 @@ async function designedTask(backend: FakeBackend): Promise<Ids> {
     projectId,
     title: 'Google auth',
     type: 'feat',
-    goal: GOAL,
+    overview: OVERVIEW,
     scope: SCOPE,
+    leftOut: LEFT_OUT,
   });
 
   await tasks.goals.addGoal({
@@ -143,18 +152,23 @@ async function smallTask(backend: FakeBackend): Promise<Ids> {
 const buildOf = (backend: FakeBackend, taskId: string) =>
   backend.sessions.find(s => s.taskId === taskId && s.agentId !== null)!;
 
-/** Renders the page of the task `seed` makes, and waits for it. */
+const tab = (name: string) =>
+  page
+    .getByRole('tablist', {name: 'The plan'})
+    .getByRole('tab', {name: new RegExp(`^${name}`)});
+
+/** Renders the page of the task `seed` makes, and waits for it, with the tab named open. */
 async function openTask<T extends Ids>(
   seed: (backend: FakeBackend) => Promise<T>,
+  open?: string,
 ) {
   let at!: T;
   const app = await renderAppAfter(async backend => {
     at = await seed(backend);
     return `/projects/${at.projectId}/tasks/${at.taskId}`;
   });
-  await expect
-    .element(page.getByRole('region', {name: 'Questions'}))
-    .toBeVisible();
+  await expect.element(tab('Scope')).toBeVisible();
+  if (open !== undefined) await tab(open).click();
   return {...app, ...at};
 }
 
@@ -188,7 +202,7 @@ const rowText = (title: string) => () => {
 };
 
 describe('reading a task’s page', () => {
-  it('shows the task: its key and type, title, goal and scope', async () => {
+  it('shows the task: its key and type, title and overview, and under Scope what it changes', async () => {
     await openTask(designedTask);
 
     const main = page.getByRole('main');
@@ -197,17 +211,36 @@ describe('reading a task’s page', () => {
     await expect
       .element(page.getByRole('heading', {name: 'Google auth', level: 1}))
       .toBeVisible();
-    await expect.element(page.getByText(GOAL)).toBeVisible();
-    await expect.element(page.getByText(SCOPE)).toBeVisible();
+    await expect.element(page.getByText(OVERVIEW)).toBeVisible();
+
+    await tab('Scope').click();
+
+    const scope = section('Scope');
+    expect(
+      scope
+        .getByRole('row')
+        .elements()
+        .map(row => [...row.children].map(cell => cell.textContent)),
+    ).toEqual([
+      ['Scope', 'Module', 'Changes', 'Impact', 'Notes'],
+      [
+        'desktop',
+        'auth/',
+        'Adds the OAuth client',
+        'Medium',
+        'Email sign-in shares it',
+      ],
+    ]);
+    await expect.element(scope.getByText(LEFT_OUT)).toBeVisible();
   });
 
   it('lists the questions by number: the one Build stopped at goes to its Activity, the answered ones are folded', async () => {
     await openTask(designedTask);
-    const questions = section('Questions');
 
+    await expect.element(tab('Questions')).toHaveTextContent('Questions1 open');
     await expect
-      .element(questions.getByText('1 open · 2 answered'))
-      .toBeVisible();
+      .element(tab('Questions'))
+      .toHaveAttribute('aria-selected', 'true');
     expect(questionNames()).toEqual([
       'Q1 Where do tokens live?',
       'Q2 Which scopes do we ask for?',
@@ -240,10 +273,10 @@ describe('reading a task’s page', () => {
   });
 
   it('lists the goals, each with what it means under it', async () => {
-    await openTask(designedTask);
+    await openTask(designedTask, 'Goals');
     const goals = section('Goals');
 
-    await expect.element(goals.getByText('2', {exact: true})).toBeVisible();
+    await expect.element(tab('Goals')).toHaveTextContent('Goals2');
     await expect
       .element(goals.getByText('People sign in with Google'))
       .toBeVisible();
@@ -263,46 +296,43 @@ describe('reading a task’s page', () => {
   });
 
   it('lists the work items under their milestones, how many are done, and the ones in none', async () => {
-    const {projectId, taskId} = await openTask(designedTask);
+    const {projectId, taskId} = await openTask(designedTask, 'Work items');
 
-    await expect
-      .element(section('Work items').getByText('2 of 7 done'))
-      .toBeVisible();
+    await expect.element(tab('Work items')).toHaveTextContent('Work items2/7');
     const m1 = section('M1 Sign-in works');
-    await expect.element(m1.getByText('2 of 4 done')).toBeVisible();
     await expect
       .element(
         m1.getByText('The OAuth client, its callback and the users table'),
       )
       .toBeVisible();
     await expect
-      .element(
-        section('M2 Sessions survive a restart').getByText('0 of 2 done'),
-      )
+      .element(section('M2 Sessions survive a restart'))
       .toBeVisible();
 
     // Each work item: where it is, its number and title, and what waits.
-    expect(rowText('Auth settings screen')()).toBe(
-      'Done: W1Auth settings screen',
-    );
-    expect(rowText('Users table')()).toBe('Done: W2Users table');
+    await expect
+      .poll(rowText('Auth settings screen'))
+      .toBe('Done: W1Auth settings screenno tests');
+    await expect
+      .poll(rowText('Users table'))
+      .toBe('Done: W2Users tableno tests');
     // Build asked Q2 while it did W3.
-    expect(rowText('Google OAuth client')()).toBe(
-      'Being done: W3Google OAuth clientNeeds you',
-    );
-    expect(rowText('Callback route and state check')()).toBe(
-      'To do: W4Callback route and state check',
-    );
-    expect(rowText('Add sign-out to the menu')()).toBe(
-      'To do: W5Add sign-out to the menu',
-    );
+    await expect
+      .poll(rowText('Google OAuth client'))
+      .toBe('Being done: W3Google OAuth clientNeeds youno tests');
+    await expect
+      .poll(rowText('Callback route and state check'))
+      .toBe('To do: W4Callback route and state checkno tests');
+    await expect
+      .poll(rowText('Add sign-out to the menu'))
+      .toBe('To do: W5Add sign-out to the menuno tests');
     const none = section('No milestone');
     await expect
       .element(none.getByRole('link', {name: 'Spike: pick an OAuth library'}))
       .toBeVisible();
-    expect(rowText('Spike: pick an OAuth library')()).toBe(
-      'To do: W7Spike: pick an OAuth library',
-    );
+    await expect
+      .poll(rowText('Spike: pick an OAuth library'))
+      .toBe('To do: W7Spike: pick an OAuth libraryno tests');
     await expect
       .element(page.getByRole('link', {name: 'Auth settings screen'}))
       .toHaveAttribute(
@@ -312,9 +342,14 @@ describe('reading a task’s page', () => {
   });
 
   it('opens a work item’s page from its row', async () => {
-    const {history, projectId, taskId} = await openTask(designedTask);
+    const {history, projectId, taskId} = await openTask(
+      designedTask,
+      'Work items',
+    );
 
-    await page.getByRole('link', {name: 'Google OAuth client'}).click();
+    await section('Work items')
+      .getByRole('link', {name: 'Google OAuth client'})
+      .click();
 
     await expect
       .poll(() => history.location.pathname)
@@ -322,23 +357,18 @@ describe('reading a task’s page', () => {
   });
 
   it('shows each work item as the board does it, one after the other', async () => {
-    const {backend, taskId} = await openTask(designedTask);
+    const {backend, taskId} = await openTask(designedTask, 'Work items');
 
     backend.finishItem(taskId, 3);
     backend.startItem(taskId, 4);
 
     await expect
       .poll(rowText('Callback route and state check'))
-      .toBe('Being done: W4Callback route and state checkNeeds you');
-    expect(rowText('Google OAuth client')()).toBe(
-      'Done: W3Google OAuth client',
-    );
+      .toBe('Being done: W4Callback route and state checkNeeds youno tests');
     await expect
-      .element(section('Work items').getByText('3 of 7 done'))
-      .toBeVisible();
-    await expect
-      .element(section('M1 Sign-in works').getByText('3 of 4 done'))
-      .toBeVisible();
+      .poll(rowText('Google OAuth client'))
+      .toBe('Done: W3Google OAuth clientno tests');
+    await expect.element(tab('Work items')).toHaveTextContent('Work items3/7');
   });
 
   it('shows a work item’s tests, and that changes were asked for', async () => {
@@ -360,7 +390,7 @@ describe('reading a task’s page', () => {
         items: [{number: 1, text: 'Say what the button does.'}],
       });
       return at;
-    });
+    }, 'Work items');
 
     await expect
       .poll(rowText('Callback route and state check'))
@@ -371,12 +401,12 @@ describe('reading a task’s page', () => {
       )
       .toBeVisible();
     // It was done: it is done again once W3 is.
-    expect(rowText('Auth settings screen')()).toBe(
-      'To do: W1Auth settings screenChanges asked for',
-    );
+    await expect
+      .poll(rowText('Auth settings screen'))
+      .toBe('To do: W1Auth settings screenChanges asked forno tests');
   });
 
-  it('lists the test cases of all its work items between its goals and its work items, each opening its work item', async () => {
+  it('lists the test cases of all its work items, each opening its work item', async () => {
     const {history} = await openTask(async b => {
       const at = await designedTask(b);
       await b.api.tasks.testCases.addTestCase({
@@ -386,18 +416,9 @@ describe('reading a task’s page', () => {
         expected: 'The sign-in stops with an error',
       });
       return at;
-    });
+    }, 'Test cases');
 
-    await expect
-      .element(section('Test cases').getByText('0 of 1 passed'))
-      .toBeVisible();
-    expect(
-      page
-        .getByRole('heading', {level: 2})
-        .elements()
-        .map(title => title.textContent)
-        .filter(title => /^(Goals|Test cases|Work items)$/.test(title)),
-    ).toEqual(['Goals', 'Test cases', 'Work items']);
+    await expect.element(tab('Test cases')).toHaveTextContent('Test cases0/1');
 
     await section('Test cases').getByRole('link', {name: 'W4'}).click();
 
@@ -417,9 +438,7 @@ describe('reading a task’s page', () => {
         page.getByRole('form', {name: 'Q4 Do we keep the state in a cookie?'}),
       )
       .toBeVisible();
-    await expect
-      .element(section('Questions').getByText('2 open · 2 answered'))
-      .toBeVisible();
+    await expect.element(tab('Questions')).toHaveTextContent('Questions2 open');
   });
 
   it('goes back to the board from the window bar', async () => {
@@ -451,7 +470,7 @@ describe('reading a task’s page', () => {
 });
 
 describe('editing the task', () => {
-  it('opens its title, type, goal and scope in place, and saves them', async () => {
+  it('opens its title, type, overview and scope in place, and saves them', async () => {
     const {backend, taskId} = await openTask(designedTask);
 
     await editTask();
@@ -460,16 +479,22 @@ describe('editing the task', () => {
       .element(form.getByLabelText('Title'))
       .toHaveValue('Google auth');
     await expect.element(form.getByRole('radio', {name: 'feat'})).toBeChecked();
-    await expect.element(form.getByLabelText('Goal')).toHaveValue(GOAL);
-    await expect.element(form.getByLabelText('Scope')).toHaveValue(SCOPE);
+    await expect.element(form.getByLabelText('Overview')).toHaveValue(OVERVIEW);
+    await expect
+      .element(form.getByLabelText('Place 1, module'))
+      .toHaveValue('auth/');
+    await expect.element(form.getByLabelText('Left out')).toHaveValue(LEFT_OUT);
     await expect
       .element(form.getByText('Its agents read the change on their next turn'))
       .toBeVisible();
 
     await form.getByLabelText('Title').fill('Google sign-in');
     await form.getByRole('radio', {name: 'refactor'}).click();
-    await form.getByLabelText('Goal').fill('  People sign in with Google.  ');
-    await form.getByLabelText('Scope').fill('Only the OAuth client.');
+    await form
+      .getByLabelText('Overview')
+      .fill('  People sign in with Google.  ');
+    await form.getByLabelText('Place 1, module').fill('auth/google/');
+    await form.getByLabelText('Left out').fill('');
     await form.getByRole('button', {name: 'Save'}).click();
 
     await expect.element(form).not.toBeInTheDocument();
@@ -478,8 +503,9 @@ describe('editing the task', () => {
         id: taskId,
         title: 'Google sign-in',
         type: 'refactor',
-        goal: 'People sign in with Google.',
-        scope: 'Only the OAuth client.',
+        overview: 'People sign in with Google.',
+        scope: [{...SCOPE[0], module: 'auth/google/'}],
+        leftOut: '',
       },
     ]);
     await expect
@@ -491,8 +517,9 @@ describe('editing the task', () => {
     await expect
       .element(page.getByText('People sign in with Google.'))
       .toBeVisible();
+    await tab('Scope').click();
     await expect
-      .element(page.getByText('Only the OAuth client.'))
+      .element(section('Scope').getByText('auth/google/'))
       .toBeVisible();
     // The sidebar's active task has the new title too.
     await expect
@@ -565,7 +592,7 @@ describe('asking a question', () => {
     const {backend, taskId} = await openTask(designedTask);
 
     await section('Questions')
-      .getByRole('button', {name: 'Add to Questions'})
+      .getByRole('button', {name: 'Ask a question'})
       .click();
     const form = page.getByRole('form', {name: 'Ask Q4'});
     await expect
@@ -610,9 +637,7 @@ describe('asking a question', () => {
     await expect
       .element(q4.getByText('The answer goes to whoever works this task'))
       .toBeVisible();
-    await expect
-      .element(section('Questions').getByText('2 open · 2 answered'))
-      .toBeVisible();
+    await expect.element(tab('Questions')).toHaveTextContent('Questions2 open');
     expect(questionNames()).toEqual([
       'Q1 Where do tokens live?',
       'Q2 Which scopes do we ask for?',
@@ -625,7 +650,7 @@ describe('asking a question', () => {
     const {backend} = await openTask(designedTask);
 
     await section('Questions')
-      .getByRole('button', {name: 'Add to Questions'})
+      .getByRole('button', {name: 'Ask a question'})
       .click();
     const form = page.getByRole('form', {name: 'Ask Q4'});
     await form.getByRole('textbox', {name: 'Question'}).fill('Anything?');
@@ -666,9 +691,7 @@ describe('answering a question', () => {
     await expect
       .element(answered.getByText('“We will need the calendar soon.”'))
       .toBeVisible();
-    await expect
-      .element(section('Questions').getByText('3 answered'))
-      .toBeVisible();
+    await expect.element(tab('Questions')).toHaveTextContent('Questions3');
     expect(questionNames()).toEqual([
       'Q1 Where do tokens live?',
       'Q2 Which scopes do we ask for?',
@@ -762,7 +785,7 @@ describe('answering a question', () => {
 
 describe('goals', () => {
   it('adds one with what it means, at the end', async () => {
-    const {backend, taskId} = await openTask(designedTask);
+    const {backend, taskId} = await openTask(designedTask, 'Goals');
     const goals = section('Goals');
 
     await goals.getByRole('button', {name: 'Add goal'}).click();
@@ -794,14 +817,14 @@ describe('goals', () => {
     await expect
       .element(goals.getByText('Nothing is left in the keychain'))
       .toBeVisible();
-    await expect.element(goals.getByText('3', {exact: true})).toBeVisible();
+    await expect.element(tab('Goals')).toHaveTextContent('Goals3');
   });
 
-  it('adds the first one from the + of an empty section', async () => {
-    const {backend, taskId} = await openTask(smallTask);
+  it('adds the first one', async () => {
+    const {backend, taskId} = await openTask(smallTask, 'Goals');
     const goals = section('Goals');
 
-    await goals.getByRole('button', {name: 'Add to Goals'}).click();
+    await goals.getByRole('button', {name: 'Add goal'}).click();
     const form = page.getByRole('form', {name: 'Add G1'});
     await form.getByLabelText('Goal').fill('Every session ends');
     await userEvent.keyboard('{Enter}');
@@ -813,7 +836,7 @@ describe('goals', () => {
   });
 
   it('edits one in place', async () => {
-    const {backend, taskId} = await openTask(designedTask);
+    const {backend, taskId} = await openTask(designedTask, 'Goals');
     const goals = section('Goals');
 
     await goals.getByRole('button', {name: 'Edit G2'}).click();
@@ -845,7 +868,7 @@ describe('goals', () => {
   });
 
   it('removes one', async () => {
-    const {backend, taskId} = await openTask(designedTask);
+    const {backend, taskId} = await openTask(designedTask, 'Goals');
     const goals = section('Goals');
 
     await goals.getByRole('button', {name: 'Remove G1'}).click();
@@ -853,14 +876,14 @@ describe('goals', () => {
     await expect
       .element(goals.getByText('People sign in with Google'))
       .not.toBeInTheDocument();
-    await expect.element(goals.getByText('1', {exact: true})).toBeVisible();
+    await expect.element(tab('Goals')).toHaveTextContent('Goals1');
     expect(callsTo(backend, 'tasks.goals.removeGoal')).toEqual([
       {taskId, number: 1},
     ]);
   });
 
   it('says why an edit is refused when the goal went meanwhile, keeping the editor', async () => {
-    const {backend, taskId} = await openTask(designedTask);
+    const {backend, taskId} = await openTask(designedTask, 'Goals');
     const goals = section('Goals');
 
     await goals.getByRole('button', {name: 'Edit G2'}).click();
@@ -877,7 +900,7 @@ describe('goals', () => {
 
 describe('milestones', () => {
   it('adds one, with no work items yet', async () => {
-    const {backend, taskId} = await openTask(designedTask);
+    const {backend, taskId} = await openTask(designedTask, 'Work items');
     const milestones = section('Work items');
 
     await milestones.getByRole('button', {name: 'Add milestone'}).click();
@@ -895,12 +918,11 @@ describe('milestones', () => {
       },
     ]);
     const m3 = section('M3 Sign-out everywhere');
-    await expect.element(m3.getByText('0 of 0 done')).toBeVisible();
     await expect.element(m3.getByText('Every device, at once')).toBeVisible();
   });
 
   it('edits one in place, keeping its work items under it', async () => {
-    const {backend, taskId} = await openTask(designedTask);
+    const {backend, taskId} = await openTask(designedTask, 'Work items');
 
     await section('M2 Sessions survive a restart')
       .getByRole('button', {name: 'Edit M2'})
@@ -916,7 +938,6 @@ describe('milestones', () => {
     await form.getByRole('button', {name: 'Save'}).click();
 
     const m2 = section('M2 Tokens are kept');
-    await expect.element(m2.getByText('0 of 2 done')).toBeVisible();
     await expect
       .element(m2.getByRole('link', {name: 'Store refresh tokens'}))
       .toBeVisible();
@@ -931,7 +952,7 @@ describe('milestones', () => {
   });
 
   it('removes one, its work items staying in no milestone', async () => {
-    const {backend, taskId} = await openTask(designedTask);
+    const {backend, taskId} = await openTask(designedTask, 'Work items');
 
     await section('M2 Sessions survive a restart')
       .getByRole('button', {name: 'Remove M2'})
@@ -955,7 +976,7 @@ describe('milestones', () => {
 
 describe('work items', () => {
   it('adds one to a milestone, serving the goals picked', async () => {
-    const {backend, taskId} = await openTask(designedTask);
+    const {backend, taskId} = await openTask(designedTask, 'Work items');
     const m2 = section('M2 Sessions survive a restart');
 
     await m2.getByRole('button', {name: 'Add work item'}).click();
@@ -986,17 +1007,14 @@ describe('work items', () => {
     await expect
       .element(m2.getByRole('link', {name: 'Sign-out clears the keychain'}))
       .toBeVisible();
-    expect(rowText('Sign-out clears the keychain')()).toBe(
-      'To do: W8Sign-out clears the keychain',
-    );
-    await expect.element(m2.getByText('0 of 3 done')).toBeVisible();
     await expect
-      .element(section('Work items').getByText('2 of 8 done'))
-      .toBeVisible();
+      .poll(rowText('Sign-out clears the keychain'))
+      .toBe('To do: W8Sign-out clears the keychainno tests');
+    await expect.element(tab('Work items')).toHaveTextContent('Work items2/8');
   });
 
   it('edits one, moving it to another milestone', async () => {
-    const {backend, taskId} = await openTask(designedTask);
+    const {backend, taskId} = await openTask(designedTask, 'Work items');
 
     await page.getByRole('button', {name: 'Edit W5'}).click();
     const form = page.getByRole('form', {name: 'Edit W5'});
@@ -1032,18 +1050,10 @@ describe('work items', () => {
         }),
       )
       .toBeVisible();
-    await expect
-      .element(section('M1 Sign-in works').getByText('2 of 5 done'))
-      .toBeVisible();
-    await expect
-      .element(
-        section('M2 Sessions survive a restart').getByText('0 of 1 done'),
-      )
-      .toBeVisible();
   });
 
   it('removes one once the person agrees', async () => {
-    const {backend, taskId} = await openTask(designedTask);
+    const {backend, taskId} = await openTask(designedTask, 'Work items');
 
     await page.getByRole('button', {name: 'Remove W6'}).click();
     const dialog = page.getByRole('alertdialog', {name: 'Remove W6?'});
@@ -1067,30 +1077,24 @@ describe('work items', () => {
     expect(callsTo(backend, 'tasks.workItems.removeWorkItem')).toEqual([
       {taskId, number: 6},
     ]);
-    await expect
-      .element(
-        section('M2 Sessions survive a restart').getByText('0 of 1 done'),
-      )
-      .toBeVisible();
-    await expect
-      .element(section('Work items').getByText('2 of 6 done'))
-      .toBeVisible();
+    await expect.element(tab('Work items')).toHaveTextContent('Work items2/6');
   });
 
   it('adds the first one of a task with nothing planned, in no milestone', async () => {
-    const {backend, taskId} = await openTask(smallTask);
-    const none = section('No milestone');
+    const {backend, taskId} = await openTask(smallTask, 'Work items');
 
-    await none.getByRole('button', {name: 'Add work item'}).click();
+    await section('Work items')
+      .getByRole('button', {name: 'Add work item'})
+      .click();
     const form = page.getByRole('form', {name: 'Add W1'});
     await form.getByLabelText('Title').fill('End every session');
     await form.getByRole('button', {name: 'Add'}).click();
 
     await expect.element(form).not.toBeInTheDocument();
-    expect(rowText('End every session')()).toBe('To do: W1End every session');
     await expect
-      .element(section('Work items').getByText('0 of 1 done'))
-      .toBeVisible();
+      .poll(rowText('End every session'))
+      .toBe('To do: W1End every sessionno tests');
+    await expect.element(tab('Work items')).toHaveTextContent('Work items0/1');
     expect(callsTo(backend, 'tasks.workItems.addWorkItem')).toEqual([
       {
         taskId,
@@ -1103,7 +1107,7 @@ describe('work items', () => {
   });
 
   it('keeps the one being done when its removal is refused, saying why', async () => {
-    const {backend} = await openTask(designedTask);
+    const {backend} = await openTask(designedTask, 'Work items');
 
     await page.getByRole('button', {name: 'Remove W3'}).click();
     await page
@@ -1148,7 +1152,7 @@ describe('where it is, and moving it', () => {
   });
 
   it('starts it as it moves to In progress: Build is told, and its work item is being done once Build turns it on', async () => {
-    const {backend, taskId, column} = await openTask(oneItem);
+    const {backend, taskId, column} = await openTask(oneItem, 'Work items');
 
     await property('Move to')
       .getByRole('button', {name: 'In progress'})
@@ -1164,16 +1168,16 @@ describe('where it is, and moving it', () => {
     expect(callsTo(backend, 'tasks.board.moveTask')).toEqual([
       {taskId, to: column.doing},
     ]);
-    expect(rowText('Google OAuth client')()).toBe(
-      'To do: W1Google OAuth client',
-    );
+    await expect
+      .poll(rowText('Google OAuth client'))
+      .toBe('To do: W1Google OAuth clientno tests');
     await expect
       .element(property('Move to'))
       .toHaveTextContent('Move toTo doReviewDone');
     backend.setStatus(backend.startItem(taskId, 1).id, 'working');
     await expect
       .poll(rowText('Google OAuth client'))
-      .toBe('Being done: W1Google OAuth client');
+      .toBe('Being done: W1Google OAuth clientno tests');
     await expect
       .element(property('Status'))
       .toHaveTextContent('StatusIn progress· Working');
@@ -1184,16 +1188,16 @@ describe('where it is, and moving it', () => {
       const at = await oneItem(b, 'In progress');
       b.setStatus(b.startItem(at.taskId, 1).id, 'working');
       return at;
-    });
+    }, 'Work items');
     await expect
       .poll(rowText('Google OAuth client'))
-      .toBe('Being done: W1Google OAuth client');
+      .toBe('Being done: W1Google OAuth clientno tests');
 
     await property('Move to').getByRole('button', {name: 'To do'}).click();
 
     await expect
       .poll(rowText('Google OAuth client'))
-      .toBe('To do: W1Google OAuth client');
+      .toBe('To do: W1Google OAuth clientno tests');
     await expect
       .element(property('Status'))
       .toHaveTextContent('StatusTo do· Idle');
@@ -1288,7 +1292,7 @@ describe('moving it to Done', () => {
 });
 
 describe('an archived task', () => {
-  it('has no + on Questions or Goals: nothing is added to it', async () => {
+  it('has nothing to add on Questions or Goals', async () => {
     await openTask(async b => {
       const at = await oneItem(b, 'Review');
       b.archive(at.taskId);
@@ -1298,10 +1302,13 @@ describe('an archived task', () => {
       .element(page.getByRole('region', {name: 'Archived'}))
       .toBeVisible();
 
-    for (const name of ['Add to Questions', 'Add to Goals']) {
-      await expect
-        .element(page.getByRole('button', {name}))
-        .not.toBeInTheDocument();
+    for (const [name, says] of [
+      ['Questions', 'No questions.'],
+      ['Goals', 'No goals.'],
+    ] as const) {
+      await tab(name).click();
+      await expect.element(section(name).getByText(says)).toBeVisible();
+      expect(section(name).getByRole('button').elements()).toEqual([]);
     }
   });
 });

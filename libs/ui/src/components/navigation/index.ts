@@ -1,4 +1,5 @@
 export {type ChatChoice, ChatHeader, type ChatHeaderProps} from './ChatHeader';
+export {type PageTab, PageTabs, type PageTabsProps} from './PageTabs';
 export {
   type RailActivity,
   RailButton,
