@@ -103,13 +103,17 @@ describe('ContextProperty', () => {
     await expect.element(page.getByText('not read yet')).toBeVisible();
   });
 
-  it('pads each entry 6 and 8, filling the property’s width', async () => {
+  it('lines its entries up with the other properties on both sides, 8 under its label, their fill 8 past them', async () => {
     await render(<Kept />);
 
     const first = entry(/^In progress/).element().parentElement!;
+    const label = box(property().getByRole('heading').element());
+    const bar = box(first.querySelector('[data-bar]')!);
+    expect([bar.left, bar.right]).toEqual([label.left, label.right]);
+    expect(bar.width).toBe(280);
     expect(padding(first)).toEqual([6, 8, 6, 8]);
-    expect(box(first).width).toBe(280);
-    expect(box(first.querySelector('[data-bar]')!).width).toBe(264);
+    expect(box(first).width).toBe(296);
+    expect(box(entry(/^In progress/).element()).top - label.bottom).toBe(8);
   });
 
   it('colours a read entry’s bar by its rows, and a live one in one segment', async () => {

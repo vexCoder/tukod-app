@@ -59,14 +59,14 @@ export function ContextProperty({
     <section
       ref={setProperty}
       aria-label="Context"
-      className={cn('flex flex-col gap-10', className)}
+      className={cn('flex flex-col gap-2', className)}
     >
       <h3 className="text-caption text-faint">Context</h3>
       {entries.map(entry => (
         <div
           key={entry.id}
           className={cn(
-            'relative flex flex-col gap-6 px-8 py-6',
+            'relative -mx-8 flex flex-col gap-6 px-8 py-6',
             picked === entry.id && 'bg-hover',
           )}
         >
