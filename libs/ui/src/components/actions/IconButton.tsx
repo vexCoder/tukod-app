@@ -26,6 +26,7 @@ export function IconButton({
   return (
     <Button
       aria-label={label}
+      title={label}
       onClick={onClick}
       disabled={disabled}
       className={cn(

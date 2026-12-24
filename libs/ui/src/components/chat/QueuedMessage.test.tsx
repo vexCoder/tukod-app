@@ -26,6 +26,21 @@ describe('QueuedMessage', () => {
     expect(colorOf('Waiting')).not.toBe(colorOf('Sent'));
   });
 
+  it('has only an icon to send it now, named by its tooltip', async () => {
+    await render(
+      <QueuedMessage onSendNow={() => {}} onRemove={() => {}}>
+        Waiting
+      </QueuedMessage>,
+    );
+
+    const sendNow = page.getByRole('button', {name: 'Send now'});
+    expect(sendNow.element().textContent).toBe('');
+    await expect.element(sendNow).toHaveAttribute('title', 'Send now');
+    await expect
+      .element(page.getByRole('button', {name: 'Remove from the queue'}))
+      .toHaveAttribute('title', 'Remove from the queue');
+  });
+
   it('sends it now, or removes it', async () => {
     const onSendNow = vi.fn<() => void>();
     const onRemove = vi.fn<() => void>();

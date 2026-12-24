@@ -1,7 +1,6 @@
 import {ArrowUp, X} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {IconButton} from '../actions/IconButton';
-import {TextAction} from '../actions/TextAction';
 import {Avatar} from '../marks/Avatar';
 
 export interface QueuedMessageProps {
@@ -35,14 +34,12 @@ export function QueuedMessage({
           </span>
           <span className="shrink-0 text-small text-faint">· queued</span>
           <span className="w-12 flex-1" />
-          <TextAction
-            kind="link"
+          <IconButton
             icon={ArrowUp}
+            label="Send now"
             onClick={onSendNow}
-            className="shrink-0 gap-4 text-small"
-          >
-            Send now
-          </TextAction>
+            className="size-20 shrink-0"
+          />
           <IconButton
             icon={X}
             label="Remove from the queue"
