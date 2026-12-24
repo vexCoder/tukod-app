@@ -1,8 +1,17 @@
-import {ChatEvent, ColumnMark, Icon, Markdown, Pictures, Verb} from '@tukod/ui';
+import {
+  ChatEvent,
+  cn,
+  ColumnMark,
+  Icon,
+  Markdown,
+  Pictures,
+  Verb,
+} from '@tukod/ui';
 import {
   ArrowRight,
   ArrowRightLeft,
   Ban,
+  CircleStop,
   CircleX,
   Dot,
   Eraser,
@@ -12,6 +21,7 @@ import {
   Send,
   TriangleAlert,
 } from 'lucide-react';
+import type {ReactNode} from 'react';
 import {clockOf} from '@/components/chat-feed/ChatFeed';
 import {sourceOf} from '@/utils/pictures/pictures';
 import type {ColumnRef} from '@/utils/session-feed/feed';
@@ -33,10 +43,8 @@ function ColumnName({column}: {column: ColumnRef}) {
 function ItemName({number, title}: {number: number; title: string}) {
   return (
     <>
-      <span className="shrink-0 font-mono text-small text-faint">
-        W{number}
-      </span>
-      <span className="truncate text-body text-fg-soft">{title}</span>
+      <span className="shrink-0 font-mono text-faint">W{number}</span>
+      <span className="truncate text-fg-soft">{title}</span>
     </>
   );
 }
@@ -45,19 +53,26 @@ function ItemName({number, title}: {number: number; title: string}) {
  * What happened to it, as a line on the rail: the one place that says what
  * each kind of story event is drawn as.
  */
-export function StoryLine({event, at}: {event: StoryEvent; at: Date}) {
+export function StoryLine({
+  event,
+  at,
+  action,
+}: {
+  event: StoryEvent;
+  at: Date;
+  /** What can be done about it, like having an agent go on. */
+  action?: ReactNode;
+}) {
   const time = clockOf(at);
-  const line = (icon: LucideIcon, tone: string, text: string) => (
-    <ChatEvent icon={icon} tone={tone} time={time}>
-      <span
-        className={
-          tone === 'text-failed'
-            ? 'truncate text-failed/80'
-            : 'truncate text-needs-you/80'
-        }
-      >
-        {text}
-      </span>
+  /** Something that stopped it: what, in its colour, then why. */
+  const stop = (icon: LucideIcon, tone: string, what: string, why: string) => (
+    <ChatEvent icon={icon} tone={tone} time={time} action={action}>
+      <span className={cn('shrink-0', tone)}>{what}</span>
+      {why !== '' && (
+        <span title={why} className="truncate text-fg-soft">
+          · {why}
+        </span>
+      )}
     </ChatEvent>
   );
   switch (event.type) {
@@ -79,30 +94,39 @@ export function StoryLine({event, at}: {event: StoryEvent; at: Date}) {
         </ChatEvent>
       );
     case 'refused':
-      return line(
+      return stop(
         Ban,
         'text-failed',
-        `Move to ${event.to} refused: ${event.message}`,
+        `Move to ${event.to} refused`,
+        event.message,
       );
     case 'stuck':
-      return line(
+      return stop(
         CircleX,
         'text-failed',
-        `${event.agent} failed: ${event.message}`,
+        `${event.agent} stopped`,
+        event.message,
       );
     case 'loop':
-      return line(
+      return stop(
         TriangleAlert,
         'text-needs-you',
-        `Stopped after ${event.rounds} rounds`,
+        `${event.agent} stopped`,
+        `went round ${event.rounds} times on its own`,
+      );
+    case 'paused':
+      return (
+        <ChatEvent icon={CircleStop} time={time} action={action}>
+          <span className="truncate text-fg-soft">{event.message}</span>
+        </ChatEvent>
       );
     case 'cleared':
       return (
         <ChatEvent icon={Eraser} time={time}>
-          <span className="shrink-0 text-body text-fg-soft">
+          <span className="shrink-0 text-fg-soft">
             {`Workflow ended ${event.agent}'s conversation`}
           </span>
-          <span className="truncate text-body text-faint">
+          <span className="truncate text-faint">
             the next message to it starts a new one
           </span>
         </ChatEvent>
@@ -128,14 +152,10 @@ export function StoryLine({event, at}: {event: StoryEvent; at: Date}) {
         </ChatEvent>
       );
     case 'note':
-      return event.tone === 'quiet' ? (
+      return (
         <ChatEvent icon={Dot} time={time}>
-          <span className="truncate text-body text-fg-soft">{event.text}</span>
+          <span className="truncate text-fg-soft">{event.text}</span>
         </ChatEvent>
-      ) : event.tone === 'failed' ? (
-        line(CircleX, 'text-failed', event.text)
-      ) : (
-        line(TriangleAlert, 'text-needs-you', event.text)
       );
   }
 }
@@ -164,9 +184,7 @@ export function SentLine({
       }
     >
       <Verb>{`Workflow → ${sent.to}`}</Verb>
-      <span className="truncate text-body text-fg-soft">
-        {firstSentence(sent.text)}
-      </span>
+      <span className="truncate text-fg-soft">{firstSentence(sent.text)}</span>
       {sent.fresh && (
         <span className="flex shrink-0 items-center gap-6 border border-edge px-6 py-1 text-caption text-muted">
           <Icon icon={Eraser} size={12} />

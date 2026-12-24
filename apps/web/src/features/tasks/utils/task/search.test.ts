@@ -2,7 +2,8 @@ import {describe, expect, it} from 'vite-plus/test';
 import type {ActivityEntry} from './activity';
 import type {AsksNow} from './asks';
 import {question} from '../../testing/records';
-import {partsOfQuestion, partsOfSteps} from './search';
+import {type Row, rowsOf} from './rows';
+import {partsOfQuestion, partsOfRows} from './search';
 
 const at = new Date('2026-11-30T14:04:00');
 const words = (markdown: string) => markdown.replaceAll('*', '');
@@ -10,10 +11,10 @@ const words = (markdown: string) => markdown.replaceAll('*', '');
 const NOW: AsksNow = {readOnly: false, questions: [], waiting: []};
 
 const parts = (...entries: ActivityEntry[]) =>
-  partsOfSteps([{id: 's1', entries}], words, NOW);
+  partsOfRows(rowsOf(entries, NOW, new Set()), words);
 
-describe('partsOfSteps', () => {
-  it('has the steps from the top, each in its own order', () => {
+describe('partsOfRows', () => {
+  it('has the rows from the top', () => {
     const said = (id: string): ActivityEntry => ({
       kind: 'said',
       id,
@@ -23,16 +24,23 @@ describe('partsOfSteps', () => {
       at,
     });
 
-    expect(
-      partsOfSteps(
-        [
-          {id: 'c3', entries: [said('c3'), said('c4')]},
-          {id: 'c1', entries: [said('c1')]},
-        ],
-        words,
-        NOW,
-      ).map(p => p.id),
-    ).toEqual(['c3', 'c4', 'c1']);
+    expect(parts(said('c1'), said('c2')).map(p => p.id)).toEqual(['c2', 'c1']);
+  });
+
+  it('has an open question’s line, or all of it while it is open to answer', () => {
+    const asked = question({number: 5, id: 'q5', text: 'Where?'});
+    const row: Row = {
+      id: 'ask5',
+      in: ['work'],
+      now: false,
+      news: true,
+      of: {kind: 'open', question: asked, at},
+    };
+
+    expect(partsOfRows([row], words)).toEqual([
+      {id: 'ask5', text: 'Asked\nQ5\nWhere?', inside: []},
+    ]);
+    expect(partsOfRows([row], words, asked)).toEqual(partsOfQuestion(asked));
   });
 
   it('has all of what the workflow sent in what its line opens to', () => {
@@ -76,6 +84,7 @@ describe('partsOfSteps', () => {
         kind: 'agent',
         id: 'run-1',
         author: 'Build',
+        name: 'Build',
         sessionId: 's1',
         draft: null,
         events: [

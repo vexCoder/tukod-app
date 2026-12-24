@@ -71,6 +71,19 @@ export function waitingFrom(
   );
 }
 
+/**
+ * Those of the waiting questions still up over the thread: once the person
+ * writes something in place of an answer, one asked before that waits in the
+ * thread, where it was asked.
+ */
+export function stillUp(
+  waiting: readonly Question[],
+  /** When the person last wrote, if they did. */
+  wrote: Date | null,
+): Question[] {
+  return waiting.filter(q => wrote === null || q.createdAt >= wrote);
+}
+
 /** Which waiting question is up in the Activity, and whether to go to it. */
 export interface QuestionUp {
   id: string;
@@ -78,7 +91,7 @@ export interface QuestionUp {
   goTo: boolean;
 }
 
-/** The waiting question that shows: the one picked, else the first. */
+/** The question that shows over the thread: the one picked, else the first. */
 export const upOf = (
   waiting: readonly Question[],
   up: QuestionUp | null,

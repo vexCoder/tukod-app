@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vite-plus/test';
 import type {CallWords} from './call-words';
 import type {ActivityItem, FeedItem} from './feed';
-import {linesOf, runsOf, shownFeed, summaryOf} from './runs';
+import {linesOf, newestFirst, runsOf, shownFeed, summaryOf} from './runs';
 
 const AT = new Date('2026-11-30T14:00:00Z');
 
@@ -42,6 +42,7 @@ describe('runsOf', () => {
         count: 3,
         calls: tags,
         running: false,
+        at: AT,
       },
       {
         kind: 'run',
@@ -51,6 +52,7 @@ describe('runsOf', () => {
         count: 2,
         calls: facts,
         running: false,
+        at: AT,
       },
     ]);
   });
@@ -364,6 +366,42 @@ describe('summaryOf', () => {
     expect(summaryOf([helper, {...helper, id: 'c'}], false)).toBe(
       'Asked 2 helpers',
     );
+  });
+});
+
+describe('newestFirst', () => {
+  const at = (second: number) => new Date(AT.getTime() + second * 1000);
+  const idsOf = (lines: ReadonlyArray<{id: string}>) => lines.map(l => l.id);
+
+  it('goes by when each ended, one still running before them all', () => {
+    const lines = [
+      tool('runs', {status: 'running'}, 0),
+      tool('long', {endedAt: at(9)}, 0),
+      tool('b', {endedAt: at(2)}, 1),
+      tool('c', {}, 3),
+    ];
+
+    expect(idsOf(newestFirst(lines))).toEqual(['runs', 'long', 'c', 'b']);
+  });
+
+  it('turns what each opens to around too', () => {
+    const [fold] = newestFirst(
+      linesOf([
+        tag('a', 'one'),
+        tag('b', 'two'),
+        tool('c', {}, 2),
+        tool('d', {tool: 'read'}, 3),
+      ]),
+    );
+
+    expect(fold).toMatchObject({
+      kind: 'fold',
+      lines: [
+        {id: 'd'},
+        {id: 'c'},
+        {kind: 'run', calls: [{id: 'b'}, {id: 'a'}]},
+      ],
+    });
   });
 });
 

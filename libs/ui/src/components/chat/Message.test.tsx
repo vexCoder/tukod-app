@@ -4,6 +4,7 @@ import {render} from 'vitest-browser-react';
 import {rgb, styleOf} from '../../test-utils';
 import {WhereTag} from '../marks/WhereTag';
 import {Message} from './Message';
+import {Thread} from './Thread';
 
 const YOU = '#17181b';
 
@@ -59,22 +60,34 @@ describe('Message', () => {
     await expect.element(page.getByText('Auth settings')).toBeVisible();
   });
 
-  it('has yours on the others’ side, over the whole width, in a thread', async () => {
+  it('has everyone’s as a card over the whole width in a thread, yours lighter', async () => {
     await render(
       <div style={{width: 600}}>
-        <Message kind="you" author="You" inThread>
-          Is it kept?
-        </Message>
+        <Thread>
+          <Message kind="you" author="You">
+            Is it kept?
+          </Message>
+          <Message kind="agent" author="Build">
+            It is.
+          </Message>
+        </Thread>
       </div>,
     );
 
-    const message = page.getByRole('article', {name: 'You'}).element();
-    const [avatar, box] = message.children;
-    expect(avatar!.getBoundingClientRect().left).toBe(
-      message.getBoundingClientRect().left,
-    );
-    expect(box!.getBoundingClientRect().width).toBe(600 - 26 - 10);
-    expect(styleOf(box!).backgroundColor).toBe(rgb(YOU));
+    const cards = page
+      .getByRole('article')
+      .elements()
+      .map(message => {
+        const [avatar, box] = message.children;
+        expect(avatar!.getBoundingClientRect().left).toBe(
+          message.getBoundingClientRect().left,
+        );
+        expect(box!.getBoundingClientRect().width).toBe(600 - 26 - 10);
+        expect(styleOf(box!).borderTopWidth).toBe('1px');
+        return styleOf(box!).backgroundColor;
+      });
+    expect(cards[0]).toBe(rgb(YOU));
+    expect(cards[1]).not.toBe(cards[0]);
   });
 
   it('copies its Markdown as written, from its right-click menu', async () => {

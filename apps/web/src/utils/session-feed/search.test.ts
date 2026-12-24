@@ -153,7 +153,7 @@ describe('partsOfFeed', () => {
         text: 'Asked\nQ1\nWhere?\nThe keychain',
         inside: ['asked-n1'],
       },
-      {id: 'n2', text: 'Asked Q2: Where?', inside: ['asked-n1']},
+      {id: 'n2', text: 'Asked\nQ2\nWhere?', inside: ['asked-n1']},
     ]);
   });
 

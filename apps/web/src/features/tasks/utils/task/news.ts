@@ -1,27 +1,15 @@
 // What came on top of a task's activity while its reader is further down.
-import type {ActivityEntry} from './activity';
-import type {Step} from './steps';
+import type {Row} from './rows';
+
+/** The ids of what is worth going up for in the rows, to know later what is new. */
+export const newsIn = (rows: readonly Row[]): string[] =>
+  rows.filter(row => row.news).map(row => row.id);
 
 /**
- * What of an entry is worth going up for: a comment, a message, or what
- * happened to the task. What an agent does between messages isn't.
+ * The rows above the one being read, newest first; none at the top, or when
+ * that row isn't there any more.
  */
-function thingsOf(entry: ActivityEntry): string[] {
-  return entry.kind === 'agent'
-    ? entry.events.filter(e => e.type === 'message').map(e => e.id)
-    : [entry.id];
-}
-
-/** The ids of what is in the steps, to know later what is new. */
-export function thingsIn(steps: readonly Step[]): string[] {
-  return steps.flatMap(step => step.entries.flatMap(thingsOf));
-}
-
-/**
- * The steps above the one being read, newest first; none at the top, or when
- * that step isn't there any more.
- */
-export function above(steps: readonly Step[], reading: string | null): Step[] {
-  const at = steps.findIndex(step => step.id === reading);
-  return steps.slice(0, Math.max(at, 0));
+export function above(rows: readonly Row[], reading: string | null): Row[] {
+  const at = rows.findIndex(row => row.id === reading);
+  return rows.slice(0, Math.max(at, 0));
 }

@@ -1,11 +1,16 @@
 // What a search looks in of a task's activity, in the order its page draws it.
 import type {Question} from '@/lib/api';
 import type {SearchPart} from '@/utils/search/matches';
-import {answersText, linePart, partsOfFeed} from '@/utils/session-feed/search';
-import type {ActivityEntry, StoryEvent} from './activity';
-import {type AsksNow, stretchOf} from './asks';
+import {
+  answersText,
+  askedText,
+  linePart,
+  partsOfLine,
+  partsOfSaid,
+} from '@/utils/session-feed/search';
+import type {StoryEvent} from './activity';
 import {waitingPart} from './questions';
-import type {Step} from './steps';
+import type {Row} from './rows';
 
 /** What a story event's line says, each piece on a line of its own. */
 function storyText(event: StoryEvent): string[] {
@@ -13,11 +18,16 @@ function storyText(event: StoryEvent): string[] {
     case 'moved':
       return [`${event.by} moved it`, event.from?.name ?? '', event.to.name];
     case 'refused':
-      return [`Move to ${event.to} refused: ${event.message}`];
+      return [`Move to ${event.to} refused`, event.message];
     case 'stuck':
-      return [`${event.agent} failed: ${event.message}`];
+      return [`${event.agent} stopped`, event.message];
     case 'loop':
-      return [`Stopped after ${event.rounds} rounds`];
+      return [
+        `${event.agent} stopped`,
+        `went round ${event.rounds} times on its own`,
+      ];
+    case 'paused':
+      return [event.message];
     case 'cleared':
       return [
         `Workflow ended ${event.agent}'s conversation`,
@@ -32,32 +42,39 @@ function storyText(event: StoryEvent): string[] {
   }
 }
 
-function partsOfEntry(
-  entry: ActivityEntry,
+function partsOfRow(
+  {id, of}: Row,
   words: (markdown: string) => string,
-  now: AsksNow,
+  answering: Question | undefined,
 ): SearchPart[] {
-  switch (entry.kind) {
+  switch (of.kind) {
     case 'said':
-      if (entry.answers) return linePart(entry.id, answersText(entry.answers));
-      return linePart(entry.id, entry.mine ? entry.text : words(entry.text));
+      if (of.answers) return linePart(id, answersText(of.answers));
+      return linePart(id, of.mine ? of.text : words(of.text));
     case 'sent':
       // Its line starts what it opens to, so that is found there.
-      return linePart(entry.id, `Workflow → ${entry.to}`, words(entry.text));
+      return linePart(id, `Workflow → ${of.to}`, words(of.text));
     case 'event':
       return linePart(
-        entry.id,
-        storyText(entry.event).join('\n'),
-        entry.event.type === 'item_finished'
-          ? words(entry.event.outcome)
-          : undefined,
+        id,
+        storyText(of.event).join('\n'),
+        of.event.type === 'item_finished' ? words(of.event.outcome) : undefined,
       );
-    case 'agent':
-      return partsOfFeed(stretchOf(entry, now), words);
+    case 'message':
+    case 'thinking':
+      return partsOfSaid(of.item, words);
+    case 'line':
+      return partsOfLine(of.line, words);
+    case 'open': {
+      const {number, text} = of.question;
+      return of.question.id === answering?.id
+        ? partsOfQuestion(of.question)
+        : linePart(id, askedText({number, question: text, answer: null}));
+    }
   }
 }
 
-/** What a question that waits over the thread asks, and the options it has. */
+/** What a question that is up to answer asks, and the options it has. */
 export function partsOfQuestion(question: Question): SearchPart[] {
   return linePart(
     waitingPart(question),
@@ -68,13 +85,12 @@ export function partsOfQuestion(question: Question): SearchPart[] {
   );
 }
 
-/** Everything there is to find in the steps, from the top. */
-export function partsOfSteps(
-  steps: readonly Step[],
+/** Everything there is to find in the rows, from the top. */
+export function partsOfRows(
+  rows: readonly Row[],
   words: (markdown: string) => string,
-  now: AsksNow,
+  /** The question open to answer in its row, if one is. */
+  answering?: Question,
 ): SearchPart[] {
-  return steps.flatMap(step =>
-    step.entries.flatMap(entry => partsOfEntry(entry, words, now)),
-  );
+  return rows.flatMap(row => partsOfRow(row, words, answering));
 }

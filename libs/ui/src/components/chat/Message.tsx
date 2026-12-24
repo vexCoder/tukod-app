@@ -4,6 +4,7 @@ import {cn} from '../../utils/cn';
 import {ContextMenu} from '../actions/ActionMenu';
 import {Avatar, type AvatarKind} from '../marks/Avatar';
 import {usePart} from './Part';
+import {useInThread} from './Thread';
 
 export interface MessageProps {
   /** you: yours, boxed. agent: this chat's agent. board: the board, like a column's instructions. other: another agent, like a work item's. */
@@ -20,11 +21,6 @@ export interface MessageProps {
   time?: string;
   /** Its agent is still thinking: its avatar breathes. */
   thinking?: boolean;
-  /**
-   * Yours is on the same side as the others', and as wide: in a thread read
-   * from the top, not a chat.
-   */
-  inThread?: boolean;
   /** What was said, as it was written: its right-click menu copies it. */
   markdown?: string;
   /** What was said. */
@@ -33,8 +29,10 @@ export interface MessageProps {
 }
 
 /**
- * Something said in a chat or a work item's comments. Only yours is boxed;
- * the agent's, the board's and other agents' are open text with an avatar.
+ * Something said in a chat or a task's activity. In a chat only yours is
+ * boxed; the agent's, the board's and other agents' are open text with an
+ * avatar. In a Thread each is a card as wide as the others, its avatar on the
+ * thread's line.
  */
 export function Message({
   kind,
@@ -44,12 +42,12 @@ export function Message({
   where,
   time,
   thinking,
-  inThread = false,
   markdown,
   children,
   className,
 }: MessageProps) {
   const {id} = usePart();
+  const inThread = useInThread();
   const yours = kind === 'you';
   const head = (
     <div className="flex min-w-0 items-center gap-6">
@@ -71,17 +69,31 @@ export function Message({
     <article
       aria-label={`${author}${time ? ` at ${time}` : ''}`}
       className={cn(
-        'flex gap-10 py-8 transition duration-180 starting:opacity-0 motion-safe:starting:translate-y-2',
+        'flex gap-10 transition duration-180 starting:opacity-0 motion-safe:starting:translate-y-2',
+        !inThread && 'py-8',
         yours && !inThread && 'flex-row-reverse',
         className,
       )}
     >
-      <Avatar kind={kind} label={author} agent={agent} thinking={thinking} />
+      <Avatar
+        kind={kind}
+        label={author}
+        agent={agent}
+        thinking={thinking}
+        // The line stops short of it.
+        className={cn(inThread && 'relative mt-5 ring-5 ring-app')}
+      />
       <div
         className={cn(
           'flex min-w-0 flex-col gap-6',
-          yours ? 'bg-you px-12 pt-10 pb-12' : 'pt-4',
-          yours && !inThread ? 'max-w-[82%]' : 'flex-1',
+          inThread
+            ? cn(
+                'flex-1 border border-edge px-12 pt-9 pb-11',
+                yours ? 'bg-you' : 'bg-raised',
+              )
+            : yours
+              ? 'max-w-[82%] bg-you px-12 pt-10 pb-12'
+              : 'flex-1 pt-4',
         )}
       >
         {head}

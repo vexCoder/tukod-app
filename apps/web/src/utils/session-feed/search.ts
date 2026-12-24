@@ -39,6 +39,19 @@ export function answersText(answers: readonly ToldAnswer[]): string {
   );
 }
 
+/** What the line of a question asked says, with its answer once it has one. */
+export function askedText({
+  number,
+  question,
+  answer,
+}: {
+  number: number;
+  question: string;
+  answer: string | null;
+}): string {
+  return lines('Asked', `Q${number}`, question, answer);
+}
+
 /** What a board's note says beyond its words. */
 function noteText(shows: NoteShows, text: string): string {
   switch (shows.kind) {
@@ -47,18 +60,17 @@ function noteText(shows: NoteShows, text: string): string {
     case 'check':
       return shows.command;
     case 'asked':
-      return shows.answer === null
-        ? text
-        : lines('Asked', `Q${shows.number}`, shows.question, shows.answer);
+      return askedText(shows);
     case 'marked':
       return lines(text, shows.note);
   }
 }
 
-function partsOfLine(
+/** A line of an activity and what is in it, in the order it is drawn in. */
+export function partsOfLine(
   line: ActivityLine,
   words: Words,
-  inside: readonly string[],
+  inside: readonly string[] = [],
 ): SearchPart[] {
   const {id} = line;
   const part = (text: string, detail?: string) =>
@@ -132,27 +144,33 @@ function openedText(opens: CallOpens, words: Words): string {
   }
 }
 
+/** What was said, or is being thought. */
+export function partsOfSaid(
+  item: Exclude<FeedItem, {kind: 'activity'}>,
+  words: Words,
+): SearchPart[] {
+  switch (item.kind) {
+    case 'you':
+      return linePart(
+        item.id,
+        item.answers ? answersText(item.answers) : item.text,
+      );
+    case 'thinking':
+      return linePart(item.id, item.text);
+    case 'board':
+    case 'agent':
+      return linePart(item.id, words(item.text));
+  }
+}
+
 /** Everything there is to find in a feed, in the order it is drawn in. */
 export function partsOfFeed(
   items: readonly FeedItem[],
   words: Words,
 ): SearchPart[] {
-  return shownFeed(items).flatMap(item => {
-    switch (item.kind) {
-      case 'you':
-        return linePart(
-          item.id,
-          item.answers ? answersText(item.answers) : item.text,
-        );
-      case 'thinking':
-        return linePart(item.id, item.text);
-      case 'board':
-      case 'agent':
-        return linePart(item.id, words(item.text));
-      case 'activity':
-        return linesOf(item.items).flatMap(line =>
-          partsOfLine(line, words, []),
-        );
-    }
-  });
+  return shownFeed(items).flatMap(item =>
+    item.kind === 'activity'
+      ? linesOf(item.items).flatMap(line => partsOfLine(line, words))
+      : partsOfSaid(item, words),
+  );
 }

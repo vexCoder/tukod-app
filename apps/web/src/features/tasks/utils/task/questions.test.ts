@@ -7,6 +7,7 @@ import {
   nextNumber,
   questionsMeta,
   saidOf,
+  stillUp,
   upOf,
   waitingFrom,
 } from './questions';
@@ -30,6 +31,18 @@ function session(id: string, agent = 'claude-code'): Chat {
     title: null,
   };
 }
+
+describe('stillUp', () => {
+  const asked = (number: number, minute: number) =>
+    question({number, createdAt: new Date(2026, 10, 30, 14, minute)});
+  const [q1, q2] = [asked(1, 1), asked(2, 5)];
+
+  it('has those asked since the person last wrote, or all when they never did', () => {
+    expect(stillUp([q1!, q2!], null)).toEqual([q1, q2]);
+    expect(stillUp([q1!, q2!], new Date(2026, 10, 30, 14, 3))).toEqual([q2]);
+    expect(stillUp([q1!, q2!], new Date(2026, 10, 30, 14, 6))).toEqual([]);
+  });
+});
 
 describe('inOrder', () => {
   it('goes by number, one answered staying where it is', () => {

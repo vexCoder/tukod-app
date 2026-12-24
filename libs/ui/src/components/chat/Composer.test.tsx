@@ -188,7 +188,7 @@ describe('Composer', () => {
       .not.toBeInTheDocument();
   });
 
-  it('sits in a box with your avatar under a work item', async () => {
+  it('sits in a box of its own on a task, with no avatar beside it', async () => {
     await render(
       <Typed
         status="working"
@@ -200,13 +200,13 @@ describe('Composer', () => {
       />,
     );
 
-    await expect.element(page.getByRole('img', {name: 'You'})).toBeVisible();
     await expect
       .element(page.getByText('a comment stops its turn and goes next'))
       .toBeVisible();
     await expect
       .element(box())
       .toHaveAttribute('placeholder', 'Leave a comment for Claude Code…');
+    expect(page.getByRole('img', {name: 'You'}).elements()).toEqual([]);
   });
 });
 

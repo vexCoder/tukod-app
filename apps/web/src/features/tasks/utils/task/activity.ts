@@ -37,6 +37,8 @@ export type StoryEvent =
   | {type: 'stuck'; agent: string; message: string}
   /** The workflow stopped a loop, waiting for you. */
   | {type: 'loop'; agent: string; rounds: number}
+  /** A named agent was stopped, or told to wait, before it was through. */
+  | {type: 'paused'; agent: string; message: string}
   /** The workflow ended a named agent's conversation: the next message starts a new one. */
   | {type: 'cleared'; agent: string}
   /** An agent started on a work item. */
@@ -44,7 +46,7 @@ export type StoryEvent =
   /** A work item is done, and what its agent says it did. */
   | {type: 'item_finished'; number: number; title: string; outcome: string}
   /** Anything else, in words. */
-  | {type: 'note'; tone: 'failed' | 'needs-you' | 'quiet'; text: string};
+  | {type: 'note'; text: string};
 
 export type ActivityEntry =
   /** Something said to its agents: your comment, or changes asked for. */
@@ -83,6 +85,8 @@ export type ActivityEntry =
       id: string;
       /** Like `Build · Claude Code`. */
       author: string;
+      /** Like `Build`. */
+      name: string;
       sessionId: string;
       events: SessionEvent[];
       /** What it is saying now, streaming in. */
@@ -200,7 +204,7 @@ function storyEventOf(event: SessionEvent): StoryEvent | null {
     case 'loop_stopped':
       return {
         type: 'loop',
-        agent: textOf(data, 'agent') || 'its agent',
+        agent: textOf(data, 'agent') || 'Its agent',
         rounds: numberOf(data, 'rounds'),
       };
     case 'session_cleared':
@@ -221,20 +225,18 @@ function storyEventOf(event: SessionEvent): StoryEvent | null {
       };
     case 'work_stopped':
       return {
-        type: 'note',
-        tone: 'quiet',
-        text: textOf(data, 'message'),
+        type: 'paused',
+        agent: textOf(data, 'agent') || 'Its agent',
+        message: textOf(data, 'message'),
       };
     case 'kept_going':
       return {
         type: 'note',
-        tone: 'quiet',
         text: `You told ${textOf(data, 'agent') || 'it'} to continue`,
       };
     case 'archived':
       return {
         type: 'note',
-        tone: 'quiet',
         text: 'Archived, and its folder was deleted',
       };
     default:
@@ -268,6 +270,19 @@ function passedOn(data: Data): boolean {
     source['nodeId'] === undefined &&
     // One that interrupts an agent's work goes on as that work.
     (cause['byPerson'] === true || cause['event'] === 'comment_added')
+  );
+}
+
+/** When you last wrote to its agents: a comment, or changes asked for. */
+export function lastWrote(events: readonly TaskEvent[]): Date | null {
+  return (
+    events.findLast(
+      event =>
+        event.author === STORY &&
+        (event.type === 'comment' ||
+          (event.type === 'changes_requested' &&
+            dataOf(event)['by'] !== 'agent')),
+    )?.createdAt ?? null
   );
 }
 
@@ -405,6 +420,7 @@ export function activityOf(
         kind: 'agent',
         id: `run-${event.id}`,
         author: named(event.author, event.sessionId),
+        name: event.author,
         sessionId: event.sessionId,
         events: run,
         draft: null,
@@ -424,6 +440,7 @@ export function activityOf(
         kind: 'agent',
         id: `draft-${draft.sessionId}`,
         author: named(draft.author, draft.sessionId),
+        name: draft.author,
         sessionId: draft.sessionId,
         events: [],
         draft: draft.chunk,

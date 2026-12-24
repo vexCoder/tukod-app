@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vite-plus/test';
 import type {TaskEvent} from '@/lib/api';
-import {activityOf, doersOf, mergedEvents} from './activity';
+import {activityOf, doersOf, lastWrote, mergedEvents} from './activity';
 
 let seq = 0;
 
@@ -25,6 +25,19 @@ function event(
 }
 
 const CLAUDE = () => 'Claude Code';
+
+describe('lastWrote', () => {
+  it('is when you last commented or asked for changes, not an agent’s asking', () => {
+    const comment = event('tukod', 'comment', {text: 'Why?'});
+    const yours = event('tukod', 'changes_requested', {by: 'person'});
+    const theirs = event('tukod', 'changes_requested', {by: 'agent'});
+    const answered = event('Build', 'prompt', {text: 'Yes'});
+
+    expect(lastWrote([comment, theirs, answered])).toBe(comment.createdAt);
+    expect(lastWrote([comment, yours, theirs])).toBe(yours.createdAt);
+    expect(lastWrote([theirs, answered])).toBeNull();
+  });
+});
 
 describe('activityOf', () => {
   it('says a comment is yours, boxed, from the task’s story', () => {
@@ -170,6 +183,7 @@ describe('activityOf', () => {
         kind: 'agent',
         id: `run-${thought.id}`,
         author: 'Build · Claude Code',
+        name: 'Build',
         sessionId: 's-Build',
         events: [thought, said],
         draft: null,
@@ -400,17 +414,24 @@ describe('activityOf', () => {
     [
       'work_stopped',
       {agent: 'Build', why: 'stopped', message: 'Build was stopped.'},
-      'quiet',
-      'Build was stopped.',
+      {type: 'paused', agent: 'Build', message: 'Build was stopped.'},
     ],
-    ['kept_going', {agent: 'Build'}, 'quiet', 'You told Build to continue'],
-    ['archived', {}, 'quiet', 'Archived, and its folder was deleted'],
-  ])('says %s on the rail in words', (type, data, tone, text) => {
+    [
+      'kept_going',
+      {agent: 'Build'},
+      {type: 'note', text: 'You told Build to continue'},
+    ],
+    [
+      'archived',
+      {},
+      {type: 'note', text: 'Archived, and its folder was deleted'},
+    ],
+  ])('says %s in words', (type, data, says) => {
     expect(
       activityOf([event('tukod', type, data)]).map(
         e => e.kind === 'event' && e.event,
       ),
-    ).toEqual([{type: 'note', tone, text}]);
+    ).toEqual([says]);
   });
 
   it('says Its agent for a named agent the story doesn’t name', () => {
@@ -423,7 +444,7 @@ describe('activityOf', () => {
       ]).map(e => e.kind === 'event' && e.event),
     ).toEqual([
       {type: 'stuck', agent: 'Its agent', message: 'The workflow changed.'},
-      {type: 'loop', agent: 'its agent', rounds: 5},
+      {type: 'loop', agent: 'Its agent', rounds: 5},
       {type: 'cleared', agent: 'Its agent'},
       {
         type: 'item_started',
@@ -486,6 +507,7 @@ describe('activityOf', () => {
         kind: 'agent',
         id: `run-${said.id}`,
         author: 'Reviewer · Claude Code',
+        name: 'Reviewer',
         sessionId: 's-Reviewer',
         events: [said],
         draft: null,

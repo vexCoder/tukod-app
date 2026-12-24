@@ -21,7 +21,6 @@ import {
 import MentionDeck, {type Mention, mentionId} from '../../bits/MentionDeck';
 import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
-import {Avatar} from '../marks/Avatar';
 import type {ChatStatus} from '../marks/Status';
 import {matching, mentionAt, withMention} from './mention';
 
@@ -269,18 +268,16 @@ export function Composer({
   }
 
   const {icon, label, size} = BUTTON[action];
-  const box = (
+  return (
     <div
       onDragOver={dragOver}
       onDragLeave={() => setDragging(false)}
       onDrop={drop}
       className={cn(
         'relative flex flex-col',
-        boxed
-          ? 'min-w-0 flex-1 border border-edge bg-raised'
-          : 'border-t border-line bg-app',
+        boxed ? 'border border-edge bg-raised' : 'border-t border-line bg-app',
         dragging && 'outline-1 -outline-offset-1 outline-accent-ink',
-        !boxed && className,
+        className,
       )}
     >
       {named.length > 0 && (
@@ -426,13 +423,6 @@ export function Composer({
           </Button>
         </div>
       </div>
-    </div>
-  );
-  if (!boxed) return box;
-  return (
-    <div className={cn('flex gap-10 pt-10', className)}>
-      <Avatar kind="you" label="You" />
-      {box}
     </div>
   );
 }

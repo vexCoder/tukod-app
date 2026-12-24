@@ -26,7 +26,7 @@ export interface AsksNow {
   /** The task can only be read: its agents are stopped. */
   readOnly: boolean;
   questions: readonly Question[];
-  /** Those shown to answer over the thread, so not in it too. */
+  /** Those up to answer over the thread, so not in it too. */
   waiting: readonly Question[];
 }
 

@@ -1,4 +1,4 @@
-import {AgentLogo, OpenQuestion, Part} from '@tukod/ui';
+import {Avatar, OpenQuestion, Part} from '@tukod/ui';
 import {useEffect, useRef, useState} from 'react';
 import {clockOf} from '@/components/chat-feed/ChatFeed';
 import {
@@ -13,25 +13,27 @@ import {agentOf} from '../../utils/task/properties';
 import {type QuestionUp, waitingPart} from '../../utils/task/questions';
 
 /**
- * The question one of the task's agents stopped at, over the work that led to
- * it: its options, the person's own words, or leaving it for later. The agent
- * goes on once it has its answer. Several wait one at a time.
+ * A question one of the task's agents asked, to answer: its options, the
+ * person's own words, or leaving it for later. One it stopped at is over the
+ * thread, several one at a time; one asked before the person wrote something
+ * else is where it was asked.
  */
 export function AgentQuestion({
   task,
   agents,
-  waiting,
+  waiting = [],
   shown,
   up,
   onUp,
 }: {
   task: BoardTask;
   agents: ReadonlyArray<Pick<WorkflowAgent, 'id' | 'name'>>;
-  waiting: readonly Question[];
-  /** The one of those that shows. */
+  /** All that are up here, when more than one can be. */
+  waiting?: readonly Question[];
+  /** The one that shows. */
   shown: Question;
   up: QuestionUp | null;
-  onUp: (up: QuestionUp) => void;
+  onUp: (up: QuestionUp | null) => void;
 }) {
   const answer = useAnswerQuestion(task.id);
   const skip = useSkipQuestion(task.id);
@@ -41,14 +43,14 @@ export function AgentQuestion({
     null,
   );
   useEffect(() => {
-    if (!up?.goTo) return;
+    if (!up?.goTo || up.id !== shown.id) return;
     box.current?.scrollIntoView({block: 'center', behavior: 'smooth'});
     box.current
       ?.querySelector<HTMLElement>(
         '[role="group"] :is(button, input, [role="checkbox"]), textarea',
       )
       ?.focus({preventScroll: true});
-  }, [up]);
+  }, [up, shown.id]);
 
   const session = task.sessions.find(s => s.id === shown.sessionId);
   const who = session ? agentOf(session, agents) : 'The agent that asked';
@@ -62,15 +64,22 @@ export function AgentQuestion({
     );
   return (
     <div ref={box} className="flex gap-10">
-      <span className="flex h-44 w-26 shrink-0 items-center justify-center">
-        <AgentLogo agent={session?.agent} />
-      </span>
+      <Avatar
+        kind="agent"
+        label={who}
+        agent={session?.agent}
+        className="relative mt-5 ring-5 ring-app"
+      />
       <Part id={waitingPart(shown)}>
         <OpenQuestion
           key={shown.id}
           {...formOf(shown)}
           time={clockOf(shown.createdAt)}
-          hint={`${who} stopped here and goes on once you answer. A comment talks it over first.`}
+          hint={
+            waiting.length > 0
+              ? `${who} stopped here and goes on once you answer. A comment talks it over first.`
+              : `${who} is told your answer.`
+          }
           {...(waiting.length > 1 && {
             steps: {
               about: `${who} asks`,
@@ -91,11 +100,16 @@ export function AgentQuestion({
               }),
             )
           }
-          onSkip={() =>
-            settle(skip.mutateAsync({taskId: task.id, number: shown.number}))
-          }
+          {...(shown.skippedAt === null && {
+            onSkip: () =>
+              settle(
+                skip
+                  .mutateAsync({taskId: task.id, number: shown.number})
+                  .then(() => onUp(null)),
+              ),
+          })}
           error={refusal?.id === shown.id ? refusal.why : null}
-          className="min-w-0 flex-1 bg-raised"
+          className="min-w-0 flex-1 border border-edge bg-raised"
         />
       </Part>
     </div>

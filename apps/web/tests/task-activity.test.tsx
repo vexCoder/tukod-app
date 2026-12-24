@@ -133,8 +133,8 @@ describe('a task’s activity', () => {
           .map(e => e.parentElement?.textContent),
       )
       .toEqual([
-        'Build startedW1Google OAuth client',
         'Build startedW2Callback route',
+        'Build startedW1Google OAuth client',
       ]);
     expect(sends()).toEqual(['Workflow → BuildDo the work items of TUK-1.']);
     await thread()
@@ -152,13 +152,11 @@ describe('a task’s activity', () => {
     });
 
     await expect
-      .element(
-        thread().getByText(
-          'Move to Done refused: Not passed yet: T2 (failed).',
-          {exact: true},
-        ),
-      )
+      .element(thread().getByText('Move to Done refused', {exact: true}))
       .toBeVisible();
+    expect(railLine('Move to Done refused')?.textContent).toMatch(
+      /^Move to Done refused· Not passed yet: T2 \(failed\)\.\d\d:\d\d$/,
+    );
   });
 
   it('shows each named agent’s work under its own name', async () => {
@@ -554,7 +552,9 @@ describe('commenting on a task', () => {
 
     await property('Agents').getByRole('button', {name: 'Stop Build'}).click();
 
-    await expect.element(thread().getByText('Stopped')).toBeVisible();
+    await expect
+      .element(thread().getByText('Build was stopped.'))
+      .toBeVisible();
     expect(callsTo(backend, 'tasks.board.stopAgent')).toEqual([
       {taskId, agentId: expect.any(String)},
     ]);

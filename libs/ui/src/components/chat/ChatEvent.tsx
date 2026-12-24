@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Brain,
   ChevronRight,
+  CircleHelp,
   LoaderCircle,
   type LucideIcon,
   Square,
@@ -18,6 +19,7 @@ import {cn} from '../../utils/cn';
 import {TextAction} from '../actions/TextAction';
 import {Icon} from '../base/Icon';
 import {detailOf, usePart} from './Part';
+import {useInThread} from './Thread';
 
 /** Whether an event sits in a run of them, so it joins the next with the rail. */
 const InActivity = createContext(false);
@@ -75,6 +77,8 @@ export interface ChatEventProps {
   tone?: string;
   /** What happened, in one line. */
   children: ReactNode;
+  /** What can be done about it, before its time. */
+  action?: ReactNode;
   time?: string;
   /** More of it, under the line, opened from it: output, steps, a form. */
   detail?: ReactNode;
@@ -97,6 +101,7 @@ export function ChatEvent({
   label,
   tone = 'text-faint',
   children,
+  action,
   time,
   detail,
   defaultOpen = false,
@@ -105,7 +110,13 @@ export function ChatEvent({
   const [open, setOpen] = useState(defaultOpen);
   const inFold = useInFold();
   const {id, held} = usePart();
-  const row = cn(LINE, inFold ? 'gap-8' : 'gap-10');
+  const inThread = useInThread();
+  const row = cn(
+    LINE,
+    inFold ? 'gap-8' : 'gap-10',
+    // Its time stands under the ones in the cards.
+    inThread && !inFold && 'pr-13',
+  );
   const mark = (
     <span className={inFold ? 'flex w-12 shrink-0' : MARK}>
       <Icon icon={icon} label={label} size={12} className={tone} />
@@ -125,6 +136,7 @@ export function ChatEvent({
         >
           {children}
         </span>
+        {action}
         {when}
       </div>
     );
@@ -149,12 +161,13 @@ export function ChatEvent({
             className="shrink-0 text-faint transition-transform duration-120 group-data-open:rotate-90"
           />
         </CollapsibleTrigger>
+        {action}
         {when}
       </div>
       <CollapsiblePanel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-180 ease-out data-ending-style:h-0 data-ending-style:duration-120 data-ending-style:ease-in data-starting-style:h-0">
         <div
           data-part={id && detailOf(id)}
-          className={cn('select-text', inFold ? 'py-4' : 'pt-4 pb-6 pl-40')}
+          className={cn('select-text', inFold ? 'py-4' : 'pt-4 pb-6 pl-36')}
         >
           {detail}
         </div>
@@ -285,7 +298,7 @@ export function Thinking({took, thought}: ThinkingProps) {
       {thought && (
         <p
           data-part={id}
-          className="pt-4 pb-6 pl-40 text-small text-faint italic select-text"
+          className="pt-4 pb-6 pl-36 text-small text-faint italic select-text"
         >
           {thought}
         </p>
@@ -326,8 +339,8 @@ export function PermissionPrompt({
   onReject,
 }: PermissionPromptProps) {
   const {id} = usePart();
-  return (
-    <div className="flex flex-col gap-10 bg-raised px-12 py-10">
+  const box = (
+    <div className="flex min-w-0 flex-1 flex-col gap-10 bg-raised px-12 py-10">
       <code
         data-part={id}
         className="bg-sheet px-8 py-6 font-mono text-small text-fg select-text"
@@ -344,6 +357,15 @@ export function PermissionPrompt({
         </button>
         <TextAction onClick={onAllow}>Allow</TextAction>
       </div>
+    </div>
+  );
+  if (!useInThread()) return box;
+  return (
+    <div className="flex gap-10">
+      <span className={cn(MARK, 'mt-9')}>
+        <Icon icon={CircleHelp} size={12} className="text-needs-you" />
+      </span>
+      {box}
     </div>
   );
 }

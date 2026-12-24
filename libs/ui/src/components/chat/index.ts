@@ -47,3 +47,4 @@ export {detailOf, HeldOpen, Part} from './Part';
 export {Pictures, type PicturesProps} from './Pictures';
 export {QueuedMessage, type QueuedMessageProps} from './QueuedMessage';
 export {SearchBar, type SearchBarProps} from './SearchBar';
+export {Thread, ThreadRow, type ThreadRowProps} from './Thread';

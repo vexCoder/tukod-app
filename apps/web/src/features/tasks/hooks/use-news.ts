@@ -1,28 +1,28 @@
 import {type RefObject, useEffect, useRef, useState} from 'react';
-import {above, thingsIn} from '../utils/task/news';
-import type {Step} from '../utils/task/steps';
+import {above, newsIn} from '../utils/task/news';
+import type {Row} from '../utils/task/rows';
 
 /**
- * The step at the top of what shows of the page, of those drawn in `list`;
+ * The row at the top of what shows of the page, of those drawn in `list`;
  * `null` while the top of the list shows.
  */
-function stepAtTop(list: HTMLElement, page: HTMLElement): string | null {
+function rowAtTop(list: HTMLElement, page: HTMLElement): string | null {
   const {top} = page.getBoundingClientRect();
   if (list.getBoundingClientRect().top >= top) return null;
-  for (const step of list.querySelectorAll<HTMLElement>('[data-step]')) {
-    if (step.getBoundingClientRect().bottom > top) return step.dataset['step']!;
+  for (const row of list.querySelectorAll<HTMLElement>('[data-row]')) {
+    if (row.getBoundingClientRect().bottom > top) return row.dataset['row']!;
   }
   return null;
 }
 
 /**
- * How much came on top of the steps drawn in `list` while its reader is
+ * How much came on top of the rows drawn in `list` while its reader is
  * further down. What they scroll up to is no longer new. The browser keeps
  * what they read where it is as the page grows above it (scroll anchoring).
  */
 export function useNews(
   list: RefObject<HTMLElement | null>,
-  steps: readonly Step[],
+  rows: readonly Row[],
 ): number {
   const [reading, setReading] = useState<string | null>(null);
   const seen = useRef<Set<string>>(new Set());
@@ -32,7 +32,7 @@ export function useNews(
     const page = list.current?.closest('main');
     if (!page) return undefined;
     const look = () => {
-      if (list.current) setReading(stepAtTop(list.current, page));
+      if (list.current) setReading(rowAtTop(list.current, page));
     };
     look();
     page.addEventListener('scroll', look, {passive: true});
@@ -40,10 +40,10 @@ export function useNews(
   }, [list]);
 
   useEffect(() => {
-    const over = above(steps, reading);
-    for (const id of thingsIn(steps.slice(over.length))) seen.current.add(id);
-    setCount(thingsIn(over).filter(id => !seen.current.has(id)).length);
-  }, [steps, reading]);
+    const over = above(rows, reading);
+    for (const id of newsIn(rows.slice(over.length))) seen.current.add(id);
+    setCount(newsIn(over).filter(id => !seen.current.has(id)).length);
+  }, [rows, reading]);
 
   return count;
 }

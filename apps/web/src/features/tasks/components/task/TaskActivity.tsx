@@ -6,24 +6,38 @@ import {
   NewAbove,
   prefersReducedMotion,
   SearchBar,
+  Segmented,
+  Thread,
 } from '@tukod/ui';
 import {useRef, useState} from 'react';
 import {type SessionFeed, useAnswerPermission, useChats} from '@/api/sessions';
 import {usePictureDraft} from '@/hooks/use-picture-draft';
 import {useSearch} from '@/hooks/use-search';
 import {type BoardTask, messageOf, type WorkflowAgent} from '@/lib/api';
+import {type ActivityView, usePlaces} from '@/stores/places';
 import {agentName} from '@/utils/context/who';
 import {useAnswerer, useCommentOnTask, useTaskEvents} from '../../api/activity';
 import {useQuestions} from '../../api/plan';
 import {useLockedBy} from '../../hooks/read-only';
+import {useAgentSwitch} from '../../hooks/use-agent-switch';
 import {useNews} from '../../hooks/use-news';
-import {activityOf, mergedEvents} from '../../utils/task/activity';
+import {
+  activityOf,
+  lastWrote,
+  mergedEvents,
+  type StoryEvent,
+} from '../../utils/task/activity';
 import {interruptedBy} from '../../utils/task/comment';
 import {agentOf} from '../../utils/task/properties';
-import {type QuestionUp, upOf, waitingFrom} from '../../utils/task/questions';
-import {partsOfQuestion, partsOfSteps} from '../../utils/task/search';
-import {stepsOf} from '../../utils/task/steps';
-import {ActivityStep} from './ActivitySteps';
+import {
+  type QuestionUp,
+  stillUp,
+  upOf,
+  waitingFrom,
+} from '../../utils/task/questions';
+import {inView, type Row, rowsOf} from '../../utils/task/rows';
+import {partsOfQuestion, partsOfRows} from '../../utils/task/search';
+import {ActivityRow} from './ActivityRow';
 import {AgentQuestion} from './AgentQuestion';
 
 export interface TaskActivityProps {
@@ -34,8 +48,25 @@ export interface TaskActivityProps {
   feeds: Readonly<Record<string, SessionFeed>>;
   /** Which of its agents' questions is up; the first when none is picked. */
   up: QuestionUp | null;
-  onUp: (up: QuestionUp) => void;
+  onUp: (up: QuestionUp | null) => void;
 }
+
+const VIEWS: ReadonlyArray<{value: ActivityView; label: string}> = [
+  {value: 'all', label: 'All'},
+  {value: 'comments', label: 'Comments'},
+  {value: 'work', label: 'Work'},
+];
+
+/** Whether a row says an agent stopped, before it was through. */
+const stopsAgent = (
+  of: Row['of'],
+): of is Extract<Row['of'], {kind: 'event'}> & {
+  event: Extract<StoryEvent, {type: 'stuck' | 'loop' | 'paused'}>;
+} =>
+  of.kind === 'event' &&
+  (of.event.type === 'stuck' ||
+    of.event.type === 'loop' ||
+    of.event.type === 'paused');
 
 /** What the comment box says: who will answer, and how to ask another. */
 function placeholderFor(answerer: string | null | undefined): string {
@@ -46,12 +77,11 @@ function placeholderFor(answerer: string | null | undefined): string {
 }
 
 /**
- * The task's activity, in the chat's style: what was said to its agents and
- * by whom (your comments as You, what the workflow sent as a line), each
- * named agent's work as itself, like `Build · Claude Code`, its moves and
- * its work items on the rail. A box to comment, which says who answers; under
- * it the question an agent stopped at, if one waits, then its steps, the
- * newest on top.
+ * The task's activity: everything said and done on it, one by one, the newest
+ * on top, joined by one line. What was said is a card, yours as You and an
+ * agent's as itself, like `Build · Claude Code`; the rest are lines. It shows
+ * all of it, only what was said, or only what was done. Over it a box to
+ * comment, which says who answers, and the question an agent stopped at.
  */
 export function TaskActivity({
   task,
@@ -96,7 +126,21 @@ export function TaskActivity({
   const drafting = task.sessions.find(
     s => s.status !== 'idle' && feeds[s.id]?.draft,
   );
-  const steps = stepsOf(
+  const view = usePlaces(s => s.activityView);
+  const setView = usePlaces(s => s.setActivityView);
+  const waiting =
+    locked === null
+      ? stillUp(
+          waitingFrom(questions, [...task.sessions, ...chats]),
+          lastWrote(events),
+        )
+      : [];
+  const asked = upOf(waiting, up);
+  // One that waits in the thread is open there while it is being answered.
+  const answering = waiting.some(q => q.id === up?.id)
+    ? undefined
+    : questions.find(q => q.id === up?.id && q.answeredAt === null);
+  const everything = rowsOf(
     activityOf(events, {
       profileOf,
       draft: drafting
@@ -107,19 +151,19 @@ export function TaskActivity({
           }
         : null,
     }),
+    {readOnly: locked !== null, questions, waiting},
+    new Set(task.sessions.filter(s => s.status !== 'idle').map(s => s.id)),
   );
-  const waiting =
-    locked === null ? waitingFrom(questions, [...task.sessions, ...chats]) : [];
-  const asked = upOf(waiting, up);
-  const now = {readOnly: locked !== null, questions, waiting};
-  const news = useNews(thread, steps);
+  const rows = inView(everything, view);
+  const news = useNews(thread, rows);
+  const agentSwitch = useAgentSwitch(task);
   const search = useSearch({
     // All of the task's page is its activity's to search.
     area: () => section.current?.closest('main') ?? null,
     drawn: thread,
     partsOf: words => [
       ...(asked ? partsOfQuestion(asked) : []),
-      ...partsOfSteps(steps, words, now),
+      ...partsOfRows(rows, words, answering),
     ],
     newest: 'first',
     first: true,
@@ -144,13 +188,34 @@ export function TaskActivity({
         (e.data as {toolCallId?: unknown} | null)?.toolCallId === toolCallId,
     )?.sessionId;
 
+  /** The agent a row says stopped, if that was its last stop and it can go on. */
+  const continues = ({id, of}: Row) => {
+    if (locked !== null || !stopsAgent(of)) return undefined;
+    const {agent: name} = of.event;
+    const last = everything.find(
+      row => stopsAgent(row.of) && row.of.event.agent === name,
+    );
+    const agentId = agents.find(a => a.name === name)?.id;
+    const agent = task.agents.find(a => a.id === agentId && a.canContinue);
+    return last?.id === id && agent && !agent.running ? agent : undefined;
+  };
+
   return (
     <section
       ref={section}
       aria-label="Activity"
       className="flex scroll-mt-14 flex-col gap-10"
     >
-      <h2 className="text-body font-semibold text-fg-soft">Activity</h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-body font-semibold text-fg-soft">Activity</h2>
+        <Segmented
+          label="What shows of the activity"
+          hideLabel
+          options={VIEWS}
+          value={view}
+          onValueChange={setView}
+        />
+      </div>
       {/* They stay in view over what is read. */}
       <div
         className={cn(
@@ -178,9 +243,9 @@ export function TaskActivity({
           </div>
         )}
       </div>
-      {error && (
+      {(error ?? agentSwitch.error) && (
         <p role="alert" className="text-small text-failed">
-          {error}
+          {error ?? agentSwitch.error}
         </p>
       )}
       {locked === 'cancelled' ? (
@@ -225,6 +290,8 @@ export function TaskActivity({
                 ...(images.length > 0 && {images}),
               });
               draft.clear();
+              // What it was open to answer goes back to its row.
+              onUp(null);
             } catch (e) {
               fail(e);
               // Not sent: it stays in the box.
@@ -237,7 +304,7 @@ export function TaskActivity({
         ref={thread}
         role="log"
         aria-label="Thread"
-        className="flex flex-col gap-32 pt-14"
+        className="flex flex-col gap-12 pt-10"
       >
         {asked && (
           <AgentQuestion
@@ -249,27 +316,51 @@ export function TaskActivity({
             onUp={onUp}
           />
         )}
-        {steps.length === 0 && !asked ? (
-          <p className="text-small text-faint">
-            Nothing yet: what its agents do shows here once one starts on it.
-          </p>
+        {rows.length === 0 ? (
+          !asked && (
+            <p className="text-small text-faint">
+              {everything.length === 0
+                ? 'Nothing yet: what its agents do shows here once one starts on it.'
+                : view === 'comments'
+                  ? 'No comments yet.'
+                  : 'No work yet.'}
+            </p>
+          )
         ) : (
           <HeldOpen value={search.held}>
-            {steps.map(step => (
-              <ActivityStep
-                key={step.id}
-                step={step}
-                agentIdOf={agentIdOf}
-                now={now}
-                onAnswer={(toolCallId, decision) => {
-                  const sessionId = askerOf(toolCallId);
-                  if (!sessionId) return;
-                  return answerPermission
-                    .mutateAsync({sessionId, toolCallId, decision})
-                    .catch(fail);
-                }}
-              />
-            ))}
+            <Thread>
+              {rows.map(row => {
+                const agent = continues(row);
+                return (
+                  <ActivityRow
+                    key={row.id}
+                    row={row}
+                    agentIdOf={agentIdOf}
+                    onOpen={question => onUp({id: question.id, goTo: false})}
+                    onContinue={agent && (() => agentSwitch.press(agent))}
+                    answering={
+                      row.of.kind === 'open' &&
+                      row.of.question.id === answering?.id && (
+                        <AgentQuestion
+                          task={task}
+                          agents={agents}
+                          shown={answering}
+                          up={up}
+                          onUp={onUp}
+                        />
+                      )
+                    }
+                    onAnswer={(toolCallId, decision) => {
+                      const sessionId = askerOf(toolCallId);
+                      if (!sessionId) return;
+                      return answerPermission
+                        .mutateAsync({sessionId, toolCallId, decision})
+                        .catch(fail);
+                    }}
+                  />
+                );
+              })}
+            </Thread>
           </HeldOpen>
         )}
       </div>

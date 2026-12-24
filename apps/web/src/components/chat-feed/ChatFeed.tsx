@@ -20,6 +20,7 @@ import {
   Pictures,
   PlanSteps,
   Thinking,
+  TextAction,
   TextDetail,
   Thought,
   Took,
@@ -209,22 +210,14 @@ function ShownNote({
     }
     case 'asked':
       return shows.answer === null ? (
-        <ChatEvent icon={CircleHelp} tone="text-needs-you" time={time}>
-          <span className="truncate text-body text-needs-you">{item.text}</span>
-        </ChatEvent>
+        <AskedOpen {...shows} time={time} />
       ) : (
         <ChatEvent icon={CircleCheck} tone="text-done" time={time}>
           <Verb>Asked</Verb>
-          <span className="shrink-0 font-mono text-small text-faint">
-            Q{shows.number}
-          </span>
-          <span className="truncate text-body text-fg-soft">
-            {shows.question}
-          </span>
+          <span className="shrink-0 font-mono text-faint">Q{shows.number}</span>
+          <span className="truncate text-fg-soft">{shows.question}</span>
           <ArrowRight size={12} aria-hidden className="shrink-0 text-faint" />
-          <span className="truncate text-body font-semibold text-fg">
-            {shows.answer}
-          </span>
+          <span className="truncate font-semibold text-fg">{shows.answer}</span>
         </ChatEvent>
       );
     case 'marked':
@@ -246,6 +239,38 @@ function ShownNote({
         </ChatEvent>
       );
   }
+}
+
+/** A question that still has no answer, on a line, with a way to answer it if there is one. */
+export function AskedOpen({
+  number,
+  question,
+  time,
+  onAnswer,
+}: {
+  number: number;
+  question: string;
+  time: string;
+  onAnswer?: () => void;
+}) {
+  return (
+    <ChatEvent
+      icon={CircleHelp}
+      tone="text-needs-you"
+      time={time}
+      action={
+        onAnswer && (
+          <TextAction kind="quiet" onClick={onAnswer} className="text-small">
+            Answer
+          </TextAction>
+        )
+      }
+    >
+      <span className="shrink-0 text-needs-you">Asked</span>
+      <span className="shrink-0 font-mono text-faint">Q{number}</span>
+      <span className="truncate text-fg-soft">{question}</span>
+    </ChatEvent>
+  );
 }
 
 /** What a call opens to: what it ran, read, wrote or gave. */
@@ -300,11 +325,7 @@ function RunLine({run}: {run: ToolRun}) {
       icon={CALL_ICONS[run.icon]}
       status={run.running ? 'running' : 'done'}
       {...lineWords(run)}
-      time={
-        run.running
-          ? undefined
-          : clockOf(run.calls.at(-1)!.endedAt ?? run.calls.at(-1)!.at)
-      }
+      time={run.at === null ? undefined : clockOf(run.at)}
       detail={
         <Folded>
           {run.calls.map(call => (
@@ -356,9 +377,7 @@ function AskedLine({asked}: {asked: AskedFold}) {
         </Folded>
       }
     >
-      <span
-        className={open ? 'text-body text-needs-you' : 'text-body text-fg-soft'}
-      >
+      <span className={open ? 'text-needs-you' : 'text-fg-soft'}>
         {`Asked ${asked.questions.length} questions`}
       </span>
     </ChatEvent>
@@ -366,7 +385,7 @@ function AskedLine({asked}: {asked: AskedFold}) {
 }
 
 /** One line of an activity, whatever it is, for a search to find by its id. */
-function ActivityLineView({
+export function ActivityLineView({
   line,
   onAnswer,
 }: {
@@ -540,25 +559,32 @@ export type Answer = (
 /** What an agent did between messages. */
 type Lines = Extract<FeedItem, {kind: 'activity' | 'thinking'}>;
 
+/** The agent thinking now, for a search to find by its id. */
+export function ThinkingLine({
+  item,
+}: {
+  item: Extract<FeedItem, {kind: 'thinking'}>;
+}) {
+  return (
+    <Part id={item.id}>
+      <ThinkingNow since={item.since} thought={item.text} />
+    </Part>
+  );
+}
+
 /** Whether an item is lines on the rail, not a message. */
-export const isLines = (item: FeedItem): item is Lines =>
+const isLines = (item: FeedItem): item is Lines =>
   item.kind === 'activity' || item.kind === 'thinking';
 
 /** An item's lines, to join on one rail: an Activity goes around them. */
-export function FeedLines({item, onAnswer}: {item: Lines; onAnswer?: Answer}) {
-  if (item.kind === 'thinking') {
-    return (
-      <Part id={item.id}>
-        <ThinkingNow since={item.since} thought={item.text} />
-      </Part>
-    );
-  }
+function FeedLines({item, onAnswer}: {item: Lines; onAnswer?: Answer}) {
+  if (item.kind === 'thinking') return <ThinkingLine item={item} />;
   return linesOf(item.items).map(line => (
     <ActivityLineView key={line.id} line={line} onAnswer={onAnswer} />
   ));
 }
 
-interface Speaker {
+export interface Speaker {
   /** Who the agent is, like `Claude Code`. */
   agent?: string;
   /** The coding agent it runs on, like `claude-code`, for its logo. */

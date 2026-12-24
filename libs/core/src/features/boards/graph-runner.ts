@@ -580,6 +580,7 @@ export class GraphRunner {
       on !== null &&
       (await this.asked(task.id, q => q.workItemId === on.item.id));
     if (on && !waits) await this.workItemTurns.stop(task.id);
+    const board = await this.workflowService.boardOf(task.projectId);
     for (const session of await this.agentSessions(task.id)) {
       if (session.clearedAt !== null) continue;
       const last = await this.sessionService.latestEvent(session.id, [
@@ -603,11 +604,13 @@ export class GraphRunner {
         {message: 'tukod was closed'},
       );
       if (!held && on?.sessionId !== session.id) continue;
+      const agent = board?.agents.find(a => a.id === session.agentId)?.name;
       await this.log(task.id, 'turn_stuck', {
+        ...(agent !== undefined && {agent}),
         message:
           on && on.sessionId === session.id
-            ? `tukod was closed while W${on.item.number} was being done.`
-            : 'tukod was closed while an agent was working.',
+            ? `tukod was closed while W${on.item.number} was being done`
+            : 'tukod was closed while it was working',
       });
     }
   }

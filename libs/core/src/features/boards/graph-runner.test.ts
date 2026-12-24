@@ -4168,7 +4168,13 @@ describe('recovering after tukod was closed', () => {
       },
     ]);
     expect(story('turn_stuck')).toEqual([
-      ['turn_stuck', {message: 'tukod was closed while W2 was being done.'}],
+      [
+        'turn_stuck',
+        {
+          agent: 'Build',
+          message: 'tukod was closed while W2 was being done',
+        },
+      ],
     ]);
     expect(sentTexts()).toEqual([]);
 
@@ -4183,7 +4189,10 @@ describe('recovering after tukod was closed', () => {
 
     expect(taskNow().heldSends).toMatchObject([{text: 'Do the work items'}]);
     expect(story('turn_stuck')).toEqual([
-      ['turn_stuck', {message: 'tukod was closed while an agent was working.'}],
+      [
+        'turn_stuck',
+        {agent: 'Build', message: 'tukod was closed while it was working'},
+      ],
     ]);
   });
 

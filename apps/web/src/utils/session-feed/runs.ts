@@ -21,6 +21,8 @@ export interface ToolRun {
   calls: ToolCall[];
   /** One of them still runs: a spinner stands in for the check. */
   running: boolean;
+  /** When the last one ended; `null` while they run. */
+  at: Date | null;
 }
 
 /** Several calls in a row, and what came between them, folded into one line. */
@@ -40,7 +42,7 @@ export interface ToolFold {
 }
 
 type Note = Extract<ActivityItem, {kind: 'note'}>;
-type Asked = Note & {
+export type Asked = Note & {
   shows: Extract<NonNullable<Note['shows']>, {kind: 'asked'}>;
 };
 
@@ -82,6 +84,14 @@ const same = (a: ToolCall, b: ToolCall) =>
       wordsText(a.words) === wordsText(b.words)
     : a.own === b.own;
 
+/** When the last of the calls ended; `null` while one still runs. */
+const endOf = (calls: readonly ToolCall[]): Date | null =>
+  calls.some(call => call.status === 'running')
+    ? null
+    : new Date(
+        Math.max(...calls.map(call => (call.endedAt ?? call.at).getTime())),
+      );
+
 function runOf(calls: [ToolCall, ...ToolCall[]]): ToolRun {
   const [first] = calls;
   const words =
@@ -100,6 +110,7 @@ function runOf(calls: [ToolCall, ...ToolCall[]]): ToolRun {
     count: first.own === undefined ? calls.length : null,
     calls,
     running: calls.some(call => call.status === 'running'),
+    at: endOf(calls),
   };
 }
 
@@ -183,6 +194,43 @@ export function linesOf(all: readonly ActivityItem[]): ActivityLine[] {
   return lines;
 }
 
+/** Whether a line still goes on. */
+export const runs = (line: ActivityLine): boolean =>
+  line.kind === 'tool'
+    ? line.status === 'running'
+    : (line.kind === 'run' || line.kind === 'fold') && line.running;
+
+/** When a line last had something happen in it, as it says; never while it goes on. */
+const endedAt = (line: ActivityLine): number => {
+  if (runs(line)) return Infinity;
+  const at = line.kind === 'tool' ? (line.endedAt ?? line.at) : line.at;
+  return at?.getTime() ?? Infinity;
+};
+
+/**
+ * Lines the newest first, also what each opens to, for an activity read from
+ * the top. What ended last is the newest, whenever it began.
+ */
+export function newestFirst<Line extends ActivityLine>(
+  lines: readonly Line[],
+): Line[] {
+  return [...lines]
+    .reverse()
+    .sort((a, b) => endedAt(b) - endedAt(a))
+    .map((line): Line => {
+      switch (line.kind) {
+        case 'fold':
+          return {...line, lines: newestFirst(line.lines)};
+        case 'run':
+          return {...line, calls: newestFirst(line.calls)};
+        case 'asked':
+          return {...line, questions: newestFirst(line.questions)};
+        default:
+          return line;
+      }
+    });
+}
+
 const isAsked = (item: ActivityItem): item is Asked =>
   item.kind === 'note' && item.shows?.kind === 'asked';
 
@@ -229,12 +277,8 @@ function foldOf(
 ): ToolFold {
   const first = calls[0]!;
   const newest = calls.at(-1)!;
-  const running = calls.some(call => call.status === 'running');
-  const ended = running
-    ? null
-    : new Date(
-        Math.max(...calls.map(call => (call.endedAt ?? call.at).getTime())),
-      );
+  const ended = endOf(calls);
+  const running = ended === null;
   return {
     kind: 'fold',
     id: `fold-${first.id}`,

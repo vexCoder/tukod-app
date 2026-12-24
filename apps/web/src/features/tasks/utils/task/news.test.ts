@@ -1,54 +1,38 @@
 import {describe, expect, it} from 'vite-plus/test';
-import type {SessionEvent} from '@/lib/api';
-import {above, thingsIn} from './news';
-import type {Step} from './steps';
+import {above, newsIn} from './news';
+import type {Row} from './rows';
 
-const at = new Date('2026-11-30T14:04:00');
-
-const event = (id: string, type: string): SessionEvent => ({
+const row = (id: string, news = true): Row => ({
   id,
-  sessionId: 's1',
-  seq: 1,
-  type,
-  data: {},
-  createdAt: at,
-  workItemId: null,
+  in: ['comments'],
+  now: false,
+  news,
+  of: {
+    kind: 'said',
+    id,
+    author: 'You',
+    mine: true,
+    text: id,
+    at: new Date('2026-11-30T14:04:00'),
+  },
 });
 
-const comment = (id: string): Step => ({
-  id,
-  entries: [
-    {kind: 'said', id, author: 'You', mine: true, text: id, at},
-    {
-      kind: 'agent',
-      id: `run-${id}`,
-      author: 'Build',
-      sessionId: 's1',
-      events: [
-        event(`${id}-call`, 'tool_call'),
-        event(`${id}-answer`, 'message'),
-      ],
-      draft: null,
-    },
-  ],
-});
+const rows = [row('c3'), row('tool', false), row('c1')];
 
-const steps = [comment('c3'), comment('c2'), comment('c1')];
-
-describe('thingsIn', () => {
-  it('counts what was said and what happened, not what an agent did between', () => {
-    expect(thingsIn([comment('c1')])).toEqual(['c1', 'c1-answer']);
+describe('newsIn', () => {
+  it('has what was said and what happened, not what an agent did between', () => {
+    expect(newsIn(rows)).toEqual(['c3', 'c1']);
   });
 });
 
 describe('above', () => {
-  it('is the steps on top of the one being read', () => {
-    expect(above(steps, 'c1').map(s => s.id)).toEqual(['c3', 'c2']);
-    expect(above(steps, 'c3')).toEqual([]);
+  it('is the rows on top of the one being read', () => {
+    expect(above(rows, 'c1').map(r => r.id)).toEqual(['c3', 'tool']);
+    expect(above(rows, 'c3')).toEqual([]);
   });
 
-  it('is none at the top, or when that step is gone', () => {
-    expect(above(steps, null)).toEqual([]);
-    expect(above(steps, 'c9')).toEqual([]);
+  it('is none at the top, or when that row is gone', () => {
+    expect(above(rows, null)).toEqual([]);
+    expect(above(rows, 'c9')).toEqual([]);
   });
 });

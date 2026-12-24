@@ -9,6 +9,9 @@ export const TASKS_PAGES = {
 
 export type TasksPage = keyof typeof TASKS_PAGES;
 
+/** What of a task's activity shows: all of it, what was said, or what was done. */
+export type ActivityView = 'all' | 'comments' | 'work';
+
 interface PlacesState {
   /** The project last open, which the app opens at again. */
   lastProjectId: string | null;
@@ -16,6 +19,9 @@ interface PlacesState {
   lastPages: Record<string, string>;
   /** Which of the two pages of its tasks was used last in each project, by project id. */
   tasksPages: Record<string, TasksPage>;
+  /** What of every task's activity shows. */
+  activityView: ActivityView;
+  setActivityView: (view: ActivityView) => void;
   setLastProject: (projectId: string) => void;
   /** The page is open in the project. */
   setLastPage: (projectId: string, page: string) => void;
@@ -31,6 +37,8 @@ export const usePlaces = create<PlacesState>()(
       lastProjectId: null,
       lastPages: {},
       tasksPages: {},
+      activityView: 'all',
+      setActivityView: activityView => set({activityView}),
       setLastProject: projectId => set({lastProjectId: projectId}),
       setLastPage: (projectId, page) =>
         set(state =>

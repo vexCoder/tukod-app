@@ -439,13 +439,11 @@ describe('ChatFeed', () => {
 
     const line = page.getByRole('button', {name: /Asked 2 questions/});
     await expect.element(line).toBeVisible();
-    await expect
-      .element(page.getByText('Asked Q2: Which name?'))
-      .not.toBeInTheDocument();
+    await expect.element(page.getByText('Which name?')).not.toBeInTheDocument();
 
     await line.click();
 
-    await expect.element(page.getByText('Asked Q2: Which name?')).toBeVisible();
+    await expect.element(page.getByText('Which name?')).toBeVisible();
     await expect.element(page.getByText('Sign-in only')).toBeVisible();
   });
 

@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {beforeEach, describe, expect, it} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import type {BoardTask, Workflow} from '@/lib/api';
+import {usePlaces} from '@/stores/places';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
 import {type LockedBy, ReadOnly} from '../../hooks/read-only';
@@ -17,6 +18,7 @@ import type {QuestionUp} from '../../utils/task/questions';
 import {TaskActivity} from './TaskActivity';
 
 beforeEach(async () => {
+  usePlaces.setState({activityView: 'all'});
   await page.viewport(1440, 900);
 });
 
@@ -193,7 +195,7 @@ describe('TaskActivity', () => {
     await expect
       .element(thread().getByText('It holds the tokens.'))
       .toBeVisible();
-    expect(authors()).toEqual(['You', 'Build · Claude Code']);
+    expect(authors()).toEqual(['Build · Claude Code', 'You']);
     expect(
       thread()
         .getByText(/Why a new table\?/)
@@ -239,8 +241,8 @@ describe('TaskActivity', () => {
 
     await expect.element(thread().getByText('Reviewed.')).toBeVisible();
     expect(authors()).toEqual([
-      'Build · Claude Code',
       'Reviewer · Claude Code',
+      'Build · Claude Code',
     ]);
   });
 
@@ -288,8 +290,8 @@ describe('TaskActivity', () => {
 
     await expect.element(thread().getByText('Done with')).toBeVisible();
     expect(rail()).toEqual([
-      'Build startedW1Google OAuth client',
       'Done withW1Google OAuth client',
+      'Build startedW1Google OAuth client',
     ]);
   });
 
@@ -340,16 +342,22 @@ describe('TaskActivity', () => {
     });
 
     await expect
-      .element(thread().getByText('Move to Done refused: 3 at a time'))
+      .element(thread().getByText('Move to Done refused'))
       .toBeVisible();
     expect(rail()).toEqual([
-      'Move to Done refused: 3 at a time',
-      'Build failed: it ran out of tokens',
-      'Stopped after 5 rounds',
-      'You told Build to continue',
-      'Build was stopped.',
       'Archived, and its folder was deleted',
+      'Build was stopped.',
+      'You told Build to continue',
+      'Build stopped· went round 5 times on its own',
+      'Build stopped· it ran out of tokens',
+      'Move to Done refused· 3 at a time',
     ]);
+    // Only what happened is red, not why.
+    const [red, soft] = ['Move to Done refused', '· 3 at a time'].map(
+      text => getComputedStyle(thread().getByText(text).element()).color,
+    );
+    expect(red).toBe('rgb(229, 83, 75)');
+    expect(soft).not.toBe(red);
   });
 
   it('shows the changes you asked for as yours, each work item’s first', async () => {
@@ -392,8 +400,8 @@ describe('TaskActivity', () => {
     expect(authors()).toEqual(['Build · Claude Code']);
     expect(rail()).toEqual([
       'Workflow → BuildReview it again.new conversation',
-      'Workflow → BuildReview it.',
       "Workflow ended Build's conversationthe next message to it starts a new one",
+      'Workflow → BuildReview it.',
     ]);
     expect(
       sent('Build')
@@ -421,7 +429,7 @@ describe('TaskActivity', () => {
     expect(authors()).toEqual(['Build · Claude Code']);
   });
 
-  it('shows what Build says next as it says it, after what was there', async () => {
+  it('shows what Build says next as it says it, over what was there', async () => {
     const {backend, taskId} = await openActivity((b, {taskId: task}) => {
       const build = b.addAgentSession(task);
       b.agentDoes(build.id, {type: 'message', text: 'First.'});
@@ -439,10 +447,10 @@ describe('TaskActivity', () => {
         .getByText(/^(First|Second)\.$/)
         .elements()
         .map(e => e.textContent),
-    ).toEqual(['First.', 'Second.']);
+    ).toEqual(['Second.', 'First.']);
   });
 
-  it('has its comment box on top, then a step for each comment, message of the workflow and move, the newest first, 32 apart', async () => {
+  it('has its comment box on top, then one thing after another, the newest first, joined by one line', async () => {
     await openActivity((b, {taskId}) => {
       const build = b.workflowSent(taskId, 'n1', 'Do the work items.');
       b.startItem(taskId, 1);
@@ -452,46 +460,105 @@ describe('TaskActivity', () => {
     });
     await expect.element(thread().getByText('In the keychain.')).toBeVisible();
     const box = (of: Element) => of.getBoundingClientRect();
-    const steps = [...thread().element().children];
+    const rows = [...thread().element().querySelectorAll('[data-row]')];
 
-    expect(box(composer().element()).bottom).toBeLessThan(box(steps[0]!).top);
-    expect(
-      steps.map(step => step.textContent.replace(/\d\d:\d\d/g, '')),
-    ).toEqual([
-      'YouIs the token kept?Build · Claude CodeIn the keychain.',
-      'Workflow → BuildDo the work items.Build startedW1Google OAuth clientBuild · Claude CodeThe client is built.',
+    expect(box(composer().element()).bottom).toBeLessThan(box(rows[0]!).top);
+    expect(rows.map(row => row.textContent.replace(/\d\d:\d\d/g, ''))).toEqual([
+      'Build · Claude CodeIn the keychain.',
+      'YouIs the token kept?',
+      'Build · Claude CodeThe client is built.',
+      'Build startedW1Google OAuth client',
+      'Workflow → BuildDo the work items.',
     ]);
-    expect(box(steps[1]!).top - box(steps[0]!).bottom).toBe(32);
-    // Yours is on the agents' side, as wide as theirs.
-    const [yours, theirs] = steps[0]!.querySelectorAll('article');
-    expect(box(yours!.querySelector('[role=img]')!).left).toBe(
-      box(theirs!.querySelector('[role=img]')!).left,
+    // Yours is as wide as theirs, and what was done starts where they do.
+    const [theirs, yours] = thread().getByRole('article').elements();
+    const [avatar, card] = yours!.children;
+    expect(box(avatar!).left).toBe(box(theirs!.children[0]!).left);
+    expect(box(card!).left).toBe(box(theirs!.children[1]!).left);
+    expect(box(card!).right).toBe(box(theirs!.children[1]!).right);
+    expect(box(thread().getByText('Build started').element()).left).toBe(
+      box(card!).left,
     );
-    expect(box(yours!.lastElementChild!).right).toBe(
-      box(theirs!.lastElementChild!).right,
-    );
+    // Each time is under the one over it.
+    expect(
+      new Set(
+        [...thread().element().querySelectorAll('time')].map(t => box(t).right),
+      ).size,
+    ).toBe(1);
   });
 
-  it('joins what happened and what an agent did in a row on one rail', async () => {
-    await openActivity((b, {taskId}) => {
-      const build = b.workflowSent(taskId, 'n1', 'Do the work items.');
-      b.startItem(taskId, 1);
-      b.agentDoes(build.id, {
-        type: 'event',
-        event: 'thought',
-        data: {text: 'Look at the routes'},
-      });
-      b.finishItem(taskId, 1);
+  it('shows all of it, only what was said, or only what was done, and remembers which for every task', async () => {
+    const {backend, taskId} = await openActivity((b, {taskId: task}) => {
+      const build = b.workflowSent(task, 'n1', 'Do the work items.');
+      b.agentDoes(build.id, {type: 'message', text: 'The client is built.'});
+      b.taskSays(task, 'comment', {text: 'Is the token kept?'});
+      b.taskSays(task, 'turn_stuck', {agent: 'Build', message: 'It closed.'});
     });
-    await expect.element(thread().getByText('Done with')).toBeVisible();
+    const show = (view: string) =>
+      activity().getByRole('radio', {name: view, exact: true});
+    await expect.element(show('All')).toBeChecked();
+    expect(rail()).toHaveLength(2);
+    expect(authors()).toHaveLength(2);
 
-    const rails = [...thread().element().querySelectorAll('[data-rail]')];
+    await show('Comments').click();
+    // What stopped it shows here too: it is the person's to see to.
+    await expect.poll(rail).toEqual(['Build stopped· It closed.']);
+    expect(authors()).toEqual(['You', 'Build · Claude Code']);
+    await expect.element(composer()).toBeVisible();
 
-    expect(rails.length).toBe(4);
-    // One goes down from each to the next, and none from the last.
-    expect(
-      rails.map(line => getComputedStyle(line).display !== 'none'),
-    ).toEqual([true, true, true, false]);
+    await show('Work').click();
+    await expect.poll(authors).toEqual([]);
+    expect(rail()).toEqual([
+      'Build stopped· It closed.',
+      'Workflow → BuildDo the work items.',
+    ]);
+    await expect.element(composer()).toBeVisible();
+    expect(usePlaces.getState().activityView).toBe('work');
+    expect(backend.tasks.map(t => t.id)).toContain(taskId);
+  });
+
+  it('says when a view has nothing yet, though the task has', async () => {
+    await openActivity((b, {taskId}) => {
+      b.taskSays(taskId, 'comment', {text: 'Is the token kept?'});
+    });
+
+    await activity().getByRole('radio', {name: 'Work', exact: true}).click();
+
+    await expect.element(thread().getByText('No work yet.')).toBeVisible();
+  });
+
+  it('has a way to have an agent go on at its last stop, only while it can', async () => {
+    const {backend, taskId} = await openActivity((b, seeded) => {
+      b.addAgentSession(seeded.taskId);
+      for (const message of ['It closed.', 'It closed again.']) {
+        b.taskSays(seeded.taskId, 'turn_stuck', {agent: 'Build', message});
+      }
+      b.changeTask(seeded.taskId, {
+        heldSends: [
+          {
+            nodeId: null,
+            agentId: seeded.buildId,
+            text: 'Do the work items.',
+            why: 'failed',
+            at: new Date().toISOString(),
+          },
+        ],
+      });
+    });
+    const goOn = thread().getByRole('button', {name: 'Continue Build'});
+    await expect.element(goOn).toBeVisible();
+    expect(goOn.elements()).toHaveLength(1);
+    await expect.element(goOn).toHaveAttribute('title', 'Continue Build');
+    expect(goOn.element().closest('[data-row]')!.textContent).toContain(
+      'It closed again.',
+    );
+
+    await goOn.click();
+
+    await expect
+      .poll(() => callsTo(backend, 'tasks.board.continueAgent'))
+      .toEqual([{taskId, agentId: expect.any(String)}]);
+    await expect.element(goOn).not.toBeInTheDocument();
   });
 
   describe('a comment while Build works', () => {
@@ -572,6 +639,46 @@ describe('TaskActivity', () => {
       ]);
     });
 
+    it('goes back to where it was asked once you write something else, to answer there', async () => {
+      const {backend, taskId} = await openActivity((b, seeded) => {
+        asks(b, seeded, 'Keep the cookie?');
+        b.changeTask(seeded.taskId, {lastAgentId: seeded.buildId});
+      });
+      await expect.element(form(/^Q1/)).toBeVisible();
+      expect(rail()).toEqual([]);
+
+      await composer().fill('What is in it?');
+      await userEvent.keyboard('{Enter}');
+
+      await expect.element(form(/^Q1/)).not.toBeInTheDocument();
+      expect(rail()).toEqual(['AskedQ1Keep the cookie?Answer']);
+      // Its row is under what you wrote after it.
+      const rows = () => [...thread().element().querySelectorAll('[data-row]')];
+      expect(rows()[0]!.textContent).toContain('What is in it?');
+
+      await thread().getByRole('button', {name: 'Answer'}).click();
+
+      await expect.element(form(/^Q1/)).toBeVisible();
+      expect(rows()[0]!.textContent).toContain('What is in it?');
+      expect(rows().at(-1)!.contains(form(/^Q1/).element())).toBe(true);
+      await form(/^Q1/).getByRole('button', {name: 'Yes'}).click();
+
+      await expect.poll(rail).toEqual(['AskedQ1Keep the cookie?Yes']);
+      expect(callsTo(backend, 'tasks.questions.answerQuestion')).toEqual([
+        {taskId, number: 1, answer: {options: [0]}},
+      ]);
+    });
+
+    it('is up over the thread again when it is asked after what you wrote', async () => {
+      await openActivity((b, seeded) => {
+        b.taskSays(seeded.taskId, 'comment', {text: 'Go on.'});
+        asks(b, seeded, 'Keep the cookie?');
+      });
+
+      await expect.element(form(/^Q1/)).toBeVisible();
+      expect(rail()).toEqual([]);
+    });
+
     it('leaves the thread for a line once it is skipped', async () => {
       const {backend, taskId} = await openActivity((b, seeded) => {
         asks(b, seeded, 'Keep the cookie?');
@@ -581,8 +688,9 @@ describe('TaskActivity', () => {
 
       await expect.element(form(/^Q1/)).not.toBeInTheDocument();
       await expect
-        .element(thread().getByText('Asked Q1: Keep the cookie?'))
+        .element(thread().getByRole('button', {name: 'Answer'}))
         .toBeVisible();
+      expect(rail()).toEqual(['AskedQ1Keep the cookie?Answer']);
       expect(callsTo(backend, 'tasks.questions.skipQuestion')).toEqual([
         {taskId, number: 1},
       ]);
@@ -631,8 +739,9 @@ describe('TaskActivity', () => {
       }, 'cancelled');
 
       await expect
-        .element(thread().getByText('Asked Q1: Keep the cookie?'))
+        .element(thread().getByText('Keep the cookie?'))
         .toBeVisible();
+      expect(rail()).toEqual(['AskedQ1Keep the cookie?']);
       expect(form(/^Q1/).elements()).toEqual([]);
     });
 

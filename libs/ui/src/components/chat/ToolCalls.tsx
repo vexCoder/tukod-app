@@ -9,6 +9,7 @@ import {useHighlight} from '../../utils/use-highlight';
 import {CodeText} from '../code/CodeText';
 import {CodeBlock, CodeHead} from './CodeBlock';
 import {Markdown} from './Markdown';
+import {useInThread} from './Thread';
 
 const GLYPH: Record<CallStatus, {icon: LucideIcon; tone: string}> = {
   running: {
@@ -61,15 +62,18 @@ export function CallLine({
   detail,
 }: CallLineProps) {
   const inFold = useInFold();
+  // While it runs, its spinner stands on a thread's line, as in a fold.
+  const spins = useInThread() && status === 'running';
   const refused = status === 'refused';
   const glyph = refused ? null : GLYPH[status];
   const failed = status === 'failed';
+  const marked = glyph !== null && (inFold || spins);
   const begins = cn('shrink-0', failed ? 'text-failed' : 'text-muted');
   return (
     <ChatEvent
-      icon={inFold && glyph ? glyph.icon : icon}
-      label={inFold && glyph ? status : undefined}
-      tone={inFold && glyph ? glyph.tone : failed ? 'text-failed' : undefined}
+      icon={marked ? glyph.icon : icon}
+      label={marked ? status : undefined}
+      tone={marked ? glyph.tone : failed ? 'text-failed' : undefined}
       time={inFold ? undefined : time}
       detail={detail}
     >
@@ -118,7 +122,7 @@ export function CallLine({
         </>
       )}
       {children}
-      {!inFold && glyph && (
+      {!marked && glyph && (
         <Icon
           icon={glyph.icon}
           label={status}
@@ -141,7 +145,10 @@ export interface CallFoldProps {
   children: ReactNode;
 }
 
-/** Several tool calls in a row as one line, opening to each of them. */
+/**
+ * Several tool calls in a row as one line, opening to each of them: a chip in
+ * a chat, plain words on a thread's line.
+ */
 export function CallFold({
   summary,
   running,
@@ -149,6 +156,26 @@ export function CallFold({
   time,
   children,
 }: CallFoldProps) {
+  if (useInThread()) {
+    const {icon, tone} = GLYPH[running ? 'running' : 'done'];
+    return (
+      <ChatEvent
+        icon={running ? icon : Wrench}
+        label={running ? 'running' : undefined}
+        tone={running ? tone : undefined}
+        time={time}
+        detail={<Folded>{children}</Folded>}
+      >
+        <span className="shrink-0 text-muted">{summary}</span>
+        {running && doing && (
+          <span className="truncate text-faint">· {doing}</span>
+        )}
+        {!running && (
+          <Icon icon={icon} label="done" size={12} className={tone} />
+        )}
+      </ChatEvent>
+    );
+  }
   return (
     <ChatEvent icon={Wrench} time={time} detail={<Folded>{children}</Folded>}>
       <CallChip verb={summary} status={running ? 'running' : 'done'}>
