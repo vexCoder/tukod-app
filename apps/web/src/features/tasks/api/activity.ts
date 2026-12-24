@@ -69,6 +69,11 @@ export function useRequestChanges(task: Pick<Task, 'id' | 'projectId'>) {
               taskId: task.id,
             }),
           }),
+          queryClient.invalidateQueries({
+            queryKey: trpc.tasks.codeComments.listComments.queryKey({
+              taskId: task.id,
+            }),
+          }),
         ]),
     }),
   );

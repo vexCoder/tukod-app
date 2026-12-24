@@ -542,10 +542,10 @@ describe('DiffFile', () => {
   });
 
   it('offers a note on a line while it is hovered, as an accent square at its start', async () => {
-    await render(file({onAddNote: () => {}}));
+    await render(file({onAddNote: () => Promise.resolve(null)}));
 
     const add = page.getByRole('button', {
-      name: 'Add a review note on line 86',
+      name: 'Comment on line 86',
     });
     await expect.poll(() => styleOf(add.element()).opacity).toBe('0');
     await userEvent.hover(line('refresh_token: token.refresh'));
@@ -564,19 +564,21 @@ describe('DiffFile', () => {
     await render(file());
 
     expect(
-      page.getByRole('button', {name: /Add a review note/}).elements(),
+      page.getByRole('button', {name: /^Comment on line/}).elements(),
     ).toEqual([]);
   });
 
   it('writes a note under the line and saves it with where it is and the line’s text', async () => {
-    const onAddNote = vi.fn<NonNullable<DiffFileProps['onAddNote']>>();
+    const onAddNote = vi
+      .fn<NonNullable<DiffFileProps['onAddNote']>>()
+      .mockResolvedValue(null);
     await render(file({onAddNote}));
 
     await page
-      .getByRole('button', {name: 'Add a review note on line 85'})
+      .getByRole('button', {name: 'Comment on line 85'})
       .first()
       .click({force: true});
-    const editor = page.getByRole('textbox', {name: 'Review note'});
+    const editor = page.getByRole('textbox', {name: 'Comment'});
     await expect.element(editor).toHaveFocus();
     // It is as wide as the diff, right under its line, its text where the code starts.
     await expect
@@ -596,7 +598,7 @@ describe('DiffFile', () => {
     );
     await expect.element(page.getByText('Line 85')).toBeVisible();
     await userEvent.type(editor, '  Take it from the config.  ');
-    await page.getByRole('button', {name: 'Save note'}).click();
+    await page.getByRole('button', {name: 'Save comment'}).click();
 
     // Line 85 is both the removed line (before) and the added one (after):
     // the first + is the removed line's.
@@ -613,12 +615,14 @@ describe('DiffFile', () => {
   });
 
   it('saves a note with Ctrl+Enter, and drops it with Esc or Cancel, never saving a blank one', async () => {
-    const onAddNote = vi.fn<NonNullable<DiffFileProps['onAddNote']>>();
+    const onAddNote = vi
+      .fn<NonNullable<DiffFileProps['onAddNote']>>()
+      .mockResolvedValue(null);
     await render(file({onAddNote}));
     const add = page.getByRole('button', {
-      name: 'Add a review note on line 86',
+      name: 'Comment on line 86',
     });
-    const editor = page.getByRole('textbox', {name: 'Review note'});
+    const editor = page.getByRole('textbox', {name: 'Comment'});
 
     await add.click({force: true});
     await userEvent.keyboard('Not this{Escape}');
@@ -629,7 +633,7 @@ describe('DiffFile', () => {
     await add.click({force: true});
     await userEvent.keyboard('{Control>}{Enter}{/Control}');
     await expect
-      .element(page.getByRole('button', {name: 'Save note'}))
+      .element(page.getByRole('button', {name: 'Save comment'}))
       .toBeDisabled();
     await userEvent.keyboard('Rename it.{Control>}{Enter}{/Control}');
 
@@ -645,22 +649,35 @@ describe('DiffFile', () => {
   });
 
   it('shows saved notes under their lines, counted on its header, to edit or delete', async () => {
-    const onEditNote = vi.fn<NonNullable<DiffFileProps['onEditNote']>>();
+    const onEditNote = vi
+      .fn<NonNullable<DiffFileProps['onEditNote']>>()
+      .mockResolvedValue(null);
     const onRemoveNote = vi.fn<NonNullable<DiffFileProps['onRemoveNote']>>();
     await render(
       file({
-        onAddNote: () => {},
+        onAddNote: () => Promise.resolve(null),
         onEditNote,
         onRemoveNote,
         notes: [
-          {id: 'n1', ...onLine('new', 86), text: 'Keep the old name.'},
-          {id: 'n2', ...onLine('old', 85), text: 'Why did this go?'},
+          {
+            id: 'n1',
+            name: 'C1',
+            ...onLine('new', 86),
+            text: 'Keep the old name.',
+          },
+          {
+            id: 'n2',
+            name: 'C2',
+            ...onLine('old', 85),
+            text: 'Why did this go?',
+            state: 'asked',
+          },
         ],
       }),
     );
 
     await expect
-      .element(block().getByLabelText('2 review notes'))
+      .element(block().getByLabelText('2 comments'))
       .toHaveTextContent('2');
     const order = Array.from(
       block().element().querySelectorAll('[data-kind], article'),
@@ -678,28 +695,72 @@ describe('DiffFile', () => {
       'note: Keep the old name.',
       'context',
     ]);
-    const note = page.getByRole('article', {name: 'Review note'}).last();
+    const note = page.getByRole('article', {name: /^Comment C/}).last();
     await expect
       .element(note)
-      .toHaveTextContent('Line 86 · draftEditDeleteKeep the old name.');
+      .toHaveTextContent('C1 · Line 86EditDeleteKeep the old name.');
 
     await note.getByRole('button', {name: 'Edit'}).click();
-    const editor = page.getByRole('textbox', {name: 'Review note'});
+    const editor = page.getByRole('textbox', {name: 'Comment'});
     await expect.element(editor).toHaveValue('Keep the old name.');
     await userEvent.clear(editor);
     await userEvent.type(editor, 'Keep the new name.');
-    await page.getByRole('button', {name: 'Save note'}).click();
+    await page.getByRole('button', {name: 'Save comment'}).click();
     expect(onEditNote).toHaveBeenCalledExactlyOnceWith(
       'n1',
       'Keep the new name.',
     );
 
     await page
-      .getByRole('article', {name: 'Review note'})
+      .getByRole('article', {name: /^Comment C/})
       .first()
       .getByRole('button', {name: 'Delete'})
       .click();
     expect(onRemoveNote).toHaveBeenCalledExactlyOnceWith('n2');
+  });
+
+  it('counts only the comments nobody is through with yet on its header', async () => {
+    const done = {
+      name: 'C1',
+      ...onLine('new', 86),
+      text: 'Rename it.',
+      state: 'done' as const,
+      outcome: 'Renamed it.',
+    };
+    const left = {name: 'C2', ...onLine('new', 86), text: 'Why?'};
+    const screen = await render(
+      file({
+        notes: [
+          {id: 'n1', ...done},
+          {id: 'n2', ...left},
+        ],
+      }),
+    );
+
+    await expect
+      .element(block().getByLabelText('1 comment'))
+      .toHaveTextContent('1');
+    await screen.rerender(file({notes: [{id: 'n1', ...done}]}));
+    await expect
+      .element(block().getByLabelText(/^\d+ comments?$/))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByText('Renamed it.')).toBeVisible();
+  });
+
+  it('keeps what is written, saying why, when it couldn’t be saved', async () => {
+    await render(file({onAddNote: () => Promise.resolve('The task is gone.')}));
+
+    await page
+      .getByRole('button', {name: 'Comment on line 86'})
+      .click({force: true});
+    await userEvent.keyboard('Rename it.{Control>}{Enter}{/Control}');
+
+    await expect
+      .element(page.getByRole('alert'))
+      .toHaveTextContent('The task is gone.');
+    await expect
+      .element(page.getByRole('textbox', {name: 'Comment'}))
+      .toHaveValue('Rename it.');
   });
 
   describe('a note on several lines', () => {
@@ -722,12 +783,14 @@ describe('DiffFile', () => {
         }),
       );
     };
-    const editor = page.getByRole('textbox', {name: 'Review note'});
+    const editor = page.getByRole('textbox', {name: 'Comment'});
     const REMOVED = "'refresh',";
     const LAST = 'refresh_token: token.refresh';
 
     it('takes the lines dragged over from a number, up or down, and opens under the last', async () => {
-      const onAddNote = vi.fn<NonNullable<DiffFileProps['onAddNote']>>();
+      const onAddNote = vi
+        .fn<NonNullable<DiffFileProps['onAddNote']>>()
+        .mockResolvedValue(null);
       await render(file({onAddNote}));
 
       await userEvent.dragAndDrop(numberOf(LAST), numberOf(REMOVED));
@@ -761,7 +824,7 @@ describe('DiffFile', () => {
     });
 
     it('lights the lines while they are dragged over, stopping at the file’s last', async () => {
-      await render(file({onAddNote: () => {}}));
+      await render(file({onAddNote: () => Promise.resolve(null)}));
 
       mouse('pointerdown', LAST);
       await expect.poll(lit).toEqual(['refresh_token: token.refresh,']);
@@ -776,7 +839,7 @@ describe('DiffFile', () => {
     });
 
     it('drops the drag on Esc, and leaves an open note be', async () => {
-      await render(file({onAddNote: () => {}}));
+      await render(file({onAddNote: () => Promise.resolve(null)}));
       await userEvent.click(numberOf('async refresh('));
       await userEvent.keyboard('Half a thought');
 
@@ -791,7 +854,7 @@ describe('DiffFile', () => {
     });
 
     it('goes on to a line pressed with Shift, by mouse or keyboard, keeping what is written', async () => {
-      await render(file({onAddNote: () => {}}));
+      await render(file({onAddNote: () => Promise.resolve(null)}));
 
       await userEvent.click(numberOf('async refresh('));
       await userEvent.keyboard('Read both.');
@@ -802,10 +865,7 @@ describe('DiffFile', () => {
       await expect.element(page.getByText('Lines 84 to 86')).toBeVisible();
       await expect.element(editor).toHaveValue('Read both.');
 
-      page
-        .getByRole('button', {name: 'Add a review note on line 87'})
-        .element()
-        .focus();
+      page.getByRole('button', {name: 'Comment on line 87'}).element().focus();
       await userEvent.keyboard('{Shift>}{Enter}{/Shift}');
 
       await expect.element(page.getByText('Lines 84 to 87')).toBeVisible();
@@ -815,10 +875,11 @@ describe('DiffFile', () => {
     it('lights its lines while the saved note is pointed at or written again', async () => {
       await render(
         file({
-          onEditNote: () => {},
+          onEditNote: () => Promise.resolve(null),
           notes: [
             {
               id: 'n1',
+              name: 'C1',
               from: {side: 'new', line: 85},
               to: {side: 'new', line: 86},
               numbers: {from: 85, to: 86},
@@ -844,7 +905,7 @@ describe('DiffFile', () => {
     });
 
     it('leaves dragging over the code to select its text', async () => {
-      await render(file({onAddNote: () => {}}));
+      await render(file({onAddNote: () => Promise.resolve(null)}));
 
       await userEvent.dragAndDrop(line('async refresh('), line(LAST));
 
@@ -857,15 +918,20 @@ describe('DiffFile', () => {
   it('keeps a note whose line left the diff, at its end, saying where it was', async () => {
     await render(
       file({
-        notes: [{id: 'n1', ...onLine('new', 120), text: 'Still needed?'}],
+        notes: [
+          {
+            id: 'n1',
+            name: 'C1',
+            ...onLine('new', 120),
+            text: 'Still needed?',
+          },
+        ],
       }),
     );
 
     await expect
-      .element(page.getByRole('article', {name: 'Review note'}))
-      .toHaveTextContent(
-        'Line 120, no longer in the diff · draftStill needed?',
-      );
+      .element(page.getByRole('article', {name: /^Comment C/}))
+      .toHaveTextContent('C1 · Line 120, no longer in the diffStill needed?');
   });
 
   it('flashes a hunk when its lines change, but not when it first shows', async () => {

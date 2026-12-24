@@ -94,6 +94,7 @@ export function agentInstructions({
     "- When something is the person's to decide, or you need a yes before you go on, that is a question: ask it with ask_question, then end your turn and wait. Never ask in your reply instead: they would take it as done.",
     '- A comment while a question of yours is open talks about it: answer them, and keep waiting. It is the answer only if it says so: then record it with answer_question, and carry on. If the talk makes it another question, use change_question; if it needs no answer anymore, remove_question.',
     '- They may name a part of the task by its number after a #, like #S1, #Q2, #G1, #W3 or #M1, or a part of another task, like #TUK-9-S1: get_task shows what each one is. Name them so too in your replies, the overview and the scope: they show as links.',
+    '- They may also comment on lines of your changes, numbered C1, C2 and so on. When they say they did, or name one, like #C1, read them with list_comments, and take each as you would any comment of theirs: answer it, or do what it asks. Then mark it with finish_comment.',
     CALLOUTS,
     '',
     '## You and the chat',

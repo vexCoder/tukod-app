@@ -578,7 +578,7 @@ export interface TaskRepository {
   listTasksByColumn(columnId: string): Promise<TaskRecord[]>;
   /** `false` if there is no such task. */
   updateTask(id: string, changes: TaskChanges): Promise<boolean>;
-  /** Its questions, milestones, goals and work items go with it. */
+  /** Its questions, milestones, goals, work items and code comments go with it. */
   deleteTask(id: string): Promise<boolean>;
   /** Everything the project's tasks need, each task's in the order given. */
   listNeedsByProject(projectId: string): Promise<TaskNeed[]>;
@@ -698,6 +698,62 @@ export interface MilestoneRepository {
   updateMilestone(id: string, changes: MilestoneChanges): Promise<boolean>;
   /** Its work items stay, in no milestone. */
   deleteMilestone(id: string): Promise<boolean>;
+}
+
+/** A line of a diff, by its number in the file before (a removed line) or after. */
+export interface DiffAnchor {
+  side: 'old' | 'new';
+  line: number;
+}
+
+/** The lines of a task's changes a comment is about, as they were when it was written. */
+export interface CommentPlace {
+  from: DiffAnchor;
+  to: DiffAnchor;
+  /** Their numbers in the file after, or before when all of them were removed. */
+  numbers: {from: number; to: number};
+  /** Each with its sign, as git prints it. */
+  lines: string[];
+}
+
+/** What the person says about lines of a task's changes, numbered C1, C2, … */
+export interface CodeCommentRecord extends Timestamps {
+  id: string;
+  taskId: string;
+  number: number;
+  /** The work item whose lines they are. `null` for none's, or once it is deleted. */
+  workItemId: string | null;
+  path: string;
+  place: CommentPlace;
+  text: string;
+  /** When it was sent as a request for changes. `null` if it wasn't. */
+  askedAt: Date | null;
+  /** When an agent was through with it. `null` while it is open. */
+  doneAt: Date | null;
+  /** What the agent did about it, shortly. `null` while it is open. */
+  outcome: string | null;
+}
+
+export type NewCodeComment = Pick<
+  CodeCommentRecord,
+  'taskId' | 'workItemId' | 'path' | 'place' | 'text'
+>;
+
+export type CodeCommentChanges = Partial<
+  Pick<CodeCommentRecord, 'text' | 'askedAt' | 'doneAt' | 'outcome'>
+>;
+
+export interface CodeCommentRepository {
+  /** Numbers it one past the task's highest, in one step. */
+  createComment(comment: NewCodeComment): Promise<CodeCommentRecord>;
+  getCommentByNumber(
+    taskId: string,
+    number: number,
+  ): Promise<CodeCommentRecord | null>;
+  /** By number. */
+  listCommentsByTask(taskId: string): Promise<CodeCommentRecord[]>;
+  updateComment(id: string, changes: CodeCommentChanges): Promise<boolean>;
+  deleteComment(id: string): Promise<boolean>;
 }
 
 /** Something a task makes true, numbered G1, G2, … in it. */
@@ -1174,6 +1230,7 @@ export interface Database {
   readonly tasks: TaskRepository;
   readonly questions: QuestionRepository;
   readonly milestones: MilestoneRepository;
+  readonly codeComments: CodeCommentRepository;
   readonly goals: GoalRepository;
   readonly workItems: WorkItemRepository;
   readonly testCases: TestCaseRepository;

@@ -1,5 +1,5 @@
 // A file's lines in the diff: its hunks, with the ways to show more of the
-// file around them, and the review notes under its lines.
+// file around them, and the comments under its lines.
 import {Button} from '@ui-sdk/react/button';
 import {ChevronDown, ChevronsUpDown, ChevronUp, Plus} from 'lucide-react';
 import {motion} from 'motion/react';
@@ -137,12 +137,13 @@ export interface DiffLinesProps {
   onShowMore?: (at: number) => void;
   notes: readonly DiffNoteData[];
   noting: Noting;
-  onAddNote?: (at: NotedLines, text: string) => void;
-  onEditNote?: (id: string, text: string) => void;
+  /** Gives why it couldn't be kept, as `onEditNote` does. */
+  onAddNote?: (at: NotedLines, text: string) => Promise<string | null>;
+  onEditNote?: (id: string, text: string) => Promise<string | null>;
   onRemoveNote?: (id: string) => void;
 }
 
-/** A file's hunks, with its review notes under their lines, and those whose lines are gone at the end. */
+/** A file's hunks, with its comments under their lines, and those whose lines are gone at the end. */
 export function DiffLines({
   file,
   lines,
@@ -173,16 +174,16 @@ export function DiffLines({
         about={about}
         initial={note.text}
         onCancel={noting.close}
-        onSave={text => {
-          onEditNote?.(note.id, text);
-          noting.close();
-        }}
+        onSave={text => saved(onEditNote?.(note.id, text), noting)}
       />
     ) : (
       <SavedNote
         key={note.id}
+        name={note.name}
         about={about}
         text={note.text}
+        state={note.state}
+        outcome={note.outcome}
         onPoint={pointed => noting.point(pointed ? note.id : null)}
         onEdit={onEditNote && (() => noting.edit(note.id))}
         onRemove={onRemoveNote && (() => onRemoveNote(note.id))}
@@ -297,7 +298,17 @@ export function DiffLines({
 /** Notes one under another share the line between them. */
 const NOTES = 'flex flex-col *:not-first:-mt-px';
 
-/** The note being written about the lines picked. */
+/** Closes what is being written once it is saved, and gives why it wasn't. */
+async function saved(
+  saving: Promise<string | null> | undefined,
+  noting: Noting,
+): Promise<string | null> {
+  const why = (await saving) ?? null;
+  if (why === null) noting.close();
+  return why;
+}
+
+/** The comment being written about the lines picked. */
 function Adding({
   about,
   noting,
@@ -314,10 +325,7 @@ function Adding({
       initial={noting.draft}
       onChange={noting.setDraft}
       onCancel={noting.close}
-      onSave={text => {
-        onAddNote?.(about, text);
-        noting.close();
-      }}
+      onSave={text => saved(onAddNote?.(about, text), noting)}
     />
   );
 }
@@ -457,8 +465,8 @@ function LineRow({
       )}
       {onPick && at && (
         <Button
-          aria-label={`Add a review note on line ${at.line}`}
-          title="Add a note. Drag for more lines"
+          aria-label={`Comment on line ${at.line}`}
+          title="Comment. Drag for more lines"
           {...press}
           // The mouse has pressed it already; this is the keyboard.
           onClick={event => {

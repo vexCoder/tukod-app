@@ -2,16 +2,14 @@ import {beforeEach, describe, expect, it, vi} from 'vite-plus/test';
 import {page, userEvent} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
-import {aboutLine} from '../../testing/notes';
+import {seedTask} from '../../testing/seed';
+import {aboutLine, commentOn} from '../../testing/notes';
 import {parsePatch} from '../../utils/changes/patch';
 import {type OwnedFile, withOwners} from '../../utils/changes/views';
 import {FileBlock, type FileBlockProps} from './FileBlock';
 import {useReview} from './review-store';
 
-const initialReview = useReview.getState();
-
 beforeEach(async () => {
-  useReview.setState(initialReview, true);
   await page.viewport(1440, 900);
 });
 
@@ -45,30 +43,38 @@ const [client] = withOwners(parsePatch(CLIENT), [
   },
 ]) as [OwnedFile];
 
-/** The file's block for task-1, with all changes shown, or as `props` says. */
+/** The file's block for TUK-1, with all changes shown, or as `props` says. */
 async function mountBlock(
   props: Partial<FileBlockProps> = {},
-  setup?: (b: FakeBackend) => void,
+  setup?: (b: FakeBackend, taskId: string) => void,
 ) {
   const onRemember = vi.fn<FileBlockProps['onRemember']>();
-  const {screen} = await renderComponent(b => {
-    setup?.(b);
+  const onFailure = vi.fn<FileBlockProps['onFailure']>();
+  let task = '';
+  const {screen, backend} = await renderComponent(async b => {
+    const {taskId} = await seedTask(b);
+    task = taskId;
+    setup?.(b, taskId);
     return (
       <FileBlock
-        taskId="task-1"
+        taskId={taskId}
         file={client}
         picked={null}
         memory={undefined}
         onRemember={onRemember}
+        onFailure={onFailure}
         {...props}
       />
     );
   });
   await expect.element(block()).toBeVisible();
-  return {onRemember, screen};
+  /** The task's comments, as the backend has them. */
+  const kept = () => backend.codeComments.filter(c => c.taskId === task);
+  return {onRemember, onFailure, screen, backend, kept};
 }
 
 const block = () => page.getByRole('region', {name: PATH});
+const comment = () => block().getByRole('article', {name: /^Comment C/});
 const chevron = () => block().getByRole('button', {name: PATH});
 /** Each changed line: its number, the work items it is of, and whether it is faded. */
 const changed = () =>
@@ -82,14 +88,13 @@ const changed = () =>
       row.hasAttribute('data-faded'),
     ],
   );
-const notesOf = (taskId: string) => useReview.getState().notes[taskId] ?? [];
 
 /** Writes `text` under the line that says `line`. */
 async function write(line: string, label: string, text: string) {
   await userEvent.hover(block().getByText(line));
   await block().getByRole('button', {name: label}).nth(0).click();
-  await userEvent.type(page.getByRole('textbox', {name: 'Review note'}), text);
-  await page.getByRole('button', {name: 'Save note'}).click();
+  await userEvent.type(page.getByRole('textbox', {name: 'Comment'}), text);
+  await page.getByRole('button', {name: 'Save comment'}).click();
 }
 
 describe('FileBlock', () => {
@@ -115,104 +120,141 @@ describe('FileBlock', () => {
     ]);
   });
 
-  it('keeps a note for the last work item that changed the line', async () => {
-    await mountBlock();
+  it('keeps a comment for the last work item that changed the line', async () => {
+    const {kept} = await mountBlock();
 
     await write(
       'refresh_token: token.refresh,',
-      'Add a review note on line 86',
+      'Comment on line 86',
       'Take it from the store.',
     );
 
-    expect(notesOf('task-1')).toEqual([
+    await expect.element(comment()).toBeVisible();
+    expect(kept()).toMatchObject([
       {
-        id: expect.any(String),
-        number: 2,
+        number: 1,
+        item: 2,
         path: PATH,
-        ...aboutLine('new', 86, '+      refresh_token: token.refresh,'),
+        place: aboutLine('new', 86, '+      refresh_token: token.refresh,'),
         text: 'Take it from the store.',
       },
     ]);
   });
 
-  it('keeps a note for the picked work item when it changed the line too', async () => {
-    await mountBlock({picked: 1});
+  it('keeps a comment for the picked work item when it changed the line too', async () => {
+    const {kept} = await mountBlock({picked: 1});
 
     await write(
       'refresh_token: token.refresh,',
-      'Add a review note on line 86',
+      'Comment on line 86',
       'Take it from the store.',
     );
 
-    expect(notesOf('task-1').map(n => n.number)).toEqual([1]);
+    await expect.poll(() => kept().map(c => c.item)).toEqual([1]);
   });
 
-  it('keeps a note on a removed line with where it was, for the work item that removed it', async () => {
-    await mountBlock();
+  it('keeps a comment on a removed line with where it was, for the work item that removed it', async () => {
+    const {kept} = await mountBlock();
 
-    await write(
-      "grant_type: 'refresh',",
-      'Add a review note on line 85',
-      'Why?',
-    );
+    await write("grant_type: 'refresh',", 'Comment on line 85', 'Why?');
 
-    expect(notesOf('task-1')).toMatchObject([
+    await expect.poll(kept).toMatchObject([
       {
-        number: 1,
-        ...aboutLine('old', 85, "-      grant_type: 'refresh',"),
+        item: 1,
+        place: aboutLine('old', 85, "-      grant_type: 'refresh',"),
       },
     ]);
   });
 
-  it('keeps a note on a line no work item changed for none', async () => {
-    await mountBlock();
+  it('keeps a comment on a line no work item changed for none', async () => {
+    const {kept} = await mountBlock();
 
-    await write('// by hand', 'Add a review note on line 87', 'Drop this.');
+    await write('// by hand', 'Comment on line 87', 'Drop this.');
 
-    expect(notesOf('task-1').map(n => n.number)).toEqual([null]);
+    await expect.poll(() => kept().map(c => c.item)).toEqual([null]);
   });
 
-  it('shows only this task’s notes on this file, to edit and delete', async () => {
-    const note = {
-      number: 1,
-      path: PATH,
-      ...aboutLine('new', 85, ''),
-    };
-    const {addNote} = useReview.getState();
-    addNote('task-1', {...note, text: 'Here.'});
-    addNote('task-1', {...note, path: 'src/index.ts', text: 'Other file.'});
-    addNote('task-2', {...note, text: 'Other task.'});
-    await mountBlock();
-    const shown = block().getByRole('article', {name: 'Review note'});
-
-    await expect
-      .element(shown)
-      .toHaveTextContent('Line 85 · draftEditDeleteHere.');
-    await shown.getByRole('button', {name: 'Edit'}).click();
-    await page.getByRole('textbox', {name: 'Review note'}).fill('Changed.');
-    await page.getByRole('button', {name: 'Save note'}).click();
-    await expect
-      .element(shown)
-      .toHaveTextContent('Line 85 · draftEditDeleteChanged.');
-    await shown.getByRole('button', {name: 'Delete'}).click();
-
-    await expect.element(shown).not.toBeInTheDocument();
-    expect(notesOf('task-1').map(n => n.text)).toEqual(['Other file.']);
-    expect(notesOf('task-2').map(n => n.text)).toEqual(['Other task.']);
-  });
-
-  it('only shows its notes when it can only be read', async () => {
-    useReview.getState().addNote('task-1', {
-      number: 1,
-      path: PATH,
-      ...aboutLine('new', 85, ''),
-      text: 'Here.',
+  it('shows only this task’s comments on this file, to edit and delete', async () => {
+    const {kept} = await mountBlock({}, (b, taskId) => {
+      const here = {taskId, text: 'Here.'};
+      b.codeComments.push(
+        commentOn(1, 'src/index.ts', 85, {taskId, text: 'Other file.'}),
+        commentOn(2, PATH, 85, here),
+        commentOn(3, PATH, 85, {taskId: 'other', text: 'Other task.'}),
+      );
     });
-    await mountBlock({readOnly: true});
 
     await expect
-      .element(block().getByRole('article', {name: 'Review note'}))
-      .toHaveTextContent('Line 85 · draftHere.');
+      .element(comment())
+      .toHaveTextContent('C2 · Line 85EditDeleteHere.');
+    await comment().getByRole('button', {name: 'Edit'}).click();
+    await page.getByRole('textbox', {name: 'Comment'}).fill('Changed.');
+    await page.getByRole('button', {name: 'Save comment'}).click();
+    await expect
+      .element(comment())
+      .toHaveTextContent('C2 · Line 85EditDeleteChanged.');
+    await comment().getByRole('button', {name: 'Delete'}).click();
+
+    await expect.element(comment()).not.toBeInTheDocument();
+    expect(kept().map(c => c.text)).toEqual(['Other file.']);
+  });
+
+  it('opens a done comment again once it is edited, what was done about it gone', async () => {
+    await mountBlock({}, (b, taskId) => {
+      const done = {doneAt: new Date(), outcome: 'It takes 4 ms.'};
+      b.codeComments.push(
+        commentOn(1, PATH, 85, {taskId, text: 'Is it fast?', ...done}),
+      );
+    });
+
+    await expect
+      .element(comment())
+      .toHaveTextContent(
+        'C1 · Line 85 · doneEditDeleteIs it fast?It takes 4 ms.',
+      );
+    await comment().getByRole('button', {name: 'Edit'}).click();
+    await page.getByRole('textbox', {name: 'Comment'}).fill('And with more?');
+    await page.getByRole('button', {name: 'Save comment'}).click();
+
+    await expect
+      .element(comment())
+      .toHaveTextContent('C1 · Line 85EditDeleteAnd with more?');
+  });
+
+  it('says why a comment couldn’t be saved or deleted, and keeps it', async () => {
+    const {backend, onFailure} = await mountBlock({}, (b, taskId) => {
+      b.codeComments.push(commentOn(1, PATH, 85, {taskId, text: 'Here.'}));
+    });
+    const refuse = async () => {
+      throw new Error('The disk is full.');
+    };
+    Object.assign(backend.api.tasks.codeComments, {
+      editComment: refuse,
+      removeComment: refuse,
+    });
+
+    await comment().getByRole('button', {name: 'Delete'}).click();
+    await expect
+      .poll(() => onFailure.mock.calls)
+      .toEqual([['The disk is full.']]);
+    await comment().getByRole('button', {name: 'Edit'}).click();
+    await page.getByRole('textbox', {name: 'Comment'}).fill('Changed.');
+    await page.getByRole('button', {name: 'Save comment'}).click();
+
+    await expect
+      .element(page.getByRole('alert'))
+      .toHaveTextContent('The disk is full.');
+    await expect
+      .element(page.getByRole('textbox', {name: 'Comment'}))
+      .toHaveValue('Changed.');
+  });
+
+  it('only shows its comments when it can only be read', async () => {
+    await mountBlock({readOnly: true}, (b, taskId) => {
+      b.codeComments.push(commentOn(1, PATH, 85, {taskId, text: 'Here.'}));
+    });
+
+    await expect.element(comment()).toHaveTextContent('C1 · Line 85Here.');
     expect(
       block()
         .getByRole('button')
@@ -221,80 +263,56 @@ describe('FileBlock', () => {
     ).toEqual([PATH]);
   });
 
-  it('takes notes on the lines it leaves out, and shows those again next time', async () => {
-    const setup = (b: FakeBackend) => {
-      b.blobs.set(
-        '2222222',
-        Array.from({length: 120}, (_, i) => `// line ${i + 1}`).join('\n'),
-      );
-    };
-    const first = await mountBlock({}, setup);
+  const withText = (b: FakeBackend) =>
+    b.blobs.set(
+      '2222222',
+      Array.from({length: 120}, (_, i) => `// line ${i + 1}`).join('\n'),
+    );
+
+  it('takes comments on the lines it leaves out', async () => {
+    const {kept} = await mountBlock({}, withText);
     await block().getByRole('button', {name: 'Show more lines above'}).click();
-    await write('// line 80', 'Add a review note on line 80', 'Drop this.');
-    await first.screen.unmount();
+    await write('// line 80', 'Comment on line 80', 'Drop this.');
 
-    await mountBlock({}, setup);
-
-    await expect.element(block().getByText('// line 80')).toBeVisible();
-    await expect.element(block().getByText('Drop this.')).toBeVisible();
-    expect(block().getByText('// line 79').elements()).toEqual([]);
-    expect(notesOf('task-1')).toMatchObject([
+    await expect.poll(kept).toMatchObject([
       {
-        number: null,
+        item: null,
         path: PATH,
-        ...aboutLine('new', 80, ' // line 80'),
+        place: aboutLine('new', 80, ' // line 80'),
         text: 'Drop this.',
       },
     ]);
   });
 
-  it('keeps the drafts from before a note could be about several lines, about their one', async () => {
-    const old = (number: number | null, side: string, line: number) => ({
-      id: `${side}-${line}`,
-      number,
-      path: PATH,
-      side,
-      line,
-      code: 'the line',
-      text: `Kept, ${side} ${line}.`,
+  it('shows the lines it leaves out that have a comment', async () => {
+    await mountBlock({}, (b, taskId) => {
+      withText(b);
+      const place = aboutLine('new', 80, ' // line 80');
+      b.codeComments.push(commentOn(1, PATH, 80, {taskId, place}));
     });
-    const folds = {'task-1': {[`whole:${PATH}`]: {fingerprint: 'v1'}}};
+
+    await expect.element(block().getByText('// line 80')).toBeVisible();
+    await expect.element(comment()).toBeVisible();
+    expect(block().getByText('// line 79').elements()).toEqual([]);
+  });
+
+  it('keeps what was folded before, without the comments that are the task’s own now', async () => {
+    const folds = {'task-1': {'whole:src/a.ts': {fingerprint: 'v1'}}};
     localStorage.setItem(
       'tukod.review',
       JSON.stringify({
-        state: {
-          notes: {
-            'task-1': [
-              old(1, 'new', 86),
-              old(1, 'old', 85),
-              old(null, 'new', 84),
-            ],
-          },
-          folds,
-        },
-        version: 0,
+        state: {notes: {'task-1': [{id: 'note-1', text: 'Hm.'}]}, folds},
+        version: 1,
       }),
     );
 
     await useReview.persist.rehydrate();
-    await mountBlock();
 
-    expect(notesOf('task-1').map(n => [n.number, n.text, n.lines])).toEqual([
-      [1, 'Kept, new 86.', ['+the line']],
-      [1, 'Kept, old 85.', ['-the line']],
-      [null, 'Kept, new 84.', [' the line']],
-    ]);
-    expect(
-      block()
-        .getByRole('article', {name: 'Review note'})
-        .elements()
-        .map(n => n.textContent),
-    ).toEqual([
-      'Line 84 · draftEditDeleteKept, new 84.',
-      'Line 85 · draftEditDeleteKept, old 85.',
-      'Line 86 · draftEditDeleteKept, new 86.',
-    ]);
     expect(useReview.getState().folds).toEqual(folds);
+    expect(JSON.parse(localStorage.getItem('tukod.review')!)).toEqual({
+      state: {folds},
+      version: 2,
+    });
   });
 
   it('tells what the person did to it, and shows it as they left that version', async () => {

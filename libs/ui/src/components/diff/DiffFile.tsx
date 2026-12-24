@@ -70,18 +70,18 @@ export interface DiffFileProps {
   owners?: readonly DiffFileOwner[];
   /** Tints each line with the colours of the work items that changed it. */
   tint?: DiffTint;
-  /** Review notes on its lines, drafts until sent. */
+  /** Comments on its lines. */
   notes?: readonly DiffNoteData[];
-  /** Without it, its lines take no notes. */
-  onAddNote?: (at: NotedLines, text: string) => void;
-  onEditNote?: (id: string, text: string) => void;
+  /** Gives why it couldn't be kept, as `onEditNote` does. Without it, its lines take no comments. */
+  onAddNote?: (at: NotedLines, text: string) => Promise<string | null>;
+  onEditNote?: (id: string, text: string) => Promise<string | null>;
   onRemoveNote?: (id: string) => void;
 }
 
 /**
  * One changed file, as one block edge to edge: its header (status letter,
  * path, counts, notes, where it comes from) over its diff, which folds away
- * under its chevron. Hovering a line offers a + that opens a review note
+ * under its chevron. Hovering a line offers a + that opens a comment
  * under it; dragged from there, or from its number, about several. Big and generated files show folded until asked; binary files
  * say only that they changed.
  */
@@ -106,6 +106,7 @@ export function DiffFile({
   const after = useHighlight(text?.after ?? null, language);
   const lines = useMemo(() => file.hunks.flatMap(h => h.lines), [file.hunks]);
   const noting = useNoting(lines, notes);
+  const left = notes.filter(note => note.state !== 'done').length;
 
   return (
     // The slide in is its content's: whoever scrolls to the file finds it
@@ -144,13 +145,13 @@ export function DiffFile({
             )}
             <PlusMinus added={file.added} removed={file.removed} />
             <span className="flex-1" />
-            {notes.length > 0 && (
+            {left > 0 && (
               <span
-                aria-label={`${notes.length} review ${notes.length === 1 ? 'note' : 'notes'}`}
+                aria-label={`${left} ${left === 1 ? 'comment' : 'comments'}`}
                 className="flex items-center gap-4 text-small text-muted"
               >
                 <Icon icon={MessageSquare} size={12} />
-                {notes.length}
+                {left}
               </span>
             )}
             {owners.map(owner => (

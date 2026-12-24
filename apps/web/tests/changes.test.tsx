@@ -212,10 +212,10 @@ describe('a task’s Changes', () => {
 
     await userEvent.dragAndDrop(numbers[0]!, numbers[1]!);
     await userEvent.keyboard('Read it from the settings.');
-    await page.getByRole('button', {name: 'Save note'}).click();
+    await page.getByRole('button', {name: 'Save comment'}).click();
     await expect
       .element(file('src/route.ts').getByRole('article'))
-      .toHaveTextContent('Line 1 · draftEditDeleteRead it from the settings.');
+      .toHaveTextContent('C1 · Line 1EditDeleteRead it from the settings.');
     await ask().click();
     await request()
       .getByRole('button', {name: /^Request changes/})
@@ -229,7 +229,7 @@ describe('a task’s Changes', () => {
           {
             number: 2,
             text: [
-              'Read it from the settings.',
+              'C1: Read it from the settings.',
               '',
               'src/route.ts, line 1:',
               '```diff',
@@ -239,8 +239,52 @@ describe('a task’s Changes', () => {
             ].join('\n'),
           },
         ],
+        comments: [1],
       },
     ]);
+  });
+
+  it('keeps a comment for the agents as soon as it is saved, to tag in a message by its number, and shows what was done about it', async () => {
+    const {backend, history, taskId, taskPage} = await openTask(
+      at => `${at}/changes`,
+    );
+    await file('src/route.ts')
+      .getByRole('button', {name: 'Comment on line 1'})
+      .last()
+      .click();
+    await userEvent.keyboard('Is it fast?');
+    await page.getByRole('button', {name: 'Save comment'}).click();
+    const comment = page.getByRole('article', {name: 'Comment C1'});
+    await expect.element(comment).toBeVisible();
+    expect(backend.codeComments).toMatchObject([
+      {taskId, number: 1, item: 2, path: 'src/route.ts', text: 'Is it fast?'},
+    ]);
+
+    history.push(taskPage);
+    const activity = page.getByRole('region', {name: 'Activity'});
+    await activity.getByRole('textbox', {name: 'Message'}).click();
+    await userEvent.keyboard('Check #c');
+    await expect
+      .element(page.getByRole('listbox', {name: 'What to tag'}))
+      .toHaveTextContent('C1Is it fast?');
+    await userEvent.keyboard('{Enter}{Enter}');
+    const chip = activity.getByRole('link', {name: 'C1', exact: true});
+    await expect.element(chip).toBeVisible();
+    expect(callsTo(backend, 'tasks.board.commentOnTask')).toMatchObject([
+      {taskId, text: 'Check #C1'},
+    ]);
+    backend.finishComment(taskId, 1, 'It takes 4 ms.');
+    await chip.click();
+
+    await expect
+      .poll(() => history.location.pathname)
+      .toBe(`${taskPage}/changes`);
+    await expect.element(comment).toBeInViewport();
+    await expect
+      .element(comment)
+      .toHaveTextContent(
+        'C1 · Line 1 · doneEditDeleteIs it fast?It takes 4 ms.',
+      );
   });
 
   it('sends what you ask of the whole task to the agent on it, adding no work item and stopping nothing', async () => {
@@ -283,7 +327,7 @@ describe('a task’s Changes', () => {
     await expect.element(file('src/client.ts')).toBeVisible();
     expect(ask().elements()).toEqual([]);
     expect(
-      page.getByRole('button', {name: /^Add a review note/}).elements(),
+      page.getByRole('button', {name: /^Comment on line/}).elements(),
     ).toEqual([]);
   });
 });

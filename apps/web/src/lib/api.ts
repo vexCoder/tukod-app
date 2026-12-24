@@ -75,6 +75,9 @@ export type ChatQuestion =
   Outputs['tasks']['questions']['listChatQuestions'][number];
 export type Milestone =
   Outputs['tasks']['milestones']['listMilestones'][number];
+/** What the person says about lines of a task's changes. */
+export type CodeComment =
+  Outputs['tasks']['codeComments']['listComments'][number];
 export type Goal = Outputs['tasks']['goals']['listGoals'][number];
 export type WorkItem = Outputs['tasks']['workItems']['listWorkItems'][number];
 export type TestCase = Outputs['tasks']['testCases']['listTestCases'][number];

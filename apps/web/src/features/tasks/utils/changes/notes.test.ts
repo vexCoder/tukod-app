@@ -1,81 +1,106 @@
 import {describe, expect, it} from 'vite-plus/test';
-import {aboutLine} from '../../testing/notes';
-import {changesOf, inDiffOrder, type ReviewNote, toldOf, willDo} from './notes';
+import {aboutLine, commentOn} from '../../testing/notes';
+import {
+  changesOf,
+  inDiffOrder,
+  linesOf,
+  noteOf,
+  stateOf,
+  toldOf,
+  willDo,
+} from './notes';
 
-function note(
-  id: string,
-  path: string,
-  line: number,
-  more: Partial<ReviewNote> = {},
-): ReviewNote {
-  return {
-    id,
-    number: 1,
-    path,
-    ...aboutLine('new', line, `+line ${line}`),
-    text: `note ${id}`,
-    ...more,
-  };
-}
+const CLIENT = 'src/google-client.ts';
+const INDEX = 'src/index.ts';
+const PATHS = [CLIENT, INDEX];
 
-const PATHS = ['src/google-client.ts', 'src/index.ts'];
+describe('noteOf', () => {
+  it('is the comment under its lines, named by its number', () => {
+    const at = {side: 'new', line: 4};
+    expect(noteOf(commentOn(3, INDEX, 4, {text: 'Why?'}))).toEqual({
+      id: 'comment-3',
+      name: 'C3',
+      text: 'Why?',
+      from: at,
+      to: at,
+      numbers: {from: 4, to: 4},
+      state: 'open',
+      outcome: null,
+    });
+  });
+});
+
+describe('stateOf', () => {
+  it('is open until it is sent as a request for changes, and done once an agent is through with it', () => {
+    const at = new Date();
+    expect(stateOf({askedAt: null, doneAt: null})).toBe('open');
+    expect(stateOf({askedAt: at, doneAt: null})).toBe('asked');
+    expect(stateOf({askedAt: at, doneAt: at})).toBe('done');
+    expect(stateOf({askedAt: null, doneAt: at})).toBe('done');
+  });
+});
+
+describe('linesOf', () => {
+  it('is one line, or from the first to the last', () => {
+    expect(linesOf({numbers: {from: 4, to: 4}})).toBe('line 4');
+    expect(linesOf({numbers: {from: 4, to: 6}})).toBe('lines 4 to 6');
+  });
+});
 
 describe('inDiffOrder', () => {
-  it('orders notes by their file’s place in the diff, then by line', () => {
-    const notes = [
-      note('a', 'src/index.ts', 12),
-      note('b', 'src/google-client.ts', 86),
-      note('c', 'src/google-client.ts', 9),
-      note('d', 'README.md', 1),
+  it('orders comments by their file’s place in the diff, then by line', () => {
+    const comments = [
+      commentOn(1, INDEX, 12),
+      commentOn(2, CLIENT, 86),
+      commentOn(3, CLIENT, 9),
+      commentOn(4, 'README.md', 1),
     ];
 
-    expect(inDiffOrder(notes, PATHS).map(n => n.id)).toEqual([
-      'c',
-      'b',
-      'a',
-      'd',
+    expect(inDiffOrder(comments, PATHS).map(c => c.number)).toEqual([
+      3, 2, 1, 4,
     ]);
   });
 
-  it('puts a removed line’s note before an added one’s at the same number', () => {
-    const notes = [
-      note('added', 'src/index.ts', 4),
-      note('removed', 'src/index.ts', 4, aboutLine('old', 4, '-four')),
+  it('puts a removed line’s comment before an added one’s at the same number', () => {
+    const comments = [
+      commentOn(1, INDEX, 4),
+      commentOn(2, INDEX, 4, {place: aboutLine('old', 4, '-four')}),
     ];
 
-    expect(inDiffOrder(notes, PATHS).map(n => n.id)).toEqual([
-      'removed',
-      'added',
-    ]);
+    expect(inDiffOrder(comments, PATHS).map(c => c.number)).toEqual([2, 1]);
   });
 });
 
 describe('changesOf', () => {
   const task = {paths: PATHS, items: [1, 2, 3]};
 
-  it('asks each work item its own notes, by number, each saying the lines it is about, as a diff, in the diff’s order', () => {
+  it('asks each work item its own comments, by number, each saying the lines it is about, as a diff, in the diff’s order', () => {
     expect(
       changesOf(
         [
-          note('a', 'src/index.ts', 12, {
-            number: 2,
-            ...aboutLine('old', 12, "-export {old} from './old';"),
+          commentOn(1, INDEX, 12, {
+            item: 2,
+            place: aboutLine('old', 12, "-export {old} from './old';"),
             text: 'Why did this go?',
           }),
-          note('b', 'src/index.ts', 4, {
-            ...aboutLine('new', 4, ' x'),
+          commentOn(2, INDEX, 4, {
+            item: 1,
+            place: aboutLine('new', 4, ' x'),
             text: 'Rename it.',
           }),
-          note('c', 'src/google-client.ts', 86, {
-            from: {side: 'old', line: 84},
-            to: {side: 'new', line: 86},
-            numbers: {from: 85, to: 86},
-            lines: [
-              "-      grant_type: 'refresh',",
-              "+      grant_type: 'refresh_token',",
-              '+      refresh_token: token.refresh,',
-            ],
-            text: '  Take the grant type from the config.  ',
+          commentOn(3, CLIENT, 86, {
+            item: 1,
+            place: {
+              from: {side: 'old', line: 84},
+              to: {side: 'new', line: 86},
+              numbers: {from: 85, to: 86},
+              lines: [
+                "-      grant_type: 'refresh',",
+                "+      grant_type: 'refresh_token',",
+                '+      refresh_token: token.refresh,',
+              ],
+            },
+            text: 'Take the grant type from the config.',
           }),
         ],
         '',
@@ -87,7 +112,7 @@ describe('changesOf', () => {
         {
           number: 1,
           text: [
-            'Take the grant type from the config.',
+            'C3: Take the grant type from the config.',
             '',
             'src/google-client.ts, lines 85 to 86:',
             '```diff',
@@ -96,7 +121,7 @@ describe('changesOf', () => {
             '+      refresh_token: token.refresh,',
             '```',
             '',
-            'Rename it.',
+            'C2: Rename it.',
             '',
             'src/index.ts, line 4:',
             '```diff',
@@ -107,7 +132,7 @@ describe('changesOf', () => {
         {
           number: 2,
           text: [
-            'Why did this go?',
+            'C1: Why did this go?',
             '',
             'src/index.ts, line 12 (removed):',
             '```diff',
@@ -120,22 +145,21 @@ describe('changesOf', () => {
   });
 
   it('fences lines that have a fence of their own with a longer one', () => {
-    const lines = aboutLine('new', 3, '+```ts');
+    const comment = commentOn(1, 'README.md', 3, {
+      item: 1,
+      place: aboutLine('new', 3, '+```ts'),
+      text: 'Say sh.',
+    });
 
-    expect(
-      changesOf(
-        [note('a', 'README.md', 3, {...lines, text: 'Say sh.'})],
-        '',
-        null,
-        task,
-      ).items![0]!.text,
-    ).toBe('Say sh.\n\nREADME.md, line 3:\n````diff\n+```ts\n````');
+    expect(changesOf([comment], '', null, task).items![0]!.text).toBe(
+      'C1: Say sh.\n\nREADME.md, line 3:\n````diff\n+```ts\n````',
+    );
   });
 
-  it('asks what was written of the work item picked, before its notes', () => {
+  it('asks what was written of the work item picked, before its comments', () => {
     expect(
       changesOf(
-        [note('a', 'src/index.ts', 2, {number: 3, text: 'No.'})],
+        [commentOn(1, INDEX, 2, {item: 3, text: 'No.'})],
         '  Handle a failed sign-in.  ',
         3,
         task,
@@ -144,7 +168,7 @@ describe('changesOf', () => {
       items: [
         {
           number: 3,
-          text: 'Handle a failed sign-in.\n\nNo.\n\nsrc/index.ts, line 2:\n```diff\n+line 2\n```',
+          text: 'Handle a failed sign-in.\n\nC1: No.\n\nsrc/index.ts, line 2:\n```diff\n+line 2\n```',
         },
       ],
     });
@@ -156,23 +180,23 @@ describe('changesOf', () => {
     });
   });
 
-  it('asks a note on nobody’s line, or for a work item that is gone, of the whole task', () => {
+  it('asks a comment on nobody’s line, or for a work item that is gone, of the whole task', () => {
     expect(
       changesOf(
         [
-          note('a', 'src/index.ts', 1, {number: null, text: 'Hm.'}),
-          note('b', 'src/index.ts', 2, {number: 9, text: 'Oh.'}),
+          commentOn(1, INDEX, 1, {text: 'Hm.'}),
+          commentOn(2, INDEX, 2, {item: 9, text: 'Oh.'}),
         ],
         '',
         null,
         task,
       ),
     ).toEqual({
-      text: 'Hm.\n\nsrc/index.ts, line 1:\n```diff\n+line 1\n```\n\nOh.\n\nsrc/index.ts, line 2:\n```diff\n+line 2\n```',
+      text: 'C1: Hm.\n\nsrc/index.ts, line 1:\n```diff\n+line 1\n```\n\nC2: Oh.\n\nsrc/index.ts, line 2:\n```diff\n+line 2\n```',
     });
   });
 
-  it('asks nothing with no notes and nothing but spaces written', () => {
+  it('asks nothing with no comments and nothing but spaces written', () => {
     expect(changesOf([], '  \n ', 1, task)).toEqual({});
   });
 });

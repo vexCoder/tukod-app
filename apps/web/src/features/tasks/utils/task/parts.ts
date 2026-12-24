@@ -1,6 +1,15 @@
-// The parts of a task's plan as a `#` lists them: each by its number, like S1
-// for a place in its scope, Q2 for a question or W3 for a work item.
-import type {Goal, Milestone, Question, Task, WorkItem} from '@/lib/api';
+// The parts of a task as a `#` lists them: each by its number, like S1 for a
+// place in its scope, Q2 for a question, W3 for a work item or C1 for a comment
+// on its changes.
+import type {
+  CodeComment,
+  Goal,
+  Milestone,
+  Question,
+  Task,
+  WorkItem,
+} from '@/lib/api';
+import {linesOf} from '../changes/notes';
 import {saidOf} from './questions';
 import type {PlanTab} from './tabs';
 
@@ -10,9 +19,10 @@ export type PartState =
   | {kind: 'question'; answered: boolean}
   | {kind: 'goal'}
   | {kind: 'item'; status: WorkItem['status']}
-  | {kind: 'milestone'};
+  | {kind: 'milestone'}
+  | {kind: 'comment'; done: boolean};
 
-/** One part of a task's plan. */
+/** One part of a task. */
 export interface PlanPart {
   /** Its number after its kind's letter, like S1. */
   key: string;
@@ -35,6 +45,9 @@ export interface PlanParts {
   milestones: ReadonlyArray<
     Pick<Milestone, 'number' | 'title' | 'description'>
   >;
+  comments: ReadonlyArray<
+    Pick<CodeComment, 'number' | 'path' | 'place' | 'text' | 'outcome'>
+  >;
 }
 
 /** The last of a path, which says the most: `users.ts` of `src/api/users.ts`, `api/` of `src/api/`. */
@@ -50,6 +63,7 @@ export function partsOf({
   goals,
   items,
   milestones,
+  comments,
 }: PlanParts): PlanPart[] {
   return [
     ...byNumber(scope).map(({number, module, changes, impact}): PlanPart => ({
@@ -91,12 +105,22 @@ export function partsOf({
       about: description,
       state: {kind: 'milestone'},
     })),
+    ...byNumber(comments).map(
+      ({number, path, place, text, outcome}): PlanPart => ({
+        key: `C${number}`,
+        name: text,
+        title: text,
+        about: outcome ?? `${lastOf(path)}, ${linesOf(place)}`,
+        state: {kind: 'comment', done: outcome !== null},
+      }),
+    ),
   ];
 }
 
-/** Where a part is: a page of its own, or a line under a tab of its task's page. */
+/** Where a part is: a page of its own, a line under a tab of its task's page, or under a line of its changes. */
 export type PartPlace =
   | {page: 'scope' | 'items'; number: number}
+  | {page: 'changes'}
   | {tab: PlanTab};
 
 export function placeOf(key: string): PartPlace {
@@ -106,6 +130,8 @@ export function placeOf(key: string): PartPlace {
       return {page: 'scope', number};
     case 'W':
       return {page: 'items', number};
+    case 'C':
+      return {page: 'changes'};
     case 'Q':
       return {tab: 'questions'};
     case 'G':

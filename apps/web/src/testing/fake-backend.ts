@@ -14,6 +14,7 @@ import type {
   Fact,
   FileVersion,
   Goal,
+  CodeComment,
   Milestone,
   Project,
   ProjectFile,
@@ -841,6 +842,7 @@ export class FakeBackend {
   readonly tasks: TaskRecord[] = [];
   readonly questions: Question[] = [];
   readonly milestones: Milestone[] = [];
+  readonly codeComments: CodeComment[] = [];
   readonly goals: Goal[] = [];
   readonly workItems: WorkItem[] = [];
   readonly testCases: TestCase[] = [];
@@ -2164,6 +2166,52 @@ export class FakeBackend {
             },
           ),
         },
+        codeComments: {
+          listComments: call('tasks.codeComments.listComments', ({taskId}) =>
+            this.byTask(this.codeComments, taskId),
+          ),
+          addComment: call(
+            'tasks.codeComments.addComment',
+            ({taskId, text, ...comment}) => {
+              this.task(taskId);
+              if (text.trim() === '')
+                throw new Error('A comment needs something to say.');
+              const added: CodeComment = {
+                id: this.id('comment'),
+                taskId,
+                number: this.nextNumber(this.codeComments, taskId),
+                ...comment,
+                text: text.trim(),
+                askedAt: null,
+                doneAt: null,
+                outcome: null,
+                ...this.stamps(),
+              };
+              this.codeComments.push(added);
+              this.boardChanged(taskId);
+              return added;
+            },
+          ),
+          editComment: call(
+            'tasks.codeComments.editComment',
+            ({taskId, number, text}) => {
+              Object.assign(this.codeComment(taskId, number), {
+                text: text.trim(),
+                askedAt: null,
+                doneAt: null,
+                outcome: null,
+              });
+              this.boardChanged(taskId);
+            },
+          ),
+          removeComment: call(
+            'tasks.codeComments.removeComment',
+            ({taskId, number}) => {
+              this.remove(this.codeComments, this.codeComment(taskId, number));
+              this.boardChanged(taskId);
+            },
+          ),
+        },
         milestones: {
           listMilestones: call('tasks.milestones.listMilestones', ({taskId}) =>
             this.byTask(this.milestones, taskId),
@@ -2465,7 +2513,7 @@ export class FakeBackend {
           }),
           requestChanges: call(
             'tasks.board.requestChanges',
-            ({taskId, items = [], text = ''}) => {
+            ({taskId, items = [], text = '', comments = []}) => {
               const task = this.task(taskId);
               const closed = closedReason(task);
               if (closed !== null) {
@@ -2503,6 +2551,9 @@ export class FakeBackend {
                 })),
                 ...(whole !== '' && {text: whole}),
               });
+              for (const number of comments) {
+                this.codeComment(taskId, number).askedAt = new Date();
+              }
               task.sendCounts = {};
               for (const [name, text] of told) {
                 this.workflowSent(taskId, null, text, {
@@ -3106,6 +3157,19 @@ export class FakeBackend {
     const found = all.find(x => x.taskId === taskId && x.number === number);
     if (!found) throw new Error(`The task has no ${what}${number}.`);
     return found;
+  }
+
+  private codeComment(taskId: string, number: number): CodeComment {
+    return this.numbered(this.codeComments, taskId, number, 'comment C');
+  }
+
+  /** An agent says it is through with a comment. */
+  finishComment(taskId: string, number: number, outcome: string): void {
+    Object.assign(this.codeComment(taskId, number), {
+      doneAt: new Date(),
+      outcome,
+    });
+    this.boardChanged(taskId);
   }
 
   private workItem(taskId: string, number: number): WorkItem {

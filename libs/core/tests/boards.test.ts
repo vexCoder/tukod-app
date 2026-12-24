@@ -1041,6 +1041,62 @@ describe('two agents in turns', () => {
   });
 });
 
+describe("the person's comments on the code", () => {
+  it('are what Build finds when it is only told there are some, and marks done with what it did', async () => {
+    const id = await taskWith('Table');
+    agent.work = doing(id);
+    await move(id, 'In progress');
+    await until(async () => expect((await card(id)).column).toBe('Review'));
+    await services.codeCommentService.addComment(id, {
+      path: 'src/services.ts',
+      place: {
+        from: {side: 'new', line: 333},
+        to: {side: 'new', line: 334},
+        numbers: {from: 333, to: 334},
+        lines: ['+SELECT client', '+FROM services'],
+      },
+      item: 1,
+      text: 'Double check performance',
+    });
+    const read: unknown[] = [];
+    agent.work = async (_text, options) => {
+      expect(options.systemPrompt?.text).toContain('list_comments');
+      read.push(await use(options, 'list_comments', {}));
+      read.push(
+        await use(options, 'finish_comment', {
+          number: 1,
+          outcome: 'It is fast: 4 ms.',
+        }),
+      );
+      read.push(await use(options, 'list_comments', {}));
+    };
+
+    await services.boardService.commentOnTask(
+      id,
+      'left a comment can you check',
+    );
+    await until(() => expect(read).toHaveLength(3));
+
+    expect(read).toEqual([
+      [
+        'C1, on src/services.ts, lines 333 to 334, changed by W1:',
+        'Double check performance',
+        '```diff',
+        '+SELECT client',
+        '+FROM services',
+        '```',
+      ].join('\n'),
+      'C1 is done.',
+      'None are open: C1 is done.',
+    ]);
+    expect(await services.codeCommentService.listComments(id)).toMatchObject([
+      {number: 1, outcome: 'It is fast: 4 ms.', doneAt: expect.any(Date)},
+    ]);
+    // Only being checked, the work item it is about stays done.
+    expect(await items(id)).toEqual(['done']);
+  });
+});
+
 describe("a task's scratch folder", () => {
   /** Where the task's agents are let in and told to put what they try. */
   const scratchOf = (key: string) =>

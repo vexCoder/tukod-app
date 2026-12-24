@@ -1,5 +1,5 @@
 // What the diff components show: a file's changes as git gives them, read
-// into hunks and numbered lines, and the review notes under its lines.
+// into hunks and numbered lines, and the comments under its lines.
 
 /** How a file changed: A, M, D or R on its header. */
 export type DiffFileStatus = 'added' | 'modified' | 'deleted' | 'renamed';
@@ -57,7 +57,7 @@ export interface NoteAnchor {
   line: number;
 }
 
-/** The lines a review note is about; it sits under the last. */
+/** The lines a comment is about; it sits under the last. */
 export interface NoteRange {
   from: NoteAnchor;
   to: NoteAnchor;
@@ -65,15 +65,23 @@ export interface NoteRange {
   numbers: {from: number; to: number};
 }
 
-/** The lines a new review note is about, each with its sign, as git prints it. */
+/** The lines a new comment is about, each with its sign, as git prints it. */
 export interface NotedLines extends NoteRange {
   lines: string[];
 }
 
 export interface DiffNoteData extends NoteRange {
   id: string;
+  /** What names it, like `C1`. */
+  name: string;
   text: string;
+  /** It was sent as a request for changes, or an agent is through with it. */
+  state?: NoteState;
+  /** What the agent did about it, or its answer. */
+  outcome?: string | null;
 }
+
+export type NoteState = 'open' | 'asked' | 'done';
 
 /** Why a file shows folded: how many lines it changes, and whether a tool made it. */
 export interface DiffFolded {

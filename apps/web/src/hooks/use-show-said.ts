@@ -15,7 +15,10 @@ export function useShowSaid(
   of: string,
   drawn: RefObject<HTMLElement | null>,
   before?: (id: string) => void,
-  what: Extract<AskedFor, 'show-said' | 'show-part'> = 'show-said',
+  what: Extract<
+    AskedFor,
+    'show-said' | 'show-part' | 'show-comment'
+  > = 'show-said',
 ): void {
   const [said, setSaid] = useState<{id: string; words: string} | null>(null);
   useAsked(what, of, ({id, text}) => {

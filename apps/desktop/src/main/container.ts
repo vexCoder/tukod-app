@@ -10,6 +10,7 @@ import {
   GoalService,
   GraphRunner,
   Locks,
+  CodeCommentService,
   MilestoneService,
   NodeFolderAccess,
   ProjectFileService,
@@ -49,6 +50,7 @@ import {
   type FactRepository,
   type FileVersionRepository,
   type GoalRepository,
+  type CodeCommentRepository,
   type MilestoneRepository,
   type ProjectFileRepository,
   type ProjectRepository,
@@ -115,6 +117,7 @@ export interface Cradle extends ApiContext {
   taskRepository: TaskRepository;
   questionRepository: QuestionRepository;
   milestoneRepository: MilestoneRepository;
+  codeCommentRepository: CodeCommentRepository;
   goalRepository: GoalRepository;
   workItemRepository: WorkItemRepository;
   testCaseRepository: TestCaseRepository;
@@ -264,6 +267,9 @@ export async function createAppContainer({
     questionRepository: asFunction(
       ({database}: Cradle) => database.questions,
     ).singleton(),
+    codeCommentRepository: asFunction(
+      ({database}: Cradle) => database.codeComments,
+    ).singleton(),
     milestoneRepository: asFunction(
       ({database}: Cradle) => database.milestones,
     ).singleton(),
@@ -285,6 +291,7 @@ export async function createAppContainer({
       .singleton()
       .inject(() => lazily('graphRunner')),
     milestoneService: asClass(MilestoneService).singleton(),
+    codeCommentService: asClass(CodeCommentService).singleton(),
     goalService: asClass(GoalService).singleton(),
     workItemService: asClass(WorkItemService).singleton(),
     testCaseService: asClass(TestCaseService).singleton(),

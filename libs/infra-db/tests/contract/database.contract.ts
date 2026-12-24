@@ -1902,6 +1902,107 @@ export function describeDatabaseContract(
       });
     });
 
+    describe('code comments', () => {
+      const place = {
+        from: {side: 'old' as const, line: 4},
+        to: {side: 'new' as const, line: 6},
+        numbers: {from: 5, to: 6},
+        lines: ['-old', '+new', '+newer'],
+      };
+
+      it('numbers comments per task, keeps the lines they are about, changes them, and finds them by number', async () => {
+        const {task} = await newTask('one');
+        const {task: other} = await newTask('two');
+        const add = (taskId: string, text: string) =>
+          db.codeComments.createComment({
+            taskId,
+            workItemId: null,
+            path: 'src/a.ts',
+            place,
+            text,
+          });
+
+        const first = await add(task.id, 'Why?');
+        const second = await add(task.id, 'Rename it.');
+        const theirs = await add(other.id, 'Theirs.');
+        clockAt(2);
+        await db.codeComments.updateComment(first.id, {
+          askedAt: t(1),
+          doneAt: t(2),
+          outcome: 'It was slow.',
+        });
+
+        expect(first).toEqual({
+          id: first.id,
+          taskId: task.id,
+          number: 1,
+          workItemId: null,
+          path: 'src/a.ts',
+          place,
+          text: 'Why?',
+          askedAt: null,
+          doneAt: null,
+          outcome: null,
+          createdAt: t(0),
+          updatedAt: t(0),
+        });
+        const changed = {
+          ...first,
+          askedAt: t(1),
+          doneAt: t(2),
+          outcome: 'It was slow.',
+          updatedAt: t(2),
+        };
+        expect(await db.codeComments.listCommentsByTask(task.id)).toEqual([
+          changed,
+          second,
+        ]);
+        expect(second.number).toBe(2);
+        expect(theirs.number).toBe(1);
+        expect(await db.codeComments.getCommentByNumber(task.id, 1)).toEqual(
+          changed,
+        );
+        expect(await db.codeComments.getCommentByNumber(task.id, 3)).toBeNull();
+        expect(await db.codeComments.updateComment('nope', {text: 'x'})).toBe(
+          false,
+        );
+      });
+
+      it('goes when deleted, and with its task, but stays with none when its work item goes', async () => {
+        const {task} = await newTask();
+        const item = await db.workItems.createWorkItem({
+          taskId: task.id,
+          title: 'Schema',
+          description: '',
+          milestoneId: null,
+          goalIds: [],
+          labelIds: [],
+        });
+        const add = (text: string) =>
+          db.codeComments.createComment({
+            taskId: task.id,
+            workItemId: item.id,
+            path: 'src/a.ts',
+            place,
+            text,
+          });
+        const first = await add('One');
+        await add('Two');
+
+        expect(await db.codeComments.deleteComment(first.id)).toBe(true);
+        expect(await db.codeComments.deleteComment(first.id)).toBe(false);
+        await db.workItems.deleteWorkItem(item.id);
+        expect(
+          (await db.codeComments.listCommentsByTask(task.id)).map(c => [
+            c.text,
+            c.workItemId,
+          ]),
+        ).toEqual([['Two', null]]);
+        await db.tasks.deleteTask(task.id);
+        expect(await db.codeComments.listCommentsByTask(task.id)).toEqual([]);
+      });
+    });
+
     describe('milestones', () => {
       it('numbers milestones per task, keeps their descriptions, changes them, and finds them by number', async () => {
         const {task} = await newTask();

@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vite-plus/test';
 import type {Question} from '@/lib/api';
+import {commentOn} from '../../testing/notes';
 import {partsOf, placeOf, type PlanParts} from './parts';
 
 const NOTHING: PlanParts = {
@@ -8,6 +9,7 @@ const NOTHING: PlanParts = {
   goals: [],
   items: [],
   milestones: [],
+  comments: [],
 };
 
 const place = (number: number, module: string) => ({
@@ -46,6 +48,7 @@ describe('partsOf', () => {
       goals: [{number: 1, text: 'People sign in', description: ''}],
       items: [item(3, 'c'), item(1, 'd')],
       milestones: [{number: 1, title: 'Sign-in', description: ''}],
+      comments: [commentOn(2, 'a.ts', 1), commentOn(1, 'a.ts', 1)],
     });
     expect(parts.map(({key}) => key)).toEqual([
       'S1',
@@ -56,6 +59,8 @@ describe('partsOf', () => {
       'W1',
       'W3',
       'M1',
+      'C1',
+      'C2',
     ]);
   });
 
@@ -100,6 +105,30 @@ describe('partsOf', () => {
     });
   });
 
+  it('says where a comment on the changes is, or what was done about it', () => {
+    const [open, done] = partsOf({
+      ...NOTHING,
+      comments: [
+        commentOn(1, 'src/api/users.ts', 5, {text: 'Is it fast?'}),
+        commentOn(2, 'src/api/users.ts', 5, {
+          doneAt: new Date(),
+          outcome: 'It takes 4 ms.',
+        }),
+      ],
+    });
+    expect(open).toEqual({
+      key: 'C1',
+      name: 'Is it fast?',
+      title: 'Is it fast?',
+      about: 'users.ts, line 5',
+      state: {kind: 'comment', done: false},
+    });
+    expect(done).toMatchObject({
+      about: 'It takes 4 ms.',
+      state: {kind: 'comment', done: true},
+    });
+  });
+
   it('doesn’t say a work item’s title twice', () => {
     const items = [item(1, 'Fix it', 'Fix it'), item(2, 'Fix it', 'By hand')];
     expect(partsOf({...NOTHING, items}).map(({about}) => about)).toEqual([
@@ -110,10 +139,11 @@ describe('partsOf', () => {
 });
 
 describe('placeOf', () => {
-  it('is a place’s and a work item’s own page, and the others’ tab', () => {
-    expect(['S12', 'W3', 'Q2', 'G1', 'M1'].map(placeOf)).toEqual([
+  it('is a place’s and a work item’s own page, a comment’s changes, and the others’ tab', () => {
+    expect(['S12', 'W3', 'C2', 'Q2', 'G1', 'M1'].map(placeOf)).toEqual([
       {page: 'scope', number: 12},
       {page: 'items', number: 3},
+      {page: 'changes'},
       {tab: 'questions'},
       {tab: 'goals'},
       {tab: 'items'},

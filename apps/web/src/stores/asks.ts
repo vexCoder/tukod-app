@@ -18,7 +18,8 @@ export type AskedFor =
   | 'new-chat'
   | 'delete-chat'
   | 'show-said'
-  | 'show-part';
+  | 'show-part'
+  | 'show-comment';
 
 export interface Ask {
   what: AskedFor;

@@ -21,6 +21,7 @@ import type {TaskFilesService} from '../files/task-files.service';
 import type {ProjectService} from '../projects/project.service';
 import type {LabelService} from '../projects/label.service';
 import type {SessionService, SessionState} from '../sessions/session.service';
+import type {CodeCommentService} from '../tasks/code-comment.service';
 import type {GoalService} from '../tasks/goal.service';
 import type {MilestoneService} from '../tasks/milestone.service';
 import type {QuestionService} from '../tasks/question.service';
@@ -480,6 +481,8 @@ function setup({
     testCaseService: textServices.testCaseService as unknown as TestCaseService,
     labelService: textServices.labelService as unknown as LabelService,
     taskLinkService: textServices.taskLinkService,
+    // Only its tools use it, and nothing here runs them.
+    codeCommentService: {} as CodeCommentService,
   });
   return {
     service,
@@ -939,6 +942,8 @@ describe('sessionOptions', () => {
       'finish_work_item',
       'add_test_case',
       'set_test_result',
+      'list_comments',
+      'finish_comment',
       'ask_question',
       'answer_question',
       'change_question',

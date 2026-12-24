@@ -211,14 +211,12 @@ describe('a task, from the idea to archived', () => {
 
     // A note on W1's line asks for a change to W1, and it is done again.
     await userEvent.hover(google.getByText('export const TIMEOUT = 30;'));
-    await google
-      .getByRole('button', {name: 'Add a review note on line 1'})
-      .click();
+    await google.getByRole('button', {name: 'Comment on line 1'}).click();
     await userEvent.type(
-      page.getByRole('textbox', {name: 'Review note'}),
+      page.getByRole('textbox', {name: 'Comment'}),
       'Read it from the settings.',
     );
-    await page.getByRole('button', {name: 'Save note'}).click();
+    await page.getByRole('button', {name: 'Save comment'}).click();
     await main().getByRole('button', {name: 'Request changes, 1'}).click();
     const panel = page.getByRole('form', {name: 'Request changes'});
     await expect
@@ -232,9 +230,10 @@ describe('a task, from the idea to archived', () => {
         items: [
           {
             number: 1,
-            text: 'Read it from the settings.\n\nsrc/auth/google.ts, line 1:\n```diff\n+export const TIMEOUT = 30;\n```',
+            text: 'C1: Read it from the settings.\n\nsrc/auth/google.ts, line 1:\n```diff\n+export const TIMEOUT = 30;\n```',
           },
         ],
+        comments: [1],
       },
     ]);
     await page.getByRole('link', {name: 'Back to TUK-1'}).click();
@@ -262,7 +261,7 @@ describe('a task, from the idea to archived', () => {
       .element(
         thread
           .getByRole('article', {name: /^You at /})
-          .getByText(/^W1: Read it from the settings\./),
+          .getByText(/^W1: C1: Read it from the settings\./),
       )
       .toBeVisible();
 

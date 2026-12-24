@@ -102,6 +102,7 @@ export class ProjectService {
     factService,
     labelService,
     taskLinkService,
+    codeCommentService,
     envService,
     projectFileService,
     taskService,
@@ -142,6 +143,7 @@ export class ProjectService {
       taskFilesService,
       labelService,
       taskLinkService,
+      codeCommentService,
     };
   }
 

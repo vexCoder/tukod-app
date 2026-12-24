@@ -10,6 +10,7 @@ import {DrizzleFileVersionRepository} from '../../repositories/file-versions';
 import {DrizzleProjectFileRepository} from '../../repositories/project-files';
 import {DrizzleFactRepository} from '../../repositories/facts';
 import {DrizzleGoalRepository} from '../../repositories/goals';
+import {DrizzleCodeCommentRepository} from '../../repositories/code-comments';
 import {DrizzleMilestoneRepository} from '../../repositories/milestones';
 import {DrizzleProjectRepository} from '../../repositories/projects';
 import {DrizzleQuestionRepository} from '../../repositories/questions';
@@ -58,6 +59,7 @@ export class SqliteAdapter extends DatabaseAdapter<'sqlite'> {
       tasks: new DrizzleTaskRepository(ctx),
       questions: new DrizzleQuestionRepository(ctx),
       milestones: new DrizzleMilestoneRepository(ctx),
+      codeComments: new DrizzleCodeCommentRepository(ctx),
       goals: new DrizzleGoalRepository(ctx),
       workItems: new DrizzleWorkItemRepository(ctx),
       testCases: new DrizzleTestCaseRepository(ctx),

@@ -4,7 +4,9 @@ import {page, userEvent} from 'vite-plus/test/browser';
 import type {TaskDiff} from '@/lib/api';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {withProject} from '@/testing/render-app';
+import {useAsks} from '@/stores/asks';
 import {renderComponent} from '@/testing/render-component';
+import {commentOn} from '../../testing/notes';
 import {addItem, callsTo, type Seeded, seedTask} from '../../testing/seed';
 import {ChangesScreen} from './ChangesScreen';
 import {useReview} from './review-store';
@@ -229,17 +231,17 @@ const itemOf = (history: {location: {search: string}}) =>
 const requests = (backend: FakeBackend) =>
   callsTo(backend, 'tasks.board.requestChanges');
 
-/** Writes a review note under the line of `path` that says `text`, its `line`th. */
+/** Writes a comment under the line of `path` that says `text`, its `line`th. */
 async function note(path: string, text: string, line: number, words: string) {
   await userEvent.hover(file(path).getByText(text));
   await file(path)
-    .getByRole('button', {name: `Add a review note on line ${line}`})
+    .getByRole('button', {name: `Comment on line ${line}`})
     .last()
     .click();
-  await userEvent.type(page.getByRole('textbox', {name: 'Review note'}), words);
-  await page.getByRole('button', {name: 'Save note'}).click();
+  await userEvent.type(page.getByRole('textbox', {name: 'Comment'}), words);
+  await page.getByRole('button', {name: 'Save comment'}).click();
   await expect
-    .element(page.getByRole('textbox', {name: 'Review note'}))
+    .element(page.getByRole('textbox', {name: 'Comment'}))
     .not.toBeInTheDocument();
 }
 
@@ -549,7 +551,7 @@ describe('ChangesScreen', () => {
       .toBeVisible();
   });
 
-  it('puts a work item back to do from a note on its line, kept until work starts: the task stays where it is, and no agent is told', async () => {
+  it('puts a work item back to do from a comment on its line, kept until work starts: the task stays where it is, and no agent is told', async () => {
     const {backend, taskId} = await openChanges();
     const {columnId} = backend.tasks[0]!;
 
@@ -560,7 +562,7 @@ describe('ChangesScreen', () => {
       'Set the session here.',
     );
     await expect
-      .element(file('src/auth/callback.ts').getByLabelText('1 review note'))
+      .element(file('src/auth/callback.ts').getByLabelText('1 comment'))
       .toBeVisible();
     expect(headOf('All changes')).toContain('Request changes, 1');
     await requestChanges('All changes').click();
@@ -578,14 +580,18 @@ describe('ChangesScreen', () => {
         items: [
           {
             number: 1,
-            text: 'Set the session here.\n\nsrc/auth/callback.ts, line 2:\n```diff\n+  return null;\n```',
+            text: 'C1: Set the session here.\n\nsrc/auth/callback.ts, line 2:\n```diff\n+  return null;\n```',
           },
         ],
+        comments: [1],
       },
     ]);
-    expect(page.getByRole('article', {name: 'Review note'}).elements()).toEqual(
-      [],
-    );
+    // It stays under its line, and isn't sent again.
+    await expect
+      .element(page.getByRole('article', {name: 'Comment C1'}))
+      .toHaveTextContent(
+        'C1 · Line 2 · changes requestedEditDeleteSet the session here.',
+      );
     expect(headOf('All changes')).toMatch(/Request changes$/);
     expect(backend.tasks[0]!.columnId).toBe(columnId);
     expect(backend.workItems.map(i => [i.number, i.status])).toEqual([
@@ -626,13 +632,13 @@ describe('ChangesScreen', () => {
     await expect.poll(() => requests(backend)).toHaveLength(1);
     expect(requests(backend)[0]).toMatchObject({
       items: [
-        {number: 1, text: expect.stringMatching(/^From W1\./)},
-        {number: 2, text: expect.stringMatching(/^From all\./)},
+        {number: 1, text: expect.stringMatching(/^C2: From W1\./)},
+        {number: 2, text: expect.stringMatching(/^C1: From all\./)},
       ],
     });
   });
 
-  it('asks for changes from words about the whole task, without a note', async () => {
+  it('asks for changes from words about the whole task, without a comment', async () => {
     const {backend, taskId} = await openChanges();
 
     await requestChanges('All changes').click();
@@ -666,7 +672,7 @@ describe('ChangesScreen', () => {
       .toEqual([{taskId, items: [{number: 2, text: 'Check the state'}]}]);
   });
 
-  it('keeps the notes, and says why, when they couldn’t be sent', async () => {
+  it('keeps the comments, and says why, when they couldn’t be sent', async () => {
     const {backend} = await openChanges();
     backend.api.tasks.board.requestChanges = async () => {
       throw new Error('The board is busy.');
@@ -682,11 +688,60 @@ describe('ChangesScreen', () => {
       .element(form().getByRole('alert'))
       .toHaveTextContent('The board is busy.');
     await expect
-      .element(page.getByRole('article', {name: 'Review note'}))
+      .element(page.getByRole('article', {name: /^Comment C/}))
       .toBeVisible();
   });
 
-  it('closes the asking on Cancel and on another pick, keeping the notes', async () => {
+  it('shows the comment asked for, its file opened', async () => {
+    const path = 'src/auth/callback.ts';
+    const {taskId} = await openChanges((b, seeded) => {
+      withDiff(b, seeded);
+      b.codeComments.push(
+        commentOn(1, path, 2, {taskId: seeded.taskId, text: 'Why null?'}),
+      );
+    });
+    const comment = page.getByRole('article', {name: 'Comment C1'});
+    await file(path).getByRole('button', {name: path}).click();
+    await expect.element(comment).not.toBeInTheDocument();
+
+    useAsks
+      .getState()
+      .ask({what: 'show-comment', of: taskId, id: 'C1', text: 'C1'});
+
+    await expect.element(comment).toBeInViewport();
+    await expect
+      .poll(() =>
+        [...(CSS.highlights.get('search') ?? [])].map(range =>
+          (range as Range).toString(),
+        ),
+      )
+      .toEqual(['C1']);
+  });
+
+  it('keeps comments on files no longer in the diff after the others, to read and delete', async () => {
+    const {backend} = await openChanges((b, seeded) => {
+      withDiff(b, seeded);
+      b.codeComments.push(
+        commentOn(1, 'src/old.ts', 4, {
+          taskId: seeded.taskId,
+          text: 'Still needed?',
+        }),
+      );
+    });
+    const gone = right('Comments on files no longer in the diff');
+
+    await expect
+      .element(gone)
+      .toHaveTextContent(
+        'C1 · src/old.ts, line 4, no longer in the diffDeleteStill needed?',
+      );
+    await gone.getByRole('button', {name: 'Delete'}).click();
+
+    await expect.element(gone).not.toBeInTheDocument();
+    expect(backend.codeComments).toEqual([]);
+  });
+
+  it('closes the asking on Cancel and on another pick, keeping the comments', async () => {
     const {backend} = await openChanges();
     await note('src/auth/callback.ts', 'return null;', 2, 'Keep this.');
 
@@ -700,7 +755,7 @@ describe('ChangesScreen', () => {
     await expect.element(right(W1)).toBeVisible();
     expect(form().elements()).toEqual([]);
     await expect
-      .element(page.getByRole('article', {name: 'Review note'}))
+      .element(page.getByRole('article', {name: /^Comment C/}))
       .toBeVisible();
     expect(requests(backend)).toEqual([]);
   });
@@ -960,7 +1015,7 @@ describe('ChangesScreen', () => {
     ],
     ['Archived', async (b: FakeBackend, taskId: string) => b.archive(taskId)],
   ])(
-    'takes no notes and asks for nothing under a task’s %s banner, its changes still there',
+    'takes no comments and asks for nothing under a task’s %s banner, its changes still there',
     async (banner, close) => {
       await openChanges(async (b, seeded) => {
         withDiff(b, seeded);
@@ -972,7 +1027,7 @@ describe('ChangesScreen', () => {
         .toBeVisible();
       expect(filesIn('All changes')).toHaveLength(5);
       expect(
-        page.getByRole('button', {name: /Add a review note/}).elements(),
+        page.getByRole('button', {name: /^Comment on line/}).elements(),
       ).toEqual([]);
       expect(
         page.getByRole('button', {name: 'Request changes'}).elements(),

@@ -51,7 +51,7 @@ export function useQuestions(taskId: string) {
   );
 }
 
-/** The parts of the task's plan, those of them read so far: they are asked for, and nothing waits on them. */
+/** The parts of the task's plan and the comments on its changes, those of them read so far: they are asked for, and nothing waits on them. */
 export function usePlanIfRead(taskId: string | undefined) {
   const trpc = useTRPC();
   const input = {taskId: taskId ?? ''};
@@ -72,9 +72,13 @@ export function usePlanIfRead(taskId: string | undefined) {
     ...trpc.tasks.milestones.listMilestones.queryOptions(input),
     enabled,
   });
+  const {data: comments = NONE} = useQuery({
+    ...trpc.tasks.codeComments.listComments.queryOptions(input),
+    enabled,
+  });
   return useMemo(
-    () => ({questions, goals, items, milestones}),
-    [questions, goals, items, milestones],
+    () => ({questions, goals, items, milestones, comments}),
+    [questions, goals, items, milestones, comments],
   );
 }
 

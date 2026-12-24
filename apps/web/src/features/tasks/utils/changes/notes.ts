@@ -1,35 +1,59 @@
-// Review notes: drafts the person writes about lines of a task's changes,
-// until they ask for them all at once. One on a work item's line is asked
-// of that work item; the rest are asked of the task as a whole.
+// The person's comments on lines of a task's changes, and asking for them as
+// changes, all at once. One on a work item's line is asked of that work item;
+// the rest are asked of the task as a whole.
 
-import type {NotedLines} from '@tukod/ui';
+import type {DiffNoteData, NoteState} from '@tukod/ui';
+import type {CodeComment} from '@/lib/api';
 import {listed} from './views';
 
-/** A note, with the lines it is about as they were when it was written. */
-export interface ReviewNote extends NotedLines {
-  id: string;
-  /** The work item whose line it is under, by number. `null` for none's. */
-  number: number | null;
-  path: string;
-  text: string;
+/** Where a comment is at: open until it is sent as a request for changes, or an agent is through with it. */
+export function stateOf({
+  askedAt,
+  doneAt,
+}: Pick<CodeComment, 'askedAt' | 'doneAt'>): NoteState {
+  if (doneAt !== null) return 'done';
+  return askedAt === null ? 'open' : 'asked';
+}
+
+/** A comment as the diff shows it under its lines. */
+export function noteOf(comment: CodeComment): DiffNoteData {
+  const {id, number, place, text, outcome} = comment;
+  const {from, to, numbers} = place;
+  return {
+    id,
+    name: `C${number}`,
+    text,
+    from,
+    to,
+    numbers,
+    state: stateOf(comment),
+    outcome,
+  };
+}
+
+/** The lines a comment is about, in words: `line 4`, or `lines 4 to 6`. */
+export function linesOf({
+  numbers: {from, to},
+}: Pick<CodeComment['place'], 'numbers'>): string {
+  return from === to ? `line ${from}` : `lines ${from} to ${to}`;
 }
 
 /**
- * The notes in the order the diff shows them: by their file's place in
+ * The comments in the order the diff shows them: by their file's place in
  * `paths`, files it doesn't have last, then by line.
  */
 export function inDiffOrder(
-  notes: readonly ReviewNote[],
+  notes: readonly CodeComment[],
   paths: readonly string[],
-): ReviewNote[] {
+): CodeComment[] {
   const place = (path: string) => {
     const at = paths.indexOf(path);
     return at < 0 ? paths.length : at;
   };
   return [...notes].sort(
-    (a, b) =>
-      place(a.path) - place(b.path) ||
-      a.path.localeCompare(b.path) ||
+    ({path: one, place: a}, {path: other, place: b}) =>
+      place(one) - place(other) ||
+      one.localeCompare(other) ||
       a.numbers.from - b.numbers.from ||
       (a.from.side === b.from.side ? 0 : a.from.side === 'old' ? -1 : 1) ||
       a.numbers.to - b.numbers.to,
@@ -45,18 +69,14 @@ function fenceFor(text: string): string {
   return '`'.repeat(Math.max(3, longest + 1));
 }
 
-/** A note as its agent reads it: what the person wrote, then the lines it is about, as a diff. */
-function noteText(note: ReviewNote): string {
-  const {numbers, lines} = note;
-  const where =
-    numbers.from === numbers.to
-      ? `line ${numbers.from}`
-      : `lines ${numbers.from} to ${numbers.to}`;
+/** A comment as its agent reads it: its number and what the person wrote, then the lines it is about, as a diff. */
+function noteText({number, path, place, text}: CodeComment): string {
+  const {lines} = place;
   // Its numbers are then the file's before.
   const gone = lines.every(line => line.startsWith('-')) ? ' (removed)' : '';
   const code = lines.join('\n');
   const fence = fenceFor(code);
-  return `${note.text.trim()}\n\n${note.path}, ${where}${gone}:\n${fence}diff\n${code}\n${fence}`;
+  return `C${number}: ${text}\n\n${path}, ${linesOf(place)}${gone}:\n${fence}diff\n${code}\n${fence}`;
 }
 
 /** What is asked for: of work items, by number, and of the task as a whole. */
@@ -66,12 +86,12 @@ export interface AskedChanges {
 }
 
 /**
- * The notes, and what the person wrote with them, as one request. What
+ * The comments, and what the person wrote with them, as one request. What
  * they wrote is asked of `about`: the work item picked, or the whole task.
- * A note for a work item that is gone is asked of the whole task.
+ * A comment for a work item that is gone is asked of the whole task.
  */
 export function changesOf(
-  notes: readonly ReviewNote[],
+  notes: readonly CodeComment[],
   written: string,
   about: number | null,
   {paths, items}: {paths: readonly string[]; items: readonly number[]},
@@ -83,7 +103,7 @@ export function changesOf(
   };
   if (written.trim() !== '') add(about, written.trim());
   for (const note of inDiffOrder(notes, paths)) {
-    add(note.number, noteText(note));
+    add(note.item, noteText(note));
   }
   const asked = [...parts]
     .flatMap(([number, texts]) =>

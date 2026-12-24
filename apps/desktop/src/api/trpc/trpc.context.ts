@@ -6,6 +6,7 @@ import type {
   EnvService,
   FactService,
   GoalService,
+  CodeCommentService,
   MilestoneService,
   ProjectEvents,
   ProjectFileService,
@@ -85,6 +86,7 @@ export interface ApiContext {
   taskService: TaskService;
   questionService: QuestionService;
   milestoneService: MilestoneService;
+  codeCommentService: CodeCommentService;
   goalService: GoalService;
   workItemService: WorkItemService;
   testCaseService: TestCaseService;

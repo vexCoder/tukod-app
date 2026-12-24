@@ -51,6 +51,7 @@ import {
   InvalidProjectKeyError,
   OneOptionOnlyError,
   ProjectKeyTakenError,
+  CodeCommentNotFoundError,
   SentFileNotFoundError,
   ProjectNotFoundError,
   NotAGitRepoError,
@@ -1038,6 +1039,8 @@ describe('tasks', () => {
       'finish_work_item',
       'add_test_case',
       'set_test_result',
+      'list_comments',
+      'finish_comment',
       'ask_question',
       'answer_question',
       'change_question',
@@ -1295,6 +1298,56 @@ describe('tasks', () => {
           }),
         )
       ).code,
+    ).toBe('BAD_REQUEST');
+  });
+
+  it("keeps the person's comments on a task's changes, to edit and remove, and says which were asked for", async () => {
+    const {task} = await taskIn(repo('linkhq'));
+    const taskId = task.id;
+    const {codeComments, workItems, board} = api.tasks;
+    await workItems.addWorkItem({taskId, title: 'Schema'});
+    const comment = {
+      taskId,
+      path: 'src/a.ts',
+      place: {
+        from: {side: 'new' as const, line: 5},
+        to: {side: 'new' as const, line: 5},
+        numbers: {from: 5, to: 5},
+        lines: ['+const a = 1;'],
+      },
+      item: 1,
+    };
+    const first = await codeComments.addComment({...comment, text: 'Why?'});
+    await codeComments.addComment({...comment, text: 'Rename it.'});
+    await codeComments.addComment({...comment, item: null, text: 'Hm.'});
+
+    expect(first).toMatchObject({number: 1, item: 1, text: 'Why?'});
+    await codeComments.editComment({taskId, number: 1, text: 'Why a?'});
+    await codeComments.removeComment({taskId, number: 3});
+    await board.requestChanges({
+      taskId,
+      items: [{number: 1, text: 'C2: Rename it.'}],
+      comments: [2],
+    });
+
+    expect(
+      (await codeComments.listComments({taskId})).map(c => [
+        c.number,
+        c.text,
+        c.askedAt !== null,
+      ]),
+    ).toEqual([
+      [1, 'Why a?', false],
+      [2, 'Rename it.', true],
+    ]);
+    expect(
+      await refusal(codeComments.removeComment({taskId, number: 3})),
+    ).toStrictEqual({
+      code: 'NOT_FOUND',
+      cause: new CodeCommentNotFoundError(3),
+    });
+    expect(
+      (await refusal(codeComments.addComment({...comment, text: ' '}))).code,
     ).toBe('BAD_REQUEST');
   });
 
@@ -2833,6 +2886,7 @@ describe('sessions', () => {
       'remove_file_version',
       'list_tasks',
       'get_task',
+      'list_comments',
       'create_task',
       'update_task',
       'list_envs',

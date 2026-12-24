@@ -38,7 +38,7 @@ describe('ChangesHead', () => {
     ).toEqual([]);
   });
 
-  it('says how many review notes go with asking for changes', async () => {
+  it('says how many comments go with asking for changes', async () => {
     const onSend = vi.fn<() => void>();
     await render(
       <ChangesHead

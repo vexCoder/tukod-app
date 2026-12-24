@@ -1,13 +1,20 @@
 import {DiffFile, type DiffFileOwner} from '@tukod/ui';
 import {useMemo, useState} from 'react';
+import {messageOf} from '@/lib/api';
+import {
+  useAddCodeComment,
+  useCodeComments,
+  useEditCodeComment,
+  useRemoveCodeComment,
+} from '../../api/code-comments';
 import {expanded, type LineSpan, spansToShow} from '../../utils/changes/expand';
 import {type FoldMemory, shownAs} from '../../utils/changes/folds';
+import {noteOf} from '../../utils/changes/notes';
 import {
   itemColor,
   type OwnedFile,
   ownerOfLines,
 } from '../../utils/changes/views';
-import {useReview, useTaskNotes} from './review-store';
 import {useFileText} from './use-file-text';
 
 export interface FileBlockProps {
@@ -15,7 +22,7 @@ export interface FileBlockProps {
   file: OwnedFile;
   /** The work item picked: its lines keep their colour, the rest fade. */
   picked: number | null;
-  /** Its notes can only be read, as on a cancelled task. */
+  /** Its comments can only be read, as on a cancelled task. */
   readOnly?: boolean;
   /** The work items that changed it, as All changes names them. */
   owners?: readonly DiffFileOwner[];
@@ -23,6 +30,8 @@ export interface FileBlockProps {
   memory: FoldMemory | undefined;
   /** Keeps what the person did to it now. */
   onRemember: (change: Omit<FoldMemory, 'fingerprint'>) => void;
+  /** Hears why a comment couldn't be deleted, or `null` once one is. */
+  onFailure: (why: string | null) => void;
 }
 
 /** The lines the person had shown around a file's changes, by their numbers in the file before. */
@@ -36,8 +45,8 @@ const NONE_SHOWN: ShownLines = {blob: null, spans: []};
 /**
  * One changed file of a task's Changes, as its file block: open or
  * collapsed and folded or not as the person left it, each line tinted by
- * the work items that changed it, with review notes under its lines, kept
- * for the task until they are asked for. The lines the diff leaves out can be
+ * the work items that changed it, with the person's comments under its
+ * lines, the task's as soon as they are saved. The lines the diff leaves out can be
  * shown, and stay so while it changes.
  */
 export function FileBlock({
@@ -48,11 +57,12 @@ export function FileBlock({
   owners,
   memory,
   onRemember,
+  onFailure,
 }: FileBlockProps) {
-  const notes = useTaskNotes(taskId);
-  const addNote = useReview(s => s.addNote);
-  const editNote = useReview(s => s.editNote);
-  const removeNotes = useReview(s => s.removeNotes);
+  const {data: comments} = useCodeComments(taskId);
+  const add = useAddCodeComment(taskId);
+  const edit = useEditCodeComment(taskId);
+  const remove = useRemoveCodeComment(taskId);
   const shown = shownAs(file, memory);
   const {file: drawn, text} = useFileText(
     taskId,
@@ -65,9 +75,10 @@ export function FileBlock({
       ? shownLines.spans
       : NONE_SHOWN.spans;
   const its = useMemo(
-    () => notes.filter(n => n.path === file.path),
-    [notes, file.path],
+    () => comments.filter(c => c.path === file.path).map(noteOf),
+    [comments, file.path],
   );
+  const numberOf = (id: string) => comments.find(c => c.id === id)!.number;
   const more = useMemo(
     () =>
       expanded(
@@ -99,16 +110,33 @@ export function FileBlock({
       tint={{colorOf: itemColor, only: picked}}
       notes={its}
       {...(!readOnly && {
-        onAddNote: (at, text) =>
-          addNote(taskId, {
-            ...at,
-            number: ownerOfLines(more ?? drawn, at, picked),
-            path: file.path,
-            text,
-          }),
-        onEditNote: (id, text) => editNote(taskId, id, text),
-        onRemoveNote: id => removeNotes(taskId, [id]),
+        onAddNote: (at, words) =>
+          whyNot(
+            add.mutateAsync({
+              taskId,
+              path: file.path,
+              place: at,
+              item: ownerOfLines(more ?? drawn, at, picked),
+              text: words,
+            }),
+          ),
+        onEditNote: (id, words) =>
+          whyNot(edit.mutateAsync({taskId, number: numberOf(id), text: words})),
+        onRemoveNote: id =>
+          void whyNot(remove.mutateAsync({taskId, number: numberOf(id)})).then(
+            onFailure,
+          ),
       })}
     />
   );
+}
+
+/** Why it failed, or `null` once it is done. */
+async function whyNot(doing: Promise<unknown>): Promise<string | null> {
+  try {
+    await doing;
+    return null;
+  } catch (e) {
+    return messageOf(e);
+  }
 }

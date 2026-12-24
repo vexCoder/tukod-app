@@ -1,4 +1,4 @@
-// Diffs: a file's header and its hunks, review notes on lines, and the
+// Diffs: a file's header and its hunks, comments on lines, and the
 // task's Changes page they make up.
 export {
   ChangesFiles,
@@ -47,6 +47,7 @@ export {
   linesLabel,
   type NoteAnchor,
   type NotedLines,
+  type NoteState,
   type NoteRange,
   sizeOf,
 } from './types';

@@ -1,3 +1,13 @@
+export {
+  BlankCodeCommentError,
+  CodeCommentNotFoundError,
+} from './code-comment.errors';
+export {
+  type CodeComment,
+  type CodeCommentInput,
+  CodeCommentService,
+  type CodeCommentServiceDeps,
+} from './code-comment.service';
 export {BlankGoalError, GoalNotFoundError} from './goal.errors';
 export {GoalService, type GoalServiceDeps} from './goal.service';
 export {

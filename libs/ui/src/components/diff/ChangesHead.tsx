@@ -13,9 +13,9 @@ export type ChangesHeadProps = {
   live?: boolean;
   /** Before the way to ask for changes, like the code font's button. */
   tools?: ReactNode;
-  /** How many review notes the task has that aren't sent yet, all of which go. */
+  /** How many open comments the task has that aren't sent yet, all of which go. */
   notes?: number;
-  /** Asks for changes, with the notes. Left out, there's no asking. */
+  /** Asks for changes, with the comments. Left out, there's no asking. */
   onSend?: () => unknown;
 } & (
   | {
@@ -34,7 +34,7 @@ export type ChangesHeadProps = {
 /**
  * The head over what the Changes page shows on its right: a work item's
  * colour, number, title and totals, or All changes, whose totals the window
- * bar has; and the way to ask for changes, with how many notes go with it.
+ * bar has; and the way to ask for changes, with how many comments go with it.
  */
 export function ChangesHead(props: ChangesHeadProps) {
   const {line, live = false, tools, notes = 0, onSend} = props;

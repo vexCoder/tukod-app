@@ -66,6 +66,12 @@ describe('agentInstructions', () => {
     );
   });
 
+  it('say how to read the comments the person leaves on lines of the changes, and mark them done', () => {
+    expect(
+      section(told(), 'The person')?.find(line => line.includes('#C1')),
+    ).toMatch(/read them with list_comments, .* finish_comment\./);
+  });
+
   it("say what wins: the person, the project's rules, the task, the agent's instructions, then the message", () => {
     const [, ...order] = section(told(), 'What wins') ?? [];
 

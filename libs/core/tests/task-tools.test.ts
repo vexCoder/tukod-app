@@ -88,6 +88,7 @@ describe("a project's task tools", () => {
     expect(tools.map(t => t.name)).toEqual([
       'list_tasks',
       'get_task',
+      'list_comments',
       'create_task',
       'update_task',
       'list_envs',
@@ -106,6 +107,29 @@ describe("a project's task tools", () => {
       'update_test_case',
       'remove_test_case',
     ]);
+  });
+
+  it("read the person's comments on a task's changes, of their own project's tasks only", async () => {
+    await call('create_task', {type: 'feat', title: 'Sessions'});
+    const task = await services.taskService.getTaskByKey(projectId, 'TUK-1');
+    await services.codeCommentService.addComment(task?.id as string, {
+      path: 'src/a.ts',
+      place: {
+        from: {side: 'new', line: 5},
+        to: {side: 'new', line: 5},
+        numbers: {from: 5, to: 5},
+        lines: ['+const a = 1;'],
+      },
+      item: null,
+      text: 'Rename it.',
+    });
+
+    expect(await call('list_comments', {task: 'TUK-1'})).toBe(
+      'C1, on src/a.ts, line 5:\nRename it.\n```diff\n+const a = 1;\n```',
+    );
+    await expect(call('list_comments', {task: 'OTH-1'})).rejects.toStrictEqual(
+      new TaskNotFoundError('OTH-1'),
+    );
   });
 
   it('create tasks named by key, and list them with their status', async () => {

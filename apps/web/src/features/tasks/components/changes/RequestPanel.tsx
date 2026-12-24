@@ -1,21 +1,16 @@
 import {EditPanel, TextField} from '@tukod/ui';
 import {useState} from 'react';
-import {messageOf, type Task} from '@/lib/api';
+import {type CodeComment, messageOf, type Task} from '@/lib/api';
 import {useAnswerer, useDoers, useRequestChanges} from '../../api/activity';
-import {
-  changesOf,
-  type ReviewNote,
-  toldOf,
-  willDo,
-} from '../../utils/changes/notes';
+import {changesOf, toldOf, willDo} from '../../utils/changes/notes';
 
 export interface RequestPanelProps {
   task: Pick<Task, 'id' | 'projectId'>;
   /** The work item picked, which what is written is about; `null` for the whole task. */
   about: number | null;
-  /** The review notes that go with it. */
-  notes: readonly ReviewNote[];
-  /** The files as the diff shows them, to put the notes in order. */
+  /** The comments that go with it. */
+  notes: readonly CodeComment[];
+  /** The files as the diff shows them, to put the comments in order. */
   paths: readonly string[];
   /** The task's work items, by number. */
   items: readonly number[];
@@ -28,7 +23,7 @@ export interface RequestPanelProps {
 
 /**
  * Asks for changes: a few words about the work item picked, or the whole
- * task, with every review note on the task's changes. It says who that goes to
+ * task, with every open comment on the task's changes. It says who that goes to
  * and what they do again before it's sent.
  */
 export function RequestPanel({
@@ -60,13 +55,17 @@ export function RequestPanel({
           ? `Request changes, ${notes.length}`
           : 'Request changes'
       }
-      hint={does || 'Write what should change, or add notes on the lines'}
+      hint={does || 'Write what should change, or comment on the lines'}
       confirmDisabled={does === ''}
       error={error}
       onConfirm={async () => {
         setError(null);
         try {
-          await request.mutateAsync({taskId: task.id, ...asked});
+          await request.mutateAsync({
+            taskId: task.id,
+            ...asked,
+            ...(notes.length > 0 && {comments: notes.map(n => n.number)}),
+          });
           onAsked();
         } catch (e) {
           setError(messageOf(e));
@@ -83,7 +82,7 @@ export function RequestPanel({
         onValueChange={setText}
         placeholder={
           notes.length > 0
-            ? 'Anything besides your notes'
+            ? 'Anything besides your comments'
             : 'Like “Read the timeout from the settings”'
         }
         multiline

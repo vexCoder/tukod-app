@@ -9,6 +9,23 @@ CREATE TABLE `app_settings` (
 	`updated_at` integer NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE `code_comments` (
+	`id` text PRIMARY KEY,
+	`task_id` text NOT NULL,
+	`number` integer NOT NULL,
+	`work_item_id` text,
+	`path` text NOT NULL,
+	`place` text NOT NULL,
+	`text` text NOT NULL,
+	`asked_at` integer,
+	`done_at` integer,
+	`outcome` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_code_comments_task_id_tasks_id_fk` FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_code_comments_work_item_id_work_items_id_fk` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE SET NULL
+);
+--> statement-breakpoint
 CREATE TABLE `coding_agents` (
 	`agent` text PRIMARY KEY,
 	`mode` text,
@@ -321,6 +338,7 @@ CREATE TABLE `workflows` (
 	`updated_at` integer NOT NULL
 );
 --> statement-breakpoint
+CREATE UNIQUE INDEX `code_comments_task_number` ON `code_comments` (`task_id`,`number`);--> statement-breakpoint
 CREATE UNIQUE INDEX `workflow_columns_position` ON `workflow_columns` (`workflow_id`,`position`);--> statement-breakpoint
 CREATE UNIQUE INDEX `project_envs_name` ON `project_envs` (`project_id`,`name`);--> statement-breakpoint
 CREATE UNIQUE INDEX `facts_project_key` ON `facts` (`project_id`,`key`);--> statement-breakpoint

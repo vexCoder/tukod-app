@@ -12,6 +12,7 @@ import {
   questionNumber,
   recordAnswer,
 } from '../tasks/question.tools';
+import {commentsShape, describeComments} from '../tasks/code-comment.tools';
 import {needsShape, planShape} from '../tasks/scope';
 import {TaskNotFoundError} from '../tasks/task.errors';
 import {describeTask, type TaskTextServices} from '../tasks/task.tools';
@@ -214,6 +215,27 @@ export function agentTools(
           status,
           note,
         });
+      },
+    }),
+    defineTool({
+      name: 'list_comments',
+      description:
+        "The person's comments on lines of your changes, numbered C1, C2 and so on: what each says, its file, and its lines as they were when it was written. Read them when the person says they left comments, or names one, like #C1.",
+      input: z.object(commentsShape),
+      run: ({all}) =>
+        describeComments(textServices.codeCommentService, taskId, {all}),
+    }),
+    defineTool({
+      name: 'finish_comment',
+      description:
+        "Marks one of the person's comments on your changes done, once you did what it asks or answered it. They read what you say under the comment.",
+      input: z.object({
+        number: number.describe('The comment, by number: 1 for C1.'),
+        outcome: z.string().describe('What you did, or your answer, shortly.'),
+      }),
+      run: async ({number: n, outcome}) => {
+        await textServices.codeCommentService.finishComment(taskId, n, outcome);
+        return `C${n} is done.`;
       },
     }),
     defineTool({

@@ -3,26 +3,11 @@ import {page} from 'vite-plus/test/browser';
 import type {FakeBackend} from '@/testing/fake-backend';
 import {renderComponent} from '@/testing/render-component';
 import {addItem, callsTo, type Seeded, seedTask} from '../../testing/seed';
-import {aboutLine} from '../../testing/notes';
-import type {ReviewNote} from '../../utils/changes/notes';
+import {commentOn} from '../../testing/notes';
 import {RequestPanel, type RequestPanelProps} from './RequestPanel';
 
 beforeEach(async () => {
   await page.viewport(1440, 900);
-});
-
-/** A note on a line of `path`, for W`number`. */
-const note = (
-  number: number | null,
-  path: string,
-  line: number,
-  text: string,
-): ReviewNote => ({
-  id: `${path}-${line}`,
-  number,
-  path,
-  ...aboutLine('new', line, `+line ${line}`),
-  text,
 });
 
 /** Asking for changes to TUK-1, in Review with W1 and W2 done. */
@@ -64,12 +49,12 @@ const asked = (backend: FakeBackend) =>
   callsTo(backend, 'tasks.board.requestChanges');
 
 describe('RequestPanel', () => {
-  it('asks for nothing while nothing is written and there are no notes', async () => {
+  it('asks for nothing while nothing is written and there are no comments', async () => {
     const {backend} = await openPanel();
 
     await expect
       .element(
-        form().getByText('Write what should change, or add notes on the lines'),
+        form().getByText('Write what should change, or comment on the lines'),
       )
       .toBeVisible();
     await expect.element(ask()).toBeDisabled();
@@ -113,17 +98,21 @@ describe('RequestPanel', () => {
     ]);
   });
 
-  it('sends the notes alone, each to its work item in the diff’s order, and those of none about the whole task', async () => {
+  it('sends the comments alone, each to its work item in the diff’s order, and those of none about the whole task', async () => {
     const {backend, taskId, onAsked} = await openPanel(
       {
         notes: [
-          note(2, 'src/b.ts', 4, 'Rename it.'),
-          note(1, 'src/b.ts', 9, 'Second.'),
-          note(1, 'src/a.ts', 3, 'First.'),
-          note(null, 'src/a.ts', 7, 'Drop this.'),
+          commentOn(1, 'src/b.ts', 4, {item: 2, text: 'Rename it.'}),
+          commentOn(2, 'src/b.ts', 9, {item: 1, text: 'Second.'}),
+          commentOn(3, 'src/a.ts', 3, {item: 1, text: 'First.'}),
+          commentOn(5, 'src/a.ts', 7, {text: 'Drop this.'}),
         ],
       },
       (b, seeded) => {
+        for (const number of [1, 2, 3, 5]) {
+          const {taskId} = seeded;
+          b.codeComments.push(commentOn(number, 'src/a.ts', 1, {taskId}));
+        }
         b.startItem(seeded.taskId, 2, 'Reviewer');
         b.finishItem(seeded.taskId, 2);
       },
@@ -139,7 +128,7 @@ describe('RequestPanel', () => {
       .toBeVisible();
     await expect
       .element(words())
-      .toHaveAttribute('placeholder', 'Anything besides your notes');
+      .toHaveAttribute('placeholder', 'Anything besides your comments');
     await ask().click();
 
     await expect.poll(() => onAsked.mock.calls).toEqual([[]]);
@@ -149,14 +138,15 @@ describe('RequestPanel', () => {
         items: [
           {
             number: 1,
-            text: 'First.\n\nsrc/a.ts, line 3:\n```diff\n+line 3\n```\n\nSecond.\n\nsrc/b.ts, line 9:\n```diff\n+line 9\n```',
+            text: 'C3: First.\n\nsrc/a.ts, line 3:\n```diff\n+line 3\n```\n\nC2: Second.\n\nsrc/b.ts, line 9:\n```diff\n+line 9\n```',
           },
           {
             number: 2,
-            text: 'Rename it.\n\nsrc/b.ts, line 4:\n```diff\n+line 4\n```',
+            text: 'C1: Rename it.\n\nsrc/b.ts, line 4:\n```diff\n+line 4\n```',
           },
         ],
-        text: 'Drop this.\n\nsrc/a.ts, line 7:\n```diff\n+line 7\n```',
+        text: 'C5: Drop this.\n\nsrc/a.ts, line 7:\n```diff\n+line 7\n```',
+        comments: [1, 2, 3, 5],
       },
     ]);
   });

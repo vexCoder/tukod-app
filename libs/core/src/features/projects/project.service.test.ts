@@ -18,6 +18,7 @@ import {
   UnknownBaseBranchError,
 } from './project.errors';
 import type {FactService} from './fact.service';
+import type {CodeCommentService} from '../tasks/code-comment.service';
 import type {TaskLinkService} from '../tasks/task-link.service';
 import {ProjectService} from './project.service';
 import type {LabelService} from './label.service';
@@ -135,6 +136,7 @@ function setup(facts: FactRecord[] = [], labels: LabelRecord[] = []) {
     workflowService: workflowService as unknown as WorkflowService,
     testCaseService: {} as TestCaseService,
     taskLinkService: {} as TaskLinkService,
+    codeCommentService: {} as CodeCommentService,
     boardService: {} as BoardService,
     taskFilesService: {} as TaskFilesService,
     envService: {} as EnvService,
@@ -857,6 +859,7 @@ describe('sessionOptions', () => {
       'remove_file_version',
       'list_tasks',
       'get_task',
+      'list_comments',
       'create_task',
       'update_task',
       'list_envs',

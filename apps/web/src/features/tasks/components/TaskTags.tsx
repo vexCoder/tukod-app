@@ -6,7 +6,13 @@ import {
   TaskTagsProvider,
   WorkItemMark,
 } from '@tukod/ui';
-import {CircleCheck, CircleHelp, Milestone, Target} from 'lucide-react';
+import {
+  CircleCheck,
+  CircleHelp,
+  MessageSquare,
+  Milestone,
+  Target,
+} from 'lucide-react';
 import {type ReactNode, useCallback, useMemo} from 'react';
 import {useTasks} from '@/api/tasks';
 import {useAsks} from '@/stores/asks';
@@ -32,6 +38,13 @@ function markOf(state: PartState): ReactNode {
       return <WorkItemMark status={state.status} size={14} />;
     case 'milestone':
       return <Icon icon={Milestone} className="text-muted" />;
+    case 'comment':
+      return (
+        <Icon
+          icon={MessageSquare}
+          className={state.done ? 'text-done' : 'text-muted'}
+        />
+      );
   }
 }
 
@@ -64,6 +77,19 @@ function TagLink({
         {...rest}
         onClick={() =>
           ask({what: 'show-part', of: taskId, id: part, text: part})
+        }
+      />
+    );
+  }
+  if (place.page === 'changes') {
+    return (
+      <Link
+        to="/projects/$projectId/tasks/$taskId/changes"
+        params={params}
+        resetScroll={false}
+        {...rest}
+        onClick={() =>
+          ask({what: 'show-comment', of: taskId, id: part, text: part})
         }
       />
     );
@@ -114,6 +140,7 @@ export function TaskTags({
           ...part,
           mark: markOf(state),
           ...(state.kind === 'question' && !state.answered && {note: 'Open'}),
+          ...(state.kind === 'comment' && state.done && {note: 'Done'}),
         }),
       ),
     [own, plan],

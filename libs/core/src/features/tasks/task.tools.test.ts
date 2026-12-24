@@ -8,6 +8,7 @@ import type {
 import {describe, expect, it, vi} from 'vite-plus/test';
 import type {LabelService} from '../projects/label.service';
 import type {WorkflowService} from '../workflows/workflow.service';
+import type {CodeCommentService} from './code-comment.service';
 import type {GoalService} from './goal.service';
 import type {MilestoneService} from './milestone.service';
 import type {QuestionService} from './question.service';
@@ -150,6 +151,7 @@ function planOf(
       } as unknown as TestCaseService,
       workflowService: {} as WorkflowService,
       labelService: {} as LabelService,
+      codeCommentService: {} as CodeCommentService,
       taskLinkService: {
         linksOf: () => Promise.resolve({needs, waitedBy: [], related: []}),
       },

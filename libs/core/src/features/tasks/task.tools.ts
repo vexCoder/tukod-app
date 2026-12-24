@@ -27,6 +27,8 @@ import {
   recordAnswer,
 } from './question.tools';
 import {needsShape, planShape, scopeText} from './scope';
+import {commentsShape, describeComments} from './code-comment.tools';
+import type {CodeCommentService} from './code-comment.service';
 import type {TestCaseService} from './test-case.service';
 import {TaskNotFoundError} from './task.errors';
 import type {LinkedTask, TaskLinks, TaskLinkService} from './task-link.service';
@@ -44,6 +46,10 @@ export interface TaskTextServices {
   testCaseService: TestCaseService;
   labelService: LabelService;
   taskLinkService: Pick<TaskLinkService, 'linksOf'>;
+  codeCommentService: Pick<
+    CodeCommentService,
+    'listComments' | 'finishComment'
+  >;
 }
 
 /** What the task tools work through. */
@@ -163,6 +169,18 @@ export function taskTools(
         'A task as it is now: its overview, scope, questions and their answers, milestones, goals, and work items with their test cases.',
       input: z.object({task: taskKey}),
       run: async ({task}) => describeTask(services, await ownTask(task)),
+    }),
+    defineTool({
+      name: 'list_comments',
+      description:
+        "The person's comments on lines of a task's changes, numbered C1, C2 and so on, each with its file and lines. Its own agents do what they ask.",
+      input: z.object({task: taskKey, ...commentsShape}),
+      run: async ({task, all}) =>
+        describeComments(
+          services.codeCommentService,
+          (await ownTask(task)).id,
+          {all},
+        ),
     }),
     defineTool({
       name: 'create_task',

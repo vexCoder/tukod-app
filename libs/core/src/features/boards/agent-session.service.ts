@@ -97,6 +97,7 @@ export class AgentSessionService {
     testCaseService,
     labelService,
     taskLinkService,
+    codeCommentService,
   }: AgentSessionServiceDeps) {
     this.projectService = projectService;
     this.taskService = taskService;
@@ -114,6 +115,7 @@ export class AgentSessionService {
       testCaseService,
       labelService,
       taskLinkService,
+      codeCommentService,
     };
   }
 

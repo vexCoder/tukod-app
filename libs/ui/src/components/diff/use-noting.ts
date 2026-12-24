@@ -68,7 +68,7 @@ function placeAt(box: Element, y: number): number | null {
 }
 
 /**
- * Which of a file's lines a review note is written about: a press on one, a
+ * Which of a file's lines a comment is written about: a press on one, a
  * drag over several, or a press and then another with Shift. Esc drops a
  * drag. The lines are kept by their numbers, so they stay the same ones when
  * the diff changes around them.

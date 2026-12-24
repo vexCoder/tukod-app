@@ -79,12 +79,17 @@ function File({file, folded}: {file: DiffFileData; folded?: boolean}) {
       }
       onUnfold={() => setUnfolded(true)}
       notes={notes}
-      onAddNote={(at, text) =>
-        setNotes(was => [...was, {...at, id: String(was.length), text}])
-      }
-      onEditNote={(id, text) =>
-        setNotes(was => was.map(n => (n.id === id ? {...n, text} : n)))
-      }
+      onAddNote={async (at, text) => {
+        setNotes(was => [
+          ...was,
+          {...at, id: `${was.length}`, name: `C${was.length + 1}`, text},
+        ]);
+        return null;
+      }}
+      onEditNote={async (id, text) => {
+        setNotes(was => was.map(n => (n.id === id ? {...n, text} : n)));
+        return null;
+      }}
       onRemoveNote={id => setNotes(was => was.filter(n => n.id !== id))}
     />
   );

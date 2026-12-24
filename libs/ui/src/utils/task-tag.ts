@@ -1,13 +1,13 @@
 // What is tagged in a text after a `#`: a task by its key, like #TUK-9, a part
 // of the task the text is in, like #S1, or one of another's, like #TUK-9-S1.
 
-/** A task's key as the backend reads it; a place, question, goal, work item or milestone by its number; or both. */
+/** A task's key as the backend reads it; a place, question, goal, work item, milestone or code comment by its number; or both. */
 const TAG =
-  /(?<![\p{L}\p{N}#/])#([a-z][a-z0-9]*-[1-9][0-9]*(?:-[sqgwm][1-9][0-9]*)?|[sqgwm][1-9][0-9]*)(?![\p{L}\p{N}])/giu;
+  /(?<![\p{L}\p{N}#/])#([a-z][a-z0-9]*-[1-9][0-9]*(?:-[sqgwmc][1-9][0-9]*)?|[sqgwmc][1-9][0-9]*)(?![\p{L}\p{N}])/giu;
 
 /** What a tag names: a task, a part of one, or a part of the task it is in. */
 export function namedBy(tag: string): {task?: string; part?: string} {
-  const [, task, part] = /^(?:(.+-\d+)-)?([SQGWM]\d+)$/.exec(tag) ?? [];
+  const [, task, part] = /^(?:(.+-\d+)-)?([SQGWMC]\d+)$/.exec(tag) ?? [];
   if (part === undefined) return {task: tag};
   return {...(task !== undefined && {task}), part};
 }

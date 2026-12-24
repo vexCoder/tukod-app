@@ -17,6 +17,7 @@ import {FileDiff, FileQuestion, GitCompare} from 'lucide-react';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
 import {ScreenBar} from '@/components/layout/bar-slots';
 import {useSettings, useUpdateLook} from '@/api/settings';
+import {useShowSaid} from '@/hooks/use-show-said';
 import {
   type BoardTask,
   type CodeFont,
@@ -25,10 +26,12 @@ import {
   type Workflow,
 } from '@/lib/api';
 import {useBoard, useBoardTasks, useWatchBoard} from '../../api/board';
+import {useCodeComments} from '../../api/code-comments';
 import {useWorkItems} from '../../api/plan';
 import {useTask} from '../../api/tasks';
 import {lockedBy} from '../../hooks/read-only';
 import {isWorking, workingNames} from '../../utils/board/board';
+import {stateOf} from '../../utils/changes/notes';
 import {totalOf} from '../../utils/changes/patch';
 import {
   type ChangesPick,
@@ -43,7 +46,8 @@ import {
 import {TaskBanner} from '../TaskBanner';
 import {FileBlock} from './FileBlock';
 import {RequestPanel} from './RequestPanel';
-import {useReview, useTaskFolds, useTaskNotes} from './review-store';
+import {GoneComments} from './GoneComments';
+import {useReview, useTaskFolds} from './review-store';
 import {useTaskChanges} from './use-diffs';
 
 export interface ChangesScreenProps {
@@ -58,7 +62,8 @@ export interface ChangesScreenProps {
  * Down the left, All changes and its work items with their files; on the
  * right, the files, each changed line tinted by the work items that changed
  * it. Picking a work item shows its files, with the other changes in them
- * faded. Notes on the lines, or words about the whole, ask for changes.
+ * faded. The person comments on the lines, which the task's agents can read,
+ * and asks for changes with the comments, or with words about the whole.
  */
 export function ChangesScreen({projectId, taskId, item}: ChangesScreenProps) {
   useWatchBoard(projectId);
@@ -103,15 +108,18 @@ function TaskChanges({
   const {data: items} = useWorkItems(task.id);
   const working = isWorking(onBoard);
   const {loaded, files, base, failure} = useTaskChanges(task.id, working);
-  const notes = useTaskNotes(task.id);
+  const {data: comments} = useCodeComments(task.id);
+  const notes = comments.filter(c => stateOf(c) === 'open');
   const folds = useTaskFolds(task.id);
-  const removeNotes = useReview(s => s.removeNotes);
   const remember = useReview(s => s.remember);
   const [asking, setAsking] = useState(false);
-  const [fontFailure, setFontFailure] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  // The comment asked for from elsewhere, whose file is to be open.
+  const [wanted, setWanted] = useState<string | null>(null);
   // The file pressed in the list, to scroll to once it shows.
   const [target, setTarget] = useState<{path: string} | null>(null);
   const shown = useRef<HTMLDivElement>(null);
+  useShowSaid(task.id, shown, setWanted, 'show-comment');
   // A cancelled or archived task's Changes can only be read.
   const readOnly = lockedBy(task) !== null;
 
@@ -130,6 +138,18 @@ function TaskChanges({
       .find(s => s.getAttribute('aria-label') === target.path)
       ?.scrollIntoView({block: 'start'});
   }, [target, pick]);
+
+  useEffect(() => {
+    if (wanted === null || !loaded) return;
+    setWanted(null);
+    const path = comments.find(c => `C${c.number}` === wanted)?.path;
+    const file = files.find(f => f.path === path);
+    if (!file) return;
+    remember(task.id, `${viewOf(pick)}:${file.path}`, file.fingerprint, {
+      collapsed: false,
+      unfolded: true,
+    });
+  }, [wanted, loaded, comments, files, pick, remember, task.id]);
 
   const goTo = (to: ChangesPick) => {
     setAsking(false);
@@ -166,6 +186,7 @@ function TaskChanges({
               onRemember={change =>
                 remember(task.id, key, file.fingerprint, change)
               }
+              onFailure={setFailed}
               owners={
                 pick === 'whole'
                   ? file.owners.map(n => ({
@@ -179,6 +200,14 @@ function TaskChanges({
           );
         })}
       </ChangesFiles>
+      {pick === 'whole' && (
+        <GoneComments
+          taskId={task.id}
+          comments={comments.filter(c => files.every(f => f.path !== c.path))}
+          readOnly={readOnly}
+          onFailure={setFailed}
+        />
+      )}
     </div>
   );
   const panel = asking && (
@@ -189,18 +218,12 @@ function TaskChanges({
       paths={files.map(f => f.path)}
       items={items.map(i => i.number)}
       started={started}
-      onAsked={() => {
-        removeNotes(
-          task.id,
-          notes.map(n => n.id),
-        );
-        setAsking(false);
-      }}
+      onAsked={() => setAsking(false)}
       onCancel={() => setAsking(false)}
     />
   );
   const head = {
-    tools: files.length > 0 && <DiffFont onFailure={setFontFailure} />,
+    tools: files.length > 0 && <DiffFont onFailure={setFailed} />,
     notes: notes.length,
     ...(canAsk && {
       onSend: () => setAsking(true),
@@ -247,13 +270,12 @@ function TaskChanges({
       <>
         <ChangesHead kind="whole" line={wholeLine(task.key, base)} {...head} />
         {panel}
-        {files.length > 0 ? (
-          blocks
-        ) : (
+        {files.length === 0 && (
           <Empty icon={GitCompare} title="No changes yet">
             {unchangedLine(task.key, base)}
           </Empty>
         )}
+        {blocks}
       </>
     );
   }
@@ -296,7 +318,7 @@ function TaskChanges({
         }
         label={label}
         view={viewOf(pick)}
-        notice={fontFailure ?? failure}
+        notice={failed ?? failure}
       >
         {loaded && right}
       </ChangesLayout>

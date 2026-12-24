@@ -35,7 +35,7 @@ export function useBoardTasks(projectId: string) {
 /**
  * Keeps the project's tasks current as the board tells of each change. What
  * a task's own pages show is asked for again with it: its activity, work
- * items, test cases and questions, and its diff when its work items moved
+ * items, test cases, code comments and questions, and its diff when its work items moved
  * on. Only what is on screen is read again. `off` leaves it to another part
  * of the screen that watches the board.
  */
@@ -60,6 +60,7 @@ export function useWatchBoard(projectId: string, off = false) {
           again(trpc.tasks.questions.listChatQuestions.pathKey());
           again(trpc.tasks.goals.listGoals.pathKey());
           again(trpc.tasks.milestones.listMilestones.pathKey());
+          again(trpc.tasks.codeComments.listComments.pathKey());
           again(trpc.tasks.listLinks.pathKey());
           if (changed.length === 0) return;
           again(trpc.tasks.listTasks.queryKey({projectId}));

@@ -15,6 +15,7 @@ import type {
   ColumnCategory,
   ColumnColor,
   CodeFont,
+  CommentPlace,
   EnvFile,
   FilePick,
   HeldSend,
@@ -426,6 +427,30 @@ export const workItems = sqliteTable(
     ...stamps(),
   },
   t => [uniqueIndex('work_items_task_number').on(t.taskId, t.number)],
+);
+
+/** What the person says about lines of a task's changes, numbered C1, C2, … per task. */
+export const codeComments = sqliteTable(
+  'code_comments',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => tasks.id, {onDelete: 'cascade'}),
+    number: integer('number').notNull(),
+    workItemId: text('work_item_id').references(() => workItems.id, {
+      onDelete: 'set null',
+    }),
+    path: text('path').notNull(),
+    /** Nothing looks inside it, so it's kept as one value. */
+    place: text('place', {mode: 'json'}).$type<CommentPlace>().notNull(),
+    text: text('text').notNull(),
+    askedAt: time('asked_at'),
+    doneAt: time('done_at'),
+    outcome: text('outcome'),
+    ...stamps(),
+  },
+  t => [uniqueIndex('code_comments_task_number').on(t.taskId, t.number)],
 );
 
 /** A work item's test cases, numbered T1, T2, … per work item. */

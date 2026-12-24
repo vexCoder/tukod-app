@@ -6,10 +6,10 @@ import {NoteEditor, SavedNote} from './DiffNote';
 
 const EDGE = '#1e1f23';
 
-const box = () => page.getByRole('textbox', {name: 'Review note'});
+const box = () => page.getByRole('textbox', {name: 'Comment'});
 
 describe('NoteEditor', () => {
-  it('writes in a box with a faint line over and under it, saying the lines it is about and that it is a draft', async () => {
+  it('writes in a box with a faint line over and under it, saying the lines it is about and who can read it', async () => {
     await render(
       <NoteEditor about="Line 86" onSave={() => {}} onCancel={() => {}} />,
     );
@@ -25,7 +25,7 @@ describe('NoteEditor', () => {
     ]).toEqual(['1px', '0px', '1px', '0px']);
     await expect.element(page.getByText('Line 86')).toBeVisible();
     await expect
-      .element(page.getByText('A draft until you send your notes'))
+      .element(page.getByText('Agents can read it once it’s saved'))
       .toBeVisible();
   });
 
@@ -42,7 +42,7 @@ describe('NoteEditor', () => {
 
     await expect.element(box()).toHaveValue('Keep it.');
     await userEvent.type(box(), ' Or not.  ');
-    await page.getByRole('button', {name: 'Save note'}).click();
+    await page.getByRole('button', {name: 'Save comment'}).click();
 
     expect(onSave).toHaveBeenCalledExactlyOnceWith('Keep it. Or not.');
   });
@@ -57,7 +57,7 @@ describe('NoteEditor', () => {
     await userEvent.keyboard('{Control>}{Enter}{/Control}');
 
     await expect
-      .element(page.getByRole('button', {name: 'Save note'}))
+      .element(page.getByRole('button', {name: 'Save comment'}))
       .toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
   });
@@ -80,11 +80,12 @@ describe('NoteEditor', () => {
 });
 
 describe('SavedNote', () => {
-  it('says the lines it is about and that it is a draft, then what, with Edit and Delete', async () => {
+  it('says its number and the lines it is about, then what, with Edit and Delete', async () => {
     const onEdit = vi.fn<() => void>();
     const onRemove = vi.fn<() => void>();
     await render(
       <SavedNote
+        name="C1"
         about="Lines 86 to 88"
         text={'Take it from the config.\nNot from here.'}
         onEdit={onEdit}
@@ -92,11 +93,11 @@ describe('SavedNote', () => {
       />,
     );
 
-    const note = page.getByRole('article', {name: 'Review note'});
+    const note = page.getByRole('article', {name: /^Comment C/});
     await expect
       .element(note)
       .toHaveTextContent(
-        'Lines 86 to 88 · draftEditDeleteTake it from the config. Not from here.',
+        'C1 · Lines 86 to 88EditDeleteTake it from the config. Not from here.',
       );
     expect(sameColor(styleOf(note.element()).borderTopColor, EDGE)).toBe(true);
     await note.getByRole('button', {name: 'Edit'}).click();
@@ -108,23 +109,39 @@ describe('SavedNote', () => {
   it('can only be read without them', async () => {
     await render(
       <SavedNote
+        name="C1"
         about="Line 120, no longer in the diff"
         text="Still needed?"
       />,
     );
 
     await expect
-      .element(page.getByRole('article', {name: 'Review note'}))
-      .toHaveTextContent(
-        'Line 120, no longer in the diff · draftStill needed?',
-      );
+      .element(page.getByRole('article', {name: /^Comment C/}))
+      .toHaveTextContent('C1 · Line 120, no longer in the diffStill needed?');
     expect(page.getByRole('button').elements()).toEqual([]);
+  });
+
+  it('says once it was sent as a request for changes, and what was done about it', async () => {
+    const saved = {name: 'C1', about: 'Line 86', text: 'Why?'};
+    const screen = await render(<SavedNote {...saved} state="asked" />);
+    const note = page.getByRole('article', {name: 'Comment C1'});
+
+    await expect
+      .element(note)
+      .toHaveTextContent('C1 · Line 86 · changes requestedWhy?');
+    await screen.rerender(
+      <SavedNote {...saved} state="done" outcome="It was slow." />,
+    );
+    await expect
+      .element(note)
+      .toHaveTextContent('C1 · Line 86 · doneWhy?It was slow.');
   });
 
   it('says when it is pointed at, by the mouse or the keyboard', async () => {
     const onPoint = vi.fn<(pointed: boolean) => void>();
     await render(
       <SavedNote
+        name="C1"
         about="Line 86"
         text="Hm."
         onPoint={onPoint}

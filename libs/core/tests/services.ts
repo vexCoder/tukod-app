@@ -20,6 +20,7 @@ import {
   GraphRunner,
   type LiveSession,
   Locks,
+  CodeCommentService,
   MilestoneService,
   NodeFolderAccess,
   ProjectFileService,
@@ -100,6 +101,7 @@ export function servicesFor(
     taskRepository: db.tasks,
     questionRepository: db.questions,
     milestoneRepository: db.milestones,
+    codeCommentRepository: db.codeComments,
     goalRepository: db.goals,
     workItemRepository: db.workItems,
     testCaseRepository: db.testCases,
@@ -131,6 +133,10 @@ export function servicesFor(
   const labelService = new LabelService(repositories);
   const workflowService = new WorkflowService(repositories);
   const milestoneService = new MilestoneService({
+    ...repositories,
+    boardEvents,
+  });
+  const codeCommentService = new CodeCommentService({
     ...repositories,
     boardEvents,
   });
@@ -223,6 +229,7 @@ export function servicesFor(
     testCaseService,
     labelService,
     taskLinkService,
+    codeCommentService,
   };
   const workItemTurns = new WorkItemTurns({
     ...repositories,
@@ -299,6 +306,7 @@ export function servicesFor(
     workflowService,
     taskService,
     taskLinkService,
+    codeCommentService,
     questionService,
     milestoneService,
     goalService,

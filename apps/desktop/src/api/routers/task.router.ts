@@ -50,6 +50,9 @@ const taskFiles = {
     .optional(),
 };
 
+/** A line of a diff, by its number in the file before or after. */
+const anchor = z.object({side: z.enum(['old', 'new']), line: number});
+
 /**
  * What the UI can ask of tasks and their plans: questions, milestones, goals
  * and work items. A task's parts are named by their number in it, like W3.
@@ -215,6 +218,50 @@ export const taskRouter = router({
       .input(byNumber)
       .mutation(({ctx, input}) =>
         ctx.questionService.removeQuestion(input.taskId, input.number),
+      ),
+  }),
+
+  /** What the person says about lines of its changes, for its agents to read. */
+  codeComments: router({
+    listComments: procedure
+      .input(byTask)
+      .query(({ctx, input}) =>
+        ctx.codeCommentService.listComments(input.taskId),
+      ),
+    addComment: procedure
+      .input(
+        z.object({
+          taskId: z.string(),
+          path: z.string(),
+          /** The lines it is about, as they are now. */
+          place: z.object({
+            from: anchor,
+            to: anchor,
+            numbers: z.object({from: number, to: number}),
+            lines: z.array(z.string()).min(1),
+          }),
+          /** The work item whose lines they are, by number. */
+          item: number.nullable(),
+          text: z.string(),
+        }),
+      )
+      .mutation(({ctx, input: {taskId, ...comment}}) =>
+        ctx.codeCommentService.addComment(taskId, comment),
+      ),
+    /** It is open again, if it was done. */
+    editComment: procedure
+      .input(z.object({taskId: z.string(), number, text: z.string()}))
+      .mutation(({ctx, input}) =>
+        ctx.codeCommentService.editComment(
+          input.taskId,
+          input.number,
+          input.text,
+        ),
+      ),
+    removeComment: procedure
+      .input(z.object({taskId: z.string(), number}))
+      .mutation(({ctx, input}) =>
+        ctx.codeCommentService.removeComment(input.taskId, input.number),
       ),
   }),
 
@@ -441,11 +488,15 @@ export const taskRouter = router({
           taskId: z.string(),
           items: z.array(z.object({number, text: z.string()})).optional(),
           text: z.string().optional(),
+          /** The code comments that are in it, by number. */
+          comments: z.array(number).optional(),
         }),
       )
-      .mutation(({ctx, input: {taskId, ...request}}) =>
-        ctx.boardService.requestChanges(taskId, request),
-      ),
+      .mutation(async ({ctx, input: {taskId, comments = [], ...request}}) => {
+        const outcome = await ctx.boardService.requestChanges(taskId, request);
+        await ctx.codeCommentService.markAsked(taskId, comments);
+        return outcome;
+      }),
     /** The person stops one of its agents, keeping its changes. */
     stopAgent: procedure
       .input(byAgent)
