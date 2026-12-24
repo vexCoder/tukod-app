@@ -212,6 +212,21 @@ describe('activityOf', () => {
     ]);
   });
 
+  it('keeps the files on a comment, or on what was sent', () => {
+    const plan = {name: 'plan.pdf', path: 'C:\\sent\\plan.pdf', size: 3};
+    const comment = event('tukod', 'comment', {text: '', files: [plan]});
+    const sent = event('Build', 'prompt', {
+      text: 'Follow it.',
+      files: [plan],
+      source: {from: 'Workflow', nodeId: 'n1'},
+    });
+
+    expect(activityOf([comment, sent])).toMatchObject([
+      {kind: 'said', mine: true, text: '', files: [plan]},
+      {kind: 'sent', to: 'Build', files: [plan]},
+    ]);
+  });
+
   it('starts a new stretch after something else is said, and for each agent in turn', () => {
     const events = [
       event('Build', 'message', {text: 'One'}),

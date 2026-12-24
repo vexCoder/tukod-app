@@ -51,6 +51,7 @@ import {
   InvalidProjectKeyError,
   OneOptionOnlyError,
   ProjectKeyTakenError,
+  SentFileNotFoundError,
   ProjectNotFoundError,
   NotAGitRepoError,
   ProjectAlreadyAddedError,
@@ -108,6 +109,7 @@ function app(): Promise<AwilixContainer<Cradle>> {
     appVersion: '0.1.0',
     worktreeRoot: join(dir, 'worktrees'),
     homeDir: join(dir, 'home'),
+    sentFileRoot: join(dir, 'sent-files'),
     fileShower,
     folderPicker: {
       pickFolder: () => Promise.resolve(picked),
@@ -378,7 +380,11 @@ describe('projects', () => {
     expect(made.folders).toEqual([art]);
     const session = await api.sessions.getProjectSession({projectId: id});
     await api.sessions.sendMessage({sessionId: session.id, text: 'hello'});
-    expect(agent.started[0]?.options.additionalDirectories).toEqual([docs]);
+    expect(agent.started[0]?.options.additionalDirectories).toEqual([
+      docs,
+      // The files sent in the chat.
+      join(dir, 'sent-files', session.id),
+    ]);
 
     await api.projects.updateProject({id, name: ' LinkHQ ', folders: [art]});
     expect(await api.projects.getProject({id})).toMatchObject({
@@ -1013,7 +1019,9 @@ describe('tasks', () => {
         s.options.additionalDirectories,
         s.options.mode,
       ]),
-    ).toEqual([['new', own, [folder], 'auto']]);
+    ).toEqual([
+      ['new', own, [folder, join(dir, 'sent-files', taskId)], 'auto'],
+    ]);
     expect(agent.started[0]?.options.systemPrompt?.text).toContain(own);
     expect(agent.started[0]?.options.tools?.map(t => t.name)).toEqual([
       'get_task',
@@ -1280,6 +1288,49 @@ describe('tasks', () => {
         )
       ).code,
     ).toBe('BAD_REQUEST');
+  });
+
+  it('takes files with a comment, kept for the task alone, and gives them to the agent', async () => {
+    const {task} = await taskIn(repo('linkhq'));
+    const other = await api.tasks.createTask({
+      projectId: task.projectId,
+      title: 'Another',
+      type: 'feat',
+    });
+    const taskId = task.id;
+    const file = await api.sentFiles.keep({
+      ownerId: taskId,
+      name: 'plan.pdf',
+      data: Buffer.from('the plan').toString('base64'),
+    });
+    expect(readFileSync(file.path, 'utf8')).toBe('the plan');
+
+    expect(
+      await refusal(
+        api.tasks.board.commentOnTask({
+          taskId: other.id,
+          text: 'Mine?',
+          files: [file.path],
+        }),
+      ),
+    ).toStrictEqual({
+      code: 'NOT_FOUND',
+      cause: new SentFileNotFoundError(file.path),
+    });
+    await api.tasks.board.commentOnTask({
+      taskId,
+      text: '',
+      files: [file.path],
+    });
+    await until(async () => expect(await prompts(taskId)).toHaveLength(1));
+
+    expect((await activity(taskId, ['comment'])).map(e => e.data)).toEqual([
+      {text: '', files: [file]},
+    ]);
+    const [prompt] = await activity(taskId, ['prompt']);
+    expect(prompt?.data).toMatchObject({files: [file]});
+    await api.sentFiles.show({path: file.path});
+    expect(shown).toEqual([file.path]);
   });
 
   it('holds back a Send that goes round more than five times, until the person has its agent go on', async () => {
@@ -2602,6 +2653,33 @@ describe('sessions', () => {
     ).toStrictEqual({
       code: 'BAD_REQUEST',
       cause: new AgentImagesUnsupportedError(),
+    });
+  });
+
+  it('sends files with a message, and drops one taken off before it was sent', async () => {
+    const {session} = await sessionOf(repo('linkhq'));
+    const keep = (name: string) =>
+      api.sentFiles.keep({ownerId: session.id, name, data: 'aGk='});
+    const [sent, off] = [await keep('a.txt'), await keep('b.txt')];
+
+    await api.sentFiles.drop({ownerId: session.id, path: off.path});
+    await api.sessions.sendMessage({
+      sessionId: session.id,
+      text: 'read it',
+      files: [sent.path],
+    });
+
+    expect(existsSync(off.path)).toBe(false);
+    expect(
+      (await logOf(session.id)).filter(([type]) => type === 'prompt'),
+    ).toEqual([
+      ['prompt', expect.objectContaining({text: 'read it', files: [sent]})],
+    ]);
+    expect(
+      await refusal(api.sentFiles.show({path: join(dir, 'other.txt')})),
+    ).toStrictEqual({
+      code: 'NOT_FOUND',
+      cause: new SentFileNotFoundError(join(dir, 'other.txt')),
     });
   });
 

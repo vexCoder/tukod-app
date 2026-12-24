@@ -351,14 +351,14 @@ test('plans a new task in a worktree of its own, on the board, which lets none i
   await expect(column('To do')).toContainText('0/1');
 });
 
-test('shows a picture attached in the chat, which the app lets load', async () => {
+test('shows a picture attached in the chat, which the app lets load, and keeps a copy of a file dropped on it', async () => {
   const folder = repo('linkhq');
   const page = await launch();
   await addRepo(page, folder);
   await page.getByRole('button', {name: 'Chat'}).click();
   const chat = page.getByRole('complementary', {name: 'Chat'});
 
-  await chat.getByLabel('Pictures to add').setInputFiles({
+  await chat.getByLabel('Files to add').setInputFiles({
     name: 'dot.png',
     mimeType: 'image/png',
     // A one-pixel PNG.
@@ -379,6 +379,29 @@ test('shows a picture attached in the chat, which the app lets load', async () =
       preview.evaluate(
         img => (img as unknown as {naturalWidth: number}).naturalWidth,
       ),
+    )
+    .toBe(1);
+
+  // In words, as this file is checked without the browser's own types.
+  const dropped = await page.evaluateHandle(`(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(['id,name\\n1,Acme'], 'my clients.csv'));
+    return data;
+  })()`);
+  await chat.getByLabel('Message').dispatchEvent('drop', {
+    dataTransfer: dropped,
+  });
+  await expect(
+    chat.getByRole('listitem').filter({hasText: 'my clients.csv'}),
+  ).toContainText('14 B · csv');
+  const sent = join(dir, 'data', 'sent-files');
+  await expect
+    .poll(() =>
+      existsSync(sent)
+        ? readdirSync(sent, {recursive: true}).filter(name =>
+            String(name).endsWith('my clients.csv'),
+          ).length
+        : 0,
     )
     .toBe(1);
 });

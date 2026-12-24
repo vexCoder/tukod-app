@@ -17,7 +17,6 @@ import {
   Output,
   Part,
   PermissionPrompt,
-  Pictures,
   PlanSteps,
   Thinking,
   TextAction,
@@ -27,7 +26,7 @@ import {
   Verb,
 } from '@tukod/ui';
 import {useNow} from '@/hooks/use-now';
-import {sourceOf} from '@/utils/pictures/pictures';
+import {Attached} from '@/components/attached/Attached';
 import {
   Archive,
   ArrowRight,
@@ -626,9 +625,7 @@ function Said({item, agent = 'Claude Code', agentId, workItem}: MessageProps) {
               <p className="whitespace-pre-wrap">{item.text}</p>
             )
           )}
-          {item.images && (
-            <Pictures sources={item.images.map(sourceOf)} className="mt-6" />
-          )}
+          <Attached images={item.images} files={item.files} />
         </Message>
       );
     }
@@ -642,9 +639,7 @@ function Said({item, agent = 'Claude Code', agentId, workItem}: MessageProps) {
           time={clockOf(item.at)}
         >
           <Markdown text={item.text} />
-          {item.images && (
-            <Pictures sources={item.images.map(sourceOf)} className="mt-6" />
-          )}
+          <Attached images={item.images} files={item.files} />
         </Message>
       );
     case 'agent':

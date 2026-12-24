@@ -4,6 +4,7 @@ import {codingAgentRouter} from './coding-agent.router';
 import {dialogsRouter} from './dialogs.router';
 import {projectRouter} from './project.router';
 import {searchRouter} from './search.router';
+import {sentFileRouter} from './sent-file.router';
 import {sessionRouter} from './session.router';
 import {settingsRouter} from './settings.router';
 import {taskRouter} from './task.router';
@@ -20,6 +21,7 @@ export const appRouter = router({
   dialogs: dialogsRouter,
   projects: projectRouter,
   search: searchRouter,
+  sentFiles: sentFileRouter,
   sessions: sessionRouter,
   settings: settingsRouter,
   tasks: taskRouter,

@@ -306,7 +306,7 @@ export class FakeSession implements Session {
 
   async send(
     text: string,
-    {context, images = []}: PromptOptions = {},
+    {context, images = [], files = []}: PromptOptions = {},
   ): Promise<StopReason> {
     if (images.length > 0 && !this.canSeeImages) {
       throw new AgentImagesUnsupportedError();
@@ -318,6 +318,7 @@ export class FakeSession implements Session {
         text,
         ...(context !== undefined && {context}),
         ...(images.length > 0 && {images}),
+        ...(files.length > 0 && {files}),
       },
     });
     if (text === 'fail') throw new Error('The agent hit an error.');

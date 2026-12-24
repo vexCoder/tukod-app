@@ -17,6 +17,11 @@ export {
   type ProjectFilesToolServices,
 } from './project-files.tools';
 export {
+  LARGEST_SENT,
+  SentFileService,
+  type SentFileServiceDeps,
+} from './sent-file.service';
+export {
   type NamedTaskFiles,
   type TaskFilesInput,
   TaskFilesService,

@@ -1,4 +1,4 @@
-import type {PromptImage} from '@tukod/infra-agent';
+import type {PromptFile, PromptImage} from '@tukod/infra-agent';
 import type {
   ColumnRecord,
   FactRepository,
@@ -409,27 +409,32 @@ export class BoardService {
   /**
    * The person comments on a task: it's in its story, and the agents they
    * name with an @ answer it, or else the last one on the task. It interrupts
-   * what they are on, which they then carry on with. Pictures on it go with it, and a comment may be
-   * pictures only. Once the task is archived or cancelled, no one reads it.
+   * what they are on, which they then carry on with. Pictures and files on it go with it, and a
+   * comment may be those only. Once the task is archived or cancelled, no one reads it.
    */
   async commentOnTask(
     taskId: string,
     text: string,
     images: PromptImage[] = [],
+    files: PromptFile[] = [],
   ): Promise<void> {
     const said = text.trim();
-    if (said === '' && images.length === 0) throw new BlankCommentError();
+    if (said === '' && images.length === 0 && files.length === 0) {
+      throw new BlankCommentError();
+    }
     const task = await this.task(taskId);
     const board = await this.workflowService.boardOf(task.projectId);
     await this.graphRunner.personActed(taskId);
     await this.log(task, 'comment', {
       text: said,
       ...(images.length > 0 && {images}),
+      ...(files.length > 0 && {files}),
     });
     await this.graphRunner.fire(taskId, 'comment_added', {
       mentions: mentionsIn(said, board?.agents ?? []).map(a => a.id),
       values: {comment: said},
       images,
+      ...(files.length > 0 && {files}),
     });
   }
 

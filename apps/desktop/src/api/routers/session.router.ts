@@ -1,6 +1,6 @@
 import type {RunningSession, SessionUpdate} from '@tukod/core';
 import {z} from 'zod';
-import {autoCompact, images} from '../trpc/inputs';
+import {autoCompact, files, images} from '../trpc/inputs';
 import {listen} from '../trpc/listen';
 import {procedure, router} from '../trpc/procedure';
 
@@ -73,18 +73,24 @@ export const sessionRouter = router({
         whenBusy: z.enum(['queue', 'interrupt']).optional(),
         view: z.string().optional(),
         images,
+        files,
         id: z.string().optional(),
         question: z
           .object({taskId: z.string(), number: z.number().int().min(1)})
           .optional(),
       }),
     )
-    .mutation(({ctx, input: {sessionId, text, question, ...options}}) =>
-      ctx.sessionService.send(sessionId, text, {
-        ...options,
-        note: () => ctx.questionService.messageNote(sessionId, question),
-        waits: sentAt => ctx.questionService.asksSince(sessionId, sentAt),
-      }),
+    .mutation(
+      async ({ctx, input: {sessionId, text, question, files, ...options}}) =>
+        ctx.sessionService.send(sessionId, text, {
+          ...options,
+          // One with none isn't kept waiting: messages go in the order sent.
+          ...(files && {
+            files: await ctx.sentFileService.findFiles(sessionId, files),
+          }),
+          note: () => ctx.questionService.messageNote(sessionId, question),
+          waits: sentAt => ctx.questionService.asksSince(sessionId, sentAt),
+        }),
     ),
   /**
    * Deletes one of the project's chats with its messages, stopping its turn

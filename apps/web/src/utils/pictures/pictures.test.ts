@@ -1,10 +1,9 @@
 import {describe, expect, it} from 'vite-plus/test';
 import {
+  goesAsPicture,
   MOST_BYTES,
-  PictureRefusedError,
   picturesOf,
   readPicture,
-  sizeOf,
   sourceOf,
 } from './pictures';
 
@@ -19,21 +18,20 @@ describe('readPicture', () => {
       data: 'AQID',
     });
   });
+});
 
-  it('refuses another kind of picture, or one too big', async () => {
-    const svg = new File(['<svg/>'], 'logo.svg', {type: 'image/svg+xml'});
-    const big = new File([new Uint8Array(MOST_BYTES + 1)], 'huge.png', {
-      type: 'image/png',
-    });
+describe('goesAsPicture', () => {
+  it('is a PNG, JPEG, GIF or WebP up to 10 MB', () => {
+    const of = (type: string, size = 1) =>
+      goesAsPicture(new File([new Uint8Array(size)], 'a', {type}));
 
-    await expect(readPicture(svg)).rejects.toStrictEqual(
-      new PictureRefusedError(
-        'logo.svg isn’t a PNG, JPEG, GIF or WebP picture.',
-      ),
-    );
-    await expect(readPicture(big)).rejects.toStrictEqual(
-      new PictureRefusedError('huge.png is over 10 MB.'),
-    );
+    expect(
+      ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].map(t => of(t)),
+    ).toEqual([true, true, true, true]);
+    expect(of('image/svg+xml')).toBe(false);
+    expect(of('application/pdf')).toBe(false);
+    expect(of('image/png', MOST_BYTES)).toBe(true);
+    expect(of('image/png', MOST_BYTES + 1)).toBe(false);
   });
 });
 
@@ -54,13 +52,5 @@ describe('sourceOf', () => {
     expect(sourceOf({mimeType: 'image/png', data: 'AQID'})).toBe(
       'data:image/png;base64,AQID',
     );
-  });
-});
-
-describe('sizeOf', () => {
-  it('says a size in bytes, KB or MB', () => {
-    expect(sizeOf(900)).toBe('900 B');
-    expect(sizeOf(18_400)).toBe('18 KB');
-    expect(sizeOf(1_240_000)).toBe('1.2 MB');
   });
 });

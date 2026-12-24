@@ -4,7 +4,6 @@ import {
   Markdown,
   Message,
   Part,
-  Pictures,
   TaggedText,
   ThreadRow,
 } from '@tukod/ui';
@@ -18,7 +17,7 @@ import {
   ThinkingLine,
 } from '@/components/chat-feed/ChatFeed';
 import type {Question} from '@/lib/api';
-import {sourceOf} from '@/utils/pictures/pictures';
+import {Attached} from '@/components/attached/Attached';
 import type {ActivityEntry} from '../../utils/task/activity';
 import type {Row} from '../../utils/task/rows';
 import {SentLine, StoryLine} from './StoryLine';
@@ -58,9 +57,7 @@ function Said({said}: {said: Extract<ActivityEntry, {kind: 'said'}>}) {
       ) : (
         <Markdown text={said.text} />
       )}
-      {said.images && (
-        <Pictures sources={said.images.map(sourceOf)} className="mt-6" />
-      )}
+      <Attached images={said.images} files={said.files} />
     </Message>
   );
 }

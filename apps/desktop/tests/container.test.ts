@@ -54,6 +54,7 @@ describe('the app container', () => {
       appVersion: '0.1.0',
       worktreeRoot: join(dir, 'worktrees'),
       homeDir: dir,
+      sentFileRoot: join(dir, 'sent-files'),
       fileShower,
       folderPicker: {
         pickFolder: () => Promise.resolve('W:\\work\\app'),
@@ -105,6 +106,7 @@ describe('the app container', () => {
       appVersion: '0.1.0',
       worktreeRoot: join(dir, 'worktrees'),
       homeDir: dir,
+      sentFileRoot: join(dir, 'sent-files'),
       fileShower,
       folderPicker: {
         pickFolder: () => Promise.resolve(null),
@@ -159,6 +161,7 @@ describe('the app container', () => {
       appVersion: '0.1.0',
       worktreeRoot: join(dir, 'worktrees'),
       homeDir: dir,
+      sentFileRoot: join(dir, 'sent-files'),
       fileShower,
       folderPicker: {
         pickFolder: () => Promise.resolve(null),
@@ -184,6 +187,7 @@ describe('the app container', () => {
       appVersion: '0.1.0',
       worktreeRoot: join(dir, 'worktrees'),
       homeDir: dir,
+      sentFileRoot: join(dir, 'sent-files'),
       fileShower,
       folderPicker: {
         pickFolder: () => Promise.resolve(null),
@@ -209,6 +213,7 @@ describe('the app container', () => {
       appVersion: '0.1.0',
       worktreeRoot: join(dir, 'worktrees'),
       homeDir: dir,
+      sentFileRoot: join(dir, 'sent-files'),
       fileShower,
       folderPicker: {
         pickFolder: () => Promise.resolve(null),
@@ -266,6 +271,7 @@ describe('the app container', () => {
       appVersion: '0.1.0',
       worktreeRoot: join(dir, 'worktrees'),
       homeDir: dir,
+      sentFileRoot: join(dir, 'sent-files'),
       fileShower,
       folderPicker: {
         pickFolder: () => Promise.resolve(null),

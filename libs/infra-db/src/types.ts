@@ -768,6 +768,8 @@ export interface HeldSend {
   text: string;
   /** Pictures it sends with the text, in base64. */
   images?: Array<{mimeType: string; data: string}>;
+  /** Files it sends with the text, by where they are. */
+  files?: Array<{name: string; path: string; size: number}>;
   /** The workflow's event that led to it, like `comment_added`. */
   event?: string;
   /** `waits` goes on by itself once the task's questions are answered; the rest once the person says. */

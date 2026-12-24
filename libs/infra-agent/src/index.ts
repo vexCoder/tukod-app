@@ -30,6 +30,7 @@ export type {
   PermissionDecision,
   PermissionRequest,
   PlanEntry,
+  PromptFile,
   PromptImage,
   PromptOptions,
   RawUpdate,

@@ -15,6 +15,7 @@ import {
   type PermissionDecision,
   type PermissionRequest,
   type PlanEntry,
+  type PromptFile,
   type PromptOptions,
   type RawUpdate,
   type Session,
@@ -170,7 +171,7 @@ export function createSession(
       return settings;
     },
 
-    async send(text, {context, images = []}: PromptOptions = {}) {
+    async send(text, {context, images = [], files = []}: PromptOptions = {}) {
       if (images.length > 0 && !canSeeImages) {
         throw new AgentImagesUnsupportedError();
       }
@@ -181,6 +182,7 @@ export function createSession(
           text,
           ...(context !== undefined && {context}),
           ...(images.length > 0 && {images}),
+          ...(files.length > 0 && {files}),
         },
       });
       const prompt: ContentBlock[] = [
@@ -188,6 +190,9 @@ export function createSession(
           ? []
           : [{type: 'text' as const, text: context}]),
         {type: 'text', text},
+        ...(files.length > 0
+          ? [{type: 'text' as const, text: whereFilesAre(files)}]
+          : []),
         ...images.map(({mimeType, data}) => ({
           type: 'image' as const,
           mimeType,
@@ -378,4 +383,15 @@ export function createSession(
 
     setMode,
   };
+}
+
+/**
+ * Tells the agent of the files sent with a prompt. Every agent reads a path in
+ * words, with its spaces as they are, where a link to one is for some to skip.
+ */
+function whereFilesAre(files: PromptFile[]): string {
+  return [
+    'The person sent these files with this message. Read them where they are:',
+    ...files.map(({path}) => `- ${path}`),
+  ].join('\n');
 }

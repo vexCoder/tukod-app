@@ -4,6 +4,7 @@ import {
   type ContextReport,
   type PermissionDecision,
   type PermissionRequest,
+  type PromptFile,
   type PromptImage,
   type Session,
   type SessionEvent,
@@ -59,6 +60,8 @@ export interface TurnEnd {
 export interface SentPrompt {
   text: string;
   images: PromptImage[];
+  /** Files sent with it, if any. */
+  files?: PromptFile[];
   /** Where it came from, if the person didn't write it. */
   source?: PromptSource;
   /** What set it off, if that was given. */
@@ -100,6 +103,8 @@ export interface QueuedPrompt {
   text: string;
   /** Pictures sent with it. */
   images: PromptImage[];
+  /** Files sent with it, if any. */
+  files?: PromptFile[];
   /** The answers it tells, if that is what it is. */
   answers?: SentAnswer[];
   /** When it was sent. */
@@ -180,6 +185,8 @@ export interface SendOptions {
   answers?: SentAnswer[];
   /** Pictures sent with the text, like a pasted screenshot. */
   images?: PromptImage[];
+  /** Files sent with the text, which the agent is told where to find. */
+  files?: PromptFile[];
   /**
    * The sender's own id for it, which the queue and then the log keep, so
    * the sender knows it again in either.
@@ -215,6 +222,7 @@ type Queued =
       at: Date;
       text: string;
       images: PromptImage[];
+      files: PromptFile[];
       view: string | undefined;
       source: PromptSource | undefined;
       workItemId: string | null;
@@ -364,6 +372,7 @@ export class LiveSession {
                 id: item.id,
                 text: item.text,
                 images: item.images,
+                ...(item.files.length > 0 && {files: item.files}),
                 ...(item.answers !== undefined && {answers: item.answers}),
                 at: item.at,
                 ...(item.heldAt !== undefined && {held: true as const}),
@@ -390,6 +399,7 @@ export class LiveSession {
       note,
       answers,
       images = [],
+      files = [],
       id,
       waits,
     }: SendOptions = {},
@@ -405,6 +415,7 @@ export class LiveSession {
         at: new Date(),
         text,
         images,
+        files,
         view,
         source,
         workItemId,
@@ -662,6 +673,7 @@ export class LiveSession {
           const prompt: SentPrompt = {
             text: next.text,
             images: next.images,
+            ...(next.files.length > 0 && {files: next.files}),
             ...(next.source !== undefined && {source: next.source}),
             ...(next.logCause && {cause}),
           };
@@ -670,7 +682,7 @@ export class LiveSession {
           try {
             const stopReason = await this.runTurn(
               note === undefined ? next.text : `${next.text}\n\n${note}`,
-              next.images,
+              {images: next.images, files: next.files},
               next.view,
               next.source,
             );
@@ -709,7 +721,7 @@ export class LiveSession {
 
   private runTurn(
     text: string,
-    images: PromptImage[],
+    {images, files}: {images: PromptImage[]; files: PromptFile[]},
     view: string | undefined,
     source: PromptSource | undefined,
   ): Promise<StopReason> {
@@ -721,6 +733,7 @@ export class LiveSession {
       const sending = session.send(text, {
         ...(context !== undefined && {context}),
         ...(images.length > 0 && {images}),
+        ...(files.length > 0 && {files}),
       });
       this.prompted = true;
       // Stopped before the agent had the prompt, as while it was starting:
@@ -971,10 +984,11 @@ export class LiveSession {
 
 /** What an agent was sent, from the prompt its log keeps. */
 export function sentPrompt(data: unknown): SentPrompt {
-  const {text, note, images, source, cause} = (data ?? {}) as {
+  const {text, note, images, files, source, cause} = (data ?? {}) as {
     text?: unknown;
     note?: unknown;
     images?: PromptImage[];
+    files?: PromptFile[];
     source?: PromptSource;
     cause?: TurnCause;
   };
@@ -985,6 +999,7 @@ export function sentPrompt(data: unknown): SentPrompt {
       ? whole.slice(0, whole.length - end.length)
       : whole,
     images: images ?? [],
+    ...(files !== undefined && {files}),
     ...(source !== undefined && {source}),
     ...(cause !== undefined && {cause}),
   };

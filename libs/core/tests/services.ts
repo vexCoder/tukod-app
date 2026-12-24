@@ -27,6 +27,7 @@ import {
   QuestionService,
   RunningSessionService,
   SearchService,
+  SentFileService,
   SessionService,
   sessionScopes,
   LabelService,
@@ -48,6 +49,8 @@ export interface ServicesOptions {
    * in the system's temp folder; a test that makes tasks gives its own.
    */
   worktreeRoot?: string;
+  /** Where files sent with messages are kept. */
+  sentFileRoot?: string;
   /** tukod's own folder, where a chat with no project runs. */
   homeDir?: string;
 }
@@ -74,6 +77,7 @@ export function servicesFor(
     agent = new FakeAgent(),
     worktreeRoot = join(tmpdir(), 'tukod-test-worktrees'),
     homeDir = join(tmpdir(), 'tukod-test-home'),
+    sentFileRoot = join(tmpdir(), 'tukod-test-sent-files'),
   }: ServicesOptions = {},
 ) {
   const repositories = {
@@ -151,6 +155,7 @@ export function servicesFor(
     appSettingsService,
     taskFilesService,
   });
+  const sentFileService = new SentFileService({sentFileRoot});
   const agentHost = new AgentHost<LiveSession>({
     agentStarter: {agentId: 'fake', start: () => Promise.resolve(agent)},
   });
@@ -165,8 +170,10 @@ export function servicesFor(
       projectService: lazy.projectService,
       agentSessionService: lazy.agentSessionService,
       codingAgentService,
+      sentFileService,
     })),
     agentHost,
+    sentFileService,
   });
   const workItemService = new WorkItemService({
     ...repositories,
@@ -199,6 +206,7 @@ export function servicesFor(
     boardEvents,
     git,
     locks,
+    sentFileService,
   });
   const textServices = {
     questionService,
@@ -298,6 +306,7 @@ export function servicesFor(
     taskFilesService,
     envService,
     projectFileService,
+    sentFileService,
     agentHost,
     codingAgentService,
     appSettingsService,

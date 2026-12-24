@@ -123,7 +123,7 @@ describe('Composer', () => {
     expect(onRemoveFile).toHaveBeenCalledWith('f1');
   });
 
-  it('takes pictures pasted in, dropped on it, or picked with its button, and nothing else', async () => {
+  it('takes files of any kind pasted in, dropped on it, or picked with its paperclip', async () => {
     const onAddFiles = vi.fn<(files: File[]) => void>();
     await render(
       <Typed
@@ -159,15 +159,19 @@ describe('Composer', () => {
           cancelable: true,
         }),
       );
-    await userEvent.upload(page.getByLabelText('Pictures to add'), shot);
+    await userEvent.upload(page.getByLabelText('Files to add'), notes);
 
-    expect(onAddFiles.mock.calls).toEqual([[[shot]], [[shot]], [[shot]]]);
+    expect(onAddFiles.mock.calls).toEqual([
+      [[shot, notes]],
+      [[notes, shot]],
+      [[notes]],
+    ]);
     await expect
-      .element(page.getByRole('button', {name: 'Add pictures'}))
+      .element(page.getByRole('button', {name: 'Add files'}))
       .toBeVisible();
   });
 
-  it('sends pictures with nothing typed, and has no picture button without a way to add them', async () => {
+  it('sends files with nothing typed, and has no paperclip without a way to add them', async () => {
     const onSend = vi.fn<(text: string, options: {now: boolean}) => void>();
     const {rerender} = await render(
       <Typed
@@ -184,7 +188,7 @@ describe('Composer', () => {
 
     await rerender(<Typed status="idle" onSend={onSend} onStop={() => {}} />);
     await expect
-      .element(page.getByRole('button', {name: 'Add pictures'}))
+      .element(page.getByRole('button', {name: 'Add files'}))
       .not.toBeInTheDocument();
   });
 

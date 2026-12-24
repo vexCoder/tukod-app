@@ -145,3 +145,21 @@ export class FileTooLargeError extends Error {
     super(`${path} is larger than 10 MB.`);
   }
 }
+
+/** A file sent with a message is copied into tukod's own data, so it can only be so large. */
+export class SentFileTooLargeError extends Error {
+  override readonly name = 'SentFileTooLargeError';
+
+  constructor(readonly file: string) {
+    super(`${file} is over 50 MB.`);
+  }
+}
+
+/** No file sent with a message is there, or not one of that chat or task. */
+export class SentFileNotFoundError extends Error {
+  override readonly name = 'SentFileNotFoundError';
+
+  constructor(readonly path: string) {
+    super(`There is no file at ${path} anymore.`);
+  }
+}

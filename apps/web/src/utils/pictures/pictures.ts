@@ -1,3 +1,5 @@
+import {base64Of} from '../sent-files/sent-files';
+
 /** The kinds of picture agents take. */
 const KINDS = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 
@@ -12,32 +14,19 @@ export interface Picture {
 const isKind = (type: unknown): type is PictureKind =>
   KINDS.includes(type as PictureKind);
 
-/** The biggest picture sent: 10 MB. */
+/** The biggest picture an agent is shown: 10 MB. */
 export const MOST_BYTES = 10 * 1024 * 1024;
 
-/** A file that can't be sent as a picture, saying why. */
-export class PictureRefusedError extends Error {
-  override name = 'PictureRefusedError';
-}
+/** The most pictures an agent is shown with one message or comment. */
+export const MOST_PICTURES = 8;
 
-/** Reads a file to send as a picture, refusing other kinds and big ones. */
+/** Whether an agent can be shown it. Any other goes as a file. */
+export const goesAsPicture = (file: File): boolean =>
+  isKind(file.type) && file.size <= MOST_BYTES;
+
+/** Reads a picture an agent can be shown. */
 export async function readPicture(file: File): Promise<Picture> {
-  const kind = file.type;
-  if (!isKind(kind)) {
-    throw new PictureRefusedError(
-      `${file.name} isn’t a PNG, JPEG, GIF or WebP picture.`,
-    );
-  }
-  if (file.size > MOST_BYTES) {
-    throw new PictureRefusedError(`${file.name} is over 10 MB.`);
-  }
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  // In pieces, so a big picture doesn't overflow the call's arguments.
-  for (let at = 0; at < bytes.length; at += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  }
-  return {mimeType: kind, data: btoa(binary)};
+  return {mimeType: file.type as PictureKind, data: await base64Of(file)};
 }
 
 /** The pictures a prompt or comment event says it carried. */
@@ -56,11 +45,4 @@ export function picturesOf(data: Record<string, unknown>): Picture[] {
 /** The picture as a `data:` URL, to show it. */
 export function sourceOf(picture: {mimeType: string; data: string}): string {
   return `data:${picture.mimeType};base64,${picture.data}`;
-}
-
-/** A size in words: `900 B`, `18 KB` or `1.2 MB`. */
-export function sizeOf(bytes: number): string {
-  if (bytes < 1000) return `${bytes} B`;
-  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} KB`;
-  return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }

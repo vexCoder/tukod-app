@@ -1,4 +1,5 @@
 import {type Picture, picturesOf} from '@/utils/pictures/pictures';
+import {type SentFile, sentFilesOf} from '@/utils/sent-files/sent-files';
 // A session's log as a chat reads it: your messages, the board's, the
 // agent's, and runs of activity between them (thoughts, tool calls, what the
 // board did, how the turn ended), each one line. Events that say nothing to
@@ -158,6 +159,8 @@ export type FeedItem =
       at: Date;
       /** The pictures sent with it, if any. */
       images?: Picture[];
+      /** The other files sent with it, if any. */
+      files?: SentFile[];
     }
   /** What the workflow told the agent, with who it shows as from. */
   | {
@@ -167,6 +170,8 @@ export type FeedItem =
       from: string;
       at: Date;
       images?: Picture[];
+      /** The other files sent with it, if any. */
+      files?: SentFile[];
     }
   | {
       kind: 'agent';
@@ -579,7 +584,11 @@ export function feedOf(
         // The workflow's prompts say who they show as from.
         const from = text((data['source'] ?? {}) as Data, 'from');
         const images = picturesOf(data);
-        const withImages = images.length > 0 ? {images} : {};
+        const files = sentFilesOf(data);
+        const attached = {
+          ...(images.length > 0 && {images}),
+          ...(files.length > 0 && {files}),
+        };
         if (from !== '') {
           items.push({
             kind: 'board',
@@ -587,7 +596,7 @@ export function feedOf(
             text: text(data, 'text'),
             from,
             at: event.createdAt,
-            ...withImages,
+            ...attached,
           });
           break;
         }
@@ -608,7 +617,7 @@ export function feedOf(
           where,
           at: event.createdAt,
           ...(answers.length > 0 && {answers}),
-          ...withImages,
+          ...attached,
         });
         break;
       }

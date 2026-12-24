@@ -57,6 +57,7 @@ async function start(): Promise<void> {
     appVersion: app.getVersion(),
     worktreeRoot: join(userData, 'worktrees'),
     homeDir: userData,
+    sentFileRoot: join(userData, 'sent-files'),
     folderPicker: new ElectronFolderPicker(),
     fileShower: {showInFolder: path => shell.showItemInFolder(path)},
     windowControls: new ElectronWindowControls(() => mainWindow),

@@ -13,6 +13,7 @@ import type {
   SessionRepository,
 } from '@tukod/infra-db';
 import {ProjectNotFoundError} from '../projects/project.errors';
+import type {SentFileService} from '../files/sent-file.service';
 import type {AgentHost} from './agent-host';
 import {
   LiveSession,
@@ -76,6 +77,7 @@ export interface SessionServiceDeps {
   sessionRepository: SessionRepository;
   sessionEventRepository: SessionEventRepository;
   agentHost: AgentHost<LiveSession>;
+  sentFileService: Pick<SentFileService, 'forgetFiles'>;
 }
 
 /** A session as it is saved, and what it is doing now. */
@@ -120,6 +122,7 @@ export class SessionService {
   private readonly sessionRepository: SessionRepository;
   private readonly sessionEventRepository: SessionEventRepository;
   private readonly agentHost: AgentHost<LiveSession>;
+  private readonly sentFileService: Pick<SentFileService, 'forgetFiles'>;
   private readonly statusListeners = new Set<StatusListener>();
   private readonly turnStartListeners = new Set<TurnStartListener>();
   private readonly turnEndListeners = new Set<TurnEndListener>();
@@ -134,12 +137,14 @@ export class SessionService {
     sessionRepository,
     sessionEventRepository,
     agentHost,
+    sentFileService,
   }: SessionServiceDeps) {
     this.projectRepository = projectRepository;
     this.sessionScopes = sessionScopes;
     this.sessionRepository = sessionRepository;
     this.sessionEventRepository = sessionEventRepository;
     this.agentHost = agentHost;
+    this.sentFileService = sentFileService;
   }
 
   /**
@@ -219,8 +224,8 @@ export class SessionService {
   }
 
   /**
-   * Deletes one of the project's chats with all its messages, stopping its
-   * turn first. What it changed stays: files, commits, branches, facts and
+   * Deletes one of the project's chats with all its messages and the files
+   * sent in it, stopping its turn first. What it changed stays: files, commits, branches, facts and
    * tags. A task's sessions can't be deleted this way.
    */
   async removeProjectSession(sessionId: string): Promise<void> {
@@ -228,6 +233,7 @@ export class SessionService {
     if (session === null) throw new SessionNotFoundError(sessionId);
     if (session.taskId !== null) throw new NotAChatError(sessionId);
     await this.endSession(sessionId);
+    await this.sentFileService.forgetFiles(sessionId);
     await this.sessionRepository.deleteSession(sessionId);
   }
 

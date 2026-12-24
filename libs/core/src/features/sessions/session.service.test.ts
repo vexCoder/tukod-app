@@ -283,6 +283,11 @@ function setup(stored: SessionRecord[] = [session()]) {
       lives.delete(id);
     }),
   };
+  const sentFileService = {
+    forgetFiles: vi
+      .fn<(ownerId: string) => Promise<void>>()
+      .mockResolvedValue(undefined),
+  };
   // SessionService only uses these methods, so only those are mocked.
   const service = new SessionService({
     projectRepository: projectRepository as unknown as ProjectRepository,
@@ -291,9 +296,11 @@ function setup(stored: SessionRecord[] = [session()]) {
     sessionEventRepository:
       sessionEventRepository as unknown as SessionEventRepository,
     agentHost: agentHost as unknown as AgentHost<LiveSession>,
+    sentFileService,
   });
   return {
     service,
+    sentFileService,
     projectRepository,
     sessionRepository,
     sessionEventRepository,
@@ -947,11 +954,9 @@ describe('chats', () => {
     });
   });
 
-  it('deletes a chat, stopping its turn and letting its live state go first', async () => {
-    const {service, sessionRepository, agentHost, lives} = setup([
-      session('s1'),
-      session('s2'),
-    ]);
+  it('deletes a chat with the files sent in it, stopping its turn and letting its live state go first', async () => {
+    const {service, sentFileService, sessionRepository, agentHost, lives} =
+      setup([session('s1'), session('s2')]);
     const live = liveMock({status: 'working', queued: []});
     lives.set('s1', live);
 
@@ -961,6 +966,7 @@ describe('chats', () => {
     expect(live.close).toHaveBeenCalledOnce();
     expect(agentHost.forget).toHaveBeenCalledWith('s1');
     expect(sessionRepository.deleteSession).toHaveBeenCalledWith('s1');
+    expect(sentFileService.forgetFiles.mock.calls).toEqual([['s1']]);
     expect(live.stop.mock.invocationCallOrder[0]!).toBeLessThan(
       sessionRepository.deleteSession.mock.invocationCallOrder[0]!,
     );

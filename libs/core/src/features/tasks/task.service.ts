@@ -11,6 +11,7 @@ import type {
 import {FolderInUseError, type Git} from '@tukod/infra-git';
 import type {BoardEvents} from '../boards/board-events';
 import type {GraphRunner} from '../boards/graph-runner';
+import type {SentFileService} from '../files/sent-file.service';
 import type {Locks} from '../boards/locks';
 import type {
   TaskFilesInput,
@@ -41,6 +42,7 @@ export interface TaskServiceDeps {
   boardEvents: BoardEvents;
   git: Git;
   locks: Locks;
+  sentFileService: Pick<SentFileService, 'forgetFiles'>;
 }
 
 /** A task's key: the project's key, a dash, and the task's number. */
@@ -100,6 +102,7 @@ export class TaskService {
   private readonly boardEvents: BoardEvents;
   private readonly git: Git;
   private readonly locks: Locks;
+  private readonly sentFileService: Pick<SentFileService, 'forgetFiles'>;
 
   constructor({
     projectRepository,
@@ -113,6 +116,7 @@ export class TaskService {
     boardEvents,
     git,
     locks,
+    sentFileService,
   }: TaskServiceDeps) {
     this.projectRepository = projectRepository;
     this.taskRepository = taskRepository;
@@ -125,6 +129,7 @@ export class TaskService {
     this.boardEvents = boardEvents;
     this.git = git;
     this.locks = locks;
+    this.sentFileService = sentFileService;
   }
 
   /**
@@ -303,8 +308,10 @@ export class TaskService {
         await this.worktreeService.removeFolder(id, {
           forget: kind === 'delete',
         });
-        if (kind === 'delete') await this.taskRepository.deleteTask(id);
-        else {
+        if (kind === 'delete') {
+          await this.sentFileService.forgetFiles(id);
+          await this.taskRepository.deleteTask(id);
+        } else {
           await this.graphRunner.archived(id);
           await this.taskRepository.updateTask(id, {
             archivedAt: new Date(),

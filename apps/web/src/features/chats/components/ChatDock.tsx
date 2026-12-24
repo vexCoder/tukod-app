@@ -7,7 +7,6 @@ import {
   FactTag,
   GivenAnswers,
   HeldOpen,
-  Pictures,
   QueuedMessage,
   SearchBar,
   TextAction,
@@ -23,7 +22,8 @@ import {
 } from '@/api/sessions';
 import {ChatFeed} from '@/components/chat-feed/ChatFeed';
 import {useNow} from '@/hooks/use-now';
-import {usePictureDraft} from '@/hooks/use-picture-draft';
+import {Attached} from '@/components/attached/Attached';
+import {useFileDraft} from '@/hooks/use-file-draft';
 import {useReport, useReports} from '@/hooks/use-reports';
 import {useSearch} from '@/hooks/use-search';
 import {useShowSaid} from '@/hooks/use-show-said';
@@ -38,7 +38,8 @@ import {useAsked} from '@/stores/asks';
 import {ownerKey, useChatDock} from '@/stores/chat-dock';
 import {useRecents} from '@/stores/recents';
 import {ageOf} from '@/utils/age';
-import {type Picture, sourceOf} from '@/utils/pictures/pictures';
+import type {Picture} from '@/utils/pictures/pictures';
+import type {SentFile} from '@/utils/sent-files/sent-files';
 import {answersOf, type FeedItem, feedOf} from '@/utils/session-feed/feed';
 import {answersText, partsOfFeed} from '@/utils/session-feed/search';
 import {aboutFact} from '@/utils/session-feed/where';
@@ -143,7 +144,7 @@ function DockedChat({projectId}: {projectId: string | null}) {
   const [error, setError] = useState<string | null>(null);
   const text = texts[chat.id] ?? '';
   const fail = (e: unknown) => setError(messageOf(e));
-  const draft = usePictureDraft(chat.id, setError);
+  const draft = useFileDraft(chat.id, setError);
   const messages = useRef<HTMLDivElement>(null);
 
   // What was sent shows at once, until the queue or the log has it.
@@ -176,8 +177,58 @@ function DockedChat({projectId}: {projectId: string | null}) {
       where: s.where,
       at: s.at,
       ...(s.images.length > 0 && {images: s.images}),
+      ...(s.files.length > 0 && {files: s.files}),
     })),
   ];
+
+  /** Sends what is in the box, which empties at once, and shows it until the queue or the log has it. */
+  async function sendMessage(
+    words: string,
+    {now}: {now: boolean},
+  ): Promise<void> {
+    setError(null);
+
+    setTexts(t => ({...t, [chat.id]: ''}));
+    const going = draft.ready();
+    draft.clear();
+    // One just dropped in may still be on its way.
+    const {images, files} = await going;
+    const id = crypto.randomUUID();
+    setSending(old => [
+      ...old,
+      {
+        id,
+        chatId: chat.id,
+        text: words,
+        where: asking !== undefined && view !== undefined ? view : null,
+        at: new Date(),
+        images,
+        files,
+      },
+    ]);
+    // It resolves when the turn ends; the box empties now.
+    send
+      .mutateAsync({
+        sessionId: chat.id,
+        id,
+        text: words,
+        whenBusy: now ? 'interrupt' : 'queue',
+        ...(view !== undefined && {view}),
+        ...(images.length > 0 && {images}),
+        ...(files.length > 0 && {files: files.map(({path}) => path)}),
+        // What it is said over, which its agent is told.
+        ...(card && {
+          question: {
+            taskId: card.shown.taskId,
+            number: card.shown.number,
+          },
+        }),
+      })
+      .catch(fail)
+      // The log has it by now, unless it was dropped or refused.
+      .finally(() => forget(id));
+    if (asking !== undefined) stopAsking(projectId);
+  }
 
   /** Shows a new chat, with something to say in it if any. */
   async function newChat(words = ''): Promise<void> {
@@ -285,38 +336,38 @@ function DockedChat({projectId}: {projectId: string | null}) {
               }
             />
           </HeldOpen>
-          {feed.queued.map(({id, text: words, images, answers, held}) => (
-            <QueuedMessage
-              key={id}
-              held={held ?? false}
-              onSendNow={() =>
-                sendQueuedNow
-                  .mutateAsync({sessionId: chat.id, messageId: id})
-                  .catch(fail)
-              }
-              onRemove={() => {
-                forget(id);
-                return removeQueued
-                  .mutateAsync({sessionId: chat.id, messageId: id})
-                  .catch(fail);
-              }}
-            >
-              {answers ? (
-                <div data-part={id}>
-                  <GivenAnswers answers={answersOf(answers)} />
-                </div>
-              ) : (
-                words !== '' && (
-                  <p data-part={id} className="whitespace-pre-wrap">
-                    {words}
-                  </p>
-                )
-              )}
-              {images.length > 0 && (
-                <Pictures sources={images.map(sourceOf)} className="mt-6" />
-              )}
-            </QueuedMessage>
-          ))}
+          {feed.queued.map(
+            ({id, text: words, images, files, answers, held}) => (
+              <QueuedMessage
+                key={id}
+                held={held ?? false}
+                onSendNow={() =>
+                  sendQueuedNow
+                    .mutateAsync({sessionId: chat.id, messageId: id})
+                    .catch(fail)
+                }
+                onRemove={() => {
+                  forget(id);
+                  return removeQueued
+                    .mutateAsync({sessionId: chat.id, messageId: id})
+                    .catch(fail);
+                }}
+              >
+                {answers ? (
+                  <div data-part={id}>
+                    <GivenAnswers answers={answersOf(answers)} />
+                  </div>
+                ) : (
+                  words !== '' && (
+                    <p data-part={id} className="whitespace-pre-wrap">
+                      {words}
+                    </p>
+                  )
+                )}
+                <Attached images={images} files={files} />
+              </QueuedMessage>
+            ),
+          )}
         </div>
       </ChatScroll>
       {error && (
@@ -365,46 +416,10 @@ function DockedChat({projectId}: {projectId: string | null}) {
           onRemoveFile={draft.remove}
           onAddFiles={files => {
             setError(null);
-            void draft.add(files);
+            draft.add(files);
           }}
-          onSend={(words, {now}) => {
-            setError(null);
-            setTexts(t => ({...t, [chat.id]: ''}));
-            const images = draft.pictures;
-            draft.clear();
-            const id = crypto.randomUUID();
-            setSending(old => [
-              ...old,
-              {
-                id,
-                chatId: chat.id,
-                text: words,
-                where: asking !== undefined && view !== undefined ? view : null,
-                at: new Date(),
-                images,
-              },
-            ]);
-            // It resolves when the turn ends; the box empties now.
-            send
-              .mutateAsync({
-                sessionId: chat.id,
-                id,
-                text: words,
-                whenBusy: now ? 'interrupt' : 'queue',
-                ...(view !== undefined && {view}),
-                ...(images.length > 0 && {images}),
-                // What it is said over, which its agent is told.
-                ...(card && {
-                  question: {
-                    taskId: card.shown.taskId,
-                    number: card.shown.number,
-                  },
-                }),
-              })
-              .catch(fail)
-              // The log has it by now, unless it was dropped or refused.
-              .finally(() => forget(id));
-            if (asking !== undefined) stopAsking(projectId);
+          onSend={(words, options) => {
+            void sendMessage(words, options);
           }}
           onStop={() => {
             // What waits is dropped with the turn.
@@ -458,6 +473,7 @@ interface Sending {
   where: string | null;
   at: Date;
   images: Picture[];
+  files: SentFile[];
 }
 
 /** The id a message in the log was sent with, if the event is one. */

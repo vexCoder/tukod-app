@@ -1535,6 +1535,24 @@ describe('commentOnTask', () => {
     ]);
   });
 
+  it('takes files with the comment, which may be files only, and passes them to the chains', async () => {
+    const {service, graphRunner, logged} = setup();
+    const plan = {name: 'plan.pdf', path: '/sent/t1/a/plan.pdf', size: 3};
+
+    await service.commentOnTask('t1', ' ', [], [plan]);
+
+    expect(logged).toEqual([
+      ['story-t1', 'comment', {text: '', files: [plan]}, undefined],
+    ]);
+    expect(graphRunner.fire.mock.calls).toEqual([
+      [
+        't1',
+        'comment_added',
+        {mentions: [], values: {comment: ''}, images: [], files: [plan]},
+      ],
+    ]);
+  });
+
   it('refuses a blank comment, and one on a task that does not exist', async () => {
     const {service, graphRunner, logged} = setup();
 

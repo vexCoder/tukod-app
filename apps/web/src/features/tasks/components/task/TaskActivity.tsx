@@ -11,7 +11,7 @@ import {
 } from '@tukod/ui';
 import {useRef, useState} from 'react';
 import {type SessionFeed, useAnswerPermission, useChats} from '@/api/sessions';
-import {usePictureDraft} from '@/hooks/use-picture-draft';
+import {useFileDraft} from '@/hooks/use-file-draft';
 import {useSearch} from '@/hooks/use-search';
 import {useShowSaid} from '@/hooks/use-show-said';
 import {type BoardTask, messageOf, type WorkflowAgent} from '@/lib/api';
@@ -101,7 +101,7 @@ export function TaskActivity({
   const locked = useLockedBy();
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const draft = usePictureDraft(task.id, setError);
+  const draft = useFileDraft(task.id, setError);
   const section = useRef<HTMLElement>(null);
   const thread = useRef<HTMLDivElement>(null);
 
@@ -287,16 +287,18 @@ export function TaskActivity({
           onRemoveFile={draft.remove}
           onAddFiles={files => {
             setError(null);
-            void draft.add(files);
+            draft.add(files);
           }}
           onSend={async said => {
             setError(null);
-            const images = draft.pictures;
             try {
+              // One just dropped in may still be on its way.
+              const {images, files} = await draft.ready();
               await comment.mutateAsync({
                 taskId: task.id,
                 text: said,
                 ...(images.length > 0 && {images}),
+                ...(files.length > 0 && {files: files.map(({path}) => path)}),
               });
               draft.clear();
               // What it was open to answer goes back to its row.

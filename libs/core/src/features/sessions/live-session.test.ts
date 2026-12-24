@@ -306,6 +306,29 @@ describe('send', () => {
     ]);
   });
 
+  it('gives the agent the files sent with a prompt, and shows them on one that waits its turn', async () => {
+    const {live, events} = setup();
+    const plan = {name: 'plan.pdf', path: '/sent/s1/a/plan.pdf', size: 3};
+    const first = live.send('first');
+    const second = live.send('this one', {files: [plan]});
+
+    expect(live.status.queued).toEqual([
+      {
+        id: expect.any(String),
+        text: 'this one',
+        images: [],
+        files: [plan],
+        at: expect.any(Date),
+      },
+    ]);
+    await Promise.all([first, second]);
+
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'first'},
+      {text: 'this one', files: [plan]},
+    ]);
+  });
+
   it('resumes the agent session it had, and keeps its id', async () => {
     const agent = new FakeAgent();
     agent.known.add('acp-old');
@@ -519,6 +542,7 @@ describe('sentPrompt', () => {
   const source = {from: 'Workflow', nodeId: 'n1'};
   const cause = {event: 'task_moved', byPerson: false};
   const images = [{mimeType: 'image/png', data: 'iVBORw0KGgo='}];
+  const files = [{name: 'plan.pdf', path: '/sent/t1/a/plan.pdf', size: 3}];
 
   it('is what the agent was sent, from the log as from the end of its turn: without the note or where the person was', async () => {
     const {live, events, turnHooks} = setup();
@@ -527,13 +551,14 @@ describe('sentPrompt', () => {
       source,
       cause,
       images,
+      files,
       note: 'Changed since last time:\n- Overview: Keep them',
       view: "TUK-3's board",
     });
     await live.send('Thanks');
 
     const sent = [
-      {text: 'Do it.', images, source, cause},
+      {text: 'Do it.', images, files, source, cause},
       {text: 'Thanks', images: []},
     ];
     expect(

@@ -1048,6 +1048,37 @@ describe('infra-agent', () => {
     await agent.close();
   });
 
+  it('tells the agent where the files sent with the text are, and logs them with it', async () => {
+    const {agent, seen} = await setup();
+    const session = await agent.newSession({cwd: '/work'});
+    const events: SessionEvent[] = [];
+    session.onEvent(event => events.push(event));
+    const files = [
+      {name: 'my plan.pdf', path: 'C:\\sent\\s1\\a\\my plan.pdf', size: 3},
+      {name: 'b.csv', path: 'C:\\sent\\s1\\b\\b.csv', size: 4},
+    ];
+
+    await session.send('check these', {files});
+
+    expect(seen.prompts).toEqual([
+      [
+        {type: 'text', text: 'check these'},
+        {
+          type: 'text',
+          text: [
+            'The person sent these files with this message. Read them where they are:',
+            '- C:\\sent\\s1\\a\\my plan.pdf',
+            '- C:\\sent\\s1\\b\\b.csv',
+          ].join('\n'),
+        },
+      ],
+    ]);
+    expect(events.filter(e => e.type === 'prompt').map(e => e.data)).toEqual([
+      {text: 'check these', files},
+    ]);
+    await agent.close();
+  });
+
   it("refuses pictures to an agent that can't see them, sending and logging nothing", async () => {
     const {agent, seen} = await setup({images: false});
     expect(agent.canSeeImages).toBe(false);

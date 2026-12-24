@@ -888,7 +888,20 @@ describe('TaskActivity', () => {
     );
   });
 
-  it('sends pictures with a comment, even with nothing typed, shows them, and says why a file is refused', async () => {
+  /** Drops files on the comment box. */
+  function drop(...files: File[]): void {
+    const dataTransfer = new DataTransfer();
+    for (const file of files) dataTransfer.items.add(file);
+    // As a copy it would lose the size a test gave it.
+    Object.defineProperty(dataTransfer, 'files', {value: files});
+    composer()
+      .element()
+      .dispatchEvent(
+        new DragEvent('drop', {dataTransfer, bubbles: true, cancelable: true}),
+      );
+  }
+
+  it('sends pictures and files with a comment, even with nothing typed, shows them, and says why one is refused', async () => {
     const {backend, taskId} = await openActivity();
     const shot = new File(
       [Uint8Array.from(atob(DOT), c => c.charCodeAt(0))],
@@ -897,23 +910,36 @@ describe('TaskActivity', () => {
         type: 'image/png',
       },
     );
-    const logo = new File(['<svg/>'], 'logo.svg', {type: 'image/svg+xml'});
-    const picker = activity().getByLabelText('Pictures to add');
+    const plan = new File(['the plan'], 'plan.pdf', {type: 'application/pdf'});
+    const film = new File(['x'], 'film.mp4', {type: 'video/mp4'});
+    Object.defineProperty(film, 'size', {value: 212 * 1024 * 1024});
 
-    await userEvent.upload(picker, logo);
+    drop(film);
     await expect
       .element(activity().getByRole('alert'))
-      .toHaveTextContent('logo.svg isn’t a PNG, JPEG, GIF or WebP picture.');
-    await userEvent.upload(picker, shot);
+      .toHaveTextContent('film.mp4 is 212 MB. A file can be up to 50 MB.');
+    drop(shot, plan);
     await expect.element(activity().getByText('shot.png')).toBeVisible();
+    await expect.element(activity().getByRole('alert')).not.toBeInTheDocument();
     await activity().getByRole('button', {name: 'Send'}).click();
 
     await expect
       .element(activity().getByText('shot.png'))
       .not.toBeInTheDocument();
     expect(callsTo(backend, 'tasks.board.commentOnTask')).toEqual([
-      {taskId, text: '', images: [{mimeType: 'image/png', data: DOT}]},
+      {
+        taskId,
+        text: '',
+        images: [{mimeType: 'image/png', data: DOT}],
+        files: [backend.sentFiles[0]!.path],
+      },
     ]);
+    await thread()
+      .getByRole('button', {name: 'Show plan.pdf in its folder'})
+      .click();
+    await expect
+      .poll(() => backend.shownInFolder)
+      .toEqual([backend.sentFiles[0]!.path]);
     await expect
       .element(thread().getByRole('img', {name: 'Picture 1'}))
       .toBeVisible();
@@ -928,7 +954,7 @@ describe('TaskActivity', () => {
       {type: 'image/png'},
     );
 
-    await userEvent.upload(activity().getByLabelText('Pictures to add'), shot);
+    await userEvent.upload(activity().getByLabelText('Files to add'), shot);
     await activity().getByRole('button', {name: 'Remove shot.png'}).click();
     await composer().fill('Never mind the picture.');
     await userEvent.keyboard('{Enter}');

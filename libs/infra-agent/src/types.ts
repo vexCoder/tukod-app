@@ -196,7 +196,15 @@ interface Logged<Type extends string, Data> {
  * chunks are merged; every other agent update is kept exactly as it was sent.
  */
 export type SessionEvent =
-  | Logged<'prompt', {text: string; context?: string; images?: PromptImage[]}>
+  | Logged<
+      'prompt',
+      {
+        text: string;
+        context?: string;
+        images?: PromptImage[];
+        files?: PromptFile[];
+      }
+    >
   | Logged<'message' | 'thought', {text: string; messageId: string | null}>
   | Logged<
       | 'tool_call'
@@ -235,12 +243,23 @@ export interface PromptOptions {
   context?: string;
   /** Pictures sent after the text, like a pasted screenshot. */
   images?: PromptImage[];
+  /** Files sent with the text, which the agent is told where to find. */
+  files?: PromptFile[];
 }
 
 /** A picture in a prompt: its type, like `image/png`, and its bytes in base64. */
 export interface PromptImage {
   mimeType: string;
   data: string;
+}
+
+/** A file on the computer that goes with a prompt, for the agent to read. */
+export interface PromptFile {
+  name: string;
+  /** Where it is, whole. */
+  path: string;
+  /** In bytes. */
+  size: number;
 }
 
 export interface Session {

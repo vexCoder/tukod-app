@@ -1,6 +1,6 @@
 import {type BoardTask, IMPACTS, TASK_TYPES} from '@tukod/core';
 import {z} from 'zod';
-import {images} from '../trpc/inputs';
+import {files, images} from '../trpc/inputs';
 import {listen} from '../trpc/listen';
 import {procedure, router} from '../trpc/procedure';
 
@@ -415,9 +415,14 @@ export const taskRouter = router({
       .query(({ctx, input}) => ctx.boardService.moveChecks(input.taskId)),
     /** In its activity; the agents it names answer it, or the last one on the task. */
     commentOnTask: procedure
-      .input(z.object({taskId: z.string(), text: z.string(), images}))
-      .mutation(({ctx, input}) =>
-        ctx.boardService.commentOnTask(input.taskId, input.text, input.images),
+      .input(z.object({taskId: z.string(), text: z.string(), images, files}))
+      .mutation(async ({ctx, input}) =>
+        ctx.boardService.commentOnTask(
+          input.taskId,
+          input.text,
+          input.images,
+          await ctx.sentFileService.findFiles(input.taskId, input.files ?? []),
+        ),
       ),
     /** The name of the agent that would answer a comment that names none; `null` if none can. */
     answererOf: procedure

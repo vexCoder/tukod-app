@@ -33,3 +33,6 @@ export const images = z
   )
   .max(MOST_IMAGES)
   .optional();
+
+/** The files sent with a message or comment, by where `sentFiles.keep` put them. */
+export const files = z.array(z.string().min(1)).optional();

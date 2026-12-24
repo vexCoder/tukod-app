@@ -1,3 +1,4 @@
+import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {AgentLoginRequiredError, type Agent} from '@tukod/infra-agent';
@@ -23,6 +24,8 @@ import {
 let db: Database;
 let agent: FakeAgent;
 let projectId: string;
+/** Where the files sent with messages are kept. */
+let sentFileRoot: string;
 /** The agent host of the last service made: the app's, as it would be. */
 let host: AgentHost<LiveSession>;
 
@@ -37,8 +40,12 @@ function service(
     start = () => Promise.resolve(withAgent),
   }: {start?: () => Promise<Agent>} = {},
 ): SessionService {
-  const {projectService, agentSessionService, codingAgentService} =
-    servicesFor(db);
+  const {
+    projectService,
+    agentSessionService,
+    codingAgentService,
+    sentFileService,
+  } = servicesFor(db, {sentFileRoot});
   host = new AgentHost({agentStarter: {agentId: 'fake', start}});
   return new SessionService({
     projectRepository: db.projects,
@@ -46,10 +53,12 @@ function service(
       projectService,
       agentSessionService,
       codingAgentService,
+      sentFileService,
     })),
     sessionRepository: db.sessions,
     sessionEventRepository: db.sessionEvents,
     agentHost: host,
+    sentFileService,
   });
 }
 
@@ -80,6 +89,7 @@ function short(update: SessionUpdate): string {
 }
 
 beforeEach(async () => {
+  sentFileRoot = mkdtempSync(join(tmpdir(), 'tukod-sent-'));
   db = await openDatabase({kind: 'sqlite', path: ':memory:'});
   agent = new FakeAgent();
   ({id: projectId} = await db.projects.createProject({
@@ -92,6 +102,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await db.close();
+  rmSync(sentFileRoot, {recursive: true, force: true});
 });
 
 describe("a project's session", () => {
@@ -357,6 +368,30 @@ describe('send', () => {
       'prompt',
       {text: 'what is this', images: [shot]},
     ]);
+  });
+
+  it('gives the agent a file sent with the text, let into the folder of only its own, until the chat is deleted', async () => {
+    const sessions = service();
+    const {sentFileService} = servicesFor(db, {sentFileRoot});
+    const {id} = await sessions.getProjectSession(projectId);
+    const content = Buffer.from('id,name\n1,Acme');
+    const file = await sentFileService.keepFile(id, {
+      name: 'my clients.csv',
+      content,
+    });
+
+    await sessions.send(id, 'check this', {files: [file]});
+
+    expect(readFileSync(file.path)).toEqual(content);
+    expect(agent.started[0]?.options.additionalDirectories).toEqual([
+      join(sentFileRoot, id),
+    ]);
+    expect((await log(id))[0]).toEqual([
+      'prompt',
+      {text: 'check this', files: [file]},
+    ]);
+    await sessions.removeProjectSession(id);
+    expect(existsSync(join(sentFileRoot, id))).toBe(false);
   });
 
   it('keeps talking to the same agent session after the first message', async () => {

@@ -44,6 +44,7 @@ import type {
   AppSettings,
   About,
 } from '@/lib/api';
+import type {SentFile} from '@/utils/sent-files/sent-files';
 import type {ApiImplementation, Emit} from './fake-link';
 import {foundIn, searchIn, waitingIn} from './fake-search';
 
@@ -160,6 +161,8 @@ interface SentMessage {
   whenBusy?: 'queue' | 'interrupt' | undefined;
   view?: string | undefined;
   images?: Array<{mimeType: string; data: string}> | undefined;
+  /** Where they are, as `sentFiles.keep` said. */
+  files?: string[] | undefined;
   id?: string | undefined;
   question?: {taskId: string; number: number} | undefined;
   answers?: QueuedMessage['answers'];
@@ -848,6 +851,8 @@ export class FakeBackend {
   };
   /** The files shown in their folder, in order. */
   readonly shownInFolder: string[] = [];
+  /** The files kept to send with messages and comments. */
+  sentFiles: SentFile[] = [];
   /** Logins waiting on the person in the browser, by coding agent. */
   private readonly loggingIn = new Map<
     string,
@@ -1691,6 +1696,22 @@ export class FakeBackend {
           this.shownInFolder.push(this.about.databasePath);
         }),
       },
+      sentFiles: {
+        keep: call('sentFiles.keep', ({ownerId, name, data}) => {
+          const path = `C:\\tukod\\sent-files\\${ownerId}\\${this.id('sent')}\\${name}`;
+          const file = {name, path, size: atob(data).length};
+          this.sentFiles.push(file);
+          return file;
+        }),
+        drop: call('sentFiles.drop', ({path}) => {
+          this.sentFilesAt([path]);
+          this.sentFiles = this.sentFiles.filter(f => f.path !== path);
+        }),
+        show: call('sentFiles.show', ({path}) => {
+          this.sentFilesAt([path]);
+          this.shownInFolder.push(path);
+        }),
+      },
       codingAgents: {
         listAgents: call('codingAgents.listAgents', async input => {
           await this.agentsStarted;
@@ -2379,15 +2400,16 @@ export class FakeBackend {
           }),
           commentOnTask: call(
             'tasks.board.commentOnTask',
-            ({taskId, text, images = []}) => {
+            ({taskId, text, images = [], files = []}) => {
               const said = text.trim();
-              if (said === '' && images.length === 0) {
+              if (said === '' && images.length === 0 && files.length === 0) {
                 throw new Error('A comment needs something to say.');
               }
               this.task(taskId).sendCounts = {};
               this.taskSays(taskId, 'comment', {
                 text: said,
                 ...(images.length > 0 && {images}),
+                ...(files.length > 0 && {files: this.sentFilesAt(files)}),
               });
             },
           ),
@@ -4021,9 +4043,18 @@ export class FakeBackend {
     });
   }
 
+  /** The sent files at these paths. As the real one, one that isn't there is refused. */
+  private sentFilesAt(paths: string[]): SentFile[] {
+    return paths.map(path => {
+      const file = this.sentFiles.find(f => f.path === path);
+      if (!file) throw new Error(`There is no file at ${path} anymore.`);
+      return file;
+    });
+  }
+
   /** As the real one: on a turn, it waits for that to end, or stops it and goes next. */
   private async send(input: SentMessage): Promise<'end_turn' | 'cancelled'> {
-    const {sessionId, text, images = [], id, answers} = input;
+    const {sessionId, text, images = [], files = [], id, answers} = input;
     const session = this.session(sessionId);
     // Its first message starts the agent's conversation.
     session.agentSessionId ??= `agent-${sessionId}`;
@@ -4034,6 +4065,7 @@ export class FakeBackend {
         id: id ?? this.id('message'),
         text,
         images,
+        ...(files.length > 0 && {files: this.sentFilesAt(files)}),
         at: new Date(),
         ...(answers !== undefined && {answers}),
       };
@@ -4053,7 +4085,7 @@ export class FakeBackend {
 
   /** One turn on a message, then the next that waits. */
   private async turn(input: SentMessage): Promise<'end_turn' | 'cancelled'> {
-    const {sessionId, text, view, images = [], id, answers} = input;
+    const {sessionId, text, view, images = [], files = [], id, answers} = input;
     const at = (this.turnsBegun.get(sessionId) ?? 0) + 1;
     this.turnsBegun.set(sessionId, at);
     const over = () =>
@@ -4068,6 +4100,7 @@ export class FakeBackend {
       text,
       ...(tell && {context: `The person is looking at ${view}.`}),
       ...(images.length > 0 && {images}),
+      ...(files.length > 0 && {files: this.sentFilesAt(files)}),
       ...(id !== undefined && {id}),
       ...(answers !== undefined && {answers}),
     });

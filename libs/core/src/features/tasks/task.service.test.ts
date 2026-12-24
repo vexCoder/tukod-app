@@ -202,6 +202,11 @@ function setup(
       .fn<(key: string, work: () => Promise<unknown>) => Promise<unknown>>()
       .mockImplementation((_, work) => work()),
   };
+  const sentFileService = {
+    forgetFiles: vi
+      .fn<(ownerId: string) => Promise<void>>()
+      .mockResolvedValue(undefined),
+  };
   // TaskService only uses these methods, so only those are mocked.
   const service = new TaskService({
     projectRepository: projectRepository as unknown as ProjectRepository,
@@ -215,9 +220,11 @@ function setup(
     boardEvents: boardEvents as unknown as BoardEvents,
     git: git as unknown as Git,
     locks: locks as unknown as Locks,
+    sentFileService,
   });
   return {
     service,
+    sentFileService,
     taskLinkService,
     taskRepository,
     workflowService,
@@ -869,7 +876,7 @@ describe('archiving and deleting', () => {
     expect(locks.run).toHaveBeenCalledWith('clean:t1', expect.any(Function));
   });
 
-  it('deletes a task: its agents end, then its folder and snapshots go, then the task', async () => {
+  it('deletes a task: its agents end, then its folder and snapshots go, then the files sent to it, then the task', async () => {
     const {
       service,
       tasks,
@@ -878,6 +885,7 @@ describe('archiving and deleting', () => {
       taskRepository,
       boardEvents,
       locks,
+      sentFileService,
     } = setup([task('t1'), task('t2')]);
 
     await service.deleteTask('t1');
@@ -889,9 +897,11 @@ describe('archiving and deleting', () => {
     expect(worktreeService.removeFolder.mock.calls).toEqual([
       ['t1', {forget: true}],
     ]);
+    expect(sentFileService.forgetFiles.mock.calls).toEqual([['t1']]);
     const order = [
       firstCall(graphRunner.endAgents),
       firstCall(worktreeService.removeFolder),
+      firstCall(sentFileService.forgetFiles),
       firstCall(taskRepository.deleteTask),
       boardEvents.changed.mock.invocationCallOrder[1],
     ];

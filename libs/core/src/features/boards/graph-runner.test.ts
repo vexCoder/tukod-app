@@ -279,6 +279,7 @@ const held: HeldSend = {
 const waits: HeldSend = {...held, why: 'waits'};
 
 const shot: PromptImage = {mimeType: 'image/png', data: 'iVBORw0KGgo='};
+const plan = {name: 'plan.pdf', path: '/sent/t1/a/plan.pdf', size: 3};
 
 /** Lets every turn end be told, and everything it sets off settle. */
 const settle = async () => {
@@ -1598,7 +1599,7 @@ describe('Send', () => {
     expect(boardEvents.changed).toHaveBeenCalledWith('t1');
   });
 
-  it("passes on a comment as the person's words, with its pictures", async () => {
+  it("passes on a comment as the person's words, with its pictures and files", async () => {
     const {runner, agentSessionService} = setup(
       onComment(send('tell', 'The person said: {comment}')),
     );
@@ -1606,6 +1607,7 @@ describe('Send', () => {
     await runner.fire('t1', 'comment_added', {
       values: {comment: 'Use the keychain.'},
       images: [shot],
+      files: [plan],
     });
 
     expect(agentSessionService.send.mock.calls).toEqual([
@@ -1617,6 +1619,7 @@ describe('Send', () => {
           source: {from: 'Workflow', nodeId: 'tell'},
           cause: {event: 'comment_added', byPerson: true},
           images: [shot],
+          files: [plan],
           whenBusy: 'interrupt',
           note: '(If this tells you to stop or wait, use pause.)',
         },
@@ -1996,19 +1999,26 @@ describe('loops', () => {
     expect(taskNow().heldSends[0]?.text).toBe(text(11));
   });
 
-  it('holds back the pictures with the text, and continue sends them', async () => {
+  it('holds back the pictures and files with the text, and continue sends them', async () => {
     const {runner, taskNow, agentSessionService} = setup(world);
     await again(runner, 5);
     await runner.fire('t1', 'task_created', {
       values: {n: '6'},
       images: [shot],
+      files: [plan],
     });
-    expect(taskNow().heldSends[0]?.images).toEqual([shot]);
+    expect(taskNow().heldSends[0]).toMatchObject({
+      images: [shot],
+      files: [plan],
+    });
     agentSessionService.send.mockClear();
 
     await runner.continueAgent('t1', 'build');
 
-    expect(agentSessionService.send.mock.calls[0]?.[3].images).toEqual([shot]);
+    expect(agentSessionService.send.mock.calls[0]?.[3]).toMatchObject({
+      images: [shot],
+      files: [plan],
+    });
   });
 });
 

@@ -34,6 +34,7 @@ import {WorkItemNotFoundError} from '../tasks/work-item.errors';
 import type {WorkItemService} from '../tasks/work-item.service';
 import {AgentNotFoundError} from '../workflows/workflow.errors';
 import type {Workflow, WorkflowService} from '../workflows/workflow.service';
+import type {SentFileService} from '../files/sent-file.service';
 import {AgentSessionService, sessionScopes} from './agent-session.service';
 import {NotAnAgentSessionError} from './board.errors';
 import type {BoardService} from './board.service';
@@ -1215,16 +1216,25 @@ describe('sessionScopes', () => {
       projectService: projectService as unknown as ProjectService,
       agentSessionService: service,
       codingAgentService: codingAgentService as unknown as CodingAgentService,
+      sentFileService: {
+        folderOf: (id: string) => Promise.resolve(`/sent/${id}`),
+      } as unknown as SentFileService,
     }));
     const scopes = sessionScopes(services);
     expect(services).not.toHaveBeenCalled();
 
     expect(
       await scopes.sessionOptions(chat({mode: 'plan', agent: 'antigravity'})),
-    ).toEqual({cwd: '/work/tukod', mode: 'plan'});
+    ).toEqual({
+      cwd: '/work/tukod',
+      mode: 'plan',
+      // What the person sent in it.
+      additionalDirectories: ['/sent/chat'],
+    });
     expect(projectService.sessionOptions).toHaveBeenCalledWith('p1', 'chat');
     expect(await scopes.sessionOptions(record('s1', 'build'))).toMatchObject({
       cwd: '/wt/TUK-12',
+      additionalDirectories: ['/work/tukod', '/work/docs', '/sent/t1'],
       mode: 'auto',
       model: 'opus',
       effort: 'high',

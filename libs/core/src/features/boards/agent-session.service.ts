@@ -33,6 +33,7 @@ import type {BoardService} from './board.service';
 import {NotAnAgentSessionError} from './board.errors';
 import type {CodingAgentService} from '../agents/coding-agent.service';
 import {columnSteps} from '../workflows/column-steps';
+import type {SentFileService} from '../files/sent-file.service';
 import {agentTools} from './agent.tools';
 import {fillTemplate, taskValues} from './fill-ins';
 import {changedSince, type Told} from './told';
@@ -422,12 +423,17 @@ export function sessionScopes(
     projectService: ProjectService;
     agentSessionService: AgentSessionService;
     codingAgentService: CodingAgentService;
+    sentFileService: SentFileService;
   },
 ): SessionScopes {
   return {
     async sessionOptions(session) {
-      const {projectService, agentSessionService, codingAgentService} =
-        services();
+      const {
+        projectService,
+        agentSessionService,
+        codingAgentService,
+        sentFileService,
+      } = services();
       // A chat's own settings are its; a named agent's session's, its agent's.
       const [base, own] =
         session.taskId === null
@@ -445,6 +451,11 @@ export function sessionScopes(
       const {mode, model, effort, autoCompact} = own;
       return {
         ...base,
+        // The files sent to it are its to read, without asking.
+        additionalDirectories: [
+          ...(base.additionalDirectories ?? []),
+          await sentFileService.folderOf(session.taskId ?? session.id),
+        ],
         ...(await codingAgentService.settingsFor(session.agent, {
           mode,
           model,

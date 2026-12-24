@@ -23,6 +23,8 @@ import {
   EnvFileError,
   EnvNotFoundError,
   FileTooLargeError,
+  SentFileNotFoundError,
+  SentFileTooLargeError,
   FileVersionNotFoundError,
   NoFileThereError,
   NotAnEnvFileError,
@@ -120,6 +122,8 @@ export const errorCodes: ErrorCodes = [
   [ProjectFileTakenError, 'CONFLICT'],
   [NoFileThereError, 'BAD_REQUEST'],
   [FileTooLargeError, 'BAD_REQUEST'],
+  [SentFileTooLargeError, 'BAD_REQUEST'],
+  [SentFileNotFoundError, 'NOT_FOUND'],
 
   // Tasks
   [TaskNotFoundError, 'NOT_FOUND'],

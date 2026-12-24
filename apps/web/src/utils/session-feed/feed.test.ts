@@ -54,6 +54,22 @@ describe('feedOf', () => {
     expect(items[2]).not.toHaveProperty('images');
   });
 
+  it('shows the files sent with your words, or with what the workflow sent', () => {
+    const plan = {name: 'plan.pdf', path: 'C:\\sent\\plan.pdf', size: 3};
+    const items = feedOf([
+      ev('prompt', {text: 'This one', files: [plan]}, 0),
+      ev('prompt', {text: 'And', files: [plan], source: {from: 'Workflow'}}, 5),
+      ev('prompt', {text: 'No file'}, 9),
+    ]);
+
+    expect(items).toMatchObject([
+      {kind: 'you', text: 'This one', files: [plan]},
+      {kind: 'board', text: 'And', files: [plan]},
+      {kind: 'you', text: 'No file'},
+    ]);
+    expect(items[2]).not.toHaveProperty('files');
+  });
+
   it('shows your words and the agent’s as messages, in order', () => {
     const items = feedOf([
       ev('prompt', {text: 'How does the board pick a session?'}, 0),

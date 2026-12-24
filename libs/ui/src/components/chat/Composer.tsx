@@ -2,10 +2,9 @@ import {Button} from '@ui-sdk/react/button';
 import {Textarea} from '@ui-sdk/react/textarea';
 import {
   ArrowUp,
-  FileText,
-  ImagePlus,
   ListPlus,
   type LucideIcon,
+  Paperclip,
   Square,
   X,
 } from 'lucide-react';
@@ -21,18 +20,8 @@ import {cn} from '../../utils/cn';
 import {Icon} from '../base/Icon';
 import type {ChatStatus} from '../marks/Status';
 import {useTaskMentions} from '../marks/TaskTags';
+import {FILE_TILE, FileFace, type ShownFile} from './Files';
 import {useNaming} from './use-naming';
-
-export interface ComposerFile {
-  id: string;
-  name: string;
-  /** Its size, like `1.2 MB`. */
-  size: string;
-  /** Its kind, like `png` or `log`. */
-  kind: string;
-  /** A picture of it, for an image. */
-  preview?: string;
-}
 
 export interface ComposerProps {
   /** What the agent is doing, which decides what the one button does. */
@@ -54,12 +43,12 @@ export interface ComposerProps {
   placeholder?: string;
   /** Where you are, said with what you send: a WhereTag. */
   where?: ReactNode;
-  /** Files pasted in, to go with it. */
-  files?: readonly ComposerFile[];
+  /** Files to go with it. */
+  files?: readonly ShownFile[];
   onRemoveFile?: (id: string) => void;
   /**
-   * Pictures pasted in, dropped on it, or picked with its picture button.
-   * Left out, it takes none and has no picture button.
+   * Files of any kind pasted in, dropped on it, or picked with its paperclip.
+   * Left out, it takes none and has no paperclip.
    */
   onAddFiles?: (files: File[]) => void;
   /**
@@ -79,11 +68,6 @@ const WORD: Record<ChatStatus, string> = {
   working: 'working',
   waiting: 'waiting on you',
 };
-
-/** The pictures among `files`. */
-function picturesIn(files: FileList | null | undefined): File[] {
-  return [...(files ?? [])].filter(file => file.type.startsWith('image/'));
-}
 
 /** What the one button does now. */
 type Action = 'send' | 'now' | 'queue' | 'stop';
@@ -197,11 +181,11 @@ export function Composer({
     ).catch(() => {});
   }
 
-  function add(found: File[]): void {
-    if (found.length > 0) onAddFiles?.(found);
+  function add(files: FileList | null): void {
+    if (files && files.length > 0) onAddFiles?.([...files]);
   }
 
-  /** Files dragged over it can be dropped, when it takes pictures. */
+  /** Files dragged over it can be dropped, when it takes them. */
   function dragOver(event: DragEvent<HTMLDivElement>): void {
     if (!onAddFiles || !event.dataTransfer.types.includes('Files')) return;
     event.preventDefault();
@@ -212,7 +196,7 @@ export function Composer({
     setDragging(false);
     if (!onAddFiles) return;
     event.preventDefault();
-    add(picturesIn(event.dataTransfer.files));
+    add(event.dataTransfer.files);
   }
 
   const {icon, label, size} = BUTTON[action];
@@ -238,27 +222,8 @@ export function Composer({
         {files.length > 0 && (
           <ul aria-label="Files" className="flex flex-wrap gap-6">
             {files.map(file => (
-              <li
-                key={file.id}
-                className="flex items-center gap-8 bg-raised py-4 pr-8 pl-4"
-              >
-                {file.preview ? (
-                  <img
-                    src={file.preview}
-                    alt=""
-                    className="size-28 object-cover"
-                  />
-                ) : (
-                  <span className="flex size-28 items-center justify-center bg-sheet text-muted">
-                    <Icon icon={FileText} />
-                  </span>
-                )}
-                <span className="flex flex-col gap-1">
-                  <span className="text-small text-fg">{file.name}</span>
-                  <span className="font-mono text-caption text-faint">
-                    {file.size} · {file.kind}
-                  </span>
-                </span>
+              <li key={file.id} className={FILE_TILE}>
+                <FileFace file={file} />
                 {onRemoveFile && (
                   <Button
                     aria-label={`Remove ${file.name}`}
@@ -283,10 +248,10 @@ export function Composer({
           onBlur={naming.onBlur}
           onKeyDown={keydown}
           onPaste={event => {
-            const found = picturesIn(event.clipboardData.files);
-            if (!onAddFiles || found.length === 0) return;
+            const {files: pasted} = event.clipboardData;
+            if (!onAddFiles || pasted.length === 0) return;
             event.preventDefault();
-            add(found);
+            add(pasted);
           }}
           className="field-sizing-content max-h-200 min-h-20 resize-none bg-transparent text-body text-fg outline-none placeholder:text-faint"
         />
@@ -294,22 +259,21 @@ export function Composer({
           {onAddFiles && (
             <>
               <Button
-                aria-label="Add pictures"
-                title="Add pictures · or paste or drop them in"
+                aria-label="Add files"
+                title="Add files · or paste or drop them in"
                 onClick={() => picker.current?.click()}
                 className="-ml-4 flex size-control shrink-0 cursor-default items-center justify-center text-faint outline-none hover:text-muted focus-visible:text-fg"
               >
-                <Icon icon={ImagePlus} size={16} />
+                <Icon icon={Paperclip} size={16} />
               </Button>
               <input
                 ref={picker}
                 type="file"
-                accept="image/*"
                 multiple
                 hidden
-                aria-label="Pictures to add"
+                aria-label="Files to add"
                 onChange={event => {
-                  add(picturesIn(event.currentTarget.files));
+                  add(event.currentTarget.files);
                   event.currentTarget.value = '';
                 }}
               />

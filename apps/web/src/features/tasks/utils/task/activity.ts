@@ -1,4 +1,5 @@
 import {type Picture, picturesOf} from '@/utils/pictures/pictures';
+import {type SentFile, sentFilesOf} from '@/utils/sent-files/sent-files';
 // A task's activity: everything logged for it, from every session that
 // worked on it, as one story told in the chat's style, each part saying who
 // it's from. Its named agents' sessions speak as `Build · Claude Code`; your
@@ -65,6 +66,8 @@ export type ActivityEntry =
       answers?: ToldAnswer[];
       /** The pictures that went with it, if any. */
       images?: Picture[];
+      /** The other files that went with it, if any. */
+      files?: SentFile[];
     }
   /** What the workflow sent a named agent: a line on the rail that opens to all of it. */
   | {
@@ -78,6 +81,8 @@ export type ActivityEntry =
       fresh: boolean;
       /** The pictures that went with it, if any. */
       images?: Picture[];
+      /** The other files that went with it, if any. */
+      files?: SentFile[];
     }
   /** A stretch of one named agent's session: what it said and did. */
   | {
@@ -343,7 +348,7 @@ export function activityOf(
           mine: true,
           text: textOf(data, 'text'),
           at: event.createdAt,
-          ...withPictures(data),
+          ...attachedTo(data),
         });
         continue;
       }
@@ -379,7 +384,7 @@ export function activityOf(
         id: event.id,
         text: from === '' ? saidIn(data) : textOf(data, 'text'),
         at: event.createdAt,
-        ...withPictures(data),
+        ...attachedTo(data),
       };
       const answers = answersOf(data['answers']);
       const fresh = from === WORKFLOW && cleared.delete(event.author);
@@ -456,8 +461,15 @@ function stoppedToRead({run, at}: {run: SessionEvent[]; at: number}): void {
   run[at] = {...stop, data: {...dataOf(stop), interrupted: true}};
 }
 
-/** The pictures an event carried, as an entry keeps them: left out if none. */
-function withPictures(data: Record<string, unknown>): {images?: Picture[]} {
+/** The pictures and files an event carried, as an entry keeps them: left out if none. */
+function attachedTo(data: Record<string, unknown>): {
+  images?: Picture[];
+  files?: SentFile[];
+} {
   const images = picturesOf(data);
-  return images.length > 0 ? {images} : {};
+  const files = sentFilesOf(data);
+  return {
+    ...(images.length > 0 && {images}),
+    ...(files.length > 0 && {files}),
+  };
 }

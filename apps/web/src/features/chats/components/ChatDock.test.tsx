@@ -201,6 +201,42 @@ describe('ChatDock', () => {
       .toBeVisible();
   });
 
+  it('sends a file dropped in, even as it is still being copied, and shows it', async () => {
+    const {backend} = await mountDock(twoChats);
+    const dropped = new DataTransfer();
+    dropped.items.add(new File(['id,name'], 'clients.csv'));
+
+    composer()
+      .element()
+      .dispatchEvent(
+        new DragEvent('drop', {
+          dataTransfer: dropped,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    await say('Check these');
+
+    await expect.poll(() => sent(backend)).toHaveLength(1);
+    expect(sent(backend)).toEqual([
+      expect.objectContaining({
+        text: 'Check these',
+        files: [backend.sentFiles[0]!.path],
+      }),
+    ]);
+    expect(backend.sentFiles.map(f => f.name)).toEqual(['clients.csv']);
+    await expect
+      .element(
+        log('Review notes').getByRole('button', {
+          name: 'Show clients.csv in its folder',
+        }),
+      )
+      .toBeVisible();
+    await expect
+      .element(page.getByRole('button', {name: 'Remove clients.csv'}))
+      .not.toBeInTheDocument();
+  });
+
   it('says nothing of where you are on a page the agent isn’t told of', async () => {
     const {backend} = await mountDock(twoChats, {onPage: false});
 

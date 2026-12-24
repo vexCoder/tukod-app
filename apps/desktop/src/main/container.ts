@@ -17,6 +17,7 @@ import {
   QuestionService,
   RunningSessionService,
   SearchService,
+  SentFileService,
   SessionService,
   sessionScopes,
   LabelService,
@@ -95,6 +96,7 @@ export interface Cradle extends ApiContext {
   projectEvents: ProjectEvents;
   worktreeRoot: string;
   homeDir: string;
+  sentFileRoot: string;
   projectRepository: ProjectRepository;
   counterRepository: CounterRepository;
   factRepository: FactRepository;
@@ -133,6 +135,8 @@ export interface AppContainerOptions {
   worktreeRoot: string;
   /** tukod's own folder, where a chat with no project runs. */
   homeDir: string;
+  /** Where the files sent with messages are kept. */
+  sentFileRoot: string;
   /** The platform's own, like Electron's dialog. */
   folderPicker: FolderPicker;
   /** The platform's own, like Electron's shell. */
@@ -156,6 +160,7 @@ export async function createAppContainer({
   appVersion,
   worktreeRoot,
   homeDir,
+  sentFileRoot,
   folderPicker,
   fileShower,
   windowControls,
@@ -191,6 +196,7 @@ export async function createAppContainer({
     projectEvents: asClass(ProjectEvents).singleton(),
     worktreeRoot: asValue(worktreeRoot),
     homeDir: asValue(homeDir),
+    sentFileRoot: asValue(sentFileRoot),
     logger: asValue(logger),
 
     // Projects
@@ -223,6 +229,7 @@ export async function createAppContainer({
     taskFilesService: asClass(TaskFilesService).singleton(),
     envService: asClass(EnvService).singleton(),
     projectFileService: asClass(ProjectFileService).singleton(),
+    sentFileService: asClass(SentFileService).singleton(),
 
     // Workflows
     workflowRepository: asFunction(

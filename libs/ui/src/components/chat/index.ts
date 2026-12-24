@@ -38,7 +38,8 @@ export {
 } from './ToolCalls';
 export {ChatScroll, type ChatScrollProps} from './ChatScroll';
 export {CodeBlock, type CodeBlockProps} from './CodeBlock';
-export {Composer, type ComposerFile, type ComposerProps} from './Composer';
+export {Composer, type ComposerProps} from './Composer';
+export {Files, type FilesProps, type ShownFile} from './Files';
 export {Markdown, type MarkdownProps} from './Markdown';
 export {Message, type MessageProps} from './Message';
 export {markdownText} from './markdown-text';

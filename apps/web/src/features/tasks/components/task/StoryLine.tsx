@@ -1,12 +1,4 @@
-import {
-  ChatEvent,
-  cn,
-  ColumnMark,
-  Icon,
-  Markdown,
-  Pictures,
-  Verb,
-} from '@tukod/ui';
+import {ChatEvent, cn, ColumnMark, Icon, Markdown, Verb} from '@tukod/ui';
 import {
   ArrowRight,
   ArrowRightLeft,
@@ -23,7 +15,7 @@ import {
 } from 'lucide-react';
 import type {ReactNode} from 'react';
 import {clockOf} from '@/components/chat-feed/ChatFeed';
-import {sourceOf} from '@/utils/pictures/pictures';
+import {Attached} from '@/components/attached/Attached';
 import type {ColumnRef} from '@/utils/session-feed/feed';
 import type {ActivityEntry, StoryEvent} from '../../utils/task/activity';
 import {firstSentence} from '../../utils/task/first-sentence';
@@ -177,9 +169,7 @@ export function SentLine({
       detail={
         <div className="text-message break-words text-fg-soft">
           <Markdown text={sent.text} />
-          {sent.images && (
-            <Pictures sources={sent.images.map(sourceOf)} className="mt-6" />
-          )}
+          <Attached images={sent.images} files={sent.files} />
         </div>
       }
     >

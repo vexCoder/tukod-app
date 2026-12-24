@@ -13,6 +13,7 @@ import type {
   QuestionService,
   RunningSessionService,
   SearchService,
+  SentFileService,
   SessionService,
   LabelService,
   TaskFilesService,
@@ -77,6 +78,7 @@ export interface ApiContext {
   taskLinkService: TaskLinkService;
   envService: EnvService;
   projectFileService: ProjectFileService;
+  sentFileService: SentFileService;
   taskFilesService: TaskFilesService;
   workflowService: WorkflowService;
   workflowEvents: WorkflowEvents;

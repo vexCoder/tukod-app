@@ -1,4 +1,4 @@
-import type {PromptImage} from '@tukod/infra-agent';
+import type {PromptFile, PromptImage} from '@tukod/infra-agent';
 import type {
   HeldReason,
   HeldSend,
@@ -75,7 +75,12 @@ export interface EventInput {
   values?: Record<string, string>;
   /** Pictures a Send after it sends with its text, like a comment's. */
   images?: PromptImage[];
+  /** Files it sends with them. */
+  files?: PromptFile[];
 }
+
+/** What goes with a text sent to an agent. */
+type Attached = Pick<EventInput, 'images' | 'files'>;
 
 /** How a move went. */
 export interface MoveOutcome {
@@ -397,7 +402,7 @@ export class GraphRunner {
           held ? `${held.text}\n\n${text}` : text,
           held?.nodeId ?? null,
           (held && isWork(held) && held.event) || 'comment_added',
-          held?.images,
+          held,
         );
         told.push(agent.name);
       }
@@ -568,7 +573,7 @@ export class GraphRunner {
       held.text,
       held.nodeId,
       held.event ?? null,
-      held.images,
+      held,
     );
     return null;
   }
@@ -1160,7 +1165,7 @@ export class GraphRunner {
   private async hold(
     taskId: string,
     session: SessionRecord,
-    {text, images, source, cause}: SentPrompt,
+    {text, images, files, source, cause}: SentPrompt,
     why: HeldReason,
     {
       event = cause?.event,
@@ -1173,6 +1178,7 @@ export class GraphRunner {
       agentId: session.agentId,
       text,
       ...(images.length > 0 && {images}),
+      ...(files !== undefined && {files}),
       ...(typeof event === 'string' && {event}),
       why,
       ...(message !== undefined && {message}),
@@ -1238,18 +1244,22 @@ export class GraphRunner {
     const text = await this.fill(run, template);
     const task = await this.taskRepository.getTask(run.task.id);
     if (task === null) return;
-    const images = run.input.images ?? [];
+    const {images = [], files = []} = run.input;
+    const attached: Attached = {
+      ...(images.length > 0 && {images}),
+      ...(files.length > 0 && {files}),
+    };
     if (
       node &&
       !(await this.count(task.id, node, agent, {
         text,
-        ...(images.length > 0 && {images}),
+        ...attached,
         event: run.type,
       }))
     ) {
       return;
     }
-    await this.tell(task, agent, text, node?.id ?? null, run.type, images);
+    await this.tell(task, agent, text, node?.id ?? null, run.type, attached);
   }
 
   /**
@@ -1263,7 +1273,7 @@ export class GraphRunner {
     text: string,
     nodeId: string | null,
     event: string | null,
-    images: PromptImage[] = [],
+    {images = [], files = []}: Attached = {},
   ): Promise<void> {
     await this.change(task.id, {lastAgentId: agent.id});
     const comment = event === 'comment_added';
@@ -1276,6 +1286,7 @@ export class GraphRunner {
       ...how.options,
       cause: {event: how.event, byPerson: comment},
       ...(images.length > 0 && {images}),
+      ...(files.length > 0 && {files}),
     });
     this.boardEvents.changed(task.id);
   }
@@ -1314,7 +1325,7 @@ export class GraphRunner {
     taskId: string,
     node: WorkflowNodeRecord,
     agent: WorkflowAgentRecord,
-    what: {text: string; images?: PromptImage[]; event?: string},
+    what: {text: string; event?: string} & Attached,
   ): Promise<boolean> {
     const task = await this.task(taskId);
     const count = task.sendCounts[node.id] ?? 0;
