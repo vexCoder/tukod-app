@@ -281,6 +281,13 @@ describe('a task’s Changes', () => {
       .toBe(`${taskPage}/changes`);
     await expect.element(comment).toBeInViewport();
     await expect
+      .poll(() =>
+        [...(CSS.highlights.get('search') ?? [])].map(range =>
+          (range as Range).toString(),
+        ),
+      )
+      .toEqual(['C1']);
+    await expect
       .element(comment)
       .toHaveTextContent(
         'C1 · Line 1 · doneEditDeleteIs it fast?It takes 4 ms.',
